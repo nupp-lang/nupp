@@ -52,3 +52,19 @@ export function append(rows: Columns, kind: integer, start: integer, stop: integ
 
     return row
 end
+
+-- Check the replaced rows (first, last] for an old first use that
+-- no longer occurs before convergence. Zero means the suffix is safe.
+export function missingName(rows: Columns, first: integer, last: integer, seen: integer): integer
+    assert(first >= 0 and first <= last and last <= #rows.nameIds)
+    local count = first
+    while count < last do
+        count += 1
+        local id = rows.nameIds[count]
+        if id > seen then
+            return id
+        end
+    end
+
+    return 0
+end

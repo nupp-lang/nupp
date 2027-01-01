@@ -78,7 +78,7 @@ local function run(target: native.Target): nil
     local r = assert(workspace.refresh(work, files))
     local built = os.monotonic()
     local code = assert(files[root])
-    local edit, changes = code:gsub("return 0", "return -1")
+    local edit, changes = code:gsub("return 0", "return -1", 1)
     assert(changes == 1)
     local delta = assert(workspace.edit(work, root, edit))
     local patched = os.monotonic()

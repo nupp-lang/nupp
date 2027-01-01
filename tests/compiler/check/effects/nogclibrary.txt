@@ -94,6 +94,7 @@ compiler.edit.textmap find grows 2
 compiler.edit.textmap locate grows 2
 compiler.edit.textmap put grows 2
 compiler.edit.tokenrows lookup
+compiler.edit.tokenrows missingName
 compiler.edit.tokens accept grows 1
 compiler.edit.tokens hiddenFields
 compiler.edit.typesyntax builtin
