@@ -1054,6 +1054,32 @@ export function install(c: Checker): ExprHandlers
                 syntaxfields.NameExpr.token(c.view, callee).definition = requireGlobal.definition
             end
             (node as any).runtimeLoader = "require"
+            -- A file that is one of its project's modules names what it loads in an
+            -- `import`. The call an import stands for is the parser's own, and a
+            -- program given as text (a test's, a tool's) is no module of the project.
+            local writtenCallee = callee
+                and syntaxfields.NameExpr.is(c.view, callee)
+                and syntaxfields.NameExpr.token(c.view, callee)
+                or nil
+            local ownModule = c.result.moduleName
+            local ownIndex = ownModule and c.env.ensureProjectIndex and c.env.ensureProjectIndex(c.env) or nil
+            if writtenCallee
+                and not writtenCallee.missing
+                and not (node as any).inserted
+                and ownIndex
+                and ownIndex.declaredModules
+                and ownIndex.declaredModules[ownModule]
+            then
+                c.diag(
+                    "NUPP2182",
+                    writtenCallee,
+                    "`require` is not written in a module; name the module in an `import`",
+                    nil,
+                    {
+                        help = "write `import a.b.c` at the top of the file and use `c`; a module chosen as the program runs is loaded by the host, not by name"
+                    }
+                )
+            end
             local first = argExprs[1]
             requireToken = first
                 and (syntaxfields.StringLit.is(c.view, first) or syntaxfields.DedentString.is(c.view, first))
