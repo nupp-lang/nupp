@@ -290,6 +290,14 @@ local function body(k: lane.Lane, values: Values, data: Data): integer
                 end
             elseif kind == lane.MUL and from == lane.F32X4X4 then
                 floats[to] = multiply(assert(floats[op.x + 1]), assert(floats[op.y + 1]))
+            elseif kind == lane.SELECT then
+                local choices = assert(k.operands[i])
+                local chosen = choices[ints[op.x + 1] ~= 0 and 1 or 2]
+                if lane.float(t) then
+                    floats[to] = assert(floats[chosen + 1])
+                else
+                    ints[to] = ints[chosen + 1]
+                end
             elseif kind == lane.CALL then
                 local arguments: {{number}} = {}
                 for j, v in ipairs(assert(k.operands[i])) do

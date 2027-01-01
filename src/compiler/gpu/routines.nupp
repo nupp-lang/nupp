@@ -1,0 +1,314 @@
+-- Prefix scans, compaction and a stable sort, each as kernels and a plan
+-- of dispatches over `u32` buffers of one length. A plan depends only on
+-- that length, so the loop over dispatches is ordinary code on the CPU
+-- and only the buffers stay on a device between steps.
+--
+-- A kernel writes only its own element, so nothing here scatters. Where
+-- a scatter is the usual way, an element finds its source instead, by a
+-- search over prefix sums, and a second kernel fetches it.
+import compiler.gpu.build
+import compiler.gpu.evaluate
+import compiler.gpu.lane
+
+-- One dispatch. `buffers` names a buffer for each span parameter, and
+-- `scalars` gives a value for each scalar parameter, both in order.
+export type Step = {
+    kernel: lane.Lane,
+    buffers: {integer},
+    scalars: {integer}
+}
+-- `buffers` is how many the plan uses. They are numbered from 1, and
+-- every one holds `count` elements.
+export type Plan = {
+    count: integer,
+    buffers: integer,
+    free: {integer},
+    steps: {Step}
+}
+
+-- The search halves its step from here, so a buffer holds at most this many.
+export const MAX_COUNT: integer = 1 << 30
+
+local U32 = lane.U32
+
+export function new(count: integer): Plan
+    assert(count >= 0 and count <= MAX_COUNT)
+
+    return {count = count, buffers = 0, free = {}, steps = {}}
+end
+
+-- A buffer nobody holds: one given back, or a new one.
+export function buffer(p: Plan): integer
+    if #p.free > 0 then
+        return assert(table.remove(p.free))
+    end
+    p.buffers += 1
+
+    return p.buffers
+end
+
+export function release(p: Plan, id: integer): nil
+    p.free[#p.free + 1] = id
+end
+
+local function step(p: Plan, kernel: lane.Lane, buffers: {integer}, scalars: {integer}): nil
+    if p.count > 0 then
+        p.steps[#p.steps + 1] = {kernel = kernel, buffers = buffers, scalars = scalars}
+    end
+end
+
+-- out[i] = i >= distance ? input[i - distance] (+) input[i] : input[i]
+local function scanStep(combine: integer): lane.Lane
+    local k = build.start(
+        "scan" .. tostring(combine),
+        {build.span("out", U32, true), build.span("input", U32, false), build.scalar("distance", U32)},
+        true
+    )
+    build.open(k, {})
+    local own = build.access(k, lane.LOAD, 2, U32, 0, 0)
+    local far = build.compare(k, "le", 1, 0)
+    -- This wraps for an element nearer the start, which then reads itself.
+    local back = build.emit(k, lane.WRAPSUB, U32, 0, 1)
+    local other = build.access(k, lane.LOAD, 2, U32, build.select(k, U32, far, back, 0), 0)
+    local combined = build.emit(k, combine, U32, other, own)
+    build.access(k, lane.STORE, 1, U32, 0, build.select(k, U32, far, combined, own))
+    build.leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+-- out[i] = i == 0 ? first : input[i - 1]
+local function shift(): lane.Lane
+    local k = build.start(
+        "shift",
+        {build.span("out", U32, true), build.span("input", U32, false), build.scalar("first", U32)},
+        true
+    )
+    build.open(k, {})
+    local zero = build.constant(k, U32, 0)
+    local one = build.constant(k, U32, 1)
+    local atStart = build.compare(k, "eq", 0, zero)
+    local back = build.emit(k, lane.WRAPSUB, U32, 0, one)
+    local before = build.access(k, lane.LOAD, 2, U32, build.select(k, U32, atStart, 0, back), 0)
+    build.access(k, lane.STORE, 1, U32, 0, build.select(k, U32, atStart, 1, before))
+    build.leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+-- out[i] = 1 where bit `bit` of keys[i] is clear, else 0
+local function clearFlag(): lane.Lane
+    local k = build.start(
+        "clearflag",
+        {build.span("out", U32, true), build.span("keys", U32, false), build.scalar("bit", U32)},
+        false
+    )
+    build.open(k, {})
+    local key = build.access(k, lane.LOAD, 2, U32, 0, 0)
+    local one = build.constant(k, U32, 1)
+    local set = build.emit(k, lane.BAND, U32, build.emit(k, lane.SHR, U32, key, 1), one)
+    build.access(k, lane.STORE, 1, U32, 0, build.emit(k, lane.BXOR, U32, set, one))
+    build.leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+-- out[i] = index[i] < #source ? source[index[i]] : 0
+local function take(): lane.Lane
+    local k = build.start(
+        "take",
+        {build.span("out", U32, true), build.span("source", U32, false), build.span("index", U32, false)},
+        true
+    )
+    build.open(k, {})
+    local at = build.access(k, lane.LOAD, 3, U32, 0, 0)
+    local inside = build.compare(k, "lt", at, build.access(k, lane.LENGTH, 2, U32, 0, 0))
+    local zero = build.constant(k, U32, 0)
+    local found = build.access(k, lane.LOAD, 2, U32, build.select(k, U32, inside, at, zero), 0)
+    build.access(k, lane.STORE, 1, U32, 0, build.select(k, U32, inside, found, zero))
+    build.leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+-- Where element i of the result comes from, given the running count of
+-- flagged elements in `sums`. The flagged elements come first, in order.
+-- With `rest`, the others follow in order, which is one stable pass of a
+-- sort. Without it, their places get the length, which `take` reads as 0.
+--
+-- The count of flagged elements, or of the others, up to an index never
+-- falls, so the source is found by a search: the first index whose count
+-- reaches the one wanted.
+local function source(rest: boolean): lane.Lane
+    local k = build.start(
+        rest and "sourcestable" or "sourcekept",
+        {build.span("out", U32, true), build.span("sums", U32, false)},
+        true
+    )
+    build.open(k, {})
+    local length = build.access(k, lane.LENGTH, 2, U32, 0, 0)
+    local zero = build.constant(k, U32, 0)
+    local one = build.constant(k, U32, 1)
+    local never = build.constant(k, lane.BOOL, 0)
+    -- A kernel runs only for a buffer that has an element.
+    local last = build.emit(k, lane.SUB, U32, length, one)
+    k.proved[#k.operations] = true
+    local total = build.access(k, lane.LOAD, 2, U32, last, 0)
+    local flagged = build.compare(k, "lt", 0, total)
+    local want = build.emit(k, lane.WRAPADD, U32, 0, one)
+    if rest then
+        local among = build.emit(k, lane.WRAPADD, U32, build.emit(k, lane.WRAPSUB, U32, 0, total), one)
+        want = build.select(k, U32, flagged, want, among)
+    end
+    local top = build.constant(k, U32, MAX_COUNT)
+    local enter = build.leave(k, lane.JUMP, 0)
+    local low, stride = build.value(k, U32), build.value(k, U32)
+    local header = build.open(k, {low, stride})
+    local test = build.leave(k, lane.BRANCH, build.compare(k, "ne", stride, zero))
+    local body = build.open(k, {})
+    -- Both are at most the largest count, so the sum does not wrap.
+    local reach = build.emit(k, lane.WRAPADD, U32, low, stride)
+    local fits = build.compare(k, "le", reach, length)
+    local at = build.select(k, U32, fits, build.emit(k, lane.WRAPSUB, U32, reach, one), zero)
+    local count = build.access(k, lane.LOAD, 2, U32, at, 0)
+    if rest then
+        count = build.select(k, U32, flagged, count, build.emit(k, lane.WRAPSUB, U32, reach, count))
+    end
+    local short = build.select(k, lane.BOOL, fits, build.compare(k, "lt", count, want), never)
+    local nextLow = build.select(k, U32, short, reach, low)
+    local nextStride = build.emit(k, lane.SHR, U32, stride, one)
+    local back = build.leave(k, lane.JUMP, 0)
+    local after = build.open(k, {})
+    build.access(k, lane.STORE, 1, U32, 0, rest and low or build.select(k, U32, flagged, low, length))
+    build.leave(k, lane.RETURN, 0)
+    build.connect(k, enter + 1, header, {zero, top})
+    build.connect(k, test + 1, body, {})
+    build.connect(k, test + 2, after, {})
+    build.connect(k, back + 1, header, {nextLow, nextStride})
+    k.regions[1] = {kind = lane.LOOP, header = 2, alternate = 4, finish = 4}
+
+    return k
+end
+
+-- The running combination of `input` under an associative operation, one
+-- of the lane's wrapping or bitwise kinds. Inclusive, element i combines
+-- elements 0 to i. Exclusive, it combines those before it, and element 0
+-- is `identity`. Gives the buffer that holds the result, which is `input`
+-- itself when there was nothing to do. Each step doubles how far an
+-- element has reached, so a length takes about its logarithm in steps.
+export function scan(p: Plan, input: integer, combine: integer, identity: integer, inclusive: boolean): integer
+    local kernel = scanStep(combine)
+    local from = input
+    local distance: integer = 1
+    while distance < p.count do
+        local to = buffer(p)
+        step(p, kernel, {to, from}, {distance})
+        if from ~= input then
+            release(p, from)
+        end
+        from = to
+        distance *= 2
+    end
+    if inclusive then
+        return from
+    end
+    local to = buffer(p)
+    step(p, shift(), {to, from}, {identity})
+    if from ~= input then
+        release(p, from)
+    end
+
+    return to
+end
+
+-- The elements of `values` whose flag is 1, in order, then zeros. Gives
+-- the result's buffer, and the buffer of running counts: its last element
+-- is how many were kept, which is all the caller reads back to know the
+-- result's length.
+export function compact(p: Plan, values: integer, flags: integer): (integer, integer)
+    local sums = scan(p, flags, lane.WRAPADD, 0, true)
+    local index = buffer(p)
+    step(p, source(false), {index, sums}, {})
+    local out = buffer(p)
+    step(p, take(), {out, values, index}, {})
+    release(p, index)
+
+    return out, sums
+end
+
+-- `keys` in rising order of their low `bits` bits, and `values` moved
+-- with them. Equal keys keep their order. Gives the two result buffers.
+-- One pass for each bit moves the keys with that bit clear ahead of the
+-- others, and each pass keeps the order the one before it left.
+export function sort(p: Plan, keys: integer, values: integer, bits: integer): (integer, integer)
+    assert(bits >= 0 and bits <= 32)
+    local flag, find, fetch = clearFlag(), source(true), take()
+    local fromKeys, fromValues = keys, values
+    for bit = 0, bits - 1 do
+        local flags = buffer(p)
+        step(p, flag, {flags, fromKeys}, {bit})
+        local sums = scan(p, flags, lane.WRAPADD, 0, true)
+        local index = buffer(p)
+        step(p, find, {index, sums}, {})
+        local toKeys, toValues = buffer(p), buffer(p)
+        step(p, fetch, {toKeys, fromKeys, index}, {})
+        step(p, fetch, {toValues, fromValues, index}, {})
+        for _, id in ipairs({flags, index, fromKeys, fromValues}) do
+            if id ~= keys and id ~= values then
+                release(p, id)
+            end
+        end
+        if sums ~= flags then
+            release(p, sums)
+        end
+        fromKeys, fromValues = toKeys, toValues
+    end
+
+    return fromKeys, fromValues
+end
+
+-- The uniform block a device reads for one step: the count, each span's
+-- count, each span's offset, then the scalars.
+export function words(p: Plan, s: Step): {integer}
+    local list: {integer} = {p.count}
+    for _ = 1, #s.buffers do
+        list[#list + 1] = p.count
+    end
+    for _ = 1, #s.buffers do
+        list[#list + 1] = 0
+    end
+    for _, n in ipairs(s.scalars) do
+        list[#list + 1] = n
+    end
+
+    return list
+end
+
+-- Runs the plan on the CPU, a kernel at a time through the evaluator.
+-- `contents` holds the buffers the caller filled and gains the rest.
+export function run(p: Plan, contents: {[integer]: {integer}}): nil
+    for _, s in ipairs(p.steps) do
+        local integers: {[integer]: {integer}} = {}
+        local scalars: {[integer]: integer} = {}
+        local nextBuffer: integer, nextScalar: integer = 1, 1
+        for position, parameter in ipairs(s.kernel.parameters) do
+            if parameter.span then
+                local id = s.buffers[nextBuffer]
+                nextBuffer += 1
+                local held = contents[id]
+                if held == nil then
+                    held = {}
+                    contents[id] = held
+                end
+                for i = #held + 1, p.count do
+                    held[i] = 0
+                end
+                integers[position] = held
+            else
+                scalars[position] = s.scalars[nextScalar]
+                nextScalar += 1
+            end
+        end
+        evaluate.run(s.kernel, {integers = integers, floats = {}, scalars = scalars, reals = {}})
+    end
+end

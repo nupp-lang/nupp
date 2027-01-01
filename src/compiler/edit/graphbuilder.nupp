@@ -283,6 +283,11 @@ export function join(
             if id == nil or id == #b.types then
                 local j = #params + 1
                 local fresh = value(b, text, at, ir.I64)
+                local scalars = b.scalars
+                local kind = scalars and (scalars[x] or scalars[y])
+                if scalars and kind then
+                    scalars[fresh] = kind
+                end
                 params[j], id = fresh, fresh
                 g.arguments[a][j], g.arguments[z][j] = x, y
             end

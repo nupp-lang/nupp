@@ -65,6 +65,9 @@ export const SPLAT: integer = 28
 -- texture is the operation's number and the sampler is y, both parameter
 -- positions.
 export const SAMPLE: integer = 29
+-- The first of two values in `operands` when the boolean in x holds,
+-- else the second. Both are computed: nothing here skips a trap.
+export const SELECT: integer = 30
 -- A math function, by the operation's name, of the values in `operands`.
 export const CALL: integer = 92
 -- The relation is the operation's name: eq, ne, lt or le.
@@ -316,6 +319,12 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
     elseif kind == NOT then
         if typeOf(op.x) ~= BOOL or typeOf(op.result) ~= BOOL then
             return "not needs a boolean"
+        end
+    elseif kind == SELECT then
+        local list = k.operands[i] or {}
+        local t = typeOf(op.result)
+        if typeOf(op.x) ~= BOOL or #list ~= 2 or typeOf(list[1]) ~= t or typeOf(list[2]) ~= t then
+            return "a select takes a boolean and two values of its type"
         end
     elseif kind == CONVERT or kind == SATURATE then
         if not numeric(typeOf(op.x)) or not numeric(typeOf(op.result)) then

@@ -9,6 +9,7 @@ import compiler.edit.regionrows
 import compiler.edit.tokens
 import compiler.edit.tokenvalue
 import compiler.edit.typesyntax
+import compiler.edit.widths
 
 local type Cursor = tokens.Cursor
 const take = tokens.take
@@ -103,6 +104,8 @@ export type Action = {
     callee: tokens.Token?,
     methodAt: integer?,
     scalar: boolean?,
+    -- An annotated i32 or u32 local, by the numbers in widths.nupp.
+    width: integer?,
     kind: string,
     key: tokens.Token,
     fields: {string},
@@ -331,6 +334,7 @@ end
 local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}, builder: Builder): Action
     local binding = take(c, "local")
     local scalar = false
+    local width: integer? = nil
     local byteArray: boolean? = nil
     local arrayType: tokens.Token? = nil
     local key = operand(c)
@@ -362,6 +366,10 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         end
         local annotated = take(c, ":")
         scalar = annotated and take(c, "i64")
+        if annotated and not scalar and widths.named(c.text) then
+            width = widths.named(advance(c).text)
+            scalar, c.typedScalars = true, true
+        end
         if annotated and not scalar then
             if take(c, "Map") or take(c, "HashMap") then
                 tokens.wordMapType(c)
@@ -521,6 +529,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         fields = {},
         args = args,
         scalar = scalar,
+        width = width,
         methodAt = methodAt,
         assertionMessage = assertionMessage,
         byteArray = byteArray,
