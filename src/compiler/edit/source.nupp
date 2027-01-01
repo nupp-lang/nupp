@@ -802,7 +802,8 @@ export function parseModule(text: string): Module
         end
         local optionalResult = optionalPair or not pairResult and not booleanResult and take(c, "?")
         if byteSpan then
-            local destination = #params == 2 and arrayMask == 2 and byteMask == 2
+            -- With a destination, the only further parameter can be i64.
+            local destination = #params >= 2 and arrayMask == 2 and byteMask == 2
             if #params > 3
                 or arrayMask ~= 0 and not destination
                 or boolMask ~= 0
@@ -816,7 +817,7 @@ export function parseModule(text: string): Module
                 reject(
                     text,
                     fn.at,
-                    "expected a synchronous byte span reader with scalar arguments or one Array<u8> destination"
+                    "expected a synchronous byte span reader with scalar arguments or an Array<u8> destination and optional i64 offset"
                 )
             end
             arrayMask = arrayMask | 1

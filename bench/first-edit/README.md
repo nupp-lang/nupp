@@ -150,7 +150,7 @@ over a long literal. A separate leaf returns an absent integer, zero,
 the signed minimum or another input. Each optional integer writes its
 payload followed by the presence flag. See the [calling convention](../../specs/design/planning/rewrite-core/unified-backend.md#borrowed-string-input).
 
-The same driver runs the [simple escape lookup](../../src/compiler/edit/escapes.nupp).
+The same driver runs the [simple escape fixture](../escapes.nupp).
 For [static string results](../../specs/design/planning/rewrite-core/unified-backend.md#static-string-results)
 it checks presence, length and the first eight bytes after validating
 the returned address against the callee's fragment.
@@ -190,6 +190,9 @@ assertion offsets. Their site words must identify different declarations
 through the high 32 bits. The [mixed input probes](edition/decoderbuffers.nupp)
 decode into an existing byte array. They also check the release count
 after growth on a normal return and a failed assertion.
+The [quoted literal probes](../decoderprobes.nupp) exercise the real
+scanner from a nonzero offset, including escaped quotes, line endings,
+malformed input and bytes past the closing quote.
 Use `SCALAR_UTF8=1` instead to check the encoder's packed bytes,
 lengths and assertion sites for invalid scalars. The same run checks
 imported calls, discarded results and nested failure locations.

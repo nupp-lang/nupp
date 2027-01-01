@@ -315,7 +315,7 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             end
             buffers[#buffers + 1] = payload
         end
-        assert(probe.w == nil or probe.z ~= nil, "the fourth argument requires a third")
+        assert(probe.w == nil or probe.z ~= nil or buffered, "the fourth argument requires a third")
         assert(
             probe.z == nil
             or (

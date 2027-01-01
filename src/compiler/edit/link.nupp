@@ -198,14 +198,18 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
         if p.ys then
             -- The destination replaces the third physical word. Its contents
             -- and byte mask already participate in the probe key.
+            local start = p.w
             assert(
-                logical == 2
+                logical >= 2
                 and p.byteMask == 2
                 and p.z == nil
-                and p.w == nil
+                and (start ~= nil) == (logical == 3)
                 and (p.optionalResult == true) == (p.pairResult == true),
                 "wrong byte destination arguments for " .. p.name
             )
+            if start ~= nil then
+                trailing = binary.wide(start)
+            end
         else
             trailing = extraKey(p, logical + 1)
         end

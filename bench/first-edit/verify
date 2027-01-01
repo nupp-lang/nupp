@@ -14,5 +14,5 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     tests/compiler/ir/localedits.nupp bench/first-edit/scaling.nupp \
     bench/first-edit/lifetime.nupp bench/first-edit/resume.nupp bench/first-edit/rowcode.nupp bench/first-edit/predicates.nupp bench/first-edit/selfhost.nupp bench/first-edit/bootstrap.nupp \
     bench/realmodules.nupp bench/first-edit/realmodule.nupp bench/first-edit/closure.nupp \
-    bench/arrayprobes.nupp bench/first-edit/sourceloops.nupp bench/first-edit/indexing.nupp bench/first-edit/growth.nupp bench/first-edit/records.nupp
+    bench/arrayprobes.nupp bench/escapes.nupp bench/decoderprobes.nupp bench/first-edit/sourceloops.nupp bench/first-edit/indexing.nupp bench/first-edit/growth.nupp bench/first-edit/records.nupp
 ./bin/nupp test --fresh firstedittest

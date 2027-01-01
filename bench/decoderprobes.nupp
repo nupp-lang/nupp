@@ -1,0 +1,146 @@
+-- Signed probes for the mixed span and byte destination convention.
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.binary
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+
+export function check(target: native.Target): nil
+    local sources = realmodules.decoderSources()
+    local work = workspace.open("decoderbuffers", target, 1)
+    local revision = assert(workspace.refresh(work, sources))
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function check(input: string, output: {integer}, result: integer): nil
+        probes[
+            #probes + 1
+        ] = {
+            name = "decoderbuffers.decode",
+            x = 0,
+            y = 0,
+            byteSpan = input,
+            ys = output,
+            byteMask = 2,
+            mode = "finish",
+            report = true
+        }
+        expected ..= arrayprobes.record(result, task.DONE, 0)
+    end
+
+    local function run(suffix: string): nil
+        local exe = link.update(".nupp/source_" .. target .. "_decoder_" .. suffix, revision, probes, nil)
+        link.verify(exe)
+        arrayprobes.launch(exe.path, expected)
+        probes, expected = {}, ""
+    end
+
+    check("", {65, 0}, 2)
+    check([[\xC3\xA9\u{1F30D}\x00]], {65}, 8)
+    check([[\x41\xFF]], {}, 1)
+    run("bytes")
+
+    check([[\x41\xG0]], {66}, -7)
+    check([[\u{D800}]], {66}, -8)
+    check([[\xC3\u{E9}]], {}, 0)
+    run("errors")
+
+    check([[\195\z   \169]], {65}, 3)
+    check([[\65\256]], {}, -7)
+    run("decimal")
+
+    local body = assert(sources.decoderbuffers)
+    local first = assert(body:find("export function copy", 1, true))
+    local failure = assert(body:find("assert(", first, true)) - first + 1
+
+    local function pairProbe(name: string, input: string, output: {integer}, start: integer?): nil
+        probes[
+            #probes + 1
+        ] = {
+            name = name,
+            w = start,
+            x = 0,
+            y = 0,
+            byteSpan = input,
+            ys = output,
+            byteMask = 2,
+            mode = "finish",
+            report = true,
+            pairResult = true,
+            optionalResult = true,
+            countFrees = true
+        }
+    end
+
+    pairProbe("decoderbuffers.copy", "", {}, 0)
+    pairProbe("compiler.edit.quoted.scan", "", {})
+    for _, probe in ipairs(probes) do
+        local ok, reason = pcall(link.update, ".nupp/source_" .. target .. "_decoder_invalid", revision, {probe}, nil)
+        assert(not ok and tostring(reason):find("wrong byte destination arguments", 1, true), tostring(reason))
+    end
+    probes = {}
+
+    for _, input in ipairs({"", string.char(0, 255, 42), "A"}) do
+        pairProbe("decoderbuffers.copy", input, {7})
+    end
+
+    local function pair(
+        result: integer,
+        status: integer,
+        releases: integer,
+        site: integer,
+        present: integer,
+        after: integer
+    ): string
+        return binary.wide(
+            result
+        ) .. binary.wide(
+            status
+        ) .. binary.wide(releases) .. binary.wide(0) .. binary.wide(site) .. binary.wide(present) .. binary.wide(after)
+    end
+
+    expected = pair(
+        0,
+        task.DONE,
+        0,
+        0,
+        0,
+        1
+    ) .. pair(4, task.DONE, 1, 0, 1, 3) .. pair(0, task.ASSERTION, 1, failure, 0, 0)
+    run("copies")
+
+    local function quoted(input: string, length: integer?, after: integer?, partial: boolean?, start: integer?): nil
+        pairProbe("compiler.edit.quoted.scan", input, {}, start or 0)
+        local releases = (partial or length and length > 0) and 1 or 0
+        expected ..= pair(length or 0, task.DONE, releases, 0, length ~= nil and 1 or 0, after or #input)
+    end
+
+    quoted([[""]], 0)
+    quoted([["a\"\\"tail]], 3, 7)
+    quoted([["é🌍"]], 6)
+    run("quoted")
+
+    quoted([["\n\z   \t"]], 2)
+    quoted(string.char(34, 97, 92, 13, 10, 98, 34), 3)
+    quoted([["\u{1F30D}\195\169"]], 6)
+    run("quoted_escapes")
+
+    quoted([["a\xG0"]], nil, 4, true)
+    quoted(string.char(34, 97, 10, 34), nil, 2, true)
+    quoted([["\256"]], nil, 4)
+    run("quoted_errors")
+
+    quoted("", nil, 0)
+    quoted([["abc]], nil, 4, true)
+    quoted(string.char(34, 92), nil, 2)
+    run("quoted_eof")
+
+    quoted([[skip "ab" tail]], 2, 9, false, 5)
+    quoted([["ok"]], nil, -1, false, -1)
+    quoted([["ok"]], nil, 4, false, 4)
+    run("quoted_offsets")
+    workspace.close(work)
+end
