@@ -7,6 +7,7 @@ import compiler.edit.bitwise
 import compiler.edit.layouts
 import compiler.edit.literals
 import compiler.edit.source
+import compiler.edit.statements
 import compiler.edit.infix
 import compiler.edit.task
 import compiler.edit.tokens
@@ -261,7 +262,7 @@ local function bind(
         return {text = t.text, at = t.at, infix = bound}
     end
 
-    local function call(t: tokens.Token, action: source.Action?): tokens.Token
+    local function call(t: tokens.Token, action: statements.Action?): tokens.Token
         local root = t.text:match("^([^.]+)") or ""
         if records[root] or aggregates and aggregates[root] then
             tokens.reject(d.source, t.at, "cannot call an aggregate parameter")
@@ -270,7 +271,7 @@ local function bind(
             if not bytes[action.args[1].left.text] then
                 tokens.reject(d.source, action.args[1].left.at, "expected an Array<u8> argument")
             end
-            local second = source.arrayName(action.args[2])
+            local second = statements.arrayName(action.args[2])
             if second and (bytes[second] or d.byteSpan and second == d.parameters[1]) then
                 tokens.reject(d.source, action.args[2].left.at, "expected an i64 or Array<i64> argument")
             end
@@ -328,7 +329,7 @@ local function bind(
 
         local i = first
         while i < finish do
-            local action: source.Action = table.clone(raw.actions[i])
+            local action: statements.Action = table.clone(raw.actions[i])
             d.actions[i] = action
             local region = action.region
             if region then

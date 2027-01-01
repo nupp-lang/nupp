@@ -5,18 +5,29 @@ cd "$(dirname "$0")/../.."
 export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
 ./bin/nupp --version
 ./bin/nupp check src/compiler/edit/*.nupp tests/compiler/ir/firstedittest.nupp \
-    tests/compiler/ir/sourceloops.nupp tests/compiler/ir/boundscheck.nupp tests/compiler/ir/unpackcases.nupp tests/compiler/ir/bytearrays.nupp tests/compiler/ir/byteparameters.nupp tests/compiler/ir/byteviews.nupp tests/compiler/ir/decoderbuffers.nupp \
-    tests/compiler/ir/growthcases.nupp tests/compiler/ir/growthproofs.nupp \
-    tests/compiler/ir/boundstestcases.nupp tests/compiler/ir/literalbounds.nupp \
-    tests/compiler/ir/arrayproducers.nupp bench/first-edit/arrayproducers.nupp bench/first-edit/bytecopy.nupp bench/first-edit/valuewords.nupp tests/compiler/ir/wordpredicates.nupp bench/first-edit/wordpredicates.nupp tests/compiler/ir/arraycallers.nupp bench/first-edit/arraycallers.nupp tests/compiler/ir/arrayresults.nupp bench/first-edit/arrayresults.nupp tests/compiler/ir/recordlinks.nupp bench/first-edit/recordlinks.nupp tests/compiler/ir/mixedrecords.nupp bench/first-edit/mixedrecords.nupp \
-    tests/compiler/ir/fieldio.nupp bench/first-edit/fieldio.nupp \
-    tests/compiler/ir/widegraph.nupp tests/compiler/ir/widespills.nupp bench/first-edit/widegraph.nupp bench/first-edit/widespills.nupp \
-    tests/compiler/ir/fragments.nupp tests/compiler/ir/lexemes.nupp tests/compiler/ir/rangecalls.nupp bench/first-edit/fragments.nupp \
-    tests/compiler/ir/bitops.nupp tests/compiler/ir/infixcases.nupp tests/compiler/ir/fieldcases.nupp tests/compiler/ir/moduleedits.nupp \
+    tests/compiler/ir/sourceloops.nupp tests/compiler/ir/boundscheck.nupp tests/compiler/ir/unpackcases.nupp \
+    tests/compiler/ir/bytearrays.nupp tests/compiler/ir/byteparameters.nupp tests/compiler/ir/byteviews.nupp \
+    tests/compiler/ir/decoderbuffers.nupp tests/compiler/ir/growthcases.nupp \
+    tests/compiler/ir/growthproofs.nupp tests/compiler/ir/boundstestcases.nupp \
+    tests/compiler/ir/literalbounds.nupp tests/compiler/ir/arrayproducers.nupp \
+    bench/first-edit/arrayproducers.nupp bench/first-edit/bytecopy.nupp bench/first-edit/valuewords.nupp \
+    tests/compiler/ir/wordpredicates.nupp bench/first-edit/wordpredicates.nupp \
+    tests/compiler/ir/arraycallers.nupp bench/first-edit/arraycallers.nupp \
+    tests/compiler/ir/arrayresults.nupp bench/first-edit/arrayresults.nupp \
+    tests/compiler/ir/recordlinks.nupp bench/first-edit/recordlinks.nupp tests/compiler/ir/mixedrecords.nupp \
+    bench/first-edit/mixedrecords.nupp tests/compiler/ir/fieldio.nupp bench/first-edit/fieldio.nupp \
+    tests/compiler/ir/widegraph.nupp tests/compiler/ir/widespills.nupp bench/first-edit/widegraph.nupp \
+    bench/first-edit/widespills.nupp tests/compiler/ir/fragments.nupp tests/compiler/ir/lexemes.nupp \
+    tests/compiler/ir/rangecalls.nupp bench/first-edit/fragments.nupp tests/compiler/ir/bitops.nupp \
+    tests/compiler/ir/infixcases.nupp tests/compiler/ir/fieldcases.nupp tests/compiler/ir/moduleedits.nupp \
     tests/compiler/ir/borrowcases.nupp tests/compiler/ir/spanbinding.nupp bench/first-edit/borrow.nupp \
-    tests/compiler/ir/layoutcases.nupp tests/compiler/ir/literalcases.nupp tests/compiler/ir/optionalcases.nupp tests/compiler/ir/stringabi.nupp bench/first-edit/stringabi.nupp tests/compiler/ir/textcases.nupp tests/compiler/ir/rowlayouts.nupp tests/compiler/ir/predicatecases.nupp \
-    tests/compiler/ir/localedits.nupp bench/first-edit/scaling.nupp \
-    bench/first-edit/lifetime.nupp bench/first-edit/resume.nupp bench/first-edit/rowcode.nupp bench/first-edit/predicates.nupp bench/first-edit/selfhost.nupp bench/first-edit/bootstrap.nupp \
-    bench/realmodules.nupp bench/first-edit/realmodule.nupp bench/first-edit/closure.nupp \
-    bench/arrayprobes.nupp bench/escapes.nupp bench/decoderprobes.nupp bench/first-edit/sourceloops.nupp bench/first-edit/indexing.nupp bench/first-edit/growth.nupp bench/first-edit/records.nupp
+    tests/compiler/ir/layoutcases.nupp tests/compiler/ir/literalcases.nupp \
+    tests/compiler/ir/optionalcases.nupp tests/compiler/ir/stringabi.nupp bench/first-edit/stringabi.nupp \
+    tests/compiler/ir/textcases.nupp tests/compiler/ir/rowlayouts.nupp tests/compiler/ir/predicatecases.nupp \
+    tests/compiler/ir/localedits.nupp bench/first-edit/scaling.nupp bench/first-edit/lifetime.nupp \
+    bench/first-edit/resume.nupp bench/first-edit/rowcode.nupp bench/first-edit/predicates.nupp \
+    bench/first-edit/selfhost.nupp bench/first-edit/bootstrap.nupp bench/realmodules.nupp \
+    bench/first-edit/realmodule.nupp bench/first-edit/closure.nupp bench/arrayprobes.nupp bench/escapes.nupp \
+    bench/decoderprobes.nupp bench/first-edit/sourceloops.nupp bench/first-edit/indexing.nupp \
+    bench/first-edit/growth.nupp bench/first-edit/records.nupp
 ./bin/nupp test --fresh firstedittest

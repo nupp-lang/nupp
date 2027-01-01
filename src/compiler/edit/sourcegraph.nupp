@@ -9,6 +9,7 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.rows
 import compiler.edit.source
+import compiler.edit.statements
 import compiler.edit.infix
 import compiler.edit.tokens
 
@@ -360,7 +361,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         return emit(kind or ir.CALL, argument, arrayCall and -1 or 1, callee.text, callee.at)
     end
 
-    local function statement(s: Scope, a: source.Action, top: boolean): nil
+    local function statement(s: Scope, a: statements.Action, top: boolean): nil
         local key, kind = a.key.text, a.kind
         if booleans[key] ~= nil then
             tokens.reject(d.source, a.key.at, "cannot shadow or assign a boolean parameter")
@@ -397,7 +398,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                 end
             elseif kind == "arrayCall" then
                 local e = a.args[1]
-                local name = not e.left.index and not e.left.widenByte and source.arrayName(e)
+                local name = not e.left.index and not e.left.widenByte and statements.arrayName(e)
                 input = name and s.arrays[name] or nil
                 local inputBytes: boolean? = nil
                 if input then
@@ -474,7 +475,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                     tokens.reject(d.source, e.left.at, "expected an Array<u8> argument")
                 end
                 local second = a.args[2]
-                local name = source.arrayName(second)
+                local name = statements.arrayName(second)
                 local fields = name and s.arrays[name]
                 if leaves and (leaves[target.text] == control.BUFFER_CALL) ~= (fields ~= nil) then
                     local expected = fields and "i64" or "Array<i64>"
@@ -574,7 +575,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     local function finishWith(s: Scope, e: infix.Expression?, second: tokens.Token?): nil
         local result = d.arrayResult
         if result then
-            local name = e and not e.left.index and not e.left.widenByte and source.arrayName(e)
+            local name = e and not e.left.index and not e.left.widenByte and statements.arrayName(e)
             local owner = name and s.arrays[name]
             if not owner or borrowed[owner] or arrays[owner] ~= 0 or second then
                 tokens.reject(d.source, at, "expected an initially empty local array by name")
@@ -610,7 +611,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         emit(ir.RETURN, first, tag, "", at)
     end
 
-    local function scan(s: Scope, a: source.Action): nil
+    local function scan(s: Scope, a: statements.Action): nil
         local miss = a.scanMiss
         local callee = assert(a.callee)
         local key = a.key.text
