@@ -74,6 +74,7 @@ local function reaches(text: any, path: any, forbidden: any, computedName: any):
             and tokens[index - 2]
             and tokens[index - 2].text == "loading"
             and (token.text == "image" or token.text == "program")
+        local before = byName and tokens[index - 3] or previous
         if token.kind == "name"
             and (token.text == "require" or byName)
             and (
@@ -83,7 +84,7 @@ local function reaches(text: any, path: any, forbidden: any, computedName: any):
             and following
             -- `pcall(require, name)` loads what it names. `field = require,` only holds
             -- it.
-            and (following.text == "(" or following.text == "," and not (previous and previous.text == "=")) then
+            and (following.text == "(" or following.text == "," and not (before and before.text == "=")) then
             local argument = tokens[index + 2]
             local closing = tokens[index + 3]
             local direct = literal(argument)
@@ -147,6 +148,7 @@ function M.theReadingFindsEachShapeOfEdge(): nil
     assert(count("local ok = pcall(require, \"nupp.tools.fmt\")") > 0, "a protected require")
     assert(count("return loading.program(\"nupp.\" .. name)") > 0, "a load by name that could reach them")
     assert(count("return pcall(loading.program, name)") > 0, "a protected load of any name")
+    assert(count("local held = {LOAD = loading.program, SIZE = 1}") == 0, "a loader only held")
     assert(count("const {type Config} = require(\"nupp.tools.build.manifest\")") > 0, "a type-only import")
     assert(count("return require(\"nupp.tools.\" .. name)") > 0, "a computed name inside the tools")
     assert(count("return require(\"nupp.\" .. name)") > 0, "a computed name that could reach them")
