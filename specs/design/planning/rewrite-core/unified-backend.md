@@ -1093,9 +1093,9 @@ target. A successful call releases one result. A failed check releases
 none and reports the assertion inside the displacement encoder.
 
 The driver installs the emitted jump as the transfer into the integer
-encoder in a second executable. The ARM64 jump travels −14,336 bytes
-and the x64 jump travels −12,288 bytes. The second image runs that
-jump and emits the same bytes again. The five writers and nine
+encoder in a second executable. With the register writers linked, the ARM64
+jump travels −10,240 bytes and the x64 jump travels −8,192 bytes.
+The second image runs that jump and emits the same bytes again. The five writers and nine
 dependencies occupy 3,168 ARM64 bytes and 3,141 x64 bytes before
 linking. The seed still resolves labels, links and signs both images.
 
@@ -2612,12 +2612,53 @@ byte buffer, reports the length and first byte, and releases storage.
 The timing measures the encoder. Executing the load itself is a
 different operation.
 
+### Register moves and comparisons
+
+The [writers](../../../../src/compiler/edit/registerbytes.nupp)
+emit the moves for both block allocation and leaf returns. The block
+encoder omits moves between identical registers. Integer comparisons
+for guards, branches and leaf decisions share the same writers. The
+caller chooses the operand order and decides whether the right operand
+fits an immediate. The writer checks the target field widths.
+
+For each byte of a text literal, ARM64 loads the input into `w9`
+and compares the immediate. On x64 a single instruction compares
+memory with the immediate. Its displacement occupies no bytes at
+offset zero, one byte through offset 127 and four bytes thereafter.
+
+The [23 cases](../../../../tests/compiler/ir/registercases.nupp)
+use bytes from Clang's assembler. They cover each x64 register
+extension bit, the immediate limits, both displacement transitions
+and the final byte of a 4,096-byte literal. The
+[signed driver](../../../../bench/first-edit/selfhost.nupp) checks
+each result and one release on both targets. The eight writers and
+ten helpers occupy 4,772 bytes on ARM64 and 4,875 bytes on x64
+before linking.
+
+The pinned seed takes longer to build these small byte buffers.
+The table gives median milliseconds for six paired runs on the MBP,
+alternating which implementation ran first. Each group of 10,000
+calls used 2,500 calls to each of the four writers in that group.
+The last two rows emit the full `branchlayout.positions` function
+25 times from the same four-register allocation. Its bytes matched
+the block encoder at `758063dcc` on each target. These times exclude
+selection, register allocation, linking and execution.
+
+| Seed workload | Previous | Checked writers |
+| --- | ---: | ---: |
+| Moves and text tests | 11.39 | 31.90 |
+| Integer comparisons | 9.40 | 33.54 |
+| ARM64 layout function | 19.91 | 22.33 |
+| x64 layout function | 20.94 | 23.03 |
+
 The [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 53 of 115 module roots after capture, including seven roots
+accepts 57 of 119 module roots after capture, including seven roots
 with no machine code. Only the keyword root compiles unchanged.
-The census counts 131 distinct function variants across the accepted
-roots. They occupy 41,184 bytes on ARM64 and 42,762 bytes on x64.
-The original source contains 720 named functions. Neither the editor
+Compiling the accepted roots together selects 139 functions once.
+Their bodies occupy 46,844 bytes on ARM64 and 49,413 bytes on x64.
+Compiling each root separately produces 155 distinct variants,
+totaling 52,712 bytes on ARM64 and 55,736 bytes on x64.
+The original source contains 761 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

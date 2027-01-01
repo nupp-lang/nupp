@@ -1,0 +1,119 @@
+-- Register moves, integer comparisons and byte tests for literal text.
+import compiler.edit.armfields
+import compiler.edit.fieldwriter
+import compiler.edit.storage
+import compiler.edit.x64fields
+
+export function armMove(src: integer, dst: integer): string
+    local fields = armfields.indexed(src, dst)
+    local instruction = 0xaa0003e0 | fields
+    local output: {integer} = {}
+    local _ = fieldwriter.append(output, instruction)
+
+    return storage.pack(output)
+end
+
+local function direct(reg: integer, base: integer): integer
+    assert(reg >= 0)
+    assert(reg < 16)
+    assert(base >= 0)
+    assert(base < 16)
+    local fields = x64fields.modrm(reg, base)
+
+    return 0xc0 | fields
+end
+
+export function x64Move(src: integer, dst: integer): string
+    local fields = direct(src, dst)
+    local prefix = x64fields.rex(src, dst)
+    local output: {integer} = {}
+    output[#output + 1] = prefix
+    output[#output + 1] = 0x89
+    output[#output + 1] = fields
+
+    return storage.pack(output)
+end
+
+-- Emit left minus right with flags and discard the difference.
+export function armCompare(left: integer, right: integer): string
+    assert(left >= 0)
+    assert(left < 31)
+    local fields = armfields.indexed(right, 31)
+    local instruction = 0xeb000000 | fields | (left << 5)
+    local output: {integer} = {}
+    local _ = fieldwriter.append(output, instruction)
+
+    return storage.pack(output)
+end
+
+export function armCompareImmediate(left: integer, value: integer): string
+    assert(left >= 0)
+    assert(left < 31)
+    local fields = armfields.scaled(value, 31)
+    local instruction = 0xf1000000 | fields | (left << 5)
+    local output: {integer} = {}
+    local _ = fieldwriter.append(output, instruction)
+
+    return storage.pack(output)
+end
+
+export function x64Compare(left: integer, right: integer): string
+    local fields = direct(right, left)
+    local prefix = x64fields.rex(right, left)
+    local output: {integer} = {}
+    output[#output + 1] = prefix
+    output[#output + 1] = 0x39
+    output[#output + 1] = fields
+
+    return storage.pack(output)
+end
+
+export function x64CompareImmediate(left: integer, value: integer): string
+    assert(value >= -128)
+    assert(value < 128)
+    local fields = direct(7, left)
+    local prefix = x64fields.rex(0, left)
+    local output: {integer} = {}
+    output[#output + 1] = prefix
+    output[#output + 1] = 0x83
+    output[#output + 1] = fields
+    output[#output + 1] = value & 255
+
+    return storage.pack(output)
+end
+
+-- Load a byte from x0 into w9 and compare it with the literal.
+export function armTextByte(offset: integer, value: integer): string
+    assert(value >= 0)
+    assert(value < 256)
+    local fields = armfields.scaled(offset, 9)
+    local load = 0x39400000 | fields
+    local compare = 0x7100013f | (value << 10)
+    local output: {integer} = {}
+    local _load = fieldwriter.append(output, load)
+    local _compare = fieldwriter.append(output, compare)
+
+    return storage.pack(output)
+end
+
+-- CMP byte ptr [rdi + offset], imm8. The short displacement is signed.
+export function x64TextByte(offset: integer, value: integer): string
+    assert(offset >= 0)
+    assert(offset < 4096)
+    assert(value >= 0)
+    assert(value < 256)
+    local output: {integer} = {}
+    output[#output + 1] = 0x80
+    if offset == 0 then
+        output[#output + 1] = 0x3f
+    elseif offset < 128 then
+        output[#output + 1] = 0x7f
+        output[#output + 1] = offset
+    else
+        output[#output + 1] = 0xbf
+        local _ = fieldwriter.append(output, offset)
+    end
+    output[#output + 1] = value
+
+    return storage.pack(output)
+end
