@@ -36,7 +36,7 @@ structs value semantics, and absorbs the method protocol of the
 [`retire-metatables`](../../../todo/language/retire-metatables.md#design) spec.
 
 Nupp defines these semantics on its own terms. A difference from Lua is
-never a bug, and `.lua` input is retired with the old edition.
+never a bug, and `.lua` input is removed with the old edition.
 
 ### Numbers
 
@@ -50,7 +50,7 @@ arithmetic:
 | `f32`, `f64` | IEEE 754 binary floats |
 | `boolean` | `true` and `false`, never a number |
 
-`number` and `integer` are retired. No width is storage-only: `i8` and
+`number` and `integer` are removed. No width is storage-only: `i8` and
 `u16` are ordinary locals, parameters and results, and arithmetic on them
 stays in their width. No integer is boxed.
 
@@ -80,7 +80,7 @@ local ratio = 1 / 3.0            -- f64
 local tooBig: u8 = 256        -- the constant does not fit u8
 ```
 
-The `LL` and `ULL` suffixes are retired: the expected type, or an explicit
+The `LL` and `ULL` suffixes are removed: the expected type, or an explicit
 conversion, states the width.
 
 #### Arithmetic and conversion
@@ -102,7 +102,18 @@ out-of-range value in its checked form.
 
 Integer `+`, `-`, `*` and unary `-` trap on overflow. The explicit wrapping and
 saturating operations are the way to ask for modular or clamped arithmetic.
+
+`^` is defined on floats only, and `math.<width>.pow` raises an integer.
+`>>` is a logical shift and `~>>` an arithmetic one. A count at or past the
+width gives 0, and a negative count traps. `math.floor` and `math.ceil`
+return `i64` and trap when the result does not fit.
+
 Integer division by zero traps.
+
+`type(value)` gives the value's type as a value that compares with `==` and
+works as a map key, so `type(x) == User` asks what `x` holds. It is not a
+string: comparing it with one is a compile error that points to the `is`
+test, which also narrows. `math.type` does not exist.
 
 #### Floats
 
@@ -128,6 +139,10 @@ for index, score in scores do
 end
 ```
 
+A library function that takes or returns a position keeps its name and counts
+from 0: `string.sub`, `table.insert`, `table.remove`, `table.move` and
+`table.unpack` among them.
+
 Indexing out of bounds traps unless a refinement proves the index in range, in
 which case the check is not emitted. See
 [predicate refinements](#predicate-refinements).
@@ -138,6 +153,27 @@ A type does not include `nil`. `T?` is `T` or `nil`, and narrowing a `T?` to
 `T` follows the existing flow rules. A record reference, interface value,
 string or collection held as `T?` uses a spare bit pattern for `nil`, so
 optionality costs no extra word where the layout has one.
+
+### Conditions, loops and calls
+
+A condition is a `boolean` or an optional value. Nothing else has a truth
+value, so `if count then` is refused when `count` is an `i64`. An optional
+passes when it isn't `nil`, and a `boolean?` passes only when it is `true`.
+`and` and `or` return one of their operands. `c and a or b` is a compile
+error when `a` is a boolean or an optional, since it could give `b` for a
+true `c`. The message says to write an `if`.
+
+The variable of a numeric `for` is read only in its body. `goto` and labels
+do not exist. Neither do user globals: `_G`, `_ENV`, `setfenv` and `getfenv`
+are gone, and `global` stays reserved for the prelude.
+
+A parameter list may end in a named pack, `...args: T`. `args` is a read-only
+local. `#args` and `args.n` both give the count, nils included, `args[i]`
+reads one from 0, and `args...` passes them on. A bare `...` can only be
+passed on. `select` and `table.pack` do not exist.
+
+A call in return position is an ordinary call. `@tail return f(x)` asks for a
+jump, and is a compile error where one is impossible.
 
 ### Strings and bytes
 
@@ -155,6 +191,13 @@ for offset, point in name:codes() do
     print(offset, point)         -- byte offset, code point
 end
 ```
+
+`..` joins strings, and accepts an integer or a float through `tostring`. Any
+other operand is refused. `string.len(s)` is `#s`. `string.char` takes bytes
+from 0 to 127: a constant above that is a compile error that points to
+`utf8.char` or `bytes`, and a computed one traps. `string.pack`,
+`string.unpack` and `string.packsize` do not exist, and `bytes` covers binary
+layouts.
 
 `bytes` holds arbitrary binary data, and `Span<u8>` views either one.
 Binary data never travels as a `string`. Validation is a vector routine on
@@ -274,15 +317,14 @@ a call through a known type is a direct call.
 | `__eq` | `==`, `~=` | `(self, other: self): boolean`. `~=` is its negation |
 | `__hash` | Keys of `Map` and `Set` | `(self): u64`. Defined together with `__eq` |
 | `__cmp` | `<`, `<=`, `>`, `>=`, sorting | `(self, other: self): i32`, negative, zero or positive. Requires `__eq` |
-| `__add`, `__sub`, `__mul`, `__div`, `__idiv`, `__mod`, `__pow` | Arithmetic | `(self, other: R): O` |
+| `__add`, `__sub`, `__mul`, `__div` | Arithmetic | `(self, other: R): O` |
 | `__unm` | Unary `-` | `(self): O` |
-| `__band`, `__bor`, `__bxor`, `__shl`, `__shr` | Bitwise | `(self, other: R): O` |
-| `__bnot` | Unary `~` | `(self): O` |
-| `__concat` | `..` | `(self, other: R): O` |
 | `__len` | `#` | `(self): i64` |
 | `__index` | `x[k]` | `(self, key: K): V`. Real indexing, not a fallback lookup |
 | `__newindex` | `x[k] = v` | `(self, key: K, value: V)` |
 | `__indexmut` | `x[k]` written in place | `(self, key: K): V`, a writable borrow of `self`. [Write tracking](../../../todo/language/write-tracking.md) builds it |
+| `__insert` | `table.insert` | `(self, key: K, value: V)`. Makes room at `key`, where `__newindex` replaces what is there |
+| `__remove` | `table.remove` | `(self, key: K): V?`. The only way an entry leaves a collection |
 | `__call` | `x(...)` | Any signature |
 | `__iter` | `for a, b in x` | `(self): I`, where `I` has `__next` |
 | `__next` | Each step of a loop | `(self): (A?, B?)`. The loop ends when the first result is `nil` |
@@ -291,12 +333,14 @@ a call through a known type is a direct call.
 | `__close` | End of the owning scope | `(takes self)`. The value is affine with `__close` as its cleanup |
 | `__drop` | Release by the owner | `(takes self)`, exactly once |
 
-An operator uses the left operand's method. `+`, `*`, `&`, `|` and `~` then try
-the right operand's, given the left, so `2 * v` uses `v`'s `__mul`. The others
-don't, since the method could not tell `2 - v` from `v - 2`. Each method is published as a structural
+An operator uses the left operand's method and never the right operand's, so
+`2 * v` is an error that says to write `v * 2`. `%`, `^`, `//`, `&`, `|`, `~`,
+`<<`, `>>` and `..` have no method: they always mean integers, floats or
+strings. A set offers `union`, `intersection` and `difference` as named
+methods. Each method is published as a structural
 interface at the root, beside `Array` and `Map`, since these are the language's
-own vocabulary: `Eq`, `Hash`, `Ord`, `Add<R, O>` and its siblings, `Neg<O>`,
-`Numeric`, `Bits`, `Concat<R, O>`, `Len`, `Index<K, V>`, `IndexMut<K, V>`,
+own vocabulary: `Eq`, `Hash`, `Ord`, `Add<R, O>`, `Sub<R, O>`, `Mul<R, O>`, `Div<R, O>`, `Neg<O>`,
+`Numeric`, `Len`, `Index<K, V>`, `IndexMut<K, V>`,
 `Iterator<A, B>`, `Iterable<A, B>`, `ToString`, `FromLiteral<T>`,
 `FromMapLiteral<K, V>`, `Close`, `Drop` and `Ordered`. A local declaration of
 the same name shadows a root one.
@@ -321,7 +365,17 @@ end
 ```
 
 `__lt`, `__le`, `__gc`, `__mode`, `__pairs`, truthiness overloading and
-`setmetatable` are retired. Metatables do not exist.
+`setmetatable` are removed. Metatables do not exist.
+
+A function of type `(): (A?, B?)` is an iterator too: `for a, b in f` calls
+it for each step and ends when the first result is `nil`. A loop takes no
+state, control or closing value beside it.
+
+`table.insert`, `table.remove` and `table.unpack` are free functions over
+these methods. `table.move(source, first, last, target, destination?)` is a
+plain function that copies a block between values that coerce to `Span<T>`.
+It handles overlap, and any other type is a compile error. A type that wants
+its own block copy offers a method for it.
 
 ### Equality and hashing
 
@@ -363,7 +417,11 @@ on the order says so in its bound, such as `M is Map<K, V> & Ordered`.
 
 `Array<T>` and `Map<K, V>` replace the older `{T}` and `{[K]: V}`, which aren't
 types any more. Reading a key that a map doesn't hold gives `nil`, so `m[k]` has
-type `V?`. An array grows only through methods such as `push` and `insert`:
+type `V?`. A collection can hold `nil`, and assignment always stores:
+`m[k] = nil` stores `nil` in a `Map<K, V?>` and is a compile error in a
+`Map<K, V>`. Only `table.remove` takes an entry out, and `table.contains`
+tells a stored `nil` from a missing key. `ipairs` over an `Array<T?>` visits
+its whole length. An array grows only through methods such as `push` and `insert`:
 assigning at `#a` or past it is out of bounds. The
 [edition 2 types spec](../../../todo/language/edition-two-types.md) builds these.
 
@@ -414,7 +472,8 @@ the caller narrows on the error slot. A panic is for a broken invariant:
 `error`, `assert`, a failed checked conversion, an overflow or an
 out-of-bounds index. A panic unwinds to the nearest task or worker boundary,
 runs the cleanups of the scopes it leaves, and arrives there as a `Panic`
-value. `pcall` and `xpcall` are retired. The `raises` effect and `@raises`
+value. `pcall` and `xpcall` are removed. `error` takes one message and
+nothing else: no level and no object in its place. The `raises` effect and `@raises`
 documentation describe which calls can panic.
 [Error handling](../../../todo/language/error-handling.md) builds this.
 
@@ -470,7 +529,9 @@ keeps logical frames and pending drops for capture. The checker already infers w
 function type's `noYield` qualifier carries the fact across a module boundary.
 That fact is part of a module's interface and of each function's IR, so
 only a function that may suspend gets a resumable frame. A coroutine may not
-yield across a foreign call.
+yield across a foreign call. `coroutine.resume` returns the yielded values
+with no leading boolean, and a panic inside the coroutine reaches the
+resumer.
 
 ### Effects
 
@@ -491,7 +552,7 @@ paths.
 2. **Effects follow their callbacks.** A higher-order function's summary is its
    own effects plus those of each function it calls through a parameter, so
    `map(items, f)` has `map`'s effects joined with `f`'s at each call site.
-3. **Lua vocabulary is retired.** The `metatables` member, table `shapes`,
+3. **Lua vocabulary is removed.** The `metatables` member, table `shapes`,
    name-based recognition of builtins such as `rawget` and `pairs`, and
    `.d.nupp` trusted declarations go. `shapes` remains only for a length
    change of `Array`, `Map` and `Set`. A trusted contract lives on a `cdef`
@@ -566,7 +627,6 @@ its default unless a measurement in that spec gives a reason to change it:
 | --- | --- | --- |
 | Worker memory model | One heap per worker; owned values transfer, immutable data is shared through the frozen region and `freeze`; shared buffers allow atomics | Workers and storage |
 | Data races | Only `Send` types cross workers, derived from their fields as [Sharing between workers](#sharing-between-workers) says | Workers |
-| Capabilities | Authority is handed in as values, with no ambient `io` or `os` | Porting the standard library |
 | SIMD types | Fixed widths such as `f32x4` and `f32x8`, a native-width type, and 128 bits as the portable floor | Vectorization |
 | GPU subset | Plain data only: no dynamic allocation, closures or strings | WebGPU kernels |
 | Hot reload | Preserve live revisions or migrate each affected frame | Hot reload |
@@ -598,6 +658,11 @@ its default unless a measurement in that spec gives a reason to change it:
   and NaN, and ties the result set to what a literal can spell.
 - **General `pcall`.** It turns every call into a possible catch site and
   hides broken invariants.
+- **Authority handed in as values.** `io` and `os` stay ordinary globals, so a
+  function that reads a file does not need a capability passed down to it.
+- **Operator methods beyond `+`, `-`, `*` and `/`.** The other operators
+  always mean numbers or strings, which a reader can rely on.
+- **Weak tables.** One library `WeakMap<K, V>` covers them, with no `__mode`.
 
 ### Sources
 
