@@ -8,6 +8,7 @@ import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.infix
+import compiler.edit.guardpaths
 import compiler.edit.statements
 import compiler.edit.rows
 import compiler.edit.source
@@ -103,8 +104,8 @@ export function target(b: rows.Body, head: integer): nil
     end
 end
 
--- An and-group fails at its first false term. Only a complete
--- group can succeed, and a failed group starts the next or-arm.
+-- Emit every operand at its original short-circuit point. Branch
+-- destinations are test ordinals until each test opens its block.
 export function guard(
     g: control.Graph,
     text: string,
@@ -116,27 +117,34 @@ export function guard(
 ): (integer, integer)
     local b = g.body
     local yes, no = branch(s, region.test, action)
-    local tail = region.tail
-    if tail then
-        local done: integer = -1
-        for _, term in ipairs(tail) do
-            if term.join == "and" then
-                b.edges[yes] = #b.blocks
-                open(g, text, at, {})
-                local prior = no
-                yes, no = branch(s, term.test, nil)
-                b.edges[no] = prior
-            else
-                b.edges[yes], done = done, yes
-                target(b, no)
-                open(g, text, at, {})
-                yes, no = branch(s, term.test, nil)
-            end
+    local paths = region.paths
+    if not paths then
+        return yes, no
+    end
+    local tail = assert(region.tail)
+    local success: integer, failure: integer = -1, -1
+
+    local function route(i: integer, edge: integer, destination: integer): nil
+        if destination == guardpaths.YES then
+            b.edges[edge], success = success, edge
+        elseif destination == guardpaths.NO then
+            b.edges[edge], failure = failure, edge
+        else
+            assert(destination > i and destination <= #tail + 1)
+            b.edges[edge] = #b.blocks - 1 + destination - i
         end
-        b.edges[yes] = done
     end
 
-    return yes, no
+    for i = 1, #tail + 1 do
+        if i > 1 then
+            open(g, text, at, {})
+            yes, no = branch(s, tail[i - 1], nil)
+        end
+        route(i, yes, paths.yes[i])
+        route(i, no, paths.no[i])
+    end
+
+    return success, failure
 end
 
 export function emit(

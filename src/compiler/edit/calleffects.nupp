@@ -301,7 +301,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
         local tail = region and region.tail
         if tail then
             for _, term in ipairs(tail) do
-                if mayFail(term.test.left) or mayFail(term.test.right) then
+                if mayFail(term.left) or mayFail(term.right) then
                     flags = flags | FAILS
                 end
             end
