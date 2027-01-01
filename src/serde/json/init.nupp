@@ -130,6 +130,8 @@ import nupp.serde.internal.json.values
 import nupp.serde.internal.json.lower
 import nupp.io.internal.bytes.{Buffer}
 import nupp.serde.internal.value.{Adapter, Binding, Bound, Consumer, Context, DocumentAdapter, Member}
+import nupp.internal.loading
+const _LOADS_NUPP_SERDE_INTERNAL_CONTEXT = "@requires-dynamically nupp.serde.internal.context"
 
 export nupp.serde.internal.document.{membernamepolicy}
 export nupp.serde.internal.json.defaults.{defaultpolicy}
@@ -155,7 +157,9 @@ export nupp.serde.internal.json.values.{
     verifiedstring,
 }
 
-local contexts = require("nupp.serde.internal.context")
+local contexts = loading.image(
+    "nupp.serde.internal.context"
+) as {contextbuilder: function(codec: table, profile: table, parent: Context?): {freeze: function(self: any): Context}}
 local documentValues = require("nupp.serde.internal.document")
 
 --- Identifies JSON as the codec in a [](serde.Context) it attaches, so a
