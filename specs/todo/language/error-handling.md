@@ -15,7 +15,7 @@ export record ConfigError is Error
 end
 
 local function loadconfig(path: string): Config, ConfigError?
-    local text = files.read(path) or return ConfigError{path = path}
+    local text = files.read(path) or return ConfigError(path = path)
     return parse(text)
 end
 
@@ -35,9 +35,9 @@ end
   `is Error`, and inherits its `error` constant, its `cause` field and its
   default `message`, `__tostring`, `chain` and `find` methods without
   declaring any of them.
-- R2. `types.nameof(self)` in a default method body is the name of the
-  record that inherited the method, folded to a constant where `is`
-  installs the body.
+- R2. `types.nameof(self)` as a field default is the name of the declaration
+  that takes the field, a constant of each implementor where `is` inherits
+  the field.
 - R3. A result list whose last type is `E?`, where `E` satisfies `Error`,
   is correlated: `T, E?` means `(T, nil) | (nil, E)`. A pack union states
   any other shape, such as a count returned beside an error.
@@ -93,42 +93,47 @@ and becomes a typed result.
 
 ```nupp
 export interface Error
-    const error = true
+    error: true = true
+    typename: string = types.nameof(self)
     cause: Error?
 
     --- This error's own text, without its causes. Records override this.
-    function message(self): string
-        return types.nameof(self)
-    end
+    message: function(self): string
 
     --- The whole chain: `ConfigError: NotFound: app.toml`.
-    function __tostring(self): string
-        if self.cause then
-            return self:message() .. ": " .. tostring(self.cause)
-        end
-        return self:message()
-    end
+    __tostring: function(self): string
 
     --- This error, then each cause in turn.
-    function chain(self): ErrorChain
-        return ErrorChain{next = self}
-    end
+    chain: function(self): ErrorChain
 
-    --- The first error in the chain of type `E`, or nil.
-    function find<E: Error>(self, kind: @comptime type E): E?
-        for current in self:chain() do
-            if current is E then
-                return current
-            end
-        end
-        return nil
+    --- The first error in the chain that is a `kind`, or nil.
+    find: function<E is Error>(self, kind: Type<E>): E?
+end
+
+@default
+function Error.message(self): string
+    return self.typename
+end
+
+@default
+function Error.__tostring(self): string
+    if self.cause then
+        return self:message() .. ": " .. tostring(self.cause)
     end
+    return self:message()
+end
+
+@default
+function Error.chain(self): ErrorChain
+    return ErrorChain(next = self)
 end
 ```
 
-`is` already inherits an interface's members and installs its default
-bodies with `self` rebound to the record, so an error needs no members of
-its own:
+`find` walks the chain and compares each error's declaration with `kind`,
+since a generic `E` has no test of its own at run time.
+
+`is` already inherits an interface's members and its default bodies, so an
+error needs no members of its own:
 
 ```nupp
 export record Timeout is Error
@@ -144,8 +149,8 @@ function NotFound.message(self): string
 end
 ```
 
-`ErrorChain` is a root record whose `__next` yields the error it holds and
-moves to that error's `cause`, so `for current in err:chain() do` visits
+`ErrorChain` is a root record whose `__iter` is itself and whose `__next`
+yields the error it holds and moves to that error's `cause`, so `for current in err:chain() do` visits
 the outermost error first and stops after the innermost.
 
 `message` is the one method a record overrides. `__tostring` prints the
@@ -157,22 +162,24 @@ member; a record with kinds declares its own literal union.
 
 Interfaces are structural, so without the `error` constant every record
 with a `__tostring` would satisfy `Error` and be held to the dropped-error
-check. A default member is installed only on a declaration that names the
-interface with `is`, so a record satisfies `Error` either by writing
-`is Error` or by declaring `error = true` itself, and never by accident.
-The checker extends that installation rule from default methods to
-default constants.
+check. The constant is a field with a literal type and a construction
+default. An interface field may state a default, and a declaration that
+names the interface with `is` inherits it with the field, so a record
+satisfies `Error` either by writing `is Error` or by declaring
+`error: true = true` itself, and never by accident. The field is also the
+interface's tag, so `value is Error` tests it at run time.
 
 ### `types.nameof`
 
 `types.reflect(T).name` gives a declaration's name at comptime, but a
-default body has no way to name the record it was installed on.
-`types.nameof(self)` does. Because `is` installs a copy of the default body
-for each record, the record is known where the call is checked, and the
-call folds to that record's name as a string constant. It costs nothing at
-run time and needs no reflection data in the image. Outside a default body,
-`types.nameof(value)` is the name of the value's static nominal type, and
-a value whose static type is an interface or `any` is refused.
+default body has no way to name the record that inherited it: a default is
+compiled once and every implementor refers to the same body.
+`types.nameof(self)` as a field default does. The record is known where
+`is` inherits the field, so each implementor's default is its own name as
+a string constant, which the shared `message` body reads from `typename`.
+It costs one field read and needs no reflection data in the image.
+Elsewhere, `types.nameof(value)` is the name of the value's static nominal
+type, and a value whose static type is an interface or `any` is refused.
 
 ### Correlated results
 
@@ -191,7 +198,7 @@ export function read(path: string): (bytes, nil) | (nil, FsError)
 
 A function returns its success values alone, `return text`, and the
 missing error slot is `nil` by the ordinary value-list rules. It reports
-failure with `return nil, FsError{...}`. A result list with several values
+failure with `return nil, FsError(...)`. A result list with several values
 correlates the same way: `string, integer, ParseError?` is
 `(string, integer, nil) | (nil, nil, ParseError)`.
 
@@ -285,15 +292,15 @@ against the enclosing results exactly as a written `return` is
 (`NUPP2002`), so forwarding a `NotFound` from a function declared to
 return `ConfigError` is refused and the place to wrap it is explicit.
 
-`or return` may take one operand, a record literal of an `Error` type,
+`or return` may take one operand, the construction of an `Error` record,
 which wraps the forwarded error:
 
 ```nupp
-local text = files.read(path) or return ConfigError{path = path}
+local text = files.read(path) or return ConfigError(path = path)
 ```
 
 The checker fills in `cause` with the forwarded error and returns
-`nil, ConfigError{path = path, cause = err}`. The literal may not set
+`nil, ConfigError(path = path, cause = err)`. The construction may not set
 `cause` itself, and no other operand is admitted: a bare name would read as
 returning the record's constructor value, and an arbitrary expression would
 hide the forwarded error. The suffix still lowers to a branch and the exit,
@@ -400,7 +407,7 @@ end
 ```
 
 It turns a `return nil, "message"` site into
-`return nil, errors.Text{text = "message"}` mechanically, so every export
+`return nil, errors.Text(text = "message")` mechanically, so every export
 can move to a typed result before its domain has error records of its own.
 Each domain then replaces `errors.Text` with records callers can match,
 such as `files.NotFound`.
@@ -437,11 +444,9 @@ generic inference does not do, so it is a builtin the checker types, as
 
 The checker learns the new rules first. `src/` may use them only once a
 seed that understands them is published and pinned, so the library port
-follows a seed release, and `pcall` is deleted after the port. These are
-language features, which
-[rewrite-core](../planning/rewrite-core.md#correct-first) holds until the
-conformance suite passes on the new interpreter, so the first task waits on
-[core-interpreter](../compiler/core-interpreter.md#tasks).
+follows a seed release, and `pcall` is deleted after the port. The
+checker and panic phases are built in the current compiler and do not wait
+on [core-interpreter](../compiler/core-interpreter.md#tasks).
 
 <!-- task-graph -->
 ```mermaid
@@ -472,7 +477,6 @@ graph TD
   subgraph phase_errors_retire["errors-retire Delete pcall and xpcall"]
     errors_protected_removed["errors-protected-removed Delete the protected call functions (R9)"]
   end
-  spec_core_interpreter[["spec core-interpreter"]]
   errors_interface --> errors_correlated
   errors_correlated --> errors_dropped
   errors_dropped --> errors_assert
@@ -488,7 +492,6 @@ graph TD
   errors_port_protected --> errors_escalation_lint
   errors_escalation_lint --> errors_raises_text
   errors_raises_text --> errors_protected_removed
-  spec_core_interpreter --> errors_interface
 ```
 <!-- /task-graph -->
 
@@ -496,14 +499,13 @@ graph TD
 
 - [ ] `errors-checker` Teach the checker typed errors (**PHASE**)
   - [ ] `errors-interface` Declare `Error` and its defaults (R1, R2)
-    - Depends on spec: `core-interpreter`
     - Door: one-way: `Error`, `types.nameof` and the default method names become public names every error record inherits.
     - `Error` is a root name, and `record E is Error end` satisfies it,
       prints its name through `tostring`, and walks `chain` and `find`
       through a two-level cause chain, in in-process tests.
     - A record with a `__tostring` and no `is Error` does not satisfy
       `Error`, and one that declares `error = true` does.
-    - `types.nameof(self)` in a default body checks to the installing
+    - `types.nameof(self)` as a field default checks to the inheriting
       record's name as a constant, and on an interface or `any` value it
       reports a diagnostic with an `explain` entry.
     - The reference has an `Error` section the checker's diagnostics
@@ -531,12 +533,12 @@ graph TD
     - `assert(condition, message)` and truthiness narrowing behave as
       before, which the existing suites show.
   - [ ] `errors-suffixes` Decide exit suffixes on the error slot (R7)
-    - Door: one-way: `or return Record{...}` is new syntax outside packages write.
+    - Door: one-way: `or return Record(...)` is new syntax outside packages write.
     - `or return` on an operand with an `Error` slot binds every success
       value, forwards the error checked against the enclosing results,
-      and with a record literal returns that record with `cause` set.
-    - A literal that sets `cause`, an operand that is not an `Error`
-      record literal, and `or break` or `or continue` on an `Error`
+      and with a record construction returns that record with `cause` set.
+    - A construction that sets `cause`, an operand that is not an `Error`
+      record construction, and `or break` or `or continue` on an `Error`
       operand are refused with diagnostics and `explain` entries.
     - The exit suffix reference describes the error slot rule and the
       wrapping operand.
