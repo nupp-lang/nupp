@@ -20,7 +20,7 @@ local function construct(target: native.Target, path: string): nil
                 name = bddcases.RUN,
                 x = 0,
                 y = 0,
-                recordX = {0, 0, 0, 0, 0, 0, 0, 0},
+                recordX = {0, 0, 0, 0, 0, 0, 0},
                 recordY = {0, 0, 0, collide and 1 or 0, 0},
                 arraysX = bddcases.columns(),
                 arraysY = {[1] = {}, [2] = {}},

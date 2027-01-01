@@ -1354,21 +1354,32 @@ calls. Sorting their existing comparison keys gives each test an integer
 rank. Equal keys receive the same rank. Atom IDs still follow discovery
 order, so the unique table sees the same keys and collision chains.
 
-The [BDD engine](../../../../src/compiler/edit/bdd.nupp) stores atom IDs
-and the two outgoing edges in integer arrays. Shannon expansion charges
-the budget before testing for equal branches or a memoized result. On a
-tie the negative child wins over the positive child and the current test
-wins over either child. A reusable stack saves the child pair, the least
+Each block costs at least one unit of work, even on a cache hit. When
+the budget cannot cover that minimum, the selector skips interning and
+keeps the source order. Otherwise the budget caps the input at 8,192
+blocks, so every atom and edge fits a 20-bit field.
+
+The [BDD engine](../../../../src/compiler/edit/bdd.nupp) reads one packed
+triple per source block. A triple holds an atom and two successors,
+both zero at a terminal. Children precede their parents, so each row can
+hold its root once consumed. The original plan stays available for
+pricing and fallback. An internal node uses the same format, keeping
+the atom and both child IDs in one 64-bit word.
+
+Shannon expansion charges the budget before testing for equal branches
+or a memoized result. On a tie the negative child wins over the
+positive child and the current test wins over either child. A reusable stack saves the child pair, the least
 predicate and the completed positive cofactor. Only a completed expansion
 enters the memo table. A final positive-first walk numbers reachable
-nodes in postorder, excluding discarded cofactors from flag analysis.
+nodes in postorder and emits the same triple format with final edge
+numbers. Discarded cofactors stay out of flag analysis.
 
 Exhaustion returns the source-order plan. Otherwise the selector can
 price the same plan against the shared one after branch relaxation and
 flag reuse. A tie retains source order. A terminal needs no comparison.
 
-After capture, the engine and its dependencies compile to 24 functions
-occupying 9,432 ARM64 bytes and 10,650 x64 bytes. The typed adapter
+After capture, the engine and its dependencies compile to 28 functions
+occupying 10,280 ARM64 bytes and 11,565 x64 bytes. The typed adapter
 still needs the seed. In particular, the native path cannot construct
 typed rank strings from a record argument.
 
