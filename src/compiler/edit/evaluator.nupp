@@ -216,6 +216,9 @@ local function interpret(
             elseif k == flow.LOAD then
                 values[v] = arrays[owner][values[op.x + 1] + 1]
             elseif k == flow.ASSERT then
+                if g.safe and g.safe[i] then
+                    continue
+                end
                 local name, a, c = b.names[i], values[op.x + 1], values[op.y + 1]
                 if name == "lt" and a >= c
                     or name == "ge" and a < c
