@@ -134,7 +134,7 @@ The terminal may raise, and it may suspend. One that waits for the resource's
 own work to finish before returning is a *settling* terminal: a task scope's
 terminal waits for its children, including those it forked onto lanes. Discharging
 one parks the coroutine as any wait does, and is therefore refused inside a
-`@nosuspend` region. A terminal declared `@nosuspend` is a stronger promise and
+`@nosuspend` function. A terminal declared `@nosuspend` is a stronger promise and
 still fits. Automatic destruction keeps the first failure primary,
 attempts the independent remaining cleanups, and attaches later failures as
 suppressed errors. A suspending terminal is refused only where the surrounding

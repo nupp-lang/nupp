@@ -289,7 +289,7 @@ Both arguments are named: `scope()`, `scope(limit = 8)`, `scope(timeoutms =
 A scope is a `own.Closeable`, and leaving its local scope calls `close`.
 It is a settling terminal: it parks until every child has settled and the owned
 worker scope has been closed through the suspension-aware path, and so it is
-refused inside a `@nosuspend` region. `own.drop(scope)` closes a local scope
+refused inside a `@nosuspend` function. `own.drop(scope)` closes a local scope
 early, and it settles once. Operations on a settled scope raise. A close that
 raises before its
 children have settled, because nothing could complete a wait one of them is

@@ -36,10 +36,15 @@ The compiler can [infer](../learn/language/types/index.md#inference) a
 local variable's type from its initial value. Give exported functions explicit
 parameter and result types so callers can check their use of the module.
 
+`export` shares a declaration with other files. A file that starts with
+`import text.greeting` reaches that module's `greet` as `greeting.greet("world")`.
+See [modules](../learn/language/modules.md) for imports of types and for what a
+module exports.
+
 ## Records are tables
 
-A `record` is a table with a known shape and a nominal name. Methods go
-inline, beside the fields they use.
+A `record` is a table with a known shape and a nominal name. A method is a
+function written after the block, with the type in its name.
 
 ```nupp
 local record Point
@@ -323,8 +328,8 @@ With no scheduler, `communicate` blocks by driving the registered readiness
 sources. Under an installed scheduler, the same call parks the current coroutine
 so other work can run. A ready operation does neither.
 
-Whether a function may suspend is an inferred effect. Use `@nosuspend do` where
-control must not park; the compiler follows calls to the possible suspension and
+Whether a function may suspend is an inferred effect. Put `@nosuspend` on a
+function where control must not park; the compiler follows calls to the possible suspension and
 reports the path. Libraries subscribe through `coroutine.suspend`,
 [suspension
 handlers](../learn/runtime/concurrency/suspension.md#hosts-supply-scheduling-policy)

@@ -23,8 +23,8 @@ and create bindings without running a generator.
 Declare the package once as a dependency, then select its generator by
 capability name:
 
-```lua
-return {
+```nupp:fragment [package.nupp]
+return Manifest(
    dependencies = {
       smithy = {
          kind = "luarocks",
@@ -42,7 +42,7 @@ return {
    build = {
       entries = { "example.main" }
    }
-}
+)
 ```
 
 `using` is `dependency/provider`. Naming it makes that dependency a host tool;
@@ -53,7 +53,7 @@ participate in a stable cache key.
 The provider entry module returns a function, or a table with `generate`. It
 receives this API 1 request:
 
-```lua
+```nupp:fragment
 local function generate(request)
    -- request.name       manifest instance name
    -- request.inputRoot  absolute project root

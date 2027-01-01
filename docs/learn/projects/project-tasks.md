@@ -20,8 +20,8 @@ nupp task docs-serve --no-build   # arguments after the name reach the command
 A task is an entry in the manifest's `tasks` table, keyed by the name
 `nupp task` takes:
 
-```lua
-return {
+```nupp:fragment [package.nupp]
+return Manifest(
    include = { "src" },
 
    tasks = {
@@ -36,8 +36,8 @@ return {
          argv = { "build/app", "migrate" },
          env = { DATABASE_URL = "postgres://localhost/app" },
       },
-   },
-}
+   }
+)
 ```
 
 | Key | Required | Means |
@@ -48,7 +48,7 @@ return {
 | `cwd` | no | Working directory, relative to the project root |
 | `env` | no | Environment variables, as string to string |
 
-Any non-empty string is a name. One that is not a Lua identifier is written as
+Any non-empty string is a name. One that is not an identifier is written as
 a key, as `["docs-serve"]` above. The five keys are the whole set, and a key
 that is not among them is refused by name before anything runs, with the
 nearest one when there is a candidate:
@@ -72,8 +72,8 @@ end
 
 The task builds a `binary` target and runs its launcher.
 
-```lua
-return {
+```nupp:fragment [package.nupp]
+return Manifest(
    include = { "src" },
 
    build = {
@@ -97,8 +97,8 @@ return {
          argv = { "build/release" },
          env = { RELEASE_CHANNEL = "stable" },
       },
-   },
-}
+   }
+)
 ```
 
 ```text [nupp task release v1.2.0]
@@ -123,7 +123,7 @@ section can still define and run them.
 task that sets `CHANNEL` still sees `HOME`, `PATH`, and everything else the
 shell that ran `nupp task` had:
 
-```lua:fragment
+```nupp:fragment
 envcheck = {
    argv = { "sh", "-c", "echo home=$HOME channel=$CHANNEL" },
    env = { CHANNEL = "beta" },
@@ -140,10 +140,10 @@ quoted for the platform's shell, so spaces and quotes in a value are safe.
 ## Working directory
 
 `cwd` runs the command from a directory relative to the project containing
-`nupp.lua`. Without it, the command runs from that project root. This is useful
+`package.nupp`. Without it, the command runs from that project root. This is useful
 for tools that are projects of their own:
 
-```lua:fragment
+```nupp:fragment
 format = {
    description = "Format every source language",
    cwd = "tools",
@@ -151,7 +151,7 @@ format = {
 },
 ```
 
-Here the nested `nupp` command sees `tools/nupp.lua` as its manifest. The task's
+Here the nested `nupp` command sees `tools/package.nupp` as its manifest. The task's
 `build`, when present, still names and builds a target from the outer manifest
 before the command starts.
 

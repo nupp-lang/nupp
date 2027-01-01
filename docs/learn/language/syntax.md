@@ -42,11 +42,10 @@ total //= 3
 ### One spelling per operator
 
 Logic is written `not`, `and` and `or`, and inequality `~=`. The C spellings
-`!`, `&&`, `||` and `!=` are syntax errors in a `.nupp` file, each with the word
-as its fix; `||` still opens a short function with no parameters, `|| -> e`. The
-ternary `c ? a : b` chooses between two expressions. `~=` means inequality
-everywhere, so exclusive-or assignment is written `x = x ~ y`; LuaJIT's
-`x ~= y` statement is `.lua` only.
+`!`, `&&`, `||` and `!=` are syntax errors, each with the word as its fix; `||`
+opens a short function with no parameters, `|| -> e`. The ternary `c ? a : b`
+chooses between two expressions. `~=` means inequality everywhere, so
+exclusive-or assignment is written `x = x ~ y`.
 
 ```nupp
 local loaded, failed = true, false
@@ -70,7 +69,7 @@ ended with.
 Safe navigation `?.` stops a member chain at the first `nil`, and `??`
 supplies a fallback for one. `obj?.:m()` calls a method on a receiver that may
 be `nil`. A method call never tests whether the method exists: the receiver's
-type says so, and LuaJIT's `obj:m?.()` is `.lua` only.
+type says so.
 
 ```nupp
 local record Profile
@@ -141,7 +140,7 @@ end
 
 The count is read once before the loop starts. `range` is not a
 function: it means this only as the whole header of a `for`, and a variable
-named `range` that is in scope is used instead. `for i = first, last` still
+named `range` that is in scope is used instead. `for i = first, last`
 includes both of its bounds.
 
 ### One declaration per scope
@@ -161,8 +160,8 @@ number of times.
 
 ### Comparing a negated value
 
-`not` applies before a comparison, so Lua reads `not a == b` as `(not a) == b`.
-A `.nupp` file refuses it and asks for the parentheses that say which is meant:
+`not` applies before a comparison, so `not a == b` would mean `(not a) == b`.
+The checker refuses it and asks for the parentheses that say which is meant:
 
 ```nupp:fragment
 if not (a == b) then   -- a and b differ
@@ -438,12 +437,14 @@ Types are built from a fixed set of forms.
 
 ## Reserved words
 
-Besides Lua's keywords, a `.nupp` file reserves `cdef`, `continue`, `export`,
+The reserved words are `and`, `break`, `do`, `else`, `elseif`, `end`, `false`,
+`for`, `function`, `goto`, `if`, `in`, `local`, `nil`, `not`, `or`, `repeat`,
+`return`, `then`, `true`, `until` and `while`, and `cdef`, `continue`, `export`,
 `global`, `interface`, `sealed`, `struct` and `switch`. A reserved word is never a name:
 not a variable, a parameter, a field after `.` or `:`, or a table key written
 `word = value`. Write such a key as `["struct"] = value` and read it as
-`t["struct"]`. `global` declarations were removed; a module shares a declaration
-with `export`, and another file reaches it with `import`.
+`t["struct"]`. A module shares a declaration with `export`, and another file
+reaches it with `import`.
 
 The remaining introducers stay contextual: `type`, `record`, `const`,
 `from`, `import`, `as`, `is`, `comptime`, `takes`, `borrows`,
@@ -456,32 +457,8 @@ print(type(record))
 local with = "ok"
 ```
 
-A `.lua` file keeps Lua's grammar: none of these rules apply to it.
-
-## Compatibility with Lua
-
-When migrating a legacy `.lua` file, check for ambiguity. The `.nupp` parser
-recognizes declarations and the checker validates their uses. For runtime
-differences, see [Differences from Lua](lua-differences.md).
-
-Lua reads
-
-```lua
-local type Alias = 5
-```
-
-as the two adjacent statements `local type` and `Alias = 5`, while Nupp reads
-it as a type alias. Put a newline or a semicolon after `type` to select the Lua
-meaning:
-
-```lua
-local type
-Alias = 5
-```
-
-Moving a file from `.lua` to `.nupp` also brings in the rules above: double
-quotes, parenthesized call arguments, one spelling per operator and the reserved
-words. Each refusal carries a fix that `nupp check --json` reports.
+After `local`, `type` starts a type alias: `local type Alias = integer`. Each
+syntax refusal on this page carries a fix that `nupp check --json` reports.
 
 ### Builtin functions
 
