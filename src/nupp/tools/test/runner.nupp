@@ -36,6 +36,8 @@ import nupp.tools.test.options.{Options}
 import nupp.tools.test.suites.{Suite}
 import nupp.internal.loading
 
+const _LOADS_STANDARDOS = "@requires-dynamically nupp.runtime.standardos"
+
 -- The exit statuses: every case passed, one did not, and a refused command line.
 const PASSED = 0
 const FAILED = 1

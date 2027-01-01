@@ -9,6 +9,8 @@ import nupp.tools.test.options
 import nupp.tools.test.suites.{Suite}
 import nupp.internal.loading
 
+const _LOADS_LUALOAD = "@requires-dynamically nupp.runtime.luaload"
+
 --- A case or a lifecycle hook.
 export type Body = function(): nil
 

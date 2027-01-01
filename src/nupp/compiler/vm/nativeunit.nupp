@@ -13,6 +13,9 @@ import nupp.compiler.types.generics
 import nupp.compiler.types
 import nupp.internal.loading
 
+const _LOADS_PROJECTCONFIG = "@requires-dynamically nupp.compiler.project.projectconfig"
+const _LOADS_HASH = "@requires-dynamically nupp.compiler.hash"
+
 const assert2 = require("assert")
 
 local physical = nativephysical

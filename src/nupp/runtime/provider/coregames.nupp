@@ -16,6 +16,8 @@ import nupp.runtime.rawcoroutine
 import nupp.runtime.luastreams
 import nupp.internal.loading
 
+const _LOADS_LUAIO = "@requires-dynamically nupp.runtime.luaio"
+
 -- The worker entry resolves the private command handler through this name.
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.vm"

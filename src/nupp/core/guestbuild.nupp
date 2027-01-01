@@ -57,6 +57,10 @@ import nupp.compiler.vm.corechunk
 import nupp.compiler.project.libraries
 import nupp.internal.loading
 
+const _LOADS_HOSTSERVICES = "@requires-dynamically nupp.compiler.hostservices"
+const _LOADS_PROJECTCONFIG = "@requires-dynamically nupp.compiler.project.projectconfig"
+const _LOADS_HASH = "@requires-dynamically nupp.compiler.hash"
+
 local checker: any = check
 local environment: any = env
 loading.image("nupp.compiler.hostservices")

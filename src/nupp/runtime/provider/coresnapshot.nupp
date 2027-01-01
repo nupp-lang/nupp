@@ -26,6 +26,9 @@ import nupp.runtime.provider.corelayouts
 import nupp.runtime.luaload
 import nupp.internal.loading
 
+const _LOADS_LUAOS = "@requires-dynamically nupp.runtime.luaos"
+const _LOADS_LUACOROUTINE = "@requires-dynamically nupp.runtime.luacoroutine"
+
 -- Loaded for what they install.
 loading.image("nupp.runtime.luaos")
 loading.image("nupp.runtime.luacoroutine")

@@ -15,6 +15,13 @@ import nupp.core.projectbundlecache
 import nupp.core.lowering.{Output}
 import nupp.internal.loading
 
+const _LOADS_HOSTSERVICES = "@requires-dynamically nupp.compiler.hostservices"
+const _LOADS_PARSER = "@requires-dynamically nupp.compiler.syntax.parser"
+const _LOADS_CHECK = "@requires-dynamically nupp.compiler.check"
+const _LOADS_ENV = "@requires-dynamically nupp.compiler.project.env"
+const _LOADS_PROGRAMGRAPH = "@requires-dynamically nupp.compiler.vm.programgraph"
+const _LOADS_TAGGEDPROFILE = "@requires-dynamically nupp.compiler.vm.taggedprofile"
+
 loading.image("nupp.compiler.hostservices")
 loading.image("nupp.compiler.syntax.parser")
 loading.image("nupp.compiler.check")

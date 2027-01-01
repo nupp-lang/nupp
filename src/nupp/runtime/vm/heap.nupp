@@ -30,10 +30,9 @@ import nupp.runtime.vm.chunkmap
 import nupp.runtime.vm.intrinsics
 import nupp.runtime.vm.allocationsites
 import nupp.runtime.vm.heappages
-import nupp.internal.loading
 
 -- Loaded for what it installs.
-loading.image("nupp.runtime.vm.objecthash")
+local _ = require("nupp.runtime.vm.objecthash")
 
 -- Object kinds, as the header byte compiled code reads.
 export const KIND_FREED: uint64 = 0
