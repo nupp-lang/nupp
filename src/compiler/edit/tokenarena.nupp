@@ -14,12 +14,21 @@ export type Arena = {
     rows: tokenrows.Columns,
     literals: {[integer]: string},
     values: {string},
+    identifiers: {[integer]: boolean},
     pool: names.Pool,
     reused: integer
 }
 
 export function new(text: string): Arena
-    return {text = text, rows = tokenrows.new(), literals = {}, values = {}, pool = names.new(), reused = 0}
+    return {
+        text = text,
+        rows = tokenrows.new(),
+        literals = {},
+        values = {},
+        identifiers = {},
+        pool = names.new(),
+        reused = 0
+    }
 end
 
 -- Ends are exclusive. Invalid rows use an empty range at the fault

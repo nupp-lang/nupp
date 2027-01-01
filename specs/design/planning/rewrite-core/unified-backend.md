@@ -2530,6 +2530,19 @@ range. A missing start reports the opening offset of an unterminated
 block comment. The cursor converts it to a one-based diagnostic.
 Token allocation and cursor mutation still run on the seed.
 
+The parser also caches identifier acceptance by the interned word ID
+in each token arena. A fresh arena classifies on first use, so an edit
+that moves a name to another ID never inherits the old classification.
+The scanner's token rows and name IDs retain their layout.
+
+The [keyword cache driver](../../../../bench/first-edit/keywordcache.nupp)
+uses eight compiler modules totaling 17,412 source bytes and 1,669 word
+tokens. Thirteen in-process batches of five corpus parses had a median
+of 570.5 ms at `0ca268a3d` and 526.0 ms with the cache on the M5 Pro.
+With old and new checks run in alternating order in the same process,
+the cached-row cursor workload took 187.9 ms with the original check
+and 123.0 ms with the cache. That pair includes token traversal.
+
 ### Hashing binary input
 
 The [digest entry](../../../../src/compiler/edit/binary.nupp) takes a

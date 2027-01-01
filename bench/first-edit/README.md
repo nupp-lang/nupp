@@ -224,6 +224,7 @@ substituting the driver name for `NAME`.
 | [digestcases](digestcases.nupp) | Full SHA-256 result, release, cache reuse and report changes |
 | [digestrange](digestrange.nupp) | Checked SHA-256 ranges against full and partial CodeDirectory pages, with native call timings |
 | [adhocpages](adhocpages.nupp) | Dirty-page planning for ordered edits, including page boundaries and shared pages |
+| [keywordcache](keywordcache.nupp) | Parse and classify identifiers in eight compiler modules, with paired original and cached cursor checks |
 | [indexclients](indexclients.nupp) | Owned index, shared child budget and collection cleanup |
 | [sharingresults](sharingresults.nupp) | Boolean budget charges and optional node IDs |
 | [recordclients](recordclients.nupp) | Repeated borrows, field updates and cleanup after overflow |

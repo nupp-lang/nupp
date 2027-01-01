@@ -30,7 +30,38 @@ local function name(text: string): tokens.Token
     return tokens.name(cursor)
 end
 
+local function revisedIdentifiers(): nil
+    local old = tokens.cursor("alpha if alpha")
+    local _ = tokens.advance(old)
+    assert(tokens.name(old).text == "alpha")
+    local oldError = assert.raises(function()
+        tokens.name(old)
+    end)
+    assert(oldError == "1:7: expected an identifier")
+    local _ = tokens.advance(old)
+    assert(tokens.name(old).text == "alpha")
+
+    local edited = tokens.cursor("if alpha if", old.arena)
+    local clean = tokens.cursor("if alpha if")
+    for _, c in ipairs({edited, clean}) do
+        local _ = tokens.advance(c)
+        assert(c.arena.rows.nameIds[1] == 1)
+        local diagnostic = assert.raises(function()
+            tokens.name(c)
+        end)
+        assert(diagnostic == "1:1: expected an identifier")
+        local _ = tokens.advance(c)
+        assert(c.arena.rows.nameIds[2] == 2)
+        assert(tokens.name(c).text == "alpha")
+    end
+    assert(old.arena.rows.nameIds[1] == 1 and old.arena.rows.nameIds[2] == 2)
+    local prior = tokens.fromArena(old.arena)
+    local _ = tokens.advance(prior)
+    assert(tokens.name(prior).text == "alpha")
+end
+
 export function adoption(): nil
+    revisedIdentifiers()
     local body = decision(ROOT, sources())
     for _, word in ipairs({
         "and",

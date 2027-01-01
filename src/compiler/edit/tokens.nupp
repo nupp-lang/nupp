@@ -207,7 +207,20 @@ end
 
 export function name(c: Cursor): Token
     local t = c.token
-    if not nameguards.start(t.text) or keywords.reserved(t.text) then
+    local a = c.arena
+    local id = a.rows.nameIds[c.ordinal]
+    if id == nil or id == 0 then
+        reject(c.source, t.at, "expected an identifier")
+    end
+
+    -- Word IDs belong to this arena. An edit can renumber names, so
+    -- only this source snapshot owns the cached classification.
+    local accepted = a.identifiers[id]
+    if accepted == nil then
+        accepted = nameguards.start(t.text) and not keywords.reserved(t.text)
+        a.identifiers[id] = accepted
+    end
+    if not accepted then
         reject(c.source, t.at, "expected an identifier")
     end
 
