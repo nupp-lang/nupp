@@ -7,7 +7,7 @@ import nupp.compiler.syntax.syntaxtree
 import nupp.tools.lsp.text
 import nupp.tools.lsp.navigate
 import nupp.tools.lsp.tree
-import nupp.tools.lsp.wire
+import nupp.serde.internal.json.values
 import nupp.tools.lsp.symbols
 import nupp.tools.lsp.complete
 import nupp.tools.lsp.semantic
@@ -157,9 +157,6 @@ export type Host = {
     --- what changed on disk without a watcher event.
     observeGraph: (function(string, any): nil)?
 }
-
--- The codec and its array marker are configured once, on the wire.
-local json = wire.json
 
 ----------------------------------------------------------------------------
 -- Opening a session
@@ -621,12 +618,12 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                 definitionProvider = true,
                 hoverProvider = true,
                 completionProvider = {
-                    triggerCharacters = wire.array({
+                    triggerCharacters = values.asarray({
                         ".",
                         ":"
                     }),
                 },
-                signatureHelpProvider = {triggerCharacters = wire.array({"(", ","}),},
+                signatureHelpProvider = {triggerCharacters = values.asarray({"(", ","}),},
                 referencesProvider = true,
                 renameProvider = {prepareProvider = true},
                 semanticTokensProvider = {
@@ -641,7 +638,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                 documentHighlightProvider = true,
                 foldingRangeProvider = true,
                 selectionRangeProvider = true,
-                codeActionProvider = {codeActionKinds = wire.array({QUICKFIX, REWRITE}),},
+                codeActionProvider = {codeActionKinds = values.asarray({QUICKFIX, REWRITE}),},
                 -- Only for a client that named a command to put on a lens. A lens
                 -- arrives with that command already on it, which is what
                 -- `resolveProvider` being false says: no second round trip.
@@ -650,7 +647,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                 -- Which compiled artifacts this server can produce. A client reads
                 -- this rather than asking for one to find out, so a server built
                 -- before a kind existed says so instead of erroring.
-                experimental = {nuppArtifacts = wire.array(artifacts.KINDS), nuppDuplicates = true},
+                experimental = {nuppArtifacts = values.asarray(artifacts.KINDS), nuppDuplicates = true},
             },
             serverInfo = {name = "nupp-lsp", version = "0.1"},
         })
@@ -761,19 +758,19 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         local uri = params and params.textDocument and params.textDocument.uri
         local doc = uri and s.documents[uri]
         if not doc or not doc.result or not params.position then
-            respond(id, json.NULL)
+            respond(id, values.NULL)
             return
         end
         local offset = offsetAtPosition(doc.text, params.position)
         if not offset then
-            respond(id, json.NULL);
+            respond(id, values.NULL);
             return
         end
         -- The same tolerance every other position handler has: a cursor sitting just
         -- past the last character of a name still names it.
         local tok = tokenAt(doc.result, offset)
         if not tok then
-            respond(id, json.NULL)
+            respond(id, values.NULL)
             return
         end
         local member = memberAt(doc, offset)
@@ -782,10 +779,10 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             return
         end
         if tok.additionalDefinitions and #tok.additionalDefinitions > 1 then
-            local locations = wire.array({})
+            local locations = values.asarray({})
             for _, definition in ipairs(tok.additionalDefinitions) do
                 local found = definitionLocation(definition)
-                if found ~= json.NULL then
+                if found ~= values.NULL then
                     locations[#locations + 1] = found
                 end
             end
@@ -888,7 +885,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             return
         end
         if not tok or not t then
-            respond(id, json.NULL);
+            respond(id, values.NULL);
             return
         end
         local name = def and def.name or tok.text
@@ -1012,14 +1009,14 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             end
         end
         local found = duplicates.scan(sources, options, checkpoint)
-        found.groups, found.diagnostics = wire.array(found.groups), wire.array(found.diagnostics)
+        found.groups, found.diagnostics = values.asarray(found.groups), values.asarray(found.diagnostics)
         for _, diagnostic in ipairs(found.diagnostics) do
-            diagnostic.fixes, diagnostic.notes, diagnostic.related = wire.array(
+            diagnostic.fixes, diagnostic.notes, diagnostic.related = values.asarray(
                 diagnostic.fixes
-            ), wire.array(diagnostic.notes), wire.array(diagnostic.related)
+            ), values.asarray(diagnostic.notes), values.asarray(diagnostic.related)
         end
         for _, group in ipairs(found.groups) do
-            group.occurrences = wire.array(group.occurrences)
+            group.occurrences = values.asarray(group.occurrences)
             for _, occurrence in ipairs(group.occurrences) do
                 local range = occurrence.range
                 occurrence.location = {
@@ -1064,7 +1061,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     handlers["nupp/inspect"] = function(id, params)
         local _, doc, tok, offset = symbolAt(params)
         if not tok then
-            respond(id, json.NULL);
+            respond(id, values.NULL);
             return
         end
         local member = memberAt(doc, offset)
@@ -1085,7 +1082,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         local def = tok.definition
         local t = shownType(tok, def)
         if not t then
-            respond(id, json.NULL);
+            respond(id, values.NULL);
             return
         end
         respond(id, {
@@ -1129,7 +1126,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     handlers["textDocument/completion"] = function(id, params)
         local _, doc = documentAt(params)
         if not doc or not doc.result or not params.position then
-            respond(id, json.asarray({}))
+            respond(id, values.asarray({}))
             return
         end
         local offset = offsetAtPosition(doc.text, params.position) or 1
@@ -1139,7 +1136,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     handlers["textDocument/signatureHelp"] = function(id, params)
         local _, doc = documentAt(params)
         if not doc or not doc.result or not params.position then
-            respond(id, json.NULL)
+            respond(id, values.NULL)
             return
         end
         local offset = offsetAtPosition(doc.text, params.position)
@@ -1148,19 +1145,19 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             call, name, activeParameter = signatureAt(doc.result, offset)
         end
         if not call then
-            respond(id, json.NULL);
+            respond(id, values.NULL);
             return
         end
         local ft = constructors.signatureAt(call)
         if not ft or ft.tag ~= "func" then
-            respond(id, json.NULL)
+            respond(id, values.NULL)
             return
         end
         local candidates = call.overloadCandidates or {ft}
-        local signatures = wire.array({})
+        local signatures = values.asarray({})
         local activeSignature: integer = 0
         for candidateIndex, candidate in ipairs(candidates) do
-            local parameters = wire.array({})
+            local parameters = values.asarray({})
             for position, param in ipairs(candidate.paramPack.head or {}) do
                 local mode = candidate.paramPack.modes[position]
                 parameters[
@@ -1222,7 +1219,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     handlers["textDocument/references"] = function(id, params)
         local _, doc, tok, offset = symbolAt(params)
         if not tok then
-            respond(id, json.asarray({}));
+            respond(id, values.asarray({}));
             return
         end
         local includeDeclaration = params.context and params.context.includeDeclaration or false
@@ -1307,7 +1304,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     handlers["textDocument/prepareRename"] = function(id, params)
         local doc, tok = renameSubject(params)
         if not tok then
-            respond(id, json.NULL);
+            respond(id, values.NULL);
             return
         end
         respond(id, {range = tokenRange(doc.text, tok), placeholder = tok.text,})
@@ -1501,7 +1498,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         for _, location in ipairs(references(true)) do
             local edits = changes[location.uri]
             if not edits then
-                edits = wire.array({})
+                edits = values.asarray({})
                 changes[location.uri] = edits
             end
             local declarationEdit = patternRange
@@ -1536,7 +1533,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     -- Offsets are into the document as it stands, so every edit of one action is
     -- measured against the same text and the client may apply them in any order.
     local function toTextEdits(source, edits)
-        local out = wire.array({})
+        local out = values.asarray({})
         for _, edit in ipairs(edits) do
             out[#out + 1] = {range = spanRange(source, edit.offset, edit.offset + edit.length), newText = edit.newText,}
         end
@@ -1548,13 +1545,13 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         local uri, doc = documentAt(params)
         local range = params and params.range
         if not doc or not doc.result or not range then
-            respond(id, json.asarray({}))
+            respond(id, values.asarray({}))
             return
         end
         local from = offsetAtPosition(doc.text, range.start)
         local to = offsetAtPosition(doc.text, range["end"]) or from
         if not from then
-            respond(id, json.asarray({}))
+            respond(id, values.asarray({}))
             return
         end
 
@@ -1563,7 +1560,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             wanted = wanted or {}
             wanted[kind] = true
         end
-        local offers = wire.array({})
+        local offers = values.asarray({})
 
         local function offer(kind, title, edits, diagnostic)
             if wanted and not wanted[kind] then
@@ -1594,7 +1591,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             offers[#offers + 1] = {
                 title = title,
                 kind = kind,
-                diagnostics = diagnostic and wire.array({
+                diagnostics = diagnostic and values.asarray({
                     diagnostic
                 }) or nil,
                 edit = {changes = changes},
@@ -1634,7 +1631,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     handlers["textDocument/semanticTokens/full"] = function(id, params)
         local uri, doc = documentAt(params)
         if not doc or not doc.result then
-            respond(id, {data = json.asarray({})})
+            respond(id, {data = values.asarray({})})
             return
         end
         local data = encodeSemanticEntries(semanticEntries(doc))
@@ -1644,7 +1641,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     handlers["textDocument/semanticTokens/full/delta"] = function(id, params)
         local uri, doc = documentAt(params)
         if not doc or not doc.result then
-            respond(id, {data = json.asarray({})})
+            respond(id, {data = values.asarray({})})
             return
         end
         local data = encodeSemanticEntries(semanticEntries(doc))
@@ -1663,7 +1660,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         local _, doc = documentAt(params)
         local range = params and params.range
         if not doc or not doc.result or not range then
-            respond(id, {data = json.asarray({})})
+            respond(id, {data = values.asarray({})})
             return
         end
         local within = {}
@@ -1730,10 +1727,10 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
 
     local function respondWithEdits(id, edits, keep)
         if not edits then
-            respond(id, json.asarray({}));
+            respond(id, values.asarray({}));
             return
         end
-        local out = wire.array({})
+        local out = values.asarray({})
         for _, edit in ipairs(edits) do
             if not keep or keep(edit) then
                 out[#out + 1] = {range = edit.range, newText = edit.newText}
@@ -1745,7 +1742,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     handlers["textDocument/formatting"] = function(id, params)
         local uri, doc = documentAt(params)
         if not doc then
-            respond(id, json.asarray({}));
+            respond(id, values.asarray({}));
             return
         end
         respondWithEdits(id, formattingEdits(uri, doc))
@@ -1755,7 +1752,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         local uri, doc = documentAt(params)
         local range = params and params.range
         if not doc or not range then
-            respond(id, json.asarray({}));
+            respond(id, values.asarray({}));
             return
         end
         -- The formatter is a whole-document formatter, which is what makes its output
@@ -1771,7 +1768,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     handlers["textDocument/documentSymbol"] = function(id, params)
         local _, doc = documentAt(params)
         if not doc or not doc.result then
-            respond(id, json.asarray({}))
+            respond(id, values.asarray({}))
             return
         end
         respond(id, documentSymbols(doc.result, doc.text))
@@ -1779,7 +1776,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
 
     handlers["workspace/symbol"] = function(id, params)
         local query = params and params.query or ""
-        local found = wire.array({})
+        local found = values.asarray({})
         -- The index holds exported declarations. Functions are usually not among them
         -- -- a `local function` returned in a table, a `function m.f` member -- and
         -- neither are local types nor the methods written inside a type's block. So a
@@ -1848,7 +1845,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             if query == "" or name:lower():find(query:lower(), 1, true) then
                 for _, entry in ipairs(entries) do
                     local location = definitionLocation(entry.definition)
-                    local start = location ~= json.NULL and location.range.start or nil
+                    local start = location ~= values.NULL and location.range.start or nil
                     if start and not seen[location.uri .. ":" .. start.line .. ":" .. start.character] then
                         indexed[siteKey(location.uri, location.range)] = true
                         found[#found + 1] = {
@@ -1882,10 +1879,10 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     handlers["textDocument/documentHighlight"] = function(id, params)
         local _, doc, tok, offset = symbolAt(params)
         if not tok then
-            respond(id, json.asarray({}));
+            respond(id, values.asarray({}));
             return
         end
-        local highlights = wire.array({})
+        local highlights = values.asarray({})
         local member = memberAt(doc, offset)
         local wanted = not member and symbolKey(tok.definition) or nil
         if wanted then
@@ -1905,10 +1902,10 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     handlers["textDocument/foldingRange"] = function(id, params)
         local _, doc = documentAt(params)
         if not doc or not doc.result then
-            respond(id, json.asarray({}))
+            respond(id, values.asarray({}))
             return
         end
-        local ranges, seen = wire.array({}), {}
+        local ranges, seen = values.asarray({}), {}
         for _, span in ipairs(foldableSpans(doc.result)) do
             local from = positionAtOffset(doc.text, span[1])
             local to = positionAtOffset(doc.text, span[2])
@@ -1932,10 +1929,10 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     handlers["textDocument/selectionRange"] = function(id, params)
         local _, doc = documentAt(params)
         if not doc or not doc.result or not params.positions then
-            respond(id, json.asarray({}))
+            respond(id, values.asarray({}))
             return
         end
-        local out = wire.array({})
+        local out = values.asarray({})
         for _, position in ipairs(params.positions) do
             local offset = offsetAtPosition(doc.text, position)
             local chain = offset and enclosingChain(doc.result, offset) or {}
@@ -1989,7 +1986,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             end
         end)
         refreshOpenDocuments(nil)
-        notify("textDocument/publishDiagnostics", {uri = uri, diagnostics = json.asarray({}),})
+        notify("textDocument/publishDiagnostics", {uri = uri, diagnostics = values.asarray({}),})
     end
 
     -- An editor session works out the same project index every command-line run does,
@@ -2006,7 +2003,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             end)
         end)
         shutDown = true
-        respond(id, json.NULL)
+        respond(id, values.NULL)
     end
 
     handlers["exit"] = function()
@@ -2241,7 +2238,7 @@ export function run(rootDir: string?): integer
     io.stdout:setvbuf("no")
 
     local function send(msg)
-        local body = json.encodevalue(msg)
+        local body = values.encodevalue(msg)
         io.stdout:write("Content-Length: " .. #body .. "\r\n\r\n" .. body)
     end
 
@@ -2354,7 +2351,7 @@ export function run(rootDir: string?): integer
         end
         local msg = not ended and not broken and frames.take() or nil
         if msg and msg.malformed then
-            send({jsonrpc = "2.0", id = json.NULL, error = {code = msg.code, message = msg.message}})
+            send({jsonrpc = "2.0", id = values.NULL, error = {code = msg.code, message = msg.message}})
         elseif msg then
             host.currentId = msg.id
             session.dispatch(msg)

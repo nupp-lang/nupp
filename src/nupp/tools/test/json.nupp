@@ -6,11 +6,11 @@ prove something loads lazily, and one that fails part way through such a proof
 leaves it cleared. Taking the codec after the run would lose every other suite's
 result to one misbehaving suite.
 ]]
-import serde.json
+import nupp.serde.internal.json.values
 
 --- Decodes `text`, raising what is wrong with it.
 export function decode(text: string): any
-    local value, reason = json.decodevalue(text, json.NULL)
+    local value, reason = values.decodevalue(text, values.NULL)
     if reason ~= nil then
         error(reason, 2)
     end
@@ -19,8 +19,7 @@ export function decode(text: string): any
 end
 
 local function pull(text: any, shape: any): any
-    local library: any = json
-    local value, reason = library.pull(text, shape, library.NULL)
+    local value, reason = values.pull(text, shape, values.NULL)
     if reason ~= nil then
         error(reason, 2)
     end
@@ -29,16 +28,16 @@ local function pull(text: any, shape: any): any
 end
 
 export function encode(value: any): string
-    return json.encodevalue(value)
+    return values.encodevalue(value)
 end
 
 --- `value` marked as an array, so an empty one is written `[]`.
 export function asArray(value: any): any
-    return json.asarray(value)
+    return values.asarray(value)
 end
 
 export function isArray(value: any): boolean
-    return json.isarray(value)
+    return values.isarray(value)
 end
 
 --- The decoded document at `path`, and otherwise why there is none.
@@ -49,8 +48,8 @@ export function readFile(path: string): (any, "missing" | "invalid" | "valid")
     end
     local text = file:read("*a") or ""
     file:close()
-    local ok, value = pcall(decode, text)
-    if not ok then
+    local value, reason = values.decodevalue(text, values.NULL)
+    if reason ~= nil then
         return nil, "invalid"
     end
 
@@ -143,7 +142,7 @@ end
 
 --- Makes `require("testjson")` answer the codec under the names suites use.
 export function preload(): nil
-    local library: any = json
+    local library: any = values
     package.preload.testjson = package.preload.testjson or function(): any
         return {
             NULL = library.NULL,
@@ -154,7 +153,7 @@ export function preload(): nil
             asObject = library.asobject,
             isArray = library.isarray,
             encode = library.encodevalue,
-            newWriter = library.Writer.of,
+            newWriter = library.newBufferWriter,
             decode = decode,
             pull = pull,
         }
