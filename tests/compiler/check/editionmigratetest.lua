@@ -197,7 +197,7 @@ function M.anExpressionOfAPositionThatMovesIsFlaggedRatherThanShifted()
     )
     contains(plan.text, "    print(u[i + 1], v)", "a position keys another array alike")
     contains(plan.text, "return at and s:sub(0, at - 1)", "and so is a reported position's arithmetic")
-    testAssert.eq(rules(plan.flagged), "position@7 position@8", "the reported one is flagged")
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
 end
 
 function M.anAppendCountedFromTheLengthBecomesTheEditionTwoAppend()
@@ -242,7 +242,8 @@ function M.anEmptyTableAppendedToTakesTheArrayAnnotation()
     local plan = planned("local names = {}\nnames[#names + 1] = \"x\"\nreturn names[1]\n")
     contains(plan.text, "local names: Array<string> = {}", "the annotation its use implies")
     contains(plan.text, "names:push(\"x\")", "and the append")
-    testAssert.eq(rules(plan.flagged), "position@3", "a numeric key into an untyped table is flagged")
+    contains(plan.text, "return names[0]", "and a constant position into it moves")
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
 end
 
 function M.constantPositionsAndLibraryPositionsCountFromZero()
@@ -267,7 +268,8 @@ function M.constantPositionsAndLibraryPositionsCountFromZero()
         "t[0], t[#t - 1], t[#t - 2], s:sub(1, 2), string.sub(s, -2), select(1, \"a\", \"b\")",
         "the rest"
     )
-    testAssert.eq(rules(plan.flagged), "position@4", "a position passed in from elsewhere is flagged")
+    contains(plan.text, "    return s:sub(k - 1)", "a position passed in from elsewhere is one less, whatever its sign")
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
 end
 
 function M.thePositionsFindReportsAreFollowedToTheLibraryPositionsTheyFeed()
@@ -287,7 +289,8 @@ function M.thePositionsFindReportsAreFollowedToTheLibraryPositionsTheyFeed()
         )
     )
     contains(plan.text, "    print(s:sub(a, b))", "followed positions are left as they are")
-    testAssert.eq(rules(plan.flagged), "position@6", "a reported position used as a number is flagged")
+    contains(plan.text, "return at and at + 2", "a reported position used as a number is the count it was")
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
 end
 
 function M.aTableMeasuredByItsOwnLengthIsAList()
@@ -478,7 +481,7 @@ function M.aLiteralThatIsNotTextIsFlagged()
 end
 
 function M.aFlaggedSiteIsADiagnosticWithItsRuleReasonAndPosition()
-    local src = "local function at(s: string, k: integer): string\n    return s:sub(k)\nend\nreturn at\n"
+    local src = "local function at(s: string): string\n    return s:sub(0)\nend\nreturn at\n"
     local dir = tempProject({["nupp.lua"] = "return {}\n", ["at.nupp"] = src})
     local path = dir .. "/at.nupp"
     local plan = assert(migrate.planSource(src, path, envMod.new(dir, {cache = false})))
@@ -490,7 +493,7 @@ function M.aFlaggedSiteIsADiagnosticWithItsRuleReasonAndPosition()
     testAssert.eq(flag.diagnostic.notes[1], "rule: position", "which --json carries as a note")
     testAssert.eq(
         flag.diagnostic.message,
-        "`k` is a position the tool cannot follow to where it was counted",
+        "`0` is a position the tool cannot follow to where it was counted",
         "and its reason"
     )
     testAssert.eq(flag.line, 2, "at its line")
@@ -578,7 +581,7 @@ function M.aRunGoesOnFromThePlansAnEarlierOneKept()
     local dir = tempProject({
         ["nupp.lua"] = "return {\n    include = {\"src\"},\n}\n",
         ["src/main.nupp"] = "local t: {integer} = {1, 2}\nlocal function at(s: string, k: integer): string\n"
-        .. "    return s:sub(k)\nend\nreturn t[1], at\n",
+        .. "    return s:sub(0)\nend\nreturn t[1], at\n",
         ["src/broken.nupp"] = "local = 1\n",
     })
     local first = assert(migrate.planPackage(dir))
