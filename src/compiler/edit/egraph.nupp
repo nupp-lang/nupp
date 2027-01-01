@@ -2,6 +2,7 @@
 -- An e-node names child classes. A union can make two parents congruent,
 -- so rebuild the hash-cons index before declaring a fixed point.
 import compiler.edit.cons
+import compiler.edit.interning
 import compiler.edit.workbudget
 import compiler.edit.arithmetic
 import compiler.edit.task
@@ -19,7 +20,7 @@ export type Node = {
 export type Graph = {
     nodes: {Node},
     parents: {integer},
-    unique: cons.Index,
+    unique: interning.Index,
     literals: {[integer]: integer},
     values: {[integer]: integer},
     changed: boolean

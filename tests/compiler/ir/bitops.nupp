@@ -11,7 +11,7 @@ import compiler.edit.locationcheck
 import compiler.edit.machine
 import compiler.edit.native
 import compiler.edit.nodekey
-import compiler.edit.probe
+import bench.probe
 import compiler.edit.bounds
 import tests.compiler.ir.boundscheck
 import compiler.edit.session
@@ -280,19 +280,21 @@ local function buckets(d: source.Declaration): nil
         assert(cons.intern(index, 0, 0, 1, 11) == 11 and b.left == 5)
         assert(cons.intern(index, 0, 0, other, 12) == 12 and b.left == 3)
         assert(cons.intern(index, 0, 0, other, 13) == 12 and b.left == 0)
-        local ids = assert(index.buckets[forced and 0 or 1])
-        assert(#ids == 4 and ids[1] == 1 and ids[2] == 11 and ids[3] == other and ids[4] == 12)
+        assert(index.buckets[forced and 0 or 1] == 1)
+        local ids = index.cells
+        assert(#ids == 6 and ids[1] == 1 and ids[2] == 11 and ids[3] == 2)
+        assert(ids[4] == other and ids[5] == 12 and ids[6] == 0)
         assert(index.count == 2)
         b.left = 2
         assert(not pcall(cons.intern, index, 0, 0, other, 91))
-        assert(b.left == -1 and index.count == 2 and #ids == 4 and ids[4] == 12)
+        assert(b.left == -1 and index.count == 2 and #ids == 6 and ids[5] == 12 and ids[6] == 0)
     end
     checkWide("arm64", graph)
     checkWide("x86_64", graph)
 end
 
 local function probeBounds(): nil
-    local root = "compiler.edit.probe"
+    local root = "bench.probe"
     local declaration = modules.resolve(root, realmodules.capture(root))[1]
     local graph = sourcegraph.lower(declaration)
     local facts = bounds.analyze(graph, 8192)

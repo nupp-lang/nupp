@@ -1,0 +1,21 @@
+-- Native binary output is a byte sequence, including embedded zeros.
+import compiler.edit.seedbytes
+
+const bytes = seedbytes.copy
+
+export function pad(s: string, size: integer): string
+    assert(#s <= size)
+    local output: {integer} = {}
+    local i: integer = 0
+    while i < #s do
+        local octet = assert(s:byte(i + 1))
+        output[#output + 1] = octet
+        i += 1
+    end
+    while i < size do
+        output[#output + 1] = 0
+        i += 1
+    end
+
+    return bytes(output)
+end

@@ -1,0 +1,89 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.mapinputs
+import tests.compiler.ir.recordmaps
+
+local function report(value: integer, frees: integer): string
+    return packedfields.wide(
+        value
+    ) .. packedfields.wide(task.DONE) .. packedfields.wide(frees) .. packedfields.wide(0) .. packedfields.wide(0)
+end
+
+export function run(target: native.Target): nil
+    local work = workspace.open(recordmaps.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, recordmaps.sources()))
+    local path = ".nupp/recordmaps_" .. target
+    local field = recordmaps.FIELD
+
+    local function check(group: string, probe: macho.Probe, value: integer, frees: integer): nil
+        probe.mode, probe.report, probe.countFrees = "finish", true, true
+        local image = link.update(path .. group, revision, {probe}, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, report(value, frees))
+    end
+
+    local data = mapinputs.cells()
+    check("_empty", {name = recordmaps.LOOKUP, x = 0, y = 0, recordX = {4, 0}, arraysX = {[field] = {}}}, -19, 0)
+    check(
+        "_zero",
+        {name = recordmaps.LOOKUP, x = 0, y = 0, recordX = {math.mininteger, 0}, arraysX = {[field] = data}},
+        0,
+        0
+    )
+    check(
+        "_distinct",
+        {
+            name = recordmaps.UPDATE,
+            x = 0,
+            y = 0,
+            recordX = {4, 0},
+            arraysX = {[field] = data},
+            recordY = {5, 0},
+            arraysY = {[field] = data}
+        },
+        23,
+        0
+    )
+    check(
+        "_alias",
+        {name = recordmaps.UPDATE, x = 0, y = 0, recordX = {4, 0}, arraysX = {[field] = data}, alias = true},
+        0,
+        0
+    )
+    check(
+        "_growth",
+        {
+            name = recordmaps.UPDATE,
+            x = 0,
+            y = 0,
+            recordX = {math.maxinteger, 0},
+            arraysX = {[field] = data},
+            alias = true
+        },
+        0,
+        1
+    )
+
+    for _, invalid in ipairs(mapinputs.forged()) do
+        local probe: macho.Probe = {
+            name = recordmaps.LOOKUP,
+            x = 0,
+            y = 0,
+            recordX = {4, 0},
+            arraysX = {[field] = invalid},
+            mode = "finish"
+        }
+        assert(not pcall(link.update, path .. "_invalid", revision, {probe}, nil))
+    end
+    local missing: macho.Probe = {name = recordmaps.LOOKUP, x = 0, y = 0, recordX = {4, 0}, mode = "finish"}
+    assert(not pcall(link.update, path .. "_invalid", revision, {missing}, nil))
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

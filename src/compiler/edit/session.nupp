@@ -27,12 +27,14 @@ export type Entry = {
     recordWidths: {[integer]: integer}?,
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordArrays: {[integer]: integer}?,
+    recordMaps: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
     arrayResult: string?,
     arrayMask: integer?,
+    wordMapMask: integer?,
     byteMask: integer?,
     growth: boolean?,
     key: string,
@@ -179,7 +181,9 @@ local function summary(
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and a.region then
+        if callee and known[callee.text] == control.SPAN_BYTES then
+            tokens.reject(d.source, callee.at, "calls returning bytes from a span are unsupported")
+        elseif callee and a.region then
             local signature = known[callee.text]
             local called = effects[callee.text] or 0
             if d.suspended
@@ -190,14 +194,22 @@ local function summary(
             end
             flags = flags | called
             growth = true
-        elseif callee and (a.recordCall or known[callee.text] == control.RECORD_CALL) then
+        elseif callee
+            and (
+                a.recordCall
+                or known[callee.text] == control.RECORD_CALL
+                or known[callee.text] == control.WIDE_RECORD_CALL
+            )
+        then
             local called = effects[callee.text] or 0
+            local wideRecord = #a.args == 5
+            local signature = wideRecord and control.WIDE_RECORD_CALL or control.RECORD_CALL
             if not a.recordCall
-                or known[callee.text] ~= control.RECORD_CALL
+                or known[callee.text] ~= signature
                 or not d.recordKeys
                 or a.kind ~= "bind"
                 or a.unpack
-                or #a.args ~= 1
+                or not wideRecord and #a.args ~= 1
                 or a.span
                 or a.byteView
                 or a.scan
@@ -412,6 +424,9 @@ local function identity(
         parts[#parts + 1] = d.optionalResult and "optional-utf8-v1" or "static-utf8-v1"
     elseif d.optionalResult then
         parts[#parts + 1] = "optional-i64-v1"
+    end
+    if d.wordMapMask then
+        parts[#parts + 1] = "word-map-v1:" .. tostring(d.wordMapMask)
     end
     if d.recordWidths then
         parts[#parts + 1] = "borrowed-record-v2"
@@ -686,7 +701,7 @@ local function compileBodies(
         end
         local signature, trackFailure = callabi.classify(d)
         local recordInput: string? = nil
-        if signature == control.RECORD_CALL then
+        if signature == control.RECORD_CALL or signature == control.WIDE_RECORD_CALL then
             recordInput = assert(assert(d.recordKeys)[1])
         end
         local i = position
@@ -707,7 +722,9 @@ local function compileBodies(
                 or revision.entries[i].arrayResult ~= d.arrayResult
                 or index.structResults[d.name] ~= d.structResult
                 or index.recordInputs[d.name] ~= recordInput
-                or index.aggregates[d.name] ~= (d.structInputs or d.textInput or d.byteSpan or d.recordWidths and true)
+                or index.aggregates[
+                    d.name
+                ] ~= (d.structInputs or d.textInput or d.byteSpan or (d.recordWidths or d.wordMapMask) and true)
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
                 or revision.entries[i].pairResult ~= d.pairResult
@@ -730,6 +747,7 @@ local function compileBodies(
                 and not callsBytesPair(action, known)
             then
                 if known[called.text] == control.RECORD_CALL
+                    or known[called.text] == control.WIDE_RECORD_CALL
                     or action.region
                     or action.unpack
                     or action.scan
@@ -755,7 +773,7 @@ local function compileBodies(
             if d.arrayResult then
                 index.arrayResults[d.name] = d.arrayResult
             end
-            if d.structInputs or d.textInput or d.byteSpan or d.recordWidths then
+            if d.structInputs or d.textInput or d.byteSpan or d.recordWidths or d.wordMapMask then
                 index.aggregates[d.name] = true
             end
             if d.boolResult or d.optionalResult or d.textResult or d.pairResult then
@@ -831,6 +849,7 @@ local function compileBodies(
             key = key,
             code = code or "",
             arrayMask = d.arrayMask,
+            wordMapMask = d.wordMapMask,
             byteMask = d.byteMask,
             growth = growth,
             arity = #d.parameters,
@@ -841,6 +860,7 @@ local function compileBodies(
             recordWidths = d.recordWidths,
             recordLinks = d.recordLinks,
             recordArrays = d.recordArrays,
+            recordMaps = d.recordMaps,
             recordScalars = d.recordScalars,
             recordFlags = d.recordFlags,
             recordKeys = d.recordKeys,

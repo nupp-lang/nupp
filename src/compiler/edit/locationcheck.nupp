@@ -263,7 +263,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
             if ins.kind == flow.CALL_INPUT then
                 staged += 1
-                assert(staged <= 2 and ins.argument == staged + 2 and j < #block)
+                assert(staged <= 3 and ins.argument == staged + 2 and j < #block)
                 assert(scalar(g, ins.x) and ins.y == -1 and ins.result == -1)
                 assert(ins.owner == 0 and ins.immediate == nil and s.right == 0 and s.dst == 0)
             elseif machine.stagedCall(ins.kind) or ins.kind == flow.RECORD_CALL then
@@ -294,12 +294,19 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     control.checkRecordCall(g, ins.x + 1, field, ins.name)
                 else
                     assert(ins.arity == staged + 2 and ins.arity == g.body.numbers[at])
-                    assert((ins.kind == flow.WORD_PAIR_CALL or scalar(g, ins.x)) and scalar(g, ins.y) and s.right == B)
+                    assert(scalar(g, ins.y) and s.right == B)
+                    if staged == 3 then
+                        assert(ins.kind == flow.SCALAR_CALL and ins.x >= 0 and ins.x < g.body.arity)
+                        assert(g.body.types[ins.y + 1] == ir.I64 and assert(g.callMasks)[ins.name] == 0)
+                        control.checkRecordCall(g, ins.x + 1, 0, ins.name)
+                    else
+                        assert(ins.kind == flow.WORD_PAIR_CALL or scalar(g, ins.x))
+                    end
                     for offset = 1, staged do
                         local input = g.body.operations[at - offset]
                         local selected = block[j - offset]
                         assert(input.kind == flow.CALL_INPUT and input.x == selected.x and input.y == selected.argument)
-                        if ins.kind == flow.WORD_PAIR_CALL then
+                        if ins.kind == flow.WORD_PAIR_CALL or staged == 3 then
                             assert(g.body.types[input.x + 1] == ir.I64)
                         end
                     end

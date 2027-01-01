@@ -11,12 +11,17 @@ import tests.compiler.ir.recordlinks
 import tests.compiler.ir.recordflags
 import tests.compiler.ir.recordcalls
 import tests.compiler.ir.recordarrays
+import tests.compiler.ir.recordmaps
 import tests.compiler.ir.fiveinputs
+import tests.compiler.ir.interncases
 import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
 import tests.compiler.ir.arrayproducers
 import tests.compiler.ir.wordclients
 import tests.compiler.ir.bucketcalls
+import tests.compiler.ir.wordmapcases
+import tests.compiler.ir.maplocals
+import tests.compiler.ir.mapinputs
 import tests.compiler.ir.wordpredicates
 import tests.compiler.ir.wordguards
 import tests.compiler.ir.setsharing
@@ -48,6 +53,7 @@ import tests.compiler.ir.byteviews
 import tests.compiler.ir.decoderbuffers
 import tests.compiler.ir.decoderclients
 import tests.compiler.ir.escapedcases
+import tests.compiler.ir.paddingcases
 import tests.compiler.ir.boundstestcases
 import tests.compiler.ir.growthcases
 import tests.compiler.ir.growthproofs
@@ -1169,6 +1175,7 @@ M.byteViewTypes = byteviews.viewTypes
 M.decoderBuffers = decoderbuffers.adoption
 M.decoderClients = decoderclients.adoption
 M.escapedLiteralResults = escapedcases.adoption
+M.spanPadding = paddingcases.adoption
 M.byteWidthEdits = bytearrays.widthEdits
 M.byteLengthAcrossCall = bytearrays.lengthAcrossCall
 M.hexadecimalSource = literalcases.moduleResolution
@@ -1221,12 +1228,17 @@ M.recordReferences = recordlinks.adoption
 M.recordFlags = recordflags.adoption
 M.borrowedRecordCalls = recordcalls.adoption
 M.borrowedRecordArrays = recordarrays.adoption
+M.borrowedRecordMaps = recordmaps.adoption
 M.fiveInputs = fiveinputs.adoption
+M.packedInterning = interncases.adoption
 M.arrayResults = arrayresults.adoption
 M.arrayCalls = arraycallers.adoption
 M.arrayProducers = arrayproducers.adoption
 M.wordClients = wordclients.adoption
 M.bucketCalls = bucketcalls.adoption
+M.orderedWordMaps = wordmapcases.adoption
+M.localMaps = maplocals.adoption
+M.borrowedMaps = mapinputs.adoption
 M.wordPredicates = wordpredicates.adoption
 M.wordGuards = wordguards.adoption
 M.setSharing = setsharing.adoption

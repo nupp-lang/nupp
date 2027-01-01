@@ -12,6 +12,7 @@ import compiler.edit.frame
 import compiler.edit.recovery
 import compiler.edit.task
 import compiler.edit.utf8scan
+import compiler.edit.wordmap
 
 const words = packedfields.words
 const word = packedfields.word
@@ -33,6 +34,7 @@ export type Probe = {
     arrayResult: string?,
     optionalResult: boolean?,
     pairResult: boolean?,
+    wordMap: {integer}?,
     xs: {integer}?,
     ys: {integer}?,
     byteMask: integer?,
@@ -50,11 +52,77 @@ export type Probe = {
     mode: ("pause" | "resume" | "cancel" | "finish")?
 }
 
+-- The probe frame can hold at most sixteen triples plus the header.
+-- Rebuild from the bounded ordered log. No supplied slot is followed
+-- until the entire table matches the canonical zero-seed representation.
+const MAX_MAP_CAPACITY = 16
+
+export function requireMapStorage(cells: {integer}): nil
+    local n = #cells
+    assert(n <= 3 + 3 * MAX_MAP_CAPACITY, "map exceeds probe frame")
+    local count = 0
+    for i, value in pairs(cells) do
+        assert(math.type(i) == "integer" and i >= 1 and i <= n and math.type(value) == "integer", "invalid map word")
+        count += 1
+    end
+    assert(count == n, "missing map word")
+    if n == 0 then
+        return
+    end
+    assert(n >= 3 and cells[2] == 0, "expected a zero-seed map header")
+    local size, slotsAvailable = cells[1], cells[3]
+    assert(
+        slotsAvailable >= 4 and slotsAvailable <= MAX_MAP_CAPACITY and slotsAvailable & (slotsAvailable - 1) == 0,
+        "invalid map capacity"
+    )
+    assert(size >= 1 and size <= slotsAvailable // 2 and n == 3 + 3 * slotsAvailable, "invalid map size")
+    local expected: {integer} = {}
+    for i = 1, size do
+        local _, present = wordmap.put(expected, cells[3 * i + 1], cells[3 * i + 2], 0)
+        assert(present == 0, "duplicate map key")
+    end
+    assert(#expected == n, "invalid map capacity")
+    for i = 1, n do
+        assert(cells[i] == expected[i], "invalid packed map layout")
+    end
+end
+
+export function requireWordMap(p: Probe, growth: boolean): nil
+    assert(
+        p.mode == "finish"
+        and not p.transfer
+        and p.x == 0
+        and math.type(p.y) == "integer"
+        and not p.xs
+        and not p.ys
+        and not p.alias
+        and (p.byteMask or 0) == 0
+        and not p.recordX
+        and not p.recordY
+        and not p.text
+        and not p.byteSpan
+        and not p.childrenX
+        and not p.childrenY
+        and not p.arraysX
+        and not p.arraysY
+        and p.z == nil
+        and p.w == nil
+        and p.fifth == nil
+        and not p.optionalResult
+        and not p.pairResult
+        and not p.textResult
+        and not p.arrayResult
+        and (not p.countFrees or growth and p.report),
+        "invalid borrowed map probe for " .. p.name
+    )
+    requireMapStorage(assert(p.wordMap))
+end
+
 export function requireArrayResult(p: Probe, growth: boolean): nil
-    if p.optionalResult then
+    if p.optionalResult or p.byteSpan ~= nil then
         assert(
             p.arrayResult == "bytes"
-            and p.pairResult
+            and (p.pairResult == true) == (p.optionalResult == true)
             and p.byteSpan ~= nil
             and (p.byteMask or 0) == 0
             and not p.xs
@@ -64,7 +132,7 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and p.y == 0
             and p.z ~= nil
             and p.w == nil,
-            "expected a byte span and start offset for " .. p.name
+            "expected a byte span and integer for " .. p.name
         )
     elseif p.arrayResult == "bytes" then
         local mask = p.byteMask or 0
@@ -74,7 +142,6 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and (not p.xs or p.x == 0)
             and not p.ys
             and not p.alias
-            and not p.byteSpan
             and p.y == 0
             and p.z == nil
             and p.w == nil,
@@ -377,6 +444,9 @@ local function entry(
 ): (string, integer)
     local buffers: {string} = {}
     for _, probe in ipairs(probes) do
+        if probe.wordMap then
+            requireWordMap(probe, growth)
+        end
         if probe.arrayResult then
             requireArrayResult(probe, growth)
         end
@@ -527,7 +597,10 @@ local function entry(
             probe.arraysX
         ) + recordSpace(probe.recordY, probe.childrenY, probe.arraysY)
         local bytes_ = probe.byteMask or 0
-        storage = math.max(storage, space(probe.xs, bytes_ & 1 ~= 0) + space(probe.ys, bytes_ & 2 ~= 0) + records)
+        storage = math.max(
+            storage,
+            space(probe.wordMap or probe.xs, bytes_ & 1 ~= 0) + space(probe.ys, bytes_ & 2 ~= 0) + records
+        )
         if probe.textResult then
             size += 24
         else
@@ -598,7 +671,7 @@ local function entry(
             end
         end
         local descriptors: {integer} = {}
-        local xs, ys = probe.xs, probe.ys
+        local xs, ys = probe.wordMap or probe.xs, probe.ys
         local bytes_ = probe.byteMask or 0
         local leftBytes, rightBytes = bytes_ & 1 ~= 0, bytes_ & 2 ~= 0
         local second = first + space(xs, leftBytes)

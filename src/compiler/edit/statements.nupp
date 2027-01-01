@@ -33,6 +33,7 @@ export type Action = {
     scanMiss: ScanMiss?,
     byteCall: boolean?,
     wordPair: boolean?,
+    mapHelper: boolean?,
     recordCall: boolean?,
     byteView: boolean?,
     byteArray: boolean?,
@@ -113,7 +114,7 @@ end
 -- Only a bare name can forward a descriptor. Indexing or taking the
 -- length of an array still passes a scalar to the byte writer.
 export function arrayName(e: Expression): string?
-    if e.op == "" and e.left.text:match("^[%a_][%w_]*$") then
+    if e.op == "" and (e.left.internal or e.left.text:match("^[%a_][%w_]*$")) then
         return e.left.text
     end
 
@@ -154,7 +155,8 @@ local function callArguments(c: Cursor, action: Action): nil
                 action.decode = true
             end
         elseif not action.scan then
-            while #action.args < 4 and take(c, ",") do
+            local limit = action.unpack and 4 or 5
+            while #action.args < limit and take(c, ",") do
                 action.args[#action.args + 1] = callOperand(c)
             end
         end
@@ -227,6 +229,14 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         local annotated = take(c, ":")
         scalar = annotated and take(c, "i64")
         if annotated and not scalar then
+            if take(c, "Map") or take(c, "HashMap") then
+                tokens.wordMapType(c)
+                expect(c, "=")
+                expect(c, "{")
+                expect(c, "}")
+                c.localMaps = true
+                return {kind = "localMap", key = key, fields = {}, args = {}}
+            end
             local immutable = take(c, "bytes")
             if immutable then
                 byteArray = true

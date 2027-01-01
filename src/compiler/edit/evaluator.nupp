@@ -404,7 +404,9 @@ local function interpret(
                 values[v] = presence
             elseif k == flow.UNPACK then
                 values[v] = pending
-            elseif k == flow.RECORD_CALL then
+            elseif k == flow.RECORD_CALL or k == flow.SCALAR_CALL and b.numbers[i] == 5 then
+                local wide = k == flow.SCALAR_CALL
+                local field = wide and 0 or owner
                 local name = b.names[i]
                 local child = assert(assert(helpers)[name])
                 local data = assert(arguments)
@@ -412,30 +414,38 @@ local function interpret(
                 local root = arg == 2 and data[1] == data[2] and 1 or arg
                 local payload = data[root]
                 local linked: {[integer]: {[integer]: {integer}}}? = nil
-                if owner ~= 0 then
+                if field ~= 0 then
                     assert(not child.recordLinks)
-                    payload = assert(assert(assert(children)[root])[owner])
+                    payload = assert(assert(assert(children)[root])[field])
                 elseif children and children[root] then
                     linked = {assert(children[root])}
                 end
-                assert(child.body.arity == 1 and assert(child.recordKeys)[1] == assert(g.recordInputs)[name])
+                assert(
+                    child.body.arity == (wide and 5 or 1)
+                    and assert(child.recordKeys)[1] == assert(g.recordInputs)[name]
+                )
+                if wide then
+                    control.checkRecordCall(g, arg, 0, name)
+                    assert((child.boolMask or 0) == 0 and not child.optionalResult and not child.boolResult)
+                    assert(not child.arrayResult and not child.pairResult)
+                end
                 local fields: {[integer]: {[integer]: {integer}}}? = nil
                 if child.recordArrays then
-                    assert(owner == 0)
+                    assert(field == 0)
                     fields = {assert(assert(recordArrays)[root])}
                 end
                 local result, site = interpret(
                     child,
                     0,
-                    0,
+                    wide and values[op.y + 1] or 0,
                     leaf,
                     {payload},
                     helpers,
-                    nil,
-                    nil,
+                    wide and values[b.operations[i - 3].x + 1] or nil,
+                    wide and values[b.operations[i - 2].x + 1] or nil,
                     linked,
                     nil,
-                    nil,
+                    wide and values[b.operations[i - 1].x + 1] or nil,
                     fields
                 )
                 if site ~= 0 then
@@ -535,11 +545,12 @@ local function ownedResult(
     y: integer,
     leaf: function(string, integer): integer,
     arguments: {{integer}}?,
-    helpers: {[string]: Graph}?
+    helpers: {[string]: Graph}?,
+    z: integer?
 ): ({integer}, integer, integer)
     assert(g.arrayResult and (g.resultOwner or g.arrayResult == "i64"))
     local published: {{integer}} = {}
-    local length, site, _, second = interpret(g, x, y, leaf, arguments, helpers, nil, nil, nil, published)
+    local length, site, _, second = interpret(g, x, y, leaf, arguments, helpers, z, nil, nil, published)
     if site ~= 0 then
         assert(#published == 0)
         return {}, 0, site
@@ -555,10 +566,16 @@ export function evaluateArray(
     y: integer,
     leaf: function(string, integer): integer,
     arguments: {{integer}}?,
-    helpers: {[string]: Graph}?
+    helpers: {[string]: Graph}?,
+    z: integer?
 ): ({integer}, integer)
     assert(not g.pairResult)
-    local result, _, site = ownedResult(g, x, y, leaf, arguments, helpers)
+    if g.byteSpan then
+        local data = assert(arguments)
+        assert(#data == 1 and x == 0 and y == 0 and z ~= nil, "expected a byte span and integer")
+        validateBytes(data[1])
+    end
+    local result, _, site = ownedResult(g, x, y, leaf, arguments, helpers, z)
 
     return result, site
 end
@@ -625,10 +642,11 @@ export function evaluateArrayPair(
     leaf: function(string, integer): integer,
     y: integer,
     z: integer,
-    w: integer?
+    w: integer?,
+    helpers: {[string]: Graph}?
 ): (integer, integer, integer)
     assert(control.arrayPair(g), "expected leading array and scalar arguments")
-    local value, site, _, second = interpret(g, 0, y, leaf, {data}, nil, z, w)
+    local value, site, _, second = interpret(g, 0, y, leaf, {data}, helpers, z, w)
     return value, second, site
 end
 

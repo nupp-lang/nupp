@@ -22,6 +22,11 @@ export function wordPairArity(signature: integer?): integer?
 end
 
 export function classify(d: source.Declaration): (integer, boolean)
+    -- A map borrows a descriptor but does not accept a raw word array.
+    if d.wordMapMask then
+        assert(d.wordMapMask == 1 and d.arrayMask == 1 and (#d.parameters == 1 or #d.parameters == 2))
+        return #d.parameters == 1 and control.WORD_MAP or control.WORD_MAP_KEY, true
+    end
     local unaryPair = d.pairResult and not d.byteSpan and not d.arrayMask and #d.parameters == 1
     local scan = d.byteSpan and #d.parameters == 2 and not d.byteMask
     local decode = d.byteSpan
@@ -64,7 +69,21 @@ export function classify(d: source.Declaration): (integer, boolean)
     end
     local predicate = d.boolResult and d.structured and #d.parameters == 2 and (mask == 1 or mask == 3)
     local record = d.recordKeys and #d.parameters == 1 and not d.arrayResult and not d.structResult
-    local signature = record and control.RECORD_CALL
+    local keys = d.recordKeys
+    local wideRecord = keys
+        and keys[1]
+        and not keys[2]
+        and arity == 5
+        and mask == 0
+        and not d.suspended
+        and not d.arrayResult
+        and not d.structResult
+        and not d.pairResult
+        and not d.optionalResult
+        and not d.boolResult
+        and not d.textResult
+    local signature = wideRecord and control.WIDE_RECORD_CALL
+        or record and control.RECORD_CALL
         or d.structResult and control.STRUCT_PAIR
         or predicate and (mask == 1 and control.WORD_TEST or control.SET_TEST)
         or d.boolResult and d.structured and d.arrayMask and control.ARRAY_PREDICATE
@@ -72,6 +91,7 @@ export function classify(d: source.Declaration): (integer, boolean)
         and (
             d.optionalResult and control.OPTIONAL_BYTES
             or d.pairResult and control.BYTES_PAIR
+            or d.byteSpan and control.SPAN_BYTES
             or control.bytesSignature(inputBytes)
         )
         or d.arrayResult and #d.parameters == 0 and control.nullaryProducerSignature(d.arrayResult == "u8")
@@ -93,7 +113,8 @@ export function classify(d: source.Declaration): (integer, boolean)
         or scan and d.optionalResult and (d.pairResult and control.SCAN_PAIR or control.SCAN)
         or scan and not d.pairResult and control.OFFSET
         or #d.parameters
-    local track = record
+    local track = wideRecord
+        or record
         or predicate
         or d.span
         or unaryPair

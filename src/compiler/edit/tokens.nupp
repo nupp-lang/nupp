@@ -24,6 +24,7 @@ export type Term = {
     index: Index?
 }
 export type Token = {
+    internal: boolean?,
     infix: {Term}?,
     widenByte: boolean?,
     literal: string?,
@@ -61,6 +62,7 @@ export type Cursor = {
     structReturn: boolean?,
     forwardBytes: boolean?,
     forwardWords: boolean?,
+    localMaps: boolean?,
     byteSpan: string?,
     source: string,
     next: integer,
@@ -142,6 +144,14 @@ export function name(c: Cursor): Token
     end
 
     return advance(c)
+end
+
+export function wordMapType(c: Cursor): nil
+    expect(c, "<")
+    expect(c, "i64")
+    expect(c, ",")
+    expect(c, "i64")
+    expect(c, ">")
 end
 
 export function arrayType(c: Cursor): boolean

@@ -9,6 +9,13 @@ export type Inputs = {
     recordInputs: {[string]: string}?,
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordArrays: {[integer]: integer}?,
+    recordMaps: {[integer]: integer}?,
+    wordMapMask: integer?,
+    mapCalls: {[integer]: integer}?,
+    optionalResult: boolean?,
+    pairResult: boolean?,
+    arrayResult: string?,
+    boolResult: boolean?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,
     arrayFields: {[integer]: integer}?,
@@ -70,6 +77,13 @@ local function records(g: Inputs, arity: integer, suspended: boolean): nil
     local scalars = g.recordScalars or {}
     local flags = g.recordFlags or {}
     local arrays = g.recordArrays or {}
+    local maps = g.recordMaps or {}
+    for arg, bits in pairs(maps) do
+        assert(math.type(bits) == "integer" and bits > 0 and bits & assert(arrays[arg]) == bits, "invalid map fields")
+    end
+    if keys[1] and keys[1] == keys[2] then
+        assert(maps[1] == maps[2], "inconsistent map fields on aliasable records")
+    end
     for arg, bits in pairs(arrays) do
         assert(
             math.type(bits) == "integer"
@@ -108,12 +122,21 @@ local function records(g: Inputs, arity: integer, suspended: boolean): nil
     end
 end
 
-export function verify(g: Inputs, arity: integer, suspended: boolean): {[integer]: boolean}
+export function verify(
+    g: Inputs,
+    arity: integer,
+    suspended: boolean,
+    values: integer
+): ({[integer]: boolean}, {[integer]: boolean})
     records(g, arity, suspended)
     local arrays = g.arrays or {}
     local paramsByOwner = g.arrayParams or {}
     local mixed = g.byteSpan == true and g.byteMask == 2
     local borrowed: {[integer]: boolean} = {}
+    local mapOwners: {[integer]: boolean} = {}
+    if g.wordMapMask then
+        mapOwners[1] = true
+    end
     local arrayFields = g.arrayFields or {}
     local fieldMasks: {[integer]: integer} = {}
     for owner, field in pairs(arrayFields) do
@@ -124,6 +147,9 @@ export function verify(g: Inputs, arity: integer, suspended: boolean): {[integer
         local bit = 1 << (field - 1)
         local mask = assert(assert(g.recordArrays)[arg])
         assert(mask & bit ~= 0, "not an array field")
+        if (g.recordMaps and g.recordMaps[arg] or 0) & bit ~= 0 then
+            mapOwners[owner] = true
+        end
         local prior = fieldMasks[arg] or 0
         assert(prior & bit == 0, "duplicate array field")
         fieldMasks[arg] = prior | bit
@@ -162,5 +188,18 @@ export function verify(g: Inputs, arity: integer, suspended: boolean): {[integer
     end
     assert(#arrays <= flow.MAX_FIELDS and (#arrays == 0 or not suspended))
 
-    return borrowed
+    for result, owner in pairs(g.mapCalls or {}) do
+        assert(math.type(result) == "integer" and result >= 0 and result < values)
+        assert(math.type(owner) == "integer" and owner >= 1 and owner <= #arrays and arrays[owner] == 0)
+        assert(not paramsByOwner[owner] or mapOwners[owner], "expected a borrowed map")
+        mapOwners[owner] = true
+    end
+    if g.wordMapMask then
+        assert(g.wordMapMask == 1 and (arity == 1 or arity == 2))
+        assert(paramsByOwner[1] == 1 and not paramsByOwner[2] and (g.byteMask or 0) == 0)
+        assert(not g.span and not g.byteSpan and not g.recordWidths and not suspended)
+        assert(not g.optionalResult and not g.pairResult and not g.arrayResult and not g.boolResult)
+    end
+
+    return borrowed, mapOwners
 end

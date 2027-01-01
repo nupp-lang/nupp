@@ -9,6 +9,7 @@ import compiler.edit.coloring
 import compiler.edit.capacity
 import compiler.edit.control
 import compiler.edit.cons
+import compiler.edit.interning
 import compiler.edit.bitwise
 import compiler.edit.arithmetic
 import compiler.edit.flow
@@ -285,7 +286,7 @@ end
 
 -- Intern edge programs by destination and exact ordered moves. The
 -- offset keeps literal references and registers distinct from stack words.
-local function edgeKey(index: cons.Index, list: {allocation.Move}, dest: integer): integer
+local function edgeKey(index: interning.Index, list: {allocation.Move}, dest: integer): integer
     local id = cons.intern(index, 0, dest, 0, index.count + 1)
     for i = #list, 1, -1 do
         local m = list[i]
@@ -575,10 +576,10 @@ export function encode(
             elseif ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
                 put(recordField(arm, ins, step))
             elseif ins.kind == machine.RANGE_OFFSET or ins.kind == flow.CALL_INPUT then
-                -- x3/x4 and rcx/rdi are outside both allocators. On x64
-                -- the final fourth register r9 can still hold a live input.
-                local fourth = ins.argument == 4
-                local reg = arm and (fourth and 4 or 3) or (fourth and 7 or 1)
+                -- x3..x5 and rcx/rdi/rdx are outside both allocators.
+                -- The task frame pointer is already saved at p.words.
+                local arg = ins.argument or 3
+                local reg = arm and arg or (arg == 3 and 1 or arg == 4 and 7 or 2)
                 put(moveRegister(arm, register(arm, step.left), reg))
             elseif ins.kind == flow.PUSH then
                 runtime = true
@@ -590,8 +591,16 @@ export function encode(
             elseif machine.arrayCall(ins.kind) or machine.scalarCall(ins.kind) then
                 -- The second argument is already in B. Consume staged rdi
                 -- before it becomes the first scalar or descriptor pointer.
-                if not arm and machine.stagedCall(ins.kind) and ins.arity == 4 then
-                    put(moveRegister(false, 7, 9))
+                if not arm and machine.stagedCall(ins.kind) then
+                    -- All homes have now been read, so r8 and r9 are free.
+                    local arity = assert(ins.arity)
+                    if arity == 5 then
+                        put(moveRegister(false, 2, 8))
+                        put(stack(false, p.words, 2, true))
+                    end
+                    if arity >= 4 then
+                        put(moveRegister(false, 7, 9))
+                    end
                 end
                 if machine.arrayCall(ins.kind) then
                     arrayArguments(ins, step)

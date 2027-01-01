@@ -230,6 +230,7 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         or k == flow.PAIR_CALL
         or k == flow.WORD_PAIR_CALL
         or k == flow.RECORD_CALL
+        or k == flow.SCALAR_CALL and b.numbers[i] == 5
         or k == flow.BYTE_CALL
         or k == flow.BUFFER_CALL
         or k == flow.WORD_TEST
@@ -473,7 +474,10 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         callMasks = g.callMasks,
         boolResult = g.boolResult,
         recordLinks = g.recordLinks,
+        wordMapMask = g.wordMapMask,
+        mapCalls = g.mapCalls,
         recordArrays = g.recordArrays,
+        recordMaps = g.recordMaps,
         recordScalars = g.recordScalars,
         recordFlags = g.recordFlags,
         recordWidths = g.recordWidths,

@@ -1,0 +1,49 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.task
+import compiler.edit.wordmap
+import compiler.edit.workspace
+import tests.compiler.ir.mapinputs
+
+local function report(value: integer, frees: integer): string
+    return packedfields.wide(
+        value
+    ) .. packedfields.wide(task.DONE) .. packedfields.wide(frees) .. packedfields.wide(0) .. packedfields.wide(0)
+end
+
+export function run(target: native.Target): nil
+    local work = workspace.open(mapinputs.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, mapinputs.sources()))
+    local path = ".nupp/mapinputs_" .. target
+
+    local function check(group: string, probe: macho.Probe, expected: string): nil
+        probe.mode, probe.report, probe.countFrees = "finish", true, true
+        local image = link.update(path .. group, revision, {probe}, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    local data = mapinputs.cells()
+    check("_empty", {name = mapinputs.LOOKUP, x = 0, y = 4, wordMap = {}}, report(-19, 0))
+    check("_missing", {name = mapinputs.LOOKUP, x = 0, y = 5, wordMap = data}, report(-19, 0))
+    check("_zero", {name = mapinputs.LOOKUP, x = 0, y = math.mininteger, wordMap = data}, report(0, 0))
+    check("_new", {name = mapinputs.UPDATE, x = 0, y = 4, wordMap = {}}, report(0, 1))
+    check("_overwrite", {name = mapinputs.UPDATE, x = 0, y = 4, wordMap = data}, report(0, 0))
+    check("_grow", {name = mapinputs.UPDATE, x = 0, y = math.maxinteger, wordMap = data}, report(0, 1))
+    wordmap.put(data, math.maxinteger, 57, 0)
+    check("_grown", {name = mapinputs.LOOKUP, x = 0, y = math.maxinteger, wordMap = data}, report(57, 0))
+
+    for _, invalid in ipairs(mapinputs.forged()) do
+        local probe: macho.Probe = {name = mapinputs.LOOKUP, x = 0, y = 4, wordMap = invalid, mode = "finish"}
+        assert(not pcall(link.update, path .. "_invalid", revision, {probe}, nil))
+    end
+    local raw: macho.Probe = {name = mapinputs.LOOKUP, x = 0, y = 4, xs = data, mode = "finish"}
+    assert(not pcall(link.update, path .. "_invalid", revision, {raw}, nil))
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")
