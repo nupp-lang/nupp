@@ -10,7 +10,7 @@ import nupp.compiler.vm.nativeunit
 --- The closed-block graph's verifier: each block's operations, operands,
 --- classes and edges, and a guest graph's structure.
 
-local gpuVerify = require("nupp.compiler.gpu.verify")
+local gpuVerify = nupp.compiler.gpu.verify
 
 local classes = graphsignatures.classes
 local dense = graphsignatures.dense

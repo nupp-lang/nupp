@@ -24,7 +24,7 @@ import nupp.compiler.builtinextensions
 import nupp.compiler.types.indexedviews
 import nupp.compiler.syntax.syntaxfields
 
-local members = require("nupp.compiler.types.members")
+local members = nupp.compiler.types.members
 
 local isA = relations.isA
 local rawType = compiler.types.unwrapOwnership

@@ -3,6 +3,7 @@
 
 ```nupp:fragment
 import io.gpu.device
+import nupp.runtime.bindings.gpu
 
 if device.available() then
     local context = device.open()
@@ -17,7 +18,7 @@ provider.
 import nupp.gpu.api
 import nupp.gpu.contracts.{Provider}
 
-local provider: Provider = require("nupp.runtime.bindings.gpu")
+local provider: Provider = gpu
 
 --- Reports whether the selected provider can open a compute device now.
 ---

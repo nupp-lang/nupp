@@ -51,7 +51,7 @@ import nupp.compiler.pe.coreform.{Module}
 -- Named by its whole path: the folder's own module is not loaded for it.
 
 local INITIALIZER: integer = require("nupp.compiler.pe.coreform").INITIALIZER
-local ANNOTATIONS: {[string]: boolean} = require("nupp.compiler.pe.coreform").ANNOTATIONS
+local ANNOTATIONS: {[string]: boolean} = nupp.compiler.pe.coreform.ANNOTATIONS
 
 -- How a statement list stopped early in a loop run at evaluation time.
 const BREAK = 1

@@ -27,8 +27,8 @@ import nupp.compiler.vm.programgraph
 import nupp.compiler.vm.coregraphexecutable
 import nupp.compiler.vm.corebytecode
 
-local envMod: any = require("nupp.compiler.project.env")
-local checker: any = require("nupp.compiler.check")
+local envMod: any = nupp.compiler.project.env
+local checker: any = nupp.compiler.check
 
 -- What a listing reports as the backend that lowered it.
 export const BACKEND = "core"

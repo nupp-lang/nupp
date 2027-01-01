@@ -7,7 +7,7 @@ import nupp.io.internal.bytes.{Reader, Writer}
 
 import io.internal.fileviews
 
-local bindings: Provider = require("nupp.runtime.bindings.files")
+local bindings: Provider = nupp.runtime.bindings.files
 
 local MODES: {[string]: boolean} = {r = true, w = true, a = true, ["r+"] = true, ["w+"] = true, ["a+"] = true}
 local ORIGINS: {[string]: messages.Origin} = {set = "set", cur = "current", ["end"] = "end"}

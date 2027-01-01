@@ -21,7 +21,7 @@ because the compiler answers most of it directly. What the bootstrap installs is
 `install`, below.
 ]]
 
-local bitops: any = require("nupp.runtime.bitops")
+local bitops: any = nupp.runtime.bitops
 
 const band = bitops.band
 const bnot = bitops.bnot

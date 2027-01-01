@@ -49,8 +49,8 @@ import nupp.core.projectpieces
 import nupp.core.sharedcache
 import nupp.compiler.project.nativeplaincodec
 
-local checker: any = require("nupp.compiler.check")
-local environment: any = require("nupp.compiler.project.env")
+local checker: any = nupp.compiler.check
+local environment: any = nupp.compiler.project.env
 require("nupp.compiler.hostservices")
 
 -- The provider a task scope's worker calls reach (nupp.runtime.scheduler).

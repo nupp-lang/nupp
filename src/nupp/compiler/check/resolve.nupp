@@ -35,7 +35,7 @@ import nupp.compiler.check.typeequalities
 import nupp.compiler.types.fixedwidth
 import nupp.compiler.syntax.syntaxfields
 
-local generics = require("nupp.compiler.types.generics")
+local generics = nupp.compiler.types.generics
 
 --- The ownership type constructors, by the name each is written with.
 -- The C status constructors. `Success<T, N>` says the call succeeded when it
