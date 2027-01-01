@@ -31,9 +31,9 @@ import nupp.compiler.types.associated
 import nupp.compiler.types
 import nupp.compiler.syntax.syntaxfields
 import nupp.compiler.constructors
+import nupp.compiler.check.state.{Checker, Definition, Scope}
 
 -- Named by its whole path: the folder's own module is not loaded for it.
-const checkState = require("nupp.compiler.check.state")
 
 -- Which reifiable primitives C admits as a bitfield base: the integer ones and
 -- `bool`. `number` and `float` lower to `double` and `float`, which have no bitfield
@@ -378,7 +378,7 @@ end
 --- callee, and say so where the call is made.
 ---
 --- @param c the run's state
-export function checkEffectConformance(c: checkState.Checker): nil
+export function checkEffectConformance(c: Checker): nil
     for _, obligation in ipairs(c.conformanceEffects or {}) do
         local owner, name = obligation.owner, obligation.name
         local wants = obligation.want.tag == "intersection" and obligation.want.members or {obligation.want}
@@ -439,7 +439,7 @@ end
 --- @param insertBefore an edit putting text in front of a token
 --- @param validateAnnotation checks one application against what it names
 export function install(
-    c: checkState.Checker,
+    c: Checker,
     reifiableField: function(t: Type, isCdef: boolean?): boolean,
     fix: function(title: string, ...: any): any,
     insertBefore: function(tok: any, text: string): any,
@@ -2572,10 +2572,7 @@ export function install(
                 for name, signatures in pairs(signaturesByName) do
                     local declared = #signatures == 1 and signatures[1] or types.intersection(signatures)
                     local entryNode = declarations[name]
-                    local definition = c.definition(
-                        syntaxfields.InlineMethod.name(view, entryNode),
-                        kind
-                    ) as checkState.Definition
+                    local definition = c.definition(syntaxfields.InlineMethod.name(view, entryNode), kind) as Definition
                     definition.type = declared
                     entryNode.inlineDefinition = definition
                     if kind == "method" then
@@ -3650,7 +3647,7 @@ export function install(
             -- declarations stands between it and them.
             if deferred and stat.declKind == "record" and not stat.isAnnotationDefinition then
                 local declScope = c.scope
-                c.scope = declScope.parent as checkState.Scope
+                c.scope = declScope.parent as Scope
                 -- What surrounds the statement travels with it: an `@allow` or an
                 -- `@unsafe` written on the declaration covers its bodies wherever
                 -- they are checked.
