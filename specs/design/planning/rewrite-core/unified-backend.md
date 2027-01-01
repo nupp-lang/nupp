@@ -2005,6 +2005,35 @@ proof pass can remove it after a guard on the same field. A clear
 through a local alias invalidates that proof. A map's private backing
 array is never accessible as a word array.
 
+A [local record](../../../../tests/compiler/ir/arrayrecords.nupp)
+returned by a constructor can also lend its word arrays. The binder
+marks only the fields the caller uses. Right after construction, the
+caller saves a pointer to each of those descriptors in field order.
+Growth can change the data address. Each access reads it through the
+descriptor. The record remains the sole owner and releases the buffers
+on success and failure.
+
+The initial length is unknown. A successful push or a length guard can
+prove a later access safe. A clear or a call that may resize the array
+invalidates the old proof. The tests replay the proofs and compare the
+failure position with the bracket in the source.
+
+### Structured regions
+
+The [parser](../../../../src/compiler/edit/statements.nupp) reserves a
+[region row](../../../../src/compiler/edit/regionrows.nupp) before it
+descends into a loop or conditional. The row records three action
+positions. The header introduces the region. The alternate starts its
+second arm. The finish is the first action outside it. A loop has equal
+alternate and finish positions. In an `elseif` chain, each new header
+starts its parent's alternate arm and all the rows share one finish.
+
+Only declarations with structured regions allocate these columns.
+Binding can replace a predicate while retaining its row ID. Local map
+narrowing, the binder and graph lowering read the same boundaries.
+The [nested control test](../../../../tests/compiler/ir/postordercases.nupp)
+checks the columns and executes all three paths.
+
 ### Postorder syntax storage
 
 The [parser](../../../../src/compiler/edit/postorder.nupp) stores a token
@@ -2115,6 +2144,16 @@ an empty fragment cache per target. The pinned compiler ran the driver.
 The times exclude source capture, linking and launch. Compiling roots
 separately produced 141 distinct code variants per target because call
 distances can differ. Neither count estimates the final compiler size.
+
+On `563ea7f4d`, the same driver found 125 roots. One compiled unchanged
+and 62 compiled after translation, including seven without bodies.
+The combined build selected 163 functions once each. The comparison
+covers a different set of inputs from the earlier experiment.
+
+| Target | Body bytes | Slot bytes | Bind | Compile |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64 | 57,112 | 177,152 | 658 ms | 811 ms |
+| x64 | 59,620 | 179,200 | 682 ms | 813 ms |
 
 ### Returning text in a record
 

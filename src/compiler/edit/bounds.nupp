@@ -140,7 +140,9 @@ local function maxLength(g: control.Graph, owner: integer): integer
     end
     local params, growing = g.arrayParams, g.growing
 
-    return ((params and params[owner]) or (growing and growing[owner])) and flow.MAX_LENGTH or assert(g.arrays)[owner]
+    return ((params and params[owner]) or (growing and growing[owner]) or (g.fieldViews and g.fieldViews[owner]))
+        and flow.MAX_LENGTH
+        or assert(g.arrays)[owner]
 end
 
 local function mutate(g: control.Graph, s: State, owner: integer, kind: integer): nil
@@ -235,7 +237,7 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         s.lo[v], s.hi[v] = owner, owner
     elseif k == flow.LIST then
         local size = assert(g.arrays)[owner]
-        resize(s, owner, size, size)
+        resize(s, owner, size, g.fieldViews and g.fieldViews[owner] and flow.MAX_LENGTH or size)
     elseif k == flow.DECODE or k == flow.SPAN_WRITE then
         -- The borrowed source span cannot alias the destination. Even
         -- an absent result can leave partial output in the destination.
@@ -560,6 +562,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         arrays = g.arrays,
         arrayParams = g.arrayParams,
         arrayFields = g.arrayFields,
+        fieldViews = g.fieldViews,
         growing = g.growing,
         resultOwner = g.resultOwner,
         aliasResult = g.aliasResult,

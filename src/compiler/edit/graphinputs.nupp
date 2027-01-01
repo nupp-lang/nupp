@@ -41,6 +41,11 @@ export type Inputs = {
     mapCalls: {[integer]: integer}?,
     arrayParams: {[integer]: integer}?,
     arrayFields: {[integer]: integer}?,
+    -- A local view holds only a pointer to a descriptor inside its owner.
+    fieldViews: {[integer]: {
+        parent: integer,
+        slot: integer
+    }}?,
     managedResult: tokens.Managed?,
     ownedManaged: {[integer]: tokens.Managed}?,
     ownedText: {[integer]: integer}?,
@@ -78,7 +83,7 @@ end
 export function owned(g: Inputs, b: rows.Body, maps: {[integer]: boolean}): {[integer]: string}
     local keys = g.ownedRecords
     if not keys then
-        assert(not g.ownedWidths and not g.recordSizes and not g.ownedManaged and not g.ownedText)
+        assert(not g.ownedWidths and not g.recordSizes and not g.ownedManaged and not g.ownedText and not g.fieldViews)
         return {}
     end
     local widths, sizes = assert(g.ownedWidths), assert(g.recordSizes)
@@ -94,9 +99,28 @@ export function owned(g: Inputs, b: rows.Body, maps: {[integer]: boolean}): {[in
         assert((field == 1 or field == 2) and keys[owner] and widths[owner] == 2 and not managed[owner])
     end
     local arrays = assert(g.arrays)
+    local views = g.fieldViews or {}
+    local used: {[integer]: integer} = {}
+    for owner, view in pairs(views) do
+        local parent, slot = view.parent, view.slot
+        assert(math.type(owner) == "integer" and math.type(parent) == "integer" and parent < owner)
+        assert(math.type(slot) == "integer" and slot >= 1 and slot <= assert(widths[parent]))
+        local layout = assert(managed[parent])
+        local bit = 1 << (slot - 1)
+        assert(layout.arrays & bit ~= 0 and layout.maps & bit == 0 and ((used[parent] or 0) & bit) == 0)
+        used[parent] = (used[parent] or 0) | bit
+        assert(arrays[owner] == 0 and not keys[owner] and owner ~= g.resultOwner)
+        assert(not (g.arrayParams and g.arrayParams[owner]) and not (g.growing and g.growing[owner]))
+        assert(not (g.byteArrays and g.byteArrays[owner]) and not maps[owner])
+    end
     local producers: {[integer]: boolean} = {}
     for i, op in ipairs(b.operations) do
-        if op.kind == flow.RESULT_CALL or op.kind == flow.MANAGED_CALL or op.kind == flow.TEXT_RECORD_CALL then
+        if op.kind == flow.LIST then
+            local view = views[b.numbers[i]]
+            if view then
+                assert(producers[view.parent], "array view before record construction")
+            end
+        elseif op.kind == flow.RESULT_CALL or op.kind == flow.MANAGED_CALL or op.kind == flow.TEXT_RECORD_CALL then
             local owner = b.numbers[i]
             local layout = managed[owner]
             assert((op.kind == flow.TEXT_RECORD_CALL) == (text[owner] ~= nil))

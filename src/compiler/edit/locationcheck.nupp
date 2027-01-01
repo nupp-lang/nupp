@@ -332,6 +332,31 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
             if ins.kind ~= flow.MANAGED_CALL then
                 assert(not (ins.secondOwner and records[ins.secondOwner]))
             end
+            local view = g.fieldViews and g.fieldViews[ins.owner]
+            if view then
+                assert(
+                    ins.kind == flow.LIST
+                    or ins.kind == flow.LENGTH
+                    or ins.kind == flow.LOAD
+                    or ins.kind == flow.BOUNDS
+                    or ins.kind == flow.PUSH
+                    or ins.kind == flow.CLEAR
+                    or ins.kind == flow.STORE
+                    or ins.kind == flow.POP
+                )
+            end
+            if ins.kind == flow.LIST and view then
+                local parent, slot = view.parent, view.slot
+                assert(ins.viewParent == parent and ins.field == slot)
+                assert(parent < ins.owner and not results[parent] and growing[parent] and records[parent])
+                assert(slot > 0 and slot <= assert(assert(g.ownedWidths)[parent]))
+                local layout = assert(managed[parent])
+                local bit = 1 << (slot - 1)
+                assert(layout.arrays & bit ~= 0 and layout.maps & bit == 0)
+                assert(arrays[ins.owner] == 0 and not growing[ins.owner] and not params[ins.owner])
+            else
+                assert(not ins.viewParent)
+            end
             if ins.kind == flow.LIST or ins.kind == flow.ARGARRAY then
                 allocated += 1
                 assert(i == 1 and ins.owner == allocated and (params[allocated] ~= nil) == (ins.kind == flow.ARGARRAY))

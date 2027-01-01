@@ -104,7 +104,7 @@ local function maxLength(g: control.Graph, owner: integer): integer
     end
     local params = g.arrayParams or {}
     local growing = g.growing or {}
-    if params[owner] or growing[owner] then
+    if params[owner] or growing[owner] or g.fieldViews and g.fieldViews[owner] then
         return flow.MAX_LENGTH
     end
 
@@ -287,7 +287,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
     elseif k == flow.LIST or k == flow.ARGARRAY then
         local owner = b.numbers[at]
         invalidate(s, owner, false, false)
-        if k == flow.ARGARRAY then
+        if k == flow.ARGARRAY or g.fieldViews and g.fieldViews[owner] then
             setRange(s, -owner, 0, maxLength(g, owner))
         else
             local n = assert(g.arrays)[owner]

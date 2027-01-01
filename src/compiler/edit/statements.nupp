@@ -3,6 +3,7 @@
 import compiler.edit.nameguards
 import compiler.edit.bitwise
 import compiler.edit.infix
+import compiler.edit.regionrows
 import compiler.edit.tokens
 import compiler.edit.tokenvalue
 import compiler.edit.typesyntax
@@ -25,14 +26,26 @@ export type GuardTerm = {
 export type Region = {
     test: Expression,
     tail: {GuardTerm}?,
-    alternate: integer,
-    finish: integer
+    id: integer
 }
+
+-- Most declarations have no structured control flow.
+export type Builder = {ranges: regionrows.Columns?}
+
+local function reserve(builder: Builder, header: integer): integer
+    local rows = builder.ranges
+    if not rows then
+        rows = regionrows.new()
+        builder.ranges = rows
+    end
+
+    return regionrows.open(rows, header)
+end
 
 -- Predicate calls and optional narrowing are bound on the first test.
 -- Remaining terms can only contain scalar comparisons or booleans.
 export function bindRegion(region: Region, test: Expression, resolve: function(tokens.Token): tokens.Token): Region
-    local bound: Region = {test = test, alternate = region.alternate, finish = region.finish}
+    local bound: Region = {test = test, id = region.id}
     local tail = region.tail
     if tail then
         local terms: {GuardTerm} = {}
@@ -72,6 +85,7 @@ export type Action = {
     recordResult: string?,
     recordSize: integer?,
     managedResult: tokens.Managed?,
+    arrayViews: integer?,
     byteView: boolean?,
     byteArray: boolean?,
     immutable: boolean?,
@@ -264,7 +278,7 @@ end
 
 -- Each comparison in the last and-group must succeed. Emit a guard
 -- for earlier alternatives so any success skips the entire final group.
-local function assertion(c: Cursor, key: tokens.Token, actions: {Action}): ({Expression}, string?)
+local function assertion(c: Cursor, key: tokens.Token, actions: {Action}, builder: Builder): ({Expression}, string?)
     local first = comparison(c)
     local tail = guardTail(c, first, true)
     local message: string? = nil
@@ -290,7 +304,11 @@ local function assertion(c: Cursor, key: tokens.Token, actions: {Action}): ({Exp
             prefix[i] = tail[i]
         end
         local at = #actions + 1
-        local region: Region = {test = first, tail = prefix, alternate = at + 1, finish = at + 2}
+        local id = reserve(builder, at)
+        local rows = assert(builder.ranges)
+        regionrows.split(rows, id, at + 1)
+        regionrows.close(rows, id, at + 2)
+        local region: Region = {test = first, tail = prefix, id = id}
         actions[at] = {kind = "if", key = key, region = region, fields = {}, args = {}}
         first = tail[lastOr].test
     end
@@ -306,7 +324,7 @@ export function arrayMethod(kind: string): boolean
     return kind == "clear" or kind == "push" or kind == "pop"
 end
 
-local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}): Action
+local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}, builder: Builder): Action
     local binding = take(c, "local")
     local scalar = false
     local byteArray: boolean? = nil
@@ -453,7 +471,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         expect(c, ")")
     elseif key.text == "assert" and take(c, "(") then
         kind = "assert"
-        args, assertionMessage = assertion(c, key, actions)
+        args, assertionMessage = assertion(c, key, actions, builder)
     elseif take(c, ":") then
         if not nameguards.qualified(key.text) then
             reject(c.source, key.at, "expected an array name")
@@ -530,7 +548,7 @@ end
 
 -- Evaluate the extent once. A private induction value stays separate
 -- from the per-iteration names, including when a body assigns to one.
-local function iteration(c: Cursor, actions: {Action}): (Region, Action)
+local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Region, Action)
     local header = advance(c)
     local index = name(c)
     local element = take(c, ",") and name(c) or nil
@@ -563,7 +581,7 @@ local function iteration(c: Cursor, actions: {Action}): (Region, Action)
     expect(c, "do")
     bind(counter, {text = "0", at = at})
     local test: Expression = {left = counter, right = limit, op = "<", operatorAt = at}
-    local loop: Region = {test = test, alternate = 0, finish = 0}
+    local loop: Region = {test = test, id = reserve(builder, #actions + 1)}
     actions[
         #actions + 1
     ] = {
@@ -594,6 +612,7 @@ export function sequence(
     layouts: Layouts,
     inputs: {string},
     actions: {Action},
+    builder: Builder,
     depth: integer,
     booleanResult: boolean
 ): (boolean, boolean)
@@ -665,17 +684,19 @@ export function sequence(
             if depth >= 16 then
                 reject(c.source, token.at, "control nesting exceeds 16")
             end
-            local loop, step = iteration(c, actions)
-            local _, exits = sequence(c, layouts, inputs, actions, depth + 1, booleanResult)
+            local loop, step = iteration(c, actions, builder)
+            local _, exits = sequence(c, layouts, inputs, actions, builder, depth + 1, booleanResult)
             expect(c, "end")
             if not exits then
                 actions[#actions + 1] = step
             end
-            loop.finish, loop.alternate = #actions + 1, #actions + 1
+            local rows = assert(builder.ranges)
+            regionrows.split(rows, loop.id, #actions + 1)
+            regionrows.close(rows, loop.id, #actions + 1)
             structured = true
         elseif kind == "while" or kind == "if" then
             -- An elseif opens a nested false arm but shares the final end.
-            local chain: {Region} = {}
+            local chain: {integer} = {}
             local complete = kind == "if"
             repeat
                 local header = advance(c)
@@ -685,23 +706,24 @@ export function sequence(
                 local test, callee, args = infix.guard(c)
                 local tail = guardTail(c, test)
                 expect(c, kind == "while" and "do" or "then")
-                local region: Region = {test = test, tail = tail, alternate = 0, finish = 0}
-                chain[#chain + 1] = region
+                local id = reserve(builder, #actions + 1)
+                local region: Region = {test = test, tail = tail, id = id}
+                chain[#chain + 1] = id
                 actions[
                     #actions + 1
                 ] = {kind = kind, key = header, fields = {}, args = args or {}, region = region, callee = callee}
-                local _, exits = sequence(c, layouts, inputs, actions, depth + #chain, booleanResult)
+                local _, exits = sequence(c, layouts, inputs, actions, builder, depth + #chain, booleanResult)
                 complete = complete and exits
-                region.alternate = #actions + 1
+                regionrows.split(assert(builder.ranges), id, #actions + 1)
             until kind ~= "if" or c.token.text ~= "elseif"
             if kind == "if" and take(c, "else") then
-                local _, exits = sequence(c, layouts, inputs, actions, depth + #chain, booleanResult)
+                local _, exits = sequence(c, layouts, inputs, actions, builder, depth + #chain, booleanResult)
                 complete = complete and exits
             else
                 complete = false
             end
-            for _, region in ipairs(chain) do
-                region.finish = #actions + 1
+            for _, id in ipairs(chain) do
+                regionrows.close(assert(builder.ranges), id, #actions + 1)
             end
             expect(c, "end")
             if complete and (c.token.text == "end" or c.token.text == "else" or c.token.text == "elseif") then
@@ -709,7 +731,7 @@ export function sequence(
             end
             structured = true
         else
-            local a = action(c, layouts, inputs, actions)
+            local a = action(c, layouts, inputs, actions, builder)
             actions[#actions + 1] = a
             structured = structured
                 or a.callee ~= nil

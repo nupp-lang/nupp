@@ -86,8 +86,13 @@ export function adoption(): nil
     end
     for i, d in ipairs(declarations) do
         if d.structured then
+            local ranges = d.ranges
+            local size = ranges and #ranges.headers or 0
             local graph = sourcegraph.lower(d, signatures)
             control.verify(graph, signatures)
+            if d.textSlice then
+                assert(d.ranges == ranges and (not ranges or #ranges.headers == size))
+            end
             graphs[d.name] = graph
         else
             leaves[d.name] = ir.check(d.source, d, {})
