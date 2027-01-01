@@ -11,7 +11,7 @@ A Lua example in the docs often says what it prints, and nothing runs it.
 each `lua` one, but runs neither, so a claim about output is only as true
 as the last person who ran it by hand. On
 [#860](https://github.com/nupp-lang/nupp/pull/860) a reviewer ran the
-examples in `docs/learn/language/lua-differences.md` and found two that
+examples in the page on differences from Lua and found two that
 the core contradicts: a weak table example says `false here` where the
 core prints `true`, and `io.popen` is said to give a userdata whose
 `tostring` is `file (process PID)` where the core gives a table.
