@@ -12,16 +12,15 @@ import io.internal.files.messages
 import io.internal
 import bytes.span.{Span}
 
-import io.internal.files
-
 -- Its own modules, whose names this file uses for something else.
+local pathModule = require("io.internal.files.path")
 
 local provider: contracts.Provider = require("nupp.runtime.bindings.files")
 
 export type FileKind = messages.FileKind
 export type AppDir = messages.AppDir
 export type FsCaps = messages.FsCaps
-export type Path = files.path.Path
+export type Path = pathModule.Path
 export type TemporaryPath = contracts.TemporaryPath
 
 local organization: string?
@@ -58,8 +57,8 @@ local function shown(path: any): string
 end
 
 export function setappid(neworganization: string, newapp: string): nil
-    files.path.encodeid(neworganization, "organization")
-    files.path.encodeid(newapp, "app")
+    pathModule.encodeid(neworganization, "organization")
+    pathModule.encodeid(newapp, "app")
     if neworganization ~= organization or newapp ~= app then
         roots = {}
     end
