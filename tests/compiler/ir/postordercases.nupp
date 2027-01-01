@@ -1,0 +1,178 @@
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.infix
+import compiler.edit.modules
+import compiler.edit.postorder
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.tokenarena
+import compiler.edit.tokens
+import compiler.edit.workspace
+
+const ROOT = "postorderapp"
+const MODEL = "export const BIAS: i64 = 3"
+const UPDATED = "export const BIAS: i64 = 4"
+const PROGRAM = [[import model
+export function compute(x: i64, y: i64): i64
+    return (x + y * model.BIAS) - 1
+end]]
+
+local function denseNodes(): nil
+    local nodes = postorder.new()
+    assert(postorder.append(nodes, 7, 0) == 1)
+    assert(postorder.append(nodes, 9, 0) == 2)
+    assert(postorder.append(nodes, 8, 2) == 3)
+    assert(postorder.append(nodes, 11, 0) == 4)
+    assert(postorder.append(nodes, 10, 2) == 5)
+    assert(table.concat(nodes.tokens, ",") == "7,9,8,11,10")
+    assert(table.concat(nodes.children, ",") == "0,0,2,0,2")
+    assert(table.concat(nodes.first, ",") == "1,2,1,4,1")
+
+    assert(not pcall(postorder.append, nodes, 12, 2))
+    assert(#nodes.tokens == 5 and #nodes.children == 5 and #nodes.first == 5)
+    postorder.truncate(nodes, 3)
+    assert(table.concat(nodes.tokens, ",") == "7,9,8")
+    assert(table.concat(nodes.children, ",") == "0,0,2")
+    assert(table.concat(nodes.first, ",") == "1,2,1")
+    assert(postorder.append(nodes, 13, 1) == 4 and nodes.first[4] == 1)
+    assert(not pcall(postorder.truncate, nodes, 5))
+    postorder.truncate(nodes, 0)
+    assert(#nodes.tokens == 0 and #nodes.children == 0 and #nodes.first == 0)
+end
+
+local function unavailable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function check(d: source.Declaration, x: integer, y: integer, expected: integer, fault: string?): nil
+    local graph = sourcegraph.lower(d)
+    control.verify(graph, {})
+    local value, site = evaluator.evaluate(graph, x, y, unavailable)
+    assert(value == expected and site == (fault and assert(d.text:find(fault, 1, true)) or 0))
+end
+
+local function parsedTree(): nil
+    local text = [[export function compute(x: i64, y: i64): i64
+    return (x + y * 2) - 1
+end]]
+    local module = source.parseModule(text)
+    local syntax = module.expressions
+    local range = assert(module.functions[1].body[1].left.infix)
+    assert(range.syntax == syntax)
+    assert(range.last - range.first + 1 == 7)
+    local words: {string} = {"x", "y", "2", "*", "+", "1", "-"}
+    local children: {integer} = {0, 0, 0, 2, 2, 0, 2}
+    local starts: {integer} = {1, 2, 3, 2, 1, 6, 1}
+    for i, word in ipairs(words) do
+        local row = range.first + i - 1
+        local term = tokens.term(range, row)
+        local raw, at = tokenarena.read(syntax.arena, syntax.nodes.tokens[row])
+        assert(term.text == word and raw == word and term.at == at)
+        assert(syntax.nodes.children[row] == children[i])
+        assert(syntax.nodes.first[row] == range.first + starts[i] - 1)
+    end
+    assert(#syntax.nodes.tokens == 7)
+    local d = modules.resolve(ROOT, {[ROOT] = text})[1]
+    check(d, 4, 5, 13)
+    check(d, math.maxinteger, math.maxinteger, 0, "* 2")
+    check(d, math.maxinteger, 1, 0, "+ y")
+end
+
+local function lookahead(): nil
+    local cursor = tokens.cursor("if x + y * 2 < 3 then local n = 1 end")
+    tokens.advance(cursor)
+    local ordinal, token = cursor.ordinal, cursor.token
+    assert(not infix.startsDecision(cursor))
+    assert(cursor.ordinal == ordinal and cursor.token == token)
+    assert(#cursor.syntax.nodes.tokens == 0 and #cursor.syntax.nodes.children == 0 and #cursor.syntax.nodes.first == 0)
+    assert(next(cursor.syntax.operands) == nil)
+
+    local text = [[export function compute(x: i64, y: i64): i64
+    if x + y * 2 < 10 then
+        return x
+    else
+        return y
+    end
+end]]
+    local module = source.parseModule(text)
+    local range = assert(module.functions[1].body[1].left.infix)
+    local nodes = module.expressions.nodes
+    assert(range.last - range.first + 1 == 5)
+    local ordinals: {[integer]: boolean} = {}
+    for row = range.first, range.last do
+        ordinals[nodes.tokens[row]] = true
+    end
+    local retained: integer = 0
+    for _, ordinal in ipairs(nodes.tokens) do
+        if ordinals[ordinal] then
+            retained += 1
+        end
+    end
+    assert(retained == 5, "speculation duplicated the comparison expression")
+    local d = modules.resolve(ROOT, {[ROOT] = text})[1]
+    check(d, 1, 2, 1)
+    check(d, 7, 2, 2)
+end
+
+local function rebind(): nil
+    local work = workspace.open(ROOT, "arm64", 1)
+    local original = assert(workspace.refresh(work, {[ROOT] = PROGRAM, model = MODEL}))
+    local before = assert(work.units[ROOT])
+    local syntax = before.syntax.expressions
+    local parsed = assert(before.syntax.functions[1].body[1].left.infix)
+    local rawNode = parsed.first + 2
+    assert(tokens.term(parsed, rawNode).text == "model.BIAS")
+
+    local first = assert(before.declarations[1].body[1].left.infix)
+    local firstOverride = assert(first.overrides)
+    assert(first.syntax == syntax and first.first == parsed.first and first.last == parsed.last)
+    assert(tokens.term(first, rawNode).text == "3" and firstOverride[rawNode] ~= nil)
+    assert(firstOverride[parsed.first] == nil and firstOverride[parsed.last] == nil)
+    check(before.declarations[1], 4, 5, 18)
+
+    local edited = assert(workspace.edit(work, "model", UPDATED))
+    local after = assert(work.units[ROOT])
+    local second = assert(after.declarations[1].body[1].left.infix)
+    assert(after.syntax.expressions == syntax and second.syntax == syntax and after ~= before)
+    assert(tokens.term(second, rawNode).text == "4" and tokens.term(first, rawNode).text == "3")
+    assert(assert(second.overrides) ~= firstOverride and tokens.term(parsed, rawNode).text == "model.BIAS")
+    check(after.declarations[1], 4, 5, 23)
+
+    local units = work.units
+    assert(not pcall(workspace.edit, work, "model", "export const BIAS: string = \"wrong\""))
+    assert(work.current == edited and work.units == units and assert(work.units[ROOT]).syntax.expressions == syntax)
+    assert(tokens.term(second, rawNode).text == "4" and tokens.term(first, rawNode).text == "3")
+
+    local undo = assert(workspace.edit(work, "model", MODEL))
+    local restored = assert(work.units[ROOT])
+    assert(undo.entries[1].key == original.entries[1].key and restored.syntax.expressions == syntax)
+    check(restored.declarations[1], 4, 5, 18)
+    assert(tokens.term(second, rawNode).text == "4" and tokens.term(parsed, rawNode).text == "model.BIAS")
+    workspace.close(work)
+end
+
+local function limits(): nil
+    -- The term budget belongs to one expression, not the entire module.
+    local full = "x" .. string.rep(" + x", 63)
+    local c = tokens.cursor(full .. ", " .. full .. ", " .. full .. " + x")
+    tokens.advance(c)
+    local first = assert(infix.parse(c).infix)
+    tokens.expect(c, ",")
+    local second = assert(infix.parse(c).infix)
+    assert(first.first == 1 and first.last == 127)
+    assert(second.first == 128 and second.last == 254)
+    assert(second.syntax.nodes.first[second.last] == second.first)
+    assert(tokens.term(second, second.first).text == "x")
+    assert(not pcall(tokens.term, second, first.last))
+    tokens.expect(c, ",")
+    local ok, reason = pcall(infix.parse, c)
+    assert(not ok and tostring(reason):find("scalar expression exceeds 127", 1, true))
+end
+
+export function adoption(): nil
+    denseNodes()
+    limits()
+    parsedTree()
+    lookahead()
+    rebind()
+end

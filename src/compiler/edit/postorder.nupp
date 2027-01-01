@@ -1,0 +1,45 @@
+-- Dense postorder syntax columns. Each subtree is one interval ending at
+-- its root, and its children are adjacent subtrees immediately before it.
+export type Nodes = {
+    tokens: {integer},
+    children: {integer},
+    first: {integer}
+}
+
+export function new(): Nodes
+    return {tokens = {}, children = {}, first = {}}
+end
+
+export function append(nodes: Nodes, ordinal: integer, children: integer): integer
+    assert(ordinal > 0 and children >= 0)
+    local count = #nodes.tokens
+    assert(#nodes.children == count and #nodes.first == count)
+    assert(children <= count, "postorder child underflow")
+    local row = count + 1
+    local first: integer = row
+    local remaining: integer = children
+    while remaining > 0 do
+        local child = first - 1
+        assert(child > 0, "postorder child underflow")
+        first = nodes.first[child]
+        assert(first > 0 and first <= child, "invalid postorder subtree start")
+        remaining -= 1
+    end
+
+    nodes.tokens[row] = ordinal
+    nodes.children[row] = children
+    nodes.first[row] = first
+
+    return row
+end
+
+export function truncate(nodes: Nodes, count: integer): nil
+    local size = #nodes.tokens
+    assert(count >= 0 and count <= size)
+    assert(#nodes.children == size and #nodes.first == size)
+    for i = size, count + 1, -1 do
+        table.remove(nodes.tokens, i)
+        table.remove(nodes.children, i)
+        table.remove(nodes.first, i)
+    end
+end

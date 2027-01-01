@@ -8,6 +8,7 @@ import compiler.edit.keywords
 import compiler.edit.lexeme
 import compiler.edit.literals
 import compiler.edit.tokenarena
+import compiler.edit.postorder
 
 export type IndexOperand = {
     text: string,
@@ -27,9 +28,20 @@ export type Term = {
     bracket: integer?,
     index: Index?
 }
+export type Syntax = {
+    arena: tokenarena.Arena,
+    nodes: postorder.Nodes,
+    operands: {[integer]: Term}
+}
+export type Range = {
+    syntax: Syntax,
+    first: integer,
+    last: integer,
+    overrides: {[integer]: Term}?
+}
 export type Token = {
     internal: boolean?,
-    infix: {Term}?,
+    infix: Range?,
     widenByte: boolean?,
     literal: string?,
     text: string,
@@ -37,8 +49,31 @@ export type Token = {
     bracket: integer?,
     index: Index?
 }
-export function fromTerm(term: Term): Token
-    return {text = term.text, at = term.at, bracket = term.bracket, index = term.index, widenByte = term.widenByte}
+-- Operators and ordinary operands use the original token. Only compound
+-- or normalized operands and changed bindings need additional storage.
+export function term(range: Range, id: integer): Token
+    assert(id >= range.first and id <= range.last)
+    local syntax, bound = range.syntax, range.overrides
+    local value = bound and bound[id] or syntax.operands[id]
+    if value then
+        return {
+            text = value.text,
+            at = value.at,
+            bracket = value.bracket,
+            index = value.index,
+            widenByte = value.widenByte
+        }
+    end
+    local raw, at = tokenarena.read(syntax.arena, syntax.nodes.tokens[id])
+
+    return {text = raw, at = at}
+end
+
+export function rewind(syntax: Syntax, count: integer): nil
+    for i = #syntax.nodes.tokens, count + 1, -1 do
+        syntax.operands[i] = nil
+    end
+    postorder.truncate(syntax.nodes, count)
 end
 
 export type Import = {
@@ -78,6 +113,7 @@ export type Cursor = {
     byteSpan: string?,
     source: string,
     arena: tokenarena.Arena,
+    syntax: Syntax,
     ordinal: integer,
     token: Token
 }
@@ -92,13 +128,15 @@ export function reject(source: string, at: integer, message: string): never
 end
 
 export function cursor(text: string): Cursor
-    return {source = text, arena = tokenarena.new(text), ordinal = 0, token = {text = "", at = 1}}
+    local arena = tokenarena.new(text)
+    local syntax: Syntax = {arena = arena, nodes = postorder.new(), operands = {}}
+    return {source = text, arena = arena, syntax = syntax, ordinal = 0, token = {text = "", at = 1}}
 end
 
 -- Speculative reads extend the same immutable token prefix. Commit only
 -- the position, leaving the parser's context on the original cursor.
 export function lookahead(c: Cursor): Cursor
-    return {source = c.source, arena = c.arena, ordinal = c.ordinal, token = c.token}
+    return {source = c.source, arena = c.arena, syntax = c.syntax, ordinal = c.ordinal, token = c.token}
 end
 
 export function accept(c: Cursor, look: Cursor): nil
@@ -370,8 +408,8 @@ end
 export function references(t: Token, key: string): boolean
     local infix = t.infix
     if infix then
-        for _, part in ipairs(infix) do
-            if references(fromTerm(part), key) then
+        for i = infix.first, infix.last do
+            if infix.syntax.nodes.children[i] == 0 and references(term(infix, i), key) then
                 return true
             end
         end

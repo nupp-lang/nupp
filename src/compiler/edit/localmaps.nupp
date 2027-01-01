@@ -26,8 +26,10 @@ local function check(text: string, maps: Maps, token: tokens.Token?): nil
     end
     local terms = token.infix
     if terms then
-        for _, term in ipairs(terms) do
-            check(text, maps, tokens.fromTerm(term))
+        for id = terms.first, terms.last do
+            if terms.syntax.nodes.children[id] == 0 then
+                check(text, maps, tokens.term(terms, id))
+            end
         end
         return
     end

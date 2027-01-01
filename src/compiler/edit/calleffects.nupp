@@ -25,7 +25,8 @@ local function mayFail(t: tokens.Token?): boolean
     end
     local parts = t.infix
     if parts then
-        for _, term in ipairs(parts) do
+        for id = parts.first, parts.last do
+            local term = tokens.term(parts, id)
             if term.bracket or arithmetic.classify(term.text) then
                 return true
             end

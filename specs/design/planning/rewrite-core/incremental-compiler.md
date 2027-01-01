@@ -183,14 +183,30 @@ used for optimization graphs cannot represent arbitrary source names.
 A failed edit discards the new arena. Unchanged dependencies keep their
 own arenas. Neither an ID nor its numeric order carries across edits.
 
-The seed still stores these columns in integer arrays and builds token
-records for expressions. Postorder node storage and mapped 32-bit
-columns remain open. The two storage modules also need to compile
-through the new front end.
+For scalar infix expressions the parser also builds
+[postorder rows](../../../../src/compiler/edit/postorder.nupp).
+Each row holds a token ordinal, child count and the first row of
+that subtree. In `x + y * 2`, the five rows refer to `x y 2 * +`.
+The multiply covers rows two through four. The addition covers all
+five. The parser jumps over a complete child using its first row.
+Speculative parsing discards its suffix of expression rows while the
+scanned tokens remain available.
+
+Each expression refers to a contiguous interval in that module's
+array. Compound operands such as indexed reads and normalized literals
+keep their extra data separately. When a dependency changes the value
+of an imported constant, the binder records a replacement at that
+operand's row. The original expression, older bindings and operator
+locations stay intact. Type checking and lowering read the bound
+operands in source evaluation order.
+
+The seed still uses integer arrays. Statement and declaration storage,
+mapped 32-bit columns and compilation of these storage modules through
+the new front end remain open.
 
 On the MacBook Pro, parsing 19 module inputs from the name, immediate,
-literal and sharing fixtures averaged 61.2 ms before this change and
-61.5 ms after it. The inputs totaled 29,886 bytes and 48 functions,
+literal and sharing fixtures averaged 61.2 ms before token storage and
+61.5 ms after it, before adding postorder rows. The inputs totaled 29,886 bytes and 48 functions,
 counting shared dependencies each time. Each run used one warmup and
 eight timed passes with source strings in memory. Adjacent pairs of
 passes ranged from 59.3 to 63.4 ms per pass across both runs. That
