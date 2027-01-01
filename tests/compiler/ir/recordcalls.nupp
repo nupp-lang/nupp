@@ -13,7 +13,7 @@ export const CONSUME = PROVIDER .. ".consume"
 export const DIRECT = ROOT .. ".direct"
 export const ALIASED = ROOT .. ".aliased"
 export const CHILD = recordflags.INDEX_CHILD
-const IMPORTS = [[import compiler.edit.cons
+const IMPORTS = [[import catalog
 import compiler.edit.workbudget
 ]]
 const CLIENT = IMPORTS
@@ -23,7 +23,7 @@ export function direct(budget: workbudget.Budget, bias: i64): i64
     return left + budget.left + bias
 end
 
-export function aliased(first: cons.Index, second: cons.Index): i64
+export function aliased(first: catalog.Index, second: catalog.Index): i64
     local left = workbudget.consume(first.budget)
     return left + second.budget.left
 end]]
@@ -146,7 +146,7 @@ export function bad(b: Wrapper): i64
     local result = workbudget.consume(b.other)
     return result
 end]],
-        [[export function bad(index: cons.Index): i64
+        [[export function bad(index: catalog.Index): i64
     local result = workbudget.consume(index.count)
     return result
 end]]

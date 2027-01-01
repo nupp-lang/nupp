@@ -3,9 +3,7 @@
 import compiler.edit.interning
 import compiler.edit.workbudget
 
-export type Index = interning.Index
-
-export function new(budget: workbudget.Budget, collide: boolean): Index
+export function new(budget: workbudget.Budget, collide: boolean): interning.Index
     return {buckets = {}, cells = {}, count = 0, collide = collide, budget = budget}
 end
 
@@ -17,7 +15,7 @@ end
 
 -- The caller owns the nodes. Return the first ID for this exact key or
 -- register the proposed ID. IDs may be sparse.
-export function intern(index: Index, tag: integer, x: integer, y: integer, id: integer): integer
+export function intern(index: interning.Index, tag: integer, x: integer, y: integer, id: integer): integer
     local result = interning.intern(index, tag, x, y, id)
     if index.budget.left < 0 then
         error("sharing budget", 0)

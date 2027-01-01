@@ -276,6 +276,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
         or k == flow.PAIR_CALL
         or k == flow.WORD_PAIR_CALL
         or k == flow.RECORD_CALL
+        or k == flow.SCALAR_CALL and b.numbers[at] == 5
         or k == flow.BYTE_CALL
         or k == flow.BUFFER_CALL
         or k == flow.WORD_TEST
@@ -345,7 +346,7 @@ export function check(g: control.Graph, facts: bounds.Facts, signatures: ir.Sign
         elseif op.kind == flow.WORD_PAIR_CALL then
             leaves[b.names[at]] = b.numbers[at] == 3 and control.WORD_PAIR_THREE or control.WORD_PAIR_FOUR
         elseif op.kind == flow.SCALAR_CALL then
-            leaves[b.names[at]] = b.numbers[at]
+            leaves[b.names[at]] = b.numbers[at] == 5 and control.WIDE_RECORD_CALL or b.numbers[at]
         elseif op.kind == flow.WORD_PRODUCER or op.kind == flow.FORWARD_WORDS then
             leaves[b.names[at]] = control.WORD_PRODUCER
         elseif op.kind == flow.WORD_UPDATE or op.kind == flow.FORWARD_UPDATE then
