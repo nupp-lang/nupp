@@ -53,6 +53,53 @@ local function unexpected(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
+local function copies(g: control.Graph): nil
+    local rows = tokenrows.new()
+    tokenrows.append(rows, tokenrows.WORD, 0, 1, 1)
+    tokenrows.append(rows, tokenrows.WORD, 2, 6, 2)
+    tokenrows.append(rows, tokenrows.NUMBER, 7, 8, 0)
+    tokenrows.append(rows, tokenrows.EOF, 8, 8, 0)
+    local columns = {rows.kinds, rows.starts, rows.stops, rows.nameIds}
+    for first = 0, 4 do
+        for last = first, 4 do
+            local delta = first > 0 and -1 or 2
+            local output = tokenrows.new()
+            tokenrows.append(output, tokenrows.NUMBER, 0, 1, 0)
+            local expected = tokenrows.copy(rows, output, first, last, delta)
+            local actual: {{integer}} = {{tokenrows.NUMBER}, {0}, {1}, {0}}
+            local value, site = evaluator.evaluate(
+                g,
+                0,
+                0,
+                unexpected,
+                {{0, 0, 0, 0}, {0, 0, 0, 0}},
+                nil,
+                first,
+                last,
+                nil,
+                delta,
+                {[1] = columns, [2] = actual}
+            )
+            assert(value == expected and site == 0)
+            local highest: integer = 0
+            for i = first + 1, last do
+                highest = math.max(highest, rows.nameIds[i])
+            end
+            assert(expected == highest)
+            for j, target in ipairs({output.kinds, output.starts, output.stops, output.nameIds}) do
+                assert(#target == last - first + 1 and table.concat(actual[j], ",") == table.concat(target, ","))
+                for i = first + 1, last do
+                    local shift = (j == 2 or j == 3) and delta or 0
+                    assert(target[i - first + 1] == columns[j][i] + shift)
+                end
+            end
+        end
+    end
+    assert.raises(function()
+        tokenrows.copy(rows, tokenrows.new(), 0, 5, 0)
+    end)
+end
+
 local function columns(): nil
     local rows = tokenrows.new()
     assert(tokenrows.position(rows, 0, 1) == 0)
@@ -75,6 +122,7 @@ local function columns(): nil
     local work = workspace.open(ROOT, "arm64", 1)
     local revision = assert(workspace.refresh(work, files))
     local graphs = mapgraphs.resolve(ROOT, files, revision)
+    copies(assert(graphs["compiler.edit.tokenrows.copy"]))
     local caller = assert(graphs[LOOKAHEAD])
     local result, at = evaluator.evaluate(caller, 17, 0, unexpected, nil, graphs)
     assert(result == 6 and at == 0)
@@ -360,6 +408,10 @@ local function edits(): nil
 
     local text = [[a + b - 1 + "é" + b + a]]
     local first = compare(tokenarena.new(""), text)
+    local quoted = compare(tokenarena.new(""), [["one" + a + 1 + a + "two" + ""]])
+    local shifted = compare(quoted, [["one" + a + 23 + 45 + a + "two" + ""]])
+    assert(shifted.prefix > 0 and shifted.reused > shifted.prefix and shifted.pool == quoted.pool)
+    compare(shifted, quoted.text)
     local numeric = compare(first, [[a + b - 100 + "é" + b + a]])
     assert(numeric.pool == first.pool and numeric.values == first.values and numeric.rows ~= first.rows)
     local replaced = compare(first, [[a + b - 1 + "é" + a + a]])

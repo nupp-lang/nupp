@@ -830,7 +830,7 @@ export function read(path: string): string
             or (path == "compiler.edit.statementrows" or path == "compiler.edit.regionrows") and "id"
             or "count"
         local reads, count = rows:gsub(columns .. "%.(%a+)%[" .. index .. "%]", columns .. ".%1[" .. index .. " - 1]")
-        local writes, pushes = reads:gsub(columns .. "%.(%a+)%[row%] = (%a+)", columns .. ".%1:push(%2)")
+        local writes, pushes = reads:gsub("(%a+%.%a+)%[row%] = (%a+)", "%1:push(%2)")
         local result, pops = writes:gsub("table%.remove%(" .. columns .. "%.(%a+)%)", columns .. ".%1:pop()")
         if postorder then
             assert(count == 1 and pushes == 3 and pops == 3)
@@ -841,7 +841,7 @@ export function read(path: string): string
         elseif path == "compiler.edit.statementrows" then
             assert(count == 4 and pushes == 3 and pops == 0)
         else
-            assert(count == 4 and pushes == 4 and pops == 0)
+            assert(count == 8 and pushes == 8 and pops == 0)
         end
         return result
     elseif path == "compiler.edit.egraph" or path == "compiler.edit.bdd" or path == "compiler.edit.bddatoms" then
