@@ -35,6 +35,12 @@ export function classify(d: source.Declaration): (integer, boolean)
         assert(d.byteSpan and d.arrayResult == "bytes" and #d.parameters == 1)
         return control.DIGEST_RESULT, true
     end
+    -- Entry-only. Unary bytes producers receive a single argument at calls.
+    if d.arrayResult == "bytes" and not d.byteSpan and #d.parameters == 2 then
+        assert(parameterMask(d) == 0 and not d.recordWidths and not d.structInputs and not d.span)
+        assert(not d.pairResult and not d.optionalResult and not d.suspended and not d.textInput)
+        return control.BINARY_BYTES, true
+    end
     if d.managedResult then
         assert(d.recordResult and d.arrayResult == "i64" and d.recordSize)
         assert(#d.parameters == 2 and parameterMask(d) == 512 and not d.suspended)

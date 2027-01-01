@@ -79,6 +79,7 @@ export const DIGEST_RESULT: integer = -43
 export const SPAN_PREDICATE: integer = -44
 export const TEXT_SLICE: integer = -45
 export const OPTIONAL_TEXT_SLICE: integer = -46
+export const BINARY_BYTES: integer = -47
 
 export function bytesSignature(inputBytes: boolean?): integer
     if inputBytes == nil then
@@ -325,6 +326,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             if not snapshotPair then
                 if g.byteSpan then
                     assert((g.textSlice or b.arity == 3) and not g.byteMask and paramsByOwner[1] == 1)
+                elseif b.arity == 2 then
+                    assert(not next(paramsByOwner) and not g.byteMask, "expected two scalar inputs to a bytes result")
                 else
                     assert(b.arity == 1)
                 end

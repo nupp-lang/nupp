@@ -572,8 +572,8 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
                 )
             elseif p.arrayResult == "bytes" then
                 assert(
-                    entry.arity == 1 and (entry.boolMask or 0) == 0,
-                    "expected a unary bytes constructor for " .. p.name
+                    (entry.arity == 1 and p.y == 0 or entry.arity == 2 and mask == 0) and (entry.boolMask or 0) == 0,
+                    "expected a matching bytes constructor for " .. p.name
                 )
             end
             extra = "array result:" .. p.arrayResult .. ":" .. extra

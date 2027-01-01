@@ -600,6 +600,7 @@ export function read(path: string): string
         return buffers(result, true, nil)
     elseif path == "compiler.edit.storage"
         or path == "compiler.edit.packedfields"
+        or path == "compiler.edit.immediates"
         or path == "compiler.edit.padding"
     then
         -- Strip only the frozen seed binding. The constructor and its
@@ -608,7 +609,8 @@ export function read(path: string): string
         assert(count == 1)
         local result, signatures = unbound:gsub("%): string", "): bytes")
         local packedFields = path == "compiler.edit.packedfields"
-        assert(signatures == (packedFields and 3 or 1))
+        local expected = packedFields and 3 or path == "compiler.edit.immediates" and 2 or 1
+        assert(signatures == expected)
         return buffers(result, true, packedFields and "values" or nil)
     elseif path == "compiler.edit.literalbytes"
         or path == "compiler.edit.escaped"

@@ -196,11 +196,10 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and (not p.pairResult or mask == 1)
             and (not p.xs or p.x == 0)
             and not p.ys
-            and not p.alias
-            and p.y == 0
+            and (not p.xs or p.y == 0)
             and p.z == nil
             and p.w == nil,
-            "expected one integer or array for " .. p.name
+            "expected one or two integers or one array for " .. p.name
         )
     end
     assert(

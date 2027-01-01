@@ -653,8 +653,8 @@ export function parseModule(text: string): Module
                 if bytesPair or #params ~= 2 or arrayMask ~= 1 or parameterTypes then
                     reject(text, fn.at, "expected (Span<u8>, i64) for a bytes result from span input")
                 end
-            elseif #params ~= 1 then
-                reject(text, fn.at, "expected one i64 or array parameter for a bytes result")
+            elseif #params ~= 1 and (#params ~= 2 or bytesPair or arrayMask ~= 0) then
+                reject(text, fn.at, "expected one or two i64 parameters or one array for a bytes result")
             end
         end
         if bytesPair then

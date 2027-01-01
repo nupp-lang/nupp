@@ -1,0 +1,79 @@
+-- Encode an integer register load in the target's instruction byte order.
+import compiler.edit.fieldwriter
+import compiler.edit.seedbytes
+
+const bytes = seedbytes.copy
+
+export function arm(reg: integer, n: integer): string
+    local output: {integer} = {}
+    local rest: integer = n
+    local first: integer = 0xd2800000
+    if n < 0 then
+        rest = n ~ -1
+        first = 0x92800000
+    end
+    local i: integer = 0
+    while i < 4 do
+        local shift = (i << 4) & 63
+        local part: integer = (rest >> shift) & 65535
+        -- Zero and -1 still need a first instruction.
+        local needed: integer = part
+        if i == 3 then
+            if #output == 0 then
+                needed = 1
+            end
+        end
+        if needed ~= 0 then
+            local op: integer = first
+            if #output > 0 then
+                op = 0xf2800000
+                if n < 0 then
+                    part = 65535 - part
+                end
+            end
+            local encoded = op | (i << 21) | (part << 5) | reg
+            local _ = fieldwriter.append(output, encoded)
+        end
+        i += 1
+    end
+
+    return bytes(output)
+end
+
+export function x64(reg: integer, n: integer): string
+    local output: {integer} = {}
+    local low = reg & 7
+    local rex: integer = 0x48
+    if reg >= 8 then
+        rex = 0x49
+    end
+
+    -- A write to the 32-bit register clears the high word. A C7
+    -- load sign-extends it. The remaining values need both words.
+    local width: integer = 8
+    if n >= 0 then
+        if n <= 0xffffffff then
+            width = 4
+            if rex == 0x49 then
+                output[#output + 1] = 0x41
+            end
+            output[#output + 1] = 0xb8 + low
+        end
+    elseif n >= -2147483648 then
+        width = 4
+        output[#output + 1] = rex
+        output[#output + 1] = 0xc7
+        output[#output + 1] = 0xc0 + low
+    end
+    if width == 8 then
+        output[#output + 1] = rex
+        output[#output + 1] = 0xb8 + low
+    end
+    local _low = fieldwriter.append(output, n)
+    if width == 8 then
+        local high = n >> 32
+        local _high = fieldwriter.append(output, high)
+    end
+
+    return bytes(output)
+end

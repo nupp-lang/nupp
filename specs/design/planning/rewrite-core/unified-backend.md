@@ -2304,6 +2304,35 @@ alone was below the resolution of this launch comparison. These probes
 include frame setup, copying and releasing the result. They measure a
 small input under concurrent build activity.
 
+### Emitting a load for the next image
+
+The production [ARM64 and x64 encoders](../../../../src/compiler/edit/immediates.nupp)
+take a register number and an integer and return instruction bytes.
+Both use the existing little-endian field writer. The entry takes two
+integer arguments. A caller expecting a unary producer cannot use it.
+
+The [signed probe](../../../../bench/first-edit/immediatecases.nupp)
+checks all bytes of 20 fixed encodings on each target. They include zero,
+negative one, both signed limits, nonadjacent ARM64 halfwords and
+the x64 transition from a sign-extended 32-bit immediate to a 64-bit
+load. The probe copies the payload before freeing the result and only
+after its descriptor length matches the requested width.
+
+The first image emits a load of `0x123456789abcdef0` into the return
+register. The host adds a return instruction and uses that code for a
+leaf in the second image. The second image returns the constant and
+emits the same load. The seed still selects the other functions, links
+both images and signs them. An independent bootstrap must do all of
+those jobs itself.
+
+The two encoders and their three dependencies total 2,108 bytes on
+ARM64 and 2,374 bytes on x64. Adding the executable leaf brings the
+totals to 2,128 and 2,385 bytes. The editor and linker census now
+accepts 50 of 110 module roots after capture, including seven roots
+with no machine code. It counts 117 distinct function variants. Only
+the keyword root compiles unchanged. The 680 named functions in the
+original source are a different count from the compiled variants.
+
 ## Evidence from the loop
 
 ### What the original listings establish

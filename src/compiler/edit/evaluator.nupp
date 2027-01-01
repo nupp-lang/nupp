@@ -708,6 +708,11 @@ export function evaluateArray(
         local data = assert(arguments)
         assert(#data == 1 and x == 0 and y == 0 and (z == nil) == (g.digest == true), "wrong byte span arguments")
         validateBytes(data[1])
+    elseif g.arrayResult == "bytes" and g.body.arity == 2 then
+        assert(
+            not g.arrayParams and not arguments and math.type(x) == "integer" and math.type(y) == "integer",
+            "expected two i64 arguments for bytes conversion"
+        )
     end
     local result, _, site = ownedResult(g, x, y, leaf, arguments, helpers, z)
 
