@@ -32,7 +32,6 @@ import nupp.compiler.types
 import nupp.compiler.syntax.syntaxfields
 import nupp.compiler.constructors
 
-
 -- Named by its whole path: the folder's own module is not loaded for it.
 
 -- Which reifiable primitives C admits as a bitfield base: the integer ones and

@@ -48,7 +48,6 @@ import nupp.compiler.vm.variablerows
 import nupp.internal.metatable
 import nupp.compiler.pe.coreform.{Module}
 
-
 -- Named by its whole path: the folder's own module is not loaded for it.
 
 local INITIALIZER: integer = require("nupp.compiler.pe.coreform").INITIALIZER

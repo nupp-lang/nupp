@@ -10,7 +10,6 @@ import nupp.compiler.pe.handlers
 import nupp.compiler.cemit.types
 import nupp.compiler.vm.nativeservice
 
-
 -- Named by its whole path: the folder's own module is not loaded for it.
 
 const HANDLER_PARAMETERS = 6

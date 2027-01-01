@@ -28,10 +28,11 @@ import nupp.compiler
 import nupp.compiler.comptime.materialize.providers
 import nupp.compiler.comptime.materialize.ir
 
-
 -- Named by its whole path: the folder's own module is not loaded for it.
 
-local callexpr = nupp.compiler.check.callexpr as {install: function(nupp.compiler.check.state.Checker): nupp.compiler.check.state.ExprHandlers}
+local callexpr = nupp.compiler.check.callexpr as {
+    install: function(nupp.compiler.check.state.Checker): nupp.compiler.check.state.ExprHandlers
+}
 local comptime = compiler.comptime as {
     evaluate: function(any, any, any, any, any, any?, any?): (string?, any, any, any)
 }
@@ -211,7 +212,11 @@ export function install(c: nupp.compiler.check.state.Checker): nil
             return types.withSendable(infer())
         end
         local entries: {[any]: nupp.compiler.check.state.Binding} = {}
-        local watch = nupp.compiler.check.state.CaptureWatch(depth = (c.scope.depth or 0) + 1, captured = false, entries = entries)
+        local watch = nupp.compiler.check.state.CaptureWatch(
+            depth = (c.scope.depth or 0) + 1,
+            captured = false,
+            entries = entries
+        )
         c.captureWatches[#c.captureWatches + 1] = watch
         local inferred = infer()
         for index = #c.captureWatches, 1, -1 do
