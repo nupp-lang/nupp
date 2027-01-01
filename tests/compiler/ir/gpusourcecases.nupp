@@ -1,0 +1,68 @@
+-- The `@gpu` functions the source and device suites both compile.
+
+export const BRIGHTEN = [[
+@gpu
+export function brighten(exclusive out: Span<u32>, pixels: Span<u32>, amount: u32): nil
+    assert(#out == #pixels)
+    for i in range(#out) do
+        out[i] = math.u32.wrapadd(pixels[i], amount)
+    end
+end
+]]
+
+export const ROOTS = [[
+@gpu
+export function roots(exclusive out: Span<u32>, parents: Span<u32>, hops: u32): nil
+    for i in range(#out) do
+        local at = i
+        for hop in range(hops) do
+            if at < #parents then
+                at = parents[at]
+            end
+        end
+        out[i] = at
+    end
+end
+]]
+
+export const SHADE = [[
+@gpu
+local function shade(exclusive out: Span<f32>, light: Span<f32>, gain: f32, steps: u32): nil
+    assert(#light == #out)
+    for i in range(#out) do
+        local x = light[i] * gain + 0.5
+        if x > 1 then
+            x = 1.0
+        elseif x < 0.0 then
+            x = -x / 2
+        else
+            x = math.sqrt(x) - f32(steps)
+        end
+        out[i] = x
+    end
+end
+]]
+
+export const MIX = [[
+@gpu
+export function mix(exclusive out: Span<i32>, keys: Span<u32>, table: Span<i32>, bias: i32): nil
+    assert(#out == #keys)
+    for i in range(#out) do
+        local key = keys[i]
+        local bits: u32 = 0
+        local rest = key
+        while rest ~= 0 do
+            bits = math.u32.wrapadd(bits, rest & 1)
+            rest = rest >> 1
+        end
+        local slot = key % 8
+        local found = bias
+        if slot < #table and table[slot] ~= 0 then
+            found = math.i32.wrapmul(table[slot], math.i32.wrap(bits))
+        elseif not (key // 3 >= 2) or bits == 31 then
+            found = math.i32.wrapsub(bias, 7) ~>> 1
+        end
+        out[i] = (found ~ -1) | i32(0) & math.i32.saturate(key << 2)
+    end
+end
+]]
