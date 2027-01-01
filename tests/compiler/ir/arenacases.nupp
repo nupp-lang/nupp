@@ -178,12 +178,26 @@ local function edits(): nil
             i += 1
         end
         assert(table.concat(edited.pool, ",") == table.concat(fresh.pool, ","))
+        assert(#edited.values == #fresh.values)
+        for key, name in ipairs(fresh.values) do
+            assert(edited.values[key] == name)
+        end
 
         return edited
     end
 
     local text = [[a + b - 1 + "é" + b + a]]
     local first = compare(tokenarena.new(""), text)
+    local numeric = compare(first, [[a + b - 100 + "é" + b + a]])
+    assert(numeric.pool == first.pool and numeric.values == first.values and numeric.rows ~= first.rows)
+    local renamed = compare(numeric, [[a + c - 100 + "é" + b + a]])
+    assert(renamed.pool ~= first.pool and renamed.values ~= first.values)
+    local removed = compare(first, [[a + 5 - 1 + "é" + b + a]])
+    assert(removed.pool ~= first.pool)
+    local tail = tokenarena.edit(numeric, numeric.text .. " + last")
+    assert(tail.pool ~= first.pool)
+    tokenarena.read(tail, 100)
+    assert(#tail.values == 3 and tail.values[3] == "last" and #first.values == 2)
     local second = compare(first, [[a + c - 100 + "é" + b + a]])
     assert(second.reused >= 5 and second.values[2] == "c" and second.values[3] == "b")
     assert(first.values[2] == "b" and #first.values == 2)
@@ -226,7 +240,7 @@ end]]
     local editedText = program:gsub("BIAS %+ 1", "BIAS + 2")
     local edited = assert(workspace.edit(work, root, editedText))
     local second = assert(work.units[root]).syntax.arena
-    assert(second ~= first and second.pool ~= first.pool)
+    assert(second ~= first and second.pool == first.pool and second.values == first.values)
     assert(second.reused > 0 and second.reused < #second.rows.kinds)
     assert(assert(work.units.model).syntax.arena == dependency)
     assert(second.text == editedText and first.text == program)
