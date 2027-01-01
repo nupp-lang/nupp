@@ -19,6 +19,7 @@ import nupp.runtime.files
 import nupp.runtime.corecallvalues
 import nupp.runtime.coderecipe
 import nupp.runtime.provider.coresimd
+import nupp.internal.loading
 
 --- The environment a chunk the compiler wrote reads its globals from, as it
 --- starts: the table `load` was given, else the running program's `_G`; and
@@ -40,7 +41,7 @@ local probingCompiler = false
 local function textCompiler(): any
     if compiler == nil and not probingCompiler then
         probingCompiler = true
-        local loader: function(string): any = require
+        local loader: function(string): any = loading.program
         local ok, found = pcall(loader, COMPILER)
         probingCompiler = false
         compiler = ok and found or false
@@ -826,3 +827,7 @@ libraryvalues.publish("__nupp_with_instruction_budget", withInstructionBudget)
 for name, value in pairs(corecallvalues.modules) do
     libraryvalues.functions.package.loaded[name] = value
 end
+
+-- A module loaded from its source requires what it imports through the program's
+-- `require`, so what it loads by name goes the same way: the image may hold neither.
+libraryvalues.functions.package.loaded["nupp.internal.loading"] = {image = requirevalue, program = requirevalue}

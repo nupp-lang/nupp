@@ -10,6 +10,7 @@ import nupp.runtime.storagecalls
 import nupp.runtime.provider.heapstorage
 import nupp.runtime.provider.corereflection
 import nupp.runtime.provider.corenamespace
+import nupp.internal.loading
 
 -- The registry main reaches through `_G.nupp.__derive`, installed on the
 -- program's namespace (corenamespace) so no global is needed.
@@ -21,7 +22,7 @@ derive.install(namespace)
 -- module's source where the image does not hold it. A call of the name
 -- itself, `_G.require` included, looks only in the image.
 local function required(name: string): any
-    local loader: any = require
+    local loader: any = loading.program
 
     return loader(name)
 end

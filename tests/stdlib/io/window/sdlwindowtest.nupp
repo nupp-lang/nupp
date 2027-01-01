@@ -66,7 +66,7 @@ function M.logicalSizeIsThePixelSizeOverTheScaleRounded(): nil
 end
 
 -- The modules a program reaches from `entries` through imports and literal
--- `require`s (`pcall(_G.require, "m")` too) in the source tree.
+-- loads by name (`pcall(loading.program, "m")` too) in the source tree.
 local function closureOf(entries: any)
     local function read(name: any)
         local base = "src/" .. name:gsub("%.", "/")
@@ -90,7 +90,7 @@ local function closureOf(entries: any)
                 for _, named in ipairs(namedmodules.inText(text)) do
                     pending[#pending + 1] = named
                 end
-                for required in text:gmatch("require%s*,%s*\"([%w_%.]+)\"") do
+                for required in text:gmatch("loading%.program%s*,%s*\"([%w_%.]+)\"") do
                     pending[#pending + 1] = required
                 end
             end

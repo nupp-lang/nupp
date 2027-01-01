@@ -55,6 +55,12 @@ import nupp.workers.internal.channeltypes
 import nupp.runtime.provider.corewakes
 import bytes.internal.allocatorstorage
 import nupp.internal
+import nupp.internal.loading
+
+const _LOADED_REQUIRES = [[
+@requires-dynamically nupp.array
+@requires-dynamically nupp.runtime.provider.coresharedbytes
+]]
 
 cdef function nupp_channel_create(messages: uint64, bytes: uint64): int64
 cdef function nupp_channel_direction(endpoint: uint64): int64
@@ -176,7 +182,7 @@ local function kind(value: any): string?
     if metatable == nil then
         return nil
     end
-    if arrayLike(value) and metatable == (_G.require("nupp.array") as any).__arrayMetatable then
+    if arrayLike(value) and metatable == (loading.image("nupp.array") as any).__arrayMetatable then
         return "array"
     end
     if regionLike(value) then
@@ -220,7 +226,7 @@ local function writeArray(value: any): (string, integer)
     local data = storage.string(pointer, count * width)
     -- The sending owner is invalidated as its elements are written: the
     -- copy is the only owner from here on.
-    local arrays: any = _G.require("nupp.array")
+    local arrays: any = loading.image("nupp.array")
     arrays.destroyarray(value)
     moves = moves + 1
 
@@ -233,7 +239,7 @@ local function readArray(bytes: string): any
         error("nupp: a worker message is malformed", 0)
     end
     local data = bytes:sub(first as integer)
-    local arrays: any = _G.require("nupp.array")
+    local arrays: any = loading.image("nupp.array")
     local made = arrays.alloc(storage.scalar(name as string), tonumber(count) as integer)
     if #data > 0 then
         storage.copy(rawget(made, "pointer"), data, #data)
@@ -251,7 +257,7 @@ local function writeRegion(value: any): (string, integer)
 end
 
 local function readRegion(bytes: string): any
-    return (_G.require("nupp.runtime.provider.coresharedbytes") as any).SharedBytes.copy(bytes)
+    return (loading.image("nupp.runtime.provider.coresharedbytes") as any).SharedBytes.copy(bytes)
 end
 
 local function claimed(value: any): (integer, integer)
@@ -283,7 +289,7 @@ end
 local function declare(key: string): nil
     local module = corereflection.declaringModule(key)
     if module ~= nil then
-        local _ = pcall(_G.require, module)
+        local _ = pcall(loading.program, module)
     end
 end
 
@@ -666,7 +672,7 @@ export function cleanup(value: any, depth: integer): nil
     local attached = kind(value)
     if attached == "array" then
         if not rawget(value, "closed") then
-            local arrays: any = _G.require("nupp.array")
+            local arrays: any = loading.image("nupp.array")
             arrays.destroyarray(value)
         end
         return

@@ -268,6 +268,37 @@ graph TD
 ```
 <!-- /task-graph -->
 
+### Loading by a name known at run time
+
+A name the source does not spell cannot be an import. Those loads go through
+`nupp.internal.loading`, an internal module with two functions: `image(name)`
+answers a module of the program's own image, and `program(name)` answers what
+the program's loader would, `package.loaded` and a file included. A file that
+calls either says which modules it may load in its `@requires-dynamically`
+line, and a build carries those.
+
+Three places cannot import that module either, and keep a direct call until the
+loader they call is itself replaced. This is the whole list; a direct call
+anywhere else is a defect.
+
+- **`runtime/provider/corerecord.nupp`.** Its text is copied into the opening of
+  every loaded module, where only function statements are accepted and no
+  import can stand.
+- **The compiler's by-name loaders.** The files that load
+  `"nupp.compiler." .. name` (`project/env.nupp`, `project/incremental.nupp`,
+  `cinterop/cheader.nupp`, `diagnosticsource.nupp`, `hash.nupp`,
+  `project/fingerprint.nupp`, `project/store.nupp` and the others with that
+  line) build the name so that the dependency scan does not follow it: the
+  module may be absent from the image, and the load is tried under `pcall`.
+- **`compiler/runtime/reflect.nupp`.** It loads the module a type descriptor
+  names, before the runtime that `nupp.internal.loading` itself needs is up.
+
+The compiler also writes `require(...)` into code it generates, at about thirty
+places in seventeen files (`check/resolve.nupp`, `constructors.nupp`,
+`stdlib.nupp`, `targetbindings.nupp`, the three generators in `src/nupp/core`
+and others). Generated code is not source, and each of those is rewritten to
+the loader's own entry when `require` is deleted.
+
 ### What the flip left on `require`
 
 The flip converted every file the tool could convert and the pinned compiler could
@@ -286,9 +317,6 @@ new pinned compiler.
   `compiler.types.generics` keeps `compiler.types.narrowing` from copying `isA`
   early. Break each by moving the shared declarations into a module of their own, or
   by reading through the module where the value is used.
-- **A module named by a keyword.** `compiler/check/init.nupp` loads
-  `nupp.compiler.check.cdef`, and `import` refuses a path segment that is a keyword
-  (NUPP1003). Rename the module, or decide that a path segment may be a keyword.
 - **Loads made for their effect, or only when wanted.** `runtime/provider/corereflection.nupp`
   loads three compiler modules inside functions because a runtime image may not carry
   them. `luaio`, `luaos`, `luacoroutine`, `objecthash` and `guestscope` are loaded

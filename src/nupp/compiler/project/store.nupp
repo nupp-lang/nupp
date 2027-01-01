@@ -32,11 +32,12 @@ import nupp.compiler.fs
 import nupp.compiler.stable
 import nupp.compiler.project.entryfile
 import nupp.compiler.project.nativeplaincodec
+import nupp.internal.loading
 
 local nativeBuffer: any = rawget(_G, "__nupp_plain_codec")
 local loaded = nativeBuffer ~= nil
 if not loaded then
-    loaded, nativeBuffer = pcall(require, "nupp.serde.internal.binarycodec")
+    loaded, nativeBuffer = pcall(loading.program, "nupp.serde.internal.binarycodec")
 end
 if not loaded then
     -- The host's checksum where it has one: the portable one costs more than a

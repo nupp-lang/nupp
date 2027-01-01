@@ -69,20 +69,16 @@ return shout
     assert.eq(at.message, "nothing uses prefix")
 end
 
--- The other half of missing-require: that lint says a module name is used
--- without being required, this one says a require binds a name nothing wants.
+-- The other half of missing-import: that lint says a module name is used
+-- without being imported, this one says a binding names a module nothing wants.
 function M.aRequireNothingUsesNamesItsModule(): nil
     local at = assertFlagged([[
 local strutil = require("strutil")
 
 return 1
 ]])
-    assert.eq(at.message, "nothing reads strutil after requiring \"strutil\"")
-    assert.eq(
-        at.help,
-        "delete the require, or call require without binding its result when loading it is intentional",
-        "the help preserves intentional load effects"
-    )
+    assert.eq(at.message, "nothing reads strutil after importing \"strutil\"")
+    assert.eq(at.help, "delete the import")
 end
 
 function M.flagsALocalFunctionNothingCalls(): nil

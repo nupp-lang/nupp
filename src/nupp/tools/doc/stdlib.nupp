@@ -233,8 +233,8 @@ local INTRO = "The Nupp standard library includes global functions and modules. 
     .. "A Lua badge marks a name shared with the Lua standard library. "
     .. "Use the Nupp signature here for parameter and result types."
 
-local FUNCTIONS = "These functions are available without a require."
-local GLOBALS = "These global variables are available without a require."
+local FUNCTIONS = "These functions are available without an import."
+local GLOBALS = "These global variables are available without an import."
 
 local TYPES = "The types the declarations above name in their signatures. They are "
     .. "written by the prelude rather than by a program, which is why they have no "

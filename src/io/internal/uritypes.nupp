@@ -1,5 +1,6 @@
 @!internal
 import io.internal.contracts
+import nupp.internal.loading
 
 const _FACTORY_REQUIRES = "@requires-dynamically io.internal.uri"
 const _PARSER_REQUIRES = "@requires-dynamically nupp.io.uri.whatwg"
@@ -8,14 +9,14 @@ local parser: any = nil
 
 local function implementation(name: string): any
     if factory == nil then
-        factory = require(name)
+        factory = loading.image(name)
     end
     return factory
 end
 
 local function referenceParser(name: string): any
     if parser == nil then
-        parser = require(name)
+        parser = loading.image(name)
     end
     return parser
 end

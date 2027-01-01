@@ -63,9 +63,9 @@ local function tempProject(section: any): (any, any)
         companion:write(source)
         companion:close()
     end
-    -- Only the runtime's own package may require its modules.
+    -- Only the runtime's own package may import its modules.
     local relative = "sample.nupp"
-    if section.example:find("require(\"nupp.runtime.vm.", 1, true) then
+    if section.example:find("import nupp.runtime.vm.", 1, true) then
         relative = "nupp/runtime/vm/sample.nupp"
     end
     local file = assert(io.open(dir .. "/" .. relative, "wb"))

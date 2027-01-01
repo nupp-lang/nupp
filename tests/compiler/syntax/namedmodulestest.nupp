@@ -19,12 +19,19 @@ export app.internal.parts.{Part, build}
 export function late(): any
     return require("app.late")
 end
+
+export function hosted(): any
+    return loading.image("app.hosted")
+end
 ]]
 
 function M.everyFormNamesItsModuleOnce(): nil
     local names: {string} = namedmodules.inText(SOURCE .. "local again = require(\"app.older\")\n")
     table.sort(names)
-    assert.eq(table.concat(names, " "), "app.frames app.heap app.internal.parts app.late app.older app.shapes")
+    assert.eq(
+        table.concat(names, " "),
+        "app.frames app.heap app.hosted app.internal.parts app.late app.older app.shapes"
+    )
 end
 
 function M.aNameAnswersTheModuleItHolds(): nil

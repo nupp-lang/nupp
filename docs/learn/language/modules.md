@@ -106,7 +106,7 @@ error in edition 2 and a warning in edition 1:
 - `export const install = gpu.install`, also when it goes through a local.
 - `export type Buf = gpu.Buffer`. `export type IntPool = Pool<integer>` fixes an
   argument, so it is a type of its own.
-- `export const gpu = require("foo.gpu")`. A module already has its own name.
+- `export const gpu = gpu` after `import foo.gpu`. A module already has its own name.
 - The export form with a module that is public already, or in two public modules
   for the same declaration.
 
@@ -119,7 +119,7 @@ things as they like.
 A leading `@!internal` restricts checked imports to the package namespace that
 owns the module. The owner is its first canonical segment: `paint` owns
 `paint.render`, `paint.internal.cache`, and `paint.tools.builder`. Another
-namespace, such as `app`, cannot statically require their internal modules or
+namespace, such as `app`, cannot import their internal modules or
 name their values or types through qualified paths (`NUPP2144`).
 
 The standard library is one package with several public roots. Modules such as
@@ -131,9 +131,6 @@ internal. On `init.nupp`, `@!internal` applies to the namespace and every
 module below it. Public modules can use and wrap their own internal modules;
 the implementation types of a public return value do not make the public
 import illegal.
-
-This is a checked API boundary. A dynamic or shadowed `require` remains
-unchecked; it is not an access-control sandbox.
 
 A module with children lives in `name/init.nupp`. Keeping `name.nupp` beside
 `name/child.nupp` is rejected during project registration. A leaf module stays
@@ -181,20 +178,6 @@ A file that uses an imported type only in annotations doesn't load the module
 for it. An import below another statement reports `NUPP2164`, with a fix that
 moves it, and one that names no module reports `NUPP2167`.
 
-### Importing with `require`
-
-`require` with a literal name is the older form of the same dependency:
-
-```nupp:fragment
-const shapes = require("geom.shapes")
-```
-
-A literal call through the unshadowed builtin is a static dependency and is
-checked against the declared interface. A dynamic name is a boundary nothing
-declared: what comes back is `unknown`, to be narrowed or cast before it is
-used. A locally shadowed `require` is an ordinary call of a function declared
-to return `any`.
-
 ### Naming a member from another file
 
 A project file does not put its basename into every other file's scope. In a
@@ -204,25 +187,29 @@ project with a module `lib.mathutil`, this is reported:
 local answer: number = mathutil.double(21)
 ```
 
-Bind the module first, and the diagnostic names the exact `require` call that
-makes the program valid:
+Import the module first. The diagnostic names the import that makes the program
+valid:
 
 ```nupp:fragment
-local mathutil = require("lib.mathutil")
+import lib.mathutil
+
 local answer: number = mathutil.double(21)
 ```
 
 ### Brace selection
 
-Brace selection imports several values without repetitive field reads:
+Braces after `local` or `const` select fields of a value, a module included:
 
 ```nupp:fragment
-const {origin, originname as label} = require("geom.shapes")
+import geom.shapes
+
+const {originname as label} = shapes
 ```
 
 `as` changes the local binding name. The syntax is the same generic shallow
 selection accepted by `local` and `const` for records and structural tables; it
-is not a module-only destructuring form.
+is not a module-only destructuring form. To bind a module's types, list them in
+the import's braces.
 
 Binding patterns are shallow, and they are not allowed in function parameter
 declarations. Braces at a call site instead pluck named parameters from an
@@ -233,22 +220,6 @@ draw({x, y} = point, color = "blue")
 ```
 
 See [calls.md](named-arguments.md) for the argument forms that brace stands for.
-
-### Type-only selection
-
-An erased type selection is available for declared modules:
-
-```nupp:fragment
-const {
-    type Point as ShapePoint,
-    origin as makeorigin,
-} = require("geom.shapes")
-```
-
-A statement containing only `type` selections emits no runtime `require`.
-Selecting a record without `type` binds its runtime declaration value. Select
-its type separately with `type` when both are needed; the two bindings may use
-the same name. An erased alias must be selected with `type`.
 
 ## Qualified module paths
 
@@ -299,7 +270,7 @@ real types instead of degrading to `any`:
 ::: code-group
 
 ```nupp:fragment [a.nupp]
-const b = require("b")
+import b
 
 export function froma(value: integer): integer
     return b.fromb(value)
@@ -307,7 +278,7 @@ end
 ```
 
 ```nupp:fragment [b.nupp]
-const a = require("a")
+import a
 
 export function fromb(value: integer): integer
     return value + 1
@@ -345,8 +316,7 @@ export const scale = b.base * 2      -- refused: `b` imports this module too
 Compute the value inside a function, or move `base` to a module outside the
 cycle. A constant that names a function, `export const area = compute`, is a
 value like `base`: export the function statement itself to copy it. An import
-of types alone loads nothing, so it never closes a cycle. A module bound with
-`require` isn't checked this way, and such a read fails when the program runs.
+of types alone loads nothing, so it never closes a cycle.
 
 A copy holds the function before its module has started. If something calls
 through the copy that early, which top-level code outside the two files can

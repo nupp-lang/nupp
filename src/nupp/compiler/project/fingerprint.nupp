@@ -442,10 +442,10 @@ end
 --- requires something this cannot name at all.
 ---
 --- The shapes are `require "m"`, `require("m")`, and `pcall(require, "m")`, which is
---- how an optional library is reached. `_G.require` names the same global operation.
---- A `require` that is a field of anything else -- the
---- checker looks up `env.globals.require` -- is a different name that happens to be
---- spelled the same, and is not one of these.
+--- how an optional library is reached. `_G.require` names the same global operation,
+--- and `loading.image` and `loading.program` stand where either does. A `require` that
+--- is a field of anything else -- the checker looks up `env.globals.require` -- is a
+--- different name that happens to be spelled the same, and is not one of these.
 ---
 --- A `require` whose argument is not a literal is one this cannot follow, and a module
 --- holding one could depend on anything, so the stamp covering it has to cover the
@@ -493,10 +493,17 @@ local function requiredBy(text: string, path: string): {string}, boolean, {strin
             and tokens[index - 2]
             and tokens[index - 2].text == "_G"
             and not (tokens[index - 3] and (tokens[index - 3].text == "." or tokens[index - 3].text == ":"))
-        local callPrefix = globalRequire and tokens[index - 3] or previous
+        -- `loading.image` and `loading.program` (nupp.internal.loading) load by a name
+        -- too.
+        local namedLoad = previous
+            and previous.text == "."
+            and tokens[index - 2]
+            and tokens[index - 2].text == "loading"
+            and (token.text == "image" or token.text == "program")
+        local callPrefix = (globalRequire or namedLoad) and tokens[index - 3] or previous
         if token.kind == "name"
-            and token.text == "require"
-            and (globalRequire or not (previous and (previous.text == "." or previous.text == ":")))
+            and (token.text == "require" or namedLoad)
+            and (globalRequire or namedLoad or not (previous and (previous.text == "." or previous.text == ":")))
             and not (previous and previous.text == "function")
             and not (following and following.text == "=")
         then

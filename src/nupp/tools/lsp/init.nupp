@@ -1,4 +1,39 @@
-const {type Options as ChildOptions} = require("io.internal.process.types")
+import nupp.compiler.packagemanifest
+import nupp.compiler.project.incremental
+import nupp.compiler.fs
+import nupp.tools.fmt
+import nupp.compiler.syntax.lexer
+import nupp.compiler.syntax.syntaxtree
+import nupp.tools.lsp.text
+import nupp.tools.lsp.navigate
+import nupp.tools.lsp.tree
+import nupp.tools.lsp.wire
+import nupp.tools.lsp.symbols
+import nupp.tools.lsp.complete
+import nupp.tools.lsp.semantic
+import nupp.compiler.types.generics
+import nupp.compiler.types.associated
+import nupp.tools.duplicates
+import nupp.compiler.comptime.results
+import nupp.compiler.project.env
+import nupp.compiler
+import nupp.compiler.annotations
+import nupp.tools.search.resolve
+import nupp.tools.lsp.artifacts
+import nupp.tools.lsp.transport
+import nupp.runtime.standardio
+import nupp.tools.build.tasks
+import nupp.tools.build.manifest
+import nupp.tools.build.deps
+import nupp.tools
+import nupp.compiler.constructors
+import nupp.tools.moduleexports
+import nupp.compiler.process
+import io.internal.process.types.{Options}
+
+import nupp.compiler.types.revisions
+import nupp.tools.search.index
+import nupp.tools.search.report
 
 --[[
 The Language Server Protocol server, over stdio.
@@ -12,19 +47,6 @@ This module is the session, the handlers, and the loop. What each handler
 returns with is next door.
 ]]
 const arg2 = io.cli.args
-
-local packagemanifest = require("nupp.compiler.packagemanifest")
-local incremental = require("nupp.compiler.project.incremental")
-
-local comptimeresults = require("nupp.compiler.comptime.results")
-local fs = require("nupp.compiler.fs")
-local envMod = require("nupp.compiler.project.env")
-local fmt = require("nupp.tools.fmt")
-local lexer = require("nupp.compiler.syntax.lexer")
-local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
-local T = require("nupp.compiler.types")
-local typeRevisions = require("nupp.compiler.types.revisions")
-local annotationMod = require("nupp.compiler.annotations")
 
 --- Where a documentation pointer is published: a repository path and anchor, such as
 --- `docs/api.md#annotation-gpu`, as the route the site gives that page.
@@ -41,18 +63,6 @@ end
 
 -- The parts of the server that need no session: positions and edits over a document's
 -- bytes, and what an editor asks of a parse.
-local searchIndex = require("nupp.tools.search.index")
-local searchResolve = require("nupp.tools.search.resolve")
-local text = require("nupp.tools.lsp.text")
-local lspDiagnostics = require("nupp.tools.lsp.diagnostics")
-local navigate = require("nupp.tools.lsp.navigate")
-local tree = require("nupp.tools.lsp.tree")
-local wire = require("nupp.tools.lsp.wire")
-local symbols = require("nupp.tools.lsp.symbols")
-local complete = require("nupp.tools.lsp.complete")
-local semantic = require("nupp.tools.lsp.semantic")
-local artifactsMod = require("nupp.tools.lsp.artifacts")
-local transportMod = require("nupp.tools.lsp.transport")
 
 local BindingEntry = syntaxtree.BindingEntry
 local enclosingChain = tree.enclosingChain
@@ -215,7 +225,6 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             return
         end
         resolvedDeps[root] = true
-        local manifest: any = require("nupp.tools.build.manifest")
         -- A manifest that does not load is the checker's news to break, and it breaks
         -- it with a position in the file. Saying so again here, without one, helps
         -- nobody; there is simply nothing to resolve until it loads.
@@ -223,7 +232,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         if not config then
             return
         end
-        local selectedTarget = (require("nupp.tools.build.tasks") as any).targetConfig(config)
+        local selectedTarget = (tasks as any).targetConfig(config)
         local names = selectedTarget and selectedTarget.compileDependencies or {}
         if #names == 0 then
             return
@@ -235,14 +244,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         end
         compileConfig.generators = {}
         compileConfig._target = {dependencies = {}, compileDependencies = names,}
-        local ok, built, err = pcall(
-            (require("nupp.tools.build.deps") as any).build,
-            root,
-            outDir,
-            compileConfig,
-            {},
-            compileConfig._target
-        )
+        local ok, built, err = pcall((deps as any).build, root, outDir, compileConfig, {}, compileConfig._target)
         if not ok then
             notify("window/logMessage", {type = 1, message = "nupp: " .. tostring(built)})
         elseif not built then
@@ -492,7 +494,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
 
     -- The questions a handler asks, each answered by its own module and reached through
     -- the session it was installed on.
-    local diags = lspDiagnostics.install(s)
+    local diags = tools.lsp.diagnostics.install(s)
     local toLspDiagnostics = diags.toLspDiagnostics
     local checkAndPublish = diags.checkAndPublish
     local refreshOpenDocuments = diags.refreshOpenDocuments
@@ -516,7 +518,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     local rememberTokens, tokenEdits = tokens.rememberTokens, tokens.tokenEdits
     local lastSentTokens = tokens.lastSent
 
-    local compiled = artifactsMod.install(s)
+    local compiled = artifacts.install(s)
 
     -- Which folders a session answers for decides which project a file is read under,
     -- what a module name resolves to, which file list a rename runs over, and which
@@ -648,7 +650,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                 -- Which compiled artifacts this server can produce. A client reads
                 -- this rather than asking for one to find out, so a server built
                 -- before a kind existed says so instead of erroring.
-                experimental = {nuppArtifacts = wire.array(artifactsMod.KINDS), nuppDuplicates = true},
+                experimental = {nuppArtifacts = wire.array(artifacts.KINDS), nuppDuplicates = true},
             },
             serverInfo = {name = "nupp-lsp", version = "0.1"},
         })
@@ -796,18 +798,18 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     end
 
     local function capabilityDetail(t): string?
-        local capability = T.capability(t)
-        local kind = T.capabilityKind(capability)
+        local capability = compiler.types.capability(t)
+        local kind = compiler.types.capabilityKind(capability)
         if not kind then
             return nil
         end
         local parts = {}
         if capability.obligation then
-            if T.capabilityTransferOnly(capability) then
+            if compiler.types.capabilityTransferOnly(capability) then
                 parts[#parts + 1] = "transfer-only obligation"
             end
             local names = {}
-            for _, cleanup in ipairs(T.capabilityCleanups(capability)) do
+            for _, cleanup in ipairs(compiler.types.capabilityCleanups(capability)) do
                 names[#names + 1] = cleanup.name or cleanup.key or cleanup.id
             end
             if #names > 0 then
@@ -833,10 +835,10 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         if comptimeNode and comptimeNode.comptimeResultType then
             local hoverOffset = offset as integer
             local from, to = tree.nodeBounds(comptimeNode)
-            local value = "```nupp\ncomptime: " .. T.tostring(comptimeNode.comptimeResultType) .. "\n```"
+            local value = "```nupp\ncomptime: " .. compiler.types.tostring(comptimeNode.comptimeResultType) .. "\n```"
             local region = comptimeNode.comptimeValue
             if region then
-                local literal = comptimeresults.text(region)
+                local literal = results.text(region)
                 if #literal > 160 then
                     literal = literal:sub(1, 157) .. "..."
                 end
@@ -863,7 +865,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             local member = memberAt(doc, offset)
             local value = member and memberHover(member)
             if value then
-                local deprecated = annotationMod.deprecationMarkdown(def and def.deprecated)
+                local deprecated = annotations.deprecationMarkdown(def and def.deprecated)
                 if deprecated then
                     value = value .. "\n\n" .. deprecated
                 end
@@ -876,7 +878,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             -- project to show as hover; its own one-line blurb, plus a link to where
             -- it is actually documented, is the useful answer instead of nothing.
             local label = def.kind == "annotation" and ("@" .. (def.name or tok.text))
-                or (def.name or tok.text) .. (t and (": " .. T.tostring(t)) or "")
+                or (def.name or tok.text) .. (t and (": " .. compiler.types.tostring(t)) or "")
             local value = "```nupp\n" .. label .. "\n```\n\n" .. def.doc
             local url = def.docsPath and siteUrl(def.docsPath) or nil
             if url then
@@ -892,7 +894,8 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         local name = def and def.name or tok.text
         local prefix = def and def.foreign and "cdef " or def and def.constant and "const " or ""
         local capability = capabilityDetail(t)
-        local displayed = capability and T.tostring(T.unwrapOwnership(t)) or T.tostring(t)
+        local displayed = capability and compiler.types.tostring(compiler.types.unwrapOwnership(t))
+            or compiler.types.tostring(t)
         local value = "```nupp\n" .. prefix .. name .. ": " .. displayed .. "\n```"
         if capability then
             value = value .. "\n\nCapability: " .. capability .. "."
@@ -928,7 +931,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         if docs then
             value = value .. "\n\n" .. docs
         end
-        local deprecated = annotationMod.deprecationMarkdown(def and def.deprecated)
+        local deprecated = annotations.deprecationMarkdown(def and def.deprecated)
         if deprecated then
             value = value .. "\n\n" .. deprecated
         end
@@ -949,8 +952,6 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         if not t or t.tag ~= "projection" then
             return nil
         end
-        local generics = require("nupp.compiler.types.generics")
-        local associated = require("nupp.compiler.types.associated")
         local reduced = generics.normalize(t)
         if reduced.cycle then
             return "cyclic: " .. table.concat(reduced.cycle, " -> ")
@@ -959,18 +960,17 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             return "erased"
         end
         if reduced.type.tag ~= "projection" then
-            return "resolves to " .. T.tostring(reduced.type)
+            return "resolves to " .. compiler.types.tostring(reduced.type)
         end
         local found = associated.lookup(t.of, t.name)
         if found.bound then
-            return "opaque with bound " .. T.tostring(found.bound)
+            return "opaque with bound " .. compiler.types.tostring(found.bound)
         end
 
         return "opaque"
     end
 
     handlers["nupp/duplicates"] = function(id, params)
-        local duplicates = require("nupp.tools.duplicates")
         local options, problem = duplicates.options(params and params.options)
         if not options then
             send({jsonrpc = "2.0", id = id, error = {code = -32602, message = problem}})
@@ -999,7 +999,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         for _, entry in ipairs(s.roots) do
             checkpoint()
             local graph = graphFor(entry)
-            for _, path in ipairs(envMod.listSourceFiles(graph.env)) do
+            for _, path in ipairs(env.listSourceFiles(graph.env)) do
                 checkpoint()
                 add(path, graph.fileText(path))
             end
@@ -1011,14 +1011,14 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                 byPath[path].text, byPath[path].uri = doc.text, uri
             end
         end
-        local report = duplicates.scan(sources, options, checkpoint)
-        report.groups, report.diagnostics = wire.array(report.groups), wire.array(report.diagnostics)
-        for _, diagnostic in ipairs(report.diagnostics) do
+        local found = duplicates.scan(sources, options, checkpoint)
+        found.groups, found.diagnostics = wire.array(found.groups), wire.array(found.diagnostics)
+        for _, diagnostic in ipairs(found.diagnostics) do
             diagnostic.fixes, diagnostic.notes, diagnostic.related = wire.array(
                 diagnostic.fixes
             ), wire.array(diagnostic.notes), wire.array(diagnostic.related)
         end
-        for _, group in ipairs(report.groups) do
+        for _, group in ipairs(found.groups) do
             group.occurrences = wire.array(group.occurrences)
             for _, occurrence in ipairs(group.occurrences) do
                 local range = occurrence.range
@@ -1028,7 +1028,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                 }
             end
         end
-        respond(id, report)
+        respond(id, found)
     end
 
     -- What `nupp grep --json` answers, for the project that holds the first folder or
@@ -1037,7 +1037,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         local named = params and params.textDocument and params.textDocument.uri
         s.useRoot(named and uriToPath(named) or nil)
         local options = params and params.options or {}
-        local search = require("nupp.tools.search").new(s.inc, function()
+        local search = tools.search.new(s.inc, function()
             if host then
                 host.pump()
                 if host.cancelled() then
@@ -1058,7 +1058,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             return
         end
         search.save()
-        respond(id, require("nupp.tools.search.report").document(result))
+        respond(id, report.document(result))
     end
 
     handlers["nupp/inspect"] = function(id, params)
@@ -1091,7 +1091,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         respond(id, {
             name = def and def.name or tok.text,
             kind = def and def.kind or "variable",
-            type = T.tostring(t),
+            type = compiler.types.tostring(t),
             capability = capabilityDetail(t),
             associated = associatedState(t),
             documentation = documentationFor(def),
@@ -1151,7 +1151,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             respond(id, json.NULL);
             return
         end
-        local ft = require("nupp.compiler.constructors").signatureAt(call)
+        local ft = constructors.signatureAt(call)
         if not ft or ft.tag ~= "func" then
             respond(id, json.NULL)
             return
@@ -1161,24 +1161,26 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         local activeSignature: integer = 0
         for candidateIndex, candidate in ipairs(candidates) do
             local parameters = wire.array({})
-            for index, param in ipairs(candidate.paramPack.head or {}) do
-                local mode = candidate.paramPack.modes[index]
+            for position, param in ipairs(candidate.paramPack.head or {}) do
+                local mode = candidate.paramPack.modes[position]
                 parameters[
                     #parameters + 1
-                ] = {label = (mode and mode ~= "plain" and mode .. " " or "") .. T.tostring(param)}
+                ] = {label = (mode and mode ~= "plain" and mode .. " " or "") .. compiler.types.tostring(param)}
             end
             if candidate.paramPack.tail then
                 local tail = candidate.paramPack.tail
                 parameters[
                     #parameters + 1
                 ] = {
-                    label = tail.kind == "homogeneous" and ("...: " .. T.tostring(tail.type))
+                    label = tail.kind == "homogeneous" and ("...: " .. compiler.types.tostring(tail.type))
                     or tail.kind == "generic" and (tail.var.name .. "...")
-                    or tail.kind == "computed" and ("...: unpackof " .. T.tostring(tail.type))
+                    or tail.kind == "computed" and ("...: unpackof " .. compiler.types.tostring(tail.type))
                     or "..."
                 }
             end
-            signatures[#signatures + 1] = {label = name .. ": " .. T.tostring(candidate), parameters = parameters,}
+            signatures[
+                #signatures + 1
+            ] = {label = name .. ": " .. compiler.types.tostring(candidate), parameters = parameters,}
             if call.overloadWinner == candidate then
                 activeSignature = candidateIndex - 1
             end
@@ -1204,9 +1206,9 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         if not declared or not definition.filename then
             return
         end
-        local project = searchIndex.new(s.inc)
-        local thing = searchResolve.declaredAt(project, definition.filename, declared.offset)
-        for _, method in ipairs(thing and searchResolve.interfaceMethods(project, thing) or {}) do
+        local project = index.new(s.inc)
+        local thing = resolve.declaredAt(project, definition.filename, declared.offset)
+        for _, method in ipairs(thing and resolve.interfaceMethods(project, thing) or {}) do
             for _, site in ipairs(method.sites) do
                 local place = {filename = method.path, token = {offset = site.offset, text = site.name}}
                 for _, location in ipairs(referencesFor(place, false)) do
@@ -1612,10 +1614,10 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                     local reported = toLspDiagnostics({e}, doc.text)[1]
                     for _, fix in ipairs(e.fixes) do
                         local edits: {any} = {}
-                        for index, edit in ipairs(fix.edits) do
+                        for position, edit in ipairs(fix.edits) do
                             local span = edit.span
                             edits[
-                                index
+                                position
                             ] = {file = span.file, offset = span.offset, length = span.length, newText = edit.newText}
                         end
                         offer(QUICKFIX, fix.title, edits, reported)
@@ -1624,7 +1626,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             end
         end
 
-        local conversion = require("nupp.tools.moduleexports").plan(doc.text)
+        local conversion = moduleexports.plan(doc.text)
         offer(REWRITE, "Convert module table to direct exports", conversion.edits, nil)
         respond(id, offers)
     end
@@ -1686,7 +1688,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             resolveAnnotation = function(name)
                 return s.inc.env.resolveProjectAnnotation(s.inc.env, path, name)
             end,
-            methodParens = envMod.fmtMethodParensDefault(s.inc.env),
+            methodParens = env.fmtMethodParensDefault(s.inc.env),
         })
         if #errors > 0 or formatted == doc.text then
             return nil
@@ -1795,7 +1797,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
 
         local function outlined(path: string, source: string, result: any): nil
             local uri = pathToUri(path)
-            local container = result.moduleName or envMod.moduleNameForPath(s.inc.env, path)
+            local container = result.moduleName or env.moduleNameForPath(s.inc.env, path)
 
             local function entry(name: string, symbol: any): any
                 return {
@@ -1940,8 +1942,8 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             -- Built outward, so each range's parent is the next one that contains it:
             -- expanding a selection is walking back up the tree.
             local built = nil
-            for index = 1, #chain do
-                local span = chain[index]
+            for position = 1, #chain do
+                local span = chain[position]
                 built = {range = spanRange(doc.text, span.from, span.to), parent = built}
             end
             out[#out + 1] = built or {range = {start = position, ["end"] = position,}}
@@ -2086,7 +2088,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         -- A revision number is local to a graph. Count each stamp once even
         -- when several modules were typed in the same revision. Types are held
         -- by the answers that name them, or retained by the process for good.
-        local revisions, modules = 0, 0
+        local revised, modules = 0, 0
         eachGraph(function(inc)
             local seen: {[integer]: boolean} = {}
             for _, entry in pairs(inc.q.memo.typedModule or {}) do
@@ -2094,16 +2096,16 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                     modules = modules + 1
                     if not seen[entry.changedAt] then
                         seen[entry.changedAt] = true
-                        revisions = revisions + 1
+                        revised = revised + 1
                     end
                 end
             end
         end)
-        local held = typeRevisions.counts()
+        local held = revisions.counts()
         io.stderr:write(
             (
                 "nupp-lsp-memory method=%s edit=%d guestBytes=%d liveBytes=%d typedRevisions=%d typedModules=%d heldTypes=%d retainedTypes=%d\n"
-            ):format(method, edits, before, live, revisions, modules, held, T.retainedCount())
+            ):format(method, edits, before, live, revised, modules, held, compiler.types.retainedCount())
         )
     end
 
@@ -2137,15 +2139,15 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             if handler then
                 -- What answering asks for itself, rather than through a graph, goes
                 -- with the request. So do the old answers no document keeps.
-                local asked = typeRevisions.open()
-                local before = typeRevisions.enter(asked)
+                local asked = revisions.open()
+                local before = revisions.enter(asked)
                 local hOk, err = pcall(handler, msg.id, msg.params)
-                typeRevisions.enter(before)
+                revisions.enter(before)
                 answering = nil
                 eachGraph(function(inc)
                     inc.finish()
                 end)
-                typeRevisions.release(asked)
+                revisions.release(asked)
                 settleEdits(msg.method)
                 if interval and interval >= 0 then
                     reportMemory(msg.method)
@@ -2206,11 +2208,11 @@ export function readerMain(): integer
                 -- Checked before anything is read, because reading is what allocates:
                 -- asked for a length nobody could send, the read itself runs the
                 -- process out of memory.
-                if #length > 12 or (tonumber(length) or 0) > transportMod.MAX_FRAME then
+                if #length > 12 or (tonumber(length) or 0) > transport.MAX_FRAME then
                     io.stderr:write(
                         (
                             "nupp-lsp: frame declares %s bytes, more than the %d a frame may hold\n"
-                        ):format(length, transportMod.MAX_FRAME)
+                        ):format(length, transport.MAX_FRAME)
                     )
                     return 1
                 end
@@ -2243,7 +2245,6 @@ export function run(rootDir: string?): integer
         io.stdout:write("Content-Length: " .. #body .. "\r\n\r\n" .. body)
     end
 
-    local process = require("nupp.runtime.standardio")
     local compilerRoot = os.getenv("NUPP_COMPILER_ROOT")
     local executable = compilerRoot and compilerRoot .. "/bin/nupp"
         or type(arg2) == "table" and type(arg2[0]) == "string" and arg2[0]
@@ -2253,14 +2254,14 @@ export function run(rootDir: string?): integer
         return 1
     end
     -- A checkout's launcher is a shell script, which Windows cannot start.
-    local relayArgs = require("nupp.compiler.process").isolatedArguments({executable, "__lsp-reader"})
-    local relayOptions: ChildOptions = {stdin = "inherit", stdout = "pipe", stderr = "inherit",}
+    local relayArgs = process.isolatedArguments({executable, "__lsp-reader"})
+    local relayOptions: Options = {stdin = "inherit", stdout = "pipe", stderr = "inherit",}
     -- The relay lives in a managed cell rather than in this frame, because it is
     -- read from two places: the loop below, and `pump`, which the session keeps in
     -- `host` and calls from inside long work. A closure over a borrow of an owner
     -- held here could not be stored there; an alias is copyable and checks the cell
     -- at each use instead.
-    local spawned, spawnProblem = process.popen(relayArgs, relayOptions)
+    local spawned, spawnProblem = standardio.popen(relayArgs, relayOptions)
     if spawned == nil then
         io.stderr:write("nupp-lsp: cannot start the input relay: " .. tostring(spawnProblem) .. "\n")
         return 1
@@ -2271,7 +2272,7 @@ export function run(rootDir: string?): integer
     -- told this process about, recorded as each message is read rather than as it is
     -- handled. Long work asks about them to find out that what it is answering has
     -- already been cancelled or replaced.
-    local frames = transportMod.new()
+    local frames = transport.new()
     -- Why the input cannot go on, once a frame has said something the transport
     -- cannot read past.
     local broken: string? = nil
@@ -2283,7 +2284,7 @@ export function run(rootDir: string?): integer
     --- happen here.
     --- @raises string when the cell is gone after all, which is a fault in this file
     local function read(waiting: boolean): string?
-        local chunk, problem = relay:with(function(borrows child: process.Process): string?
+        local chunk, problem = relay:with(function(borrows child: standardio.Process): string?
             local reader = own.borrow(child.stdout)
             if reader == nil then
                 return nil
@@ -2365,7 +2366,7 @@ export function run(rootDir: string?): integer
     -- not end the way the client meant it to.
     local relayFailed = false
     if ended then
-        relay:with(function(borrows child: process.Process): nil
+        relay:with(function(borrows child: standardio.Process): nil
             local exit = child:wait()
             relayFailed = exit.killed or exit.timedout or exit.exitcode ~= 0
         end)

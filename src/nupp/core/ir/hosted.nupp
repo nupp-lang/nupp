@@ -26,6 +26,7 @@ import nupp.core.ir.memory
 import nupp.core.ir.module
 import nupp.core.ir.module.{Module}
 import nupp.core.ir.unit.{Source}
+import nupp.internal.loading
 
 -- The values a call is given or gives, `n` of them.
 local type Values = {
@@ -309,7 +310,7 @@ const LIBRARY: {[string]: any} = {
 
     -- What the program carries is there under its names already, and a module that
     -- starts answers its own exports.
-    MODULE_REQUIRE = require,
+    MODULE_REQUIRE = loading.program,
     MODULE_PUBLISH = function(exports: any): any
         return exports
     end,
@@ -616,7 +617,7 @@ local function makerOf(p: Program, number: integer): any
     local maker = p.makers[number]
     if maker == nil then
         local row = p.m.types.rows[number]
-        local loader: function(string): any = require
+        local loader: function(string): any = loading.program
         local found, makers = pcall(loader, recordmakers.MODULE)
         maker = found and row.kind == "record" and makers[recordmakers.keyOf(row)] or false
         p.makers[number] = maker

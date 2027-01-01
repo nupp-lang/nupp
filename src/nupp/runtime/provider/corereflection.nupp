@@ -1,5 +1,6 @@
 @!internal
 
+import nupp.internal.loading
 local metatable = require("nupp.internal.metatable")
 const storage = require("nupp.runtime.storagecalls")
 
@@ -26,7 +27,7 @@ end
 -- require (`namespaceThrough`).
 export function namespace(): any
     local found, globals = pcall(function(): any
-        return _G.require("_G")
+        return loading.image("_G")
     end)
     if not found or type(globals) ~= "table" then
         return require("nupp.runtime.provider.corenamespace").get()

@@ -1,3 +1,5 @@
+import nupp.internal.loading
+
 -- Text and JSON reports count bytes from one. LSP converts offsets to
 -- the editor's position encoding separately.
 
@@ -5,7 +7,7 @@
 -- prints diagnostics. What only the compiler carries is asked for by name, so that
 -- such a program does not carry it for this file's sake.
 local function compilerModule(name: string): any
-    local loader: any = require
+    local loader: any = loading.program
     local found, module = pcall(loader, "nupp.compiler." .. name)
 
     return found and module or nil

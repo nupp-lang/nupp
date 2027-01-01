@@ -40,13 +40,14 @@ assert(buffer:freeze():tostring() == "ABCDE!")
 share string storage; use strings for immutable bytes that stay in one lane.
 ]]
 import bytes.span
+import nupp.internal.loading
 
 const _FACTORY_REQUIRES = "@requires-dynamically bytes.internal.sharedbytes"
 local factory: any = nil
 
 local function implementation(name: string): any
     if factory == nil then
-        factory = require(name)
+        factory = loading.image(name)
     end
     return factory
 end

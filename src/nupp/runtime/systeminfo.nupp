@@ -7,6 +7,7 @@ import nupp.runtime.system
 import nupp.runtime.target
 import io.internal.files.messages
 import nupp.internal.metatable
+import nupp.internal.loading
 
 const _SUSPENSION_REQUIRES = "@requires-dynamically nupp.suspension"
 const _EFFECTS_REQUIRES = "@requires-dynamically nupp.runtime.browser.effects"
@@ -32,7 +33,7 @@ local function immutable(): nil
 end
 
 local function waitForQuery(state: any): nil
-    local suspension: any = _G.require("nupp.suspension")
+    local suspension: any = loading.image("nupp.suspension")
     suspension.suspend("system report", function(resume: function(boolean): nil): function(): nil
         local waiting = state.waiters
         if waiting == nil then
@@ -91,8 +92,8 @@ local function queryFilesystem(): messages.FsCaps
     local available = native
     local persistent = native
     if not native then
-        local suspension: any = _G.require("nupp.suspension")
-        local effects: any = _G.require("nupp.runtime.browser.effects")
+        local suspension: any = loading.image("nupp.suspension")
+        local effects: any = loading.image("nupp.runtime.browser.effects")
         local answer = suspension.suspend("browser filesystem capabilities", function(
             resume: function(any): nil
         ): function(): nil

@@ -1,12 +1,18 @@
 @!internal
 import nupp.suspension.contracts
 import nupp.runtime.target
+import nupp.internal.loading
+
+const _LOADED_REQUIRES = [[
+@requires-dynamically nupp.runtime.provider.suspension
+@requires-dynamically nupp.runtime.browser.suspension
+]]
 
 local implementation: contracts.Provider = do
     if target.host == "native" then
-        yield _G.require("nupp.runtime.provider.suspension") as contracts.Provider
+        yield loading.image("nupp.runtime.provider.suspension") as contracts.Provider
     end
-    yield _G.require("nupp.runtime.browser.suspension") as contracts.Provider
+    yield loading.image("nupp.runtime.browser.suspension") as contracts.Provider
 end
 
 return implementation
