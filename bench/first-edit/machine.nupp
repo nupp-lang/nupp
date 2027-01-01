@@ -74,6 +74,7 @@ local function revision(
     return {
         target = target,
         origins = {},
+        proofs = {},
         effects = {run = session.FRAMED | session.FAILS, weight = 0},
         entries = {{name = "run", code = code, key = code}, leaf},
         changed = {1},
