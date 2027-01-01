@@ -431,10 +431,7 @@ function M.reExportingPreservesAnImportedGuarantee(): nil
 end
 
 function M.aReExportChainKeepsTheFactAcrossTwoBoundaries(): nil
-    local _, result = moduleTypeOf(
-        "import fixtures.effectsfacade\nlocal f = effectsfacade.safe\nreturn f",
-        "consumer"
-    )
+    local _, result = moduleTypeOf("import fixtures.effectsfacade\nlocal f = effectsfacade.safe\nreturn f", "consumer")
     local t = localType(result, "f")
     assert(t ~= nil and t.tag == "func", "the alias is callable")
     assert.eq(t.noYield, true, "two hops do not wear the guarantee away")

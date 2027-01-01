@@ -222,29 +222,12 @@ end
 
 function M.aComputedRequireArgumentIsChecked(): nil
     assert.eq(
-        (
-            diagsOf(
-                table.concat(
-                    {
-                        "import serde.json",
-                        "return require(registry.encodevalue(\"module.name\"))",
-                    },
-                    "\n"
-                )
-            )
-        ),
+        (diagsOf(table.concat({"import serde.json", "return require(registry.encodevalue(\"module.name\"))",}, "\n"))),
         "",
         "a computed name of the right type checks"
     )
     assert.eq(
-        (
-            diagsOf(
-                table.concat(
-                    {"import serde.json", "return require(registry.absent(\"data.json\"))",},
-                    "\n"
-                )
-            )
-        ),
+        (diagsOf(table.concat({"import serde.json", "return require(registry.absent(\"data.json\"))",}, "\n"))),
         "NUPP2004:2",
         "a field no value has is reported inside the call"
     )

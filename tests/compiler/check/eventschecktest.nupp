@@ -87,8 +87,7 @@ function M.busStateIsPrivate(): nil
 import events
 local bus: events.MessageBus<integer> = events.MessageBus()
 print(bus._state)
-]]
-        ),
+]]),
         "NUPP2209",
         "bus bookkeeping is private"
     )

@@ -961,15 +961,12 @@ function M.stringBufferKeepsItsMembersUnderStrict(): nil
     -- The one that actually failed, checked through a program rather than through
     -- the module type, because the symptom was at the use site.
     local env = strictEnv()
-    local result = parser.parse(
-        [[
+    local result = parser.parse([[
 import bytes
 const b = bytes.Buffer.create()
 b:put("x")
 return b:tostring()
-]],
-        "test"
-    )
+]], "test")
     assert.eq(#result.errors, 0, "syntax errors")
     for _, d in ipairs(check.check(result, "test", env, {strict = true}) or {}) do
         if d.severity == "error" then

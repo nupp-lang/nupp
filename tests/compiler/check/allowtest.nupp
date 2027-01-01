@@ -242,10 +242,7 @@ local lintFixtures = {
             [[import nupp.snapshot]],
             [[return snapshot.save({}, {policies = {{shape = "Cache", transient = {"scratch"}}}})]]
         ),
-        quiet = source(
-            [[import nupp.snapshot]],
-            [[return snapshot.save({}, {policies = {{shape = "Cache"}}})]]
-        ),
+        quiet = source([[import nupp.snapshot]], [[return snapshot.save({}, {policies = {{shape = "Cache"}}})]]),
     },
     NUPP2523 = {
         reports = source("import harness", "const parent = harness.parent", "return parent(\"a/b\")"),

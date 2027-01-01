@@ -27,9 +27,7 @@ export function next(): integer
     count = count + 1
     return count
 end]],
-        [
-            "src/counter/init.nupp"
-        ] = [[
+        ["src/counter/init.nupp"] = [[
 import counter.provider
 export const next = provider.next]],
         [

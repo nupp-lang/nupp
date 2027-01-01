@@ -9,9 +9,7 @@ local M = {}
 function M.moduleChecksAgainstPartialCycleInterfacesAreCheckedAgain(): nil
     local files = {
         ["nupp.lua"] = "return {include = {\".\"}}\n",
-        [
-            "m.nupp"
-        ] = [[
+        ["m.nupp"] = [[
 import d
 export const K: integer = 7
 export function f(): integer

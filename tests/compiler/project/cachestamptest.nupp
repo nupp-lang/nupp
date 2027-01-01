@@ -621,9 +621,7 @@ function M.aReaderOfTheLibraryStandsUntilAnInterfaceItReadMoves(): nil
     const outer = "local inner = require(\"utf8\")\n\nexport function made(): inner.Part\n    return inner.part()\nend\n"
     local dir = tempProject({
         ["nupp.lua"] = "return {include = {\"src\"}}",
-        [
-            "src/reads.nupp"
-        ] = "import warn\n\nexport function size(): integer\n    return warn.made().size\nend\n",
+        ["src/reads.nupp"] = "import warn\n\nexport function size(): integer\n    return warn.made().size\nend\n",
     })
     local source = bundled.source
 
@@ -688,12 +686,8 @@ function M.aReaderOfALibraryTypeThroughAnotherModuleRecordsIt(): nil
         .. "export function part(): Part\n    return Part(size = 1)\nend\n"
     local dir = tempProject({
         ["nupp.lua"] = "return {include = {\"src\"}}",
-        [
-            "src/middle.nupp"
-        ] = "import warn\n\nexport function made(): warn.Part\n    return warn.part()\nend\n",
-        [
-            "src/reads.nupp"
-        ] = "import middle\n\nexport function size(): integer\n    return middle.made().size\nend\n",
+        ["src/middle.nupp"] = "import warn\n\nexport function made(): warn.Part\n    return warn.part()\nend\n",
+        ["src/reads.nupp"] = "import middle\n\nexport function size(): integer\n    return middle.made().size\nend\n",
     })
     local source = bundled.source
 
