@@ -364,11 +364,13 @@ export function plan(
                     local name = claim(use.member)
                     bindings[key] = name or false
                     if name then
-                        if not typeMembers[moduleName] then
-                            typeMembers[moduleName] = {}
+                        local members = typeMembers[moduleName]
+                        if not members then
+                            members = {}
+                            typeMembers[moduleName] = members
                             typeModules[#typeModules + 1] = moduleName
                         end
-                        table.insert(typeMembers[moduleName], name)
+                        members[#members + 1] = name
                     end
                 end
                 if bindings[key] then
@@ -379,8 +381,9 @@ export function plan(
                 -- A module, or a value of it, which only the module's own name reaches:
                 -- an import's braces hold types.
                 if bindings[moduleName] == nil then
-                    if existing[moduleName] then
-                        bindings[moduleName] = existing[moduleName]
+                    local held = existing[moduleName]
+                    if held then
+                        bindings[moduleName] = held
                     else
                         local name = claim(moduleName:match("([^.]+)$") or moduleName)
                         bindings[moduleName] = name or false
@@ -405,7 +408,7 @@ export function plan(
     end
     local declarations: {string} = moduleImports
     for _, moduleName in ipairs(typeModules) do
-        local line = typeImport(moduleName, typeMembers[moduleName])
+        local line = typeImport(moduleName, typeMembers[moduleName] or {})
         declarations[#declarations + 1] = line
         for _, use in ipairs(planned) do
             if use.moduleName == moduleName and use.member and not use.runtime then
