@@ -121,6 +121,30 @@ export function input(
     return parameter - 1, link or 0
 end
 
+-- Forward the two original borrows in place. A child, an owned
+-- temporary or a reordered argument would require a different frame.
+export function forwardPair(
+    g: control.Graph,
+    d: source.Declaration,
+    target: tokens.Token,
+    action: statements.Action,
+    expected: string?
+): nil
+    local keys = assert(d.recordKeys)
+    for i = 1, 2 do
+        local token = action.args[i].left
+        local binding = assert(d.recordArguments)[token.text]
+        if not binding or binding.parameter ~= i or binding.link then
+            tokens.reject(d.source, token.at, "expected direct record arguments in parameter order")
+        end
+        input(g, d, target, token, keys[i], true)
+    end
+    if not expected or expected ~= graphinputs.pairKey(keys[1], keys[2]) then
+        tokens.reject(d.source, target.at, "borrowed record arguments have the wrong nominal types")
+    end
+    register(g, target.text, expected)
+end
+
 export function call(
     g: control.Graph,
     d: source.Declaration,

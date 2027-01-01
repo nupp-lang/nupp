@@ -58,3 +58,25 @@ export function intern(index: Index, tag: integer, x: integer, y: integer, id: i
 
     return id
 end
+
+-- Rebuild in insertion order under the same budget. Clear only the
+-- buckets the previous round touched, including repeated collisions.
+export function reset(index: Index): integer
+    local buckets = index.buckets
+    local cells = index.cells
+    while #cells > 0 do
+        local at = #cells - 3
+        local key = cells[at + 1]
+        local tag = key >> 40
+        local x = (key >> 20) & 1048575
+        local y = key & 1048575
+        local hash = nodekey.bucket(tag, x, y, index.collide)
+        buckets[hash] = 0
+        table.remove(cells)
+        table.remove(cells)
+        table.remove(cells)
+    end
+    index.count = 0
+
+    return 0
+end

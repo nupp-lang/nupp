@@ -4,6 +4,7 @@ import compiler.edit.transfers
 import compiler.edit.budgetfactory
 import compiler.edit.allocation
 import compiler.edit.armfields
+import compiler.edit.graphinputs
 import compiler.edit.arrayabi
 import compiler.edit.arraycode
 import compiler.edit.packedfields
@@ -754,14 +755,21 @@ export function encode(
             elseif ins.kind == machine.EMPTY_COLUMNS then
                 tests += 1
                 local width = assert(f.graph.recordSize)
-                local total = width * (1 + arrayabi.WORDS)
+                local total = graphinputs.managedWidth(assert(constructor), width)
                 put(native.load(f.target, arm and 0 or 7, 0))
                 put(native.load(f.target, arm and 1 or 6, total * 8))
                 patch(0, "", false, transfers.REALLOC)
                 put(stack(arm, p.words, 2, true))
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
                 guard(ins, taskabi.ALLOCATION, "eq", false)
-                put(clearColumns(arm, width, total))
+                -- The initializer also owns the scalar zero words. Descriptor
+                -- pointers are installed after clearing the payload.
+                local first = assert(constructor).arrays == (1 << width) - 1 and width or 0
+                if (total - first) % 2 ~= 0 then
+                    put(arm and recordWord(true, false, 0, 31, 0) or byte(0x48, 0xc7, 0, 0, 0, 0, 0))
+                    first = 1
+                end
+                put(clearColumns(arm, first, total))
                 put(moveRegister(arm, 0, arm and 9 or 1))
                 put(arraycode.publishRecord(f.target, frame.ARRAY_RESULT, width, total, assert(constructor).arrays))
             elseif ins.kind == flow.PUSH then

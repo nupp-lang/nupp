@@ -203,7 +203,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
         local list: integer = 0
         if constructor and constructor.child == 0 then
             -- LIST, one push per word, LENGTH and RETURN become four instructions.
-            list = last - assert(g.recordSize) * (1 + arrayabi.WORDS) - 2
+            list = last - graphinputs.managedWidth(constructor, assert(g.recordSize)) - 2
             assert(#block == 4 and block[2].kind == machine.EMPTY_COLUMNS)
         end
         local terminator = g.body.operations[last]
@@ -419,9 +419,13 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     control.checkRecordCall(g, ins.x + 1, field, ins.name)
                 else
                     assert(ins.arity == staged + 2 and ins.arity == g.body.numbers[at])
-                    assert(scalar(g, ins.y) and s.right == B)
                     local record = ownedCall or ins.kind == flow.SCALAR_CALL and g.body.types[ins.x + 1] == ir.RECORD
-                    if record then
+                    local pair = record and not ownedCall and g.body.types[ins.y + 1] == ir.RECORD
+                    assert((pair or scalar(g, ins.y)) and s.right == B)
+                    if pair then
+                        assert(ins.x == 0 and ins.y == 1 and assert(g.callMasks)[ins.name] == 0)
+                        graphinputs.checkPair(g, ins.name)
+                    elseif record then
                         assert(g.body.types[ins.y + 1] == ir.I64 and assert(g.callMasks)[ins.name] == 0)
                         if not ownedCall then
                             assert(ins.kind == flow.SCALAR_CALL and ins.x >= 0 and ins.x < g.body.arity)

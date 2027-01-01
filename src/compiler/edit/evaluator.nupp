@@ -3,6 +3,7 @@ import compiler.edit.arithmetic
 import compiler.edit.arrayabi
 import compiler.edit.bitwise
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.storage
@@ -560,7 +561,13 @@ local function interpret(
                 local key = assert(assert(g.recordInputs)[name])
                 local linked: {[integer]: Fields}?, fields: {[integer]: Fields}? = nil, nil
                 local payload: {integer}
-                if owned then
+                local pair = wide and not owned and b.types[op.y + 1] == ir.RECORD
+                if pair then
+                    assert(op.x == 0 and op.y == 1)
+                    graphinputs.checkPair(g, name)
+                    payload = assert(arguments)[1]
+                    linked, fields = children, recordArrays
+                elseif owned then
                     assert(wide or b.numbers[i] == 0)
                     assert(key == assert(g.ownedRecords)[op.x])
                     payload = arrays[op.x]
@@ -604,7 +611,9 @@ local function interpret(
                         control.checkRecordCall(g, arg, 0, name)
                     end
                 end
-                assert(child.body.arity == arity and assert(child.recordKeys)[1] == key)
+                local recordKeys = assert(child.recordKeys)
+                local layout = pair and graphinputs.pairKey(recordKeys[1], recordKeys[2]) or recordKeys[1]
+                assert(child.body.arity == arity and layout == key)
                 if owned or wide then
                     assert((child.boolMask or 0) == 0 and not child.optionalResult and not child.boolResult)
                     assert(not child.arrayResult and not child.pairResult)
@@ -612,9 +621,9 @@ local function interpret(
                 local result, site = interpret(
                     child,
                     0,
-                    wide and values[op.y + 1] or 0,
+                    wide and not pair and values[op.y + 1] or 0,
                     leaf,
-                    {payload},
+                    pair and arguments or {payload},
                     helpers,
                     arity >= 3 and values[b.operations[i - arity + 2].x + 1] or nil,
                     arity >= 4 and values[b.operations[i - arity + 3].x + 1] or nil,
@@ -913,10 +922,11 @@ export function evaluateOptionalScalar(
     y: integer,
     z: integer?,
     w: integer?,
-    fifth: integer?
+    fifth: integer?,
+    helpers: {[string]: Graph}?
 ): (integer?, integer)
     assert(g.optionalResult and not g.arrays and not g.byteSpan and not g.pairResult and not g.recordWidths)
-    local value, site, present = interpret(g, x, y, unexpectedLeaf, nil, nil, z, w, nil, nil, fifth)
+    local value, site, present = interpret(g, x, y, unexpectedLeaf, nil, helpers, z, w, nil, nil, fifth)
     return present and value or nil, site
 end
 

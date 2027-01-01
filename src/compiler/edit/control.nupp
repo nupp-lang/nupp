@@ -94,8 +94,14 @@ const TEXT_SECOND = -59
 const RECORD_TWO = -51
 const RECORD_FOUR = -53
 
-export function recordHelper(arity: integer): integer
+const RECORD_PAIR = -61
+
+export function recordHelper(arity: integer, paired: boolean?): integer
     assert(arity >= 1 and arity <= 5)
+    if paired then
+        assert(arity >= 2)
+        return RECORD_PAIR - (arity - 2)
+    end
     if arity == 1 then
         return RECORD_CALL
     end
@@ -105,6 +111,7 @@ end
 
 export function takesRecord(signature: integer?): boolean
     return signature == RECORD_CALL
+        or signature ~= nil and signature <= RECORD_PAIR and signature >= RECORD_PAIR - 3
         or signature == WIDE_RECORD_CALL
         or signature ~= nil and signature >= RECORD_FOUR and signature <= RECORD_TWO
 end
@@ -848,12 +855,17 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 local first: integer = 1
                 if takesRecord(leaves[name]) then
                     local arg = op.x + 1
-                    assert(
-                        leaves[name] == recordHelper(arity) and mask == 0 and widths[arg] and b.types[arg] == ir.RECORD
-                    )
-                    checkRecordCall(g, arg, 0, name)
+                    local paired = b.types[op.y + 1] == ir.RECORD
+                    assert(leaves[name] == recordHelper(arity, paired) and mask == 0 and widths[arg])
+                    if paired then
+                        assert(op.x == 0 and op.y == 1 and widths[2])
+                        graphinputs.checkPair(g, name)
+                        need = valueset.add(need, op.y)
+                    else
+                        checkRecordCall(g, arg, 0, name)
+                    end
                     need = valueset.add(need, op.x)
-                    first = 2
+                    first = paired and 3 or 2
                 else
                     assert(leaves[name] == arity)
                 end

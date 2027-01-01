@@ -481,7 +481,7 @@ export function bind(
             local borrowed = d.recordArguments
             local owned = locals[arg.left.text] == "ownedRecord"
             if (action.kind == "bind" or action.kind == "call")
-                and j == 1
+                and (j == 1 or j == 2 and action.recordCall and not action.ownedRecordCall and not owned)
                 and action.callee
                 and not action.unpack
                 and arg.op == ""
@@ -491,6 +491,7 @@ export function bind(
                 and (owned or borrowed and borrowed[arg.left.text])
             then
                 action.recordCall, action.ownedRecordCall = true, owned or nil
+                action.recordPair = j == 2 or nil
             elseif not action.managedResult then
                 arg.left = resolve(arg.left)
             end

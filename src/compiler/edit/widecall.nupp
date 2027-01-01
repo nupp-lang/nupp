@@ -83,6 +83,8 @@ export function lower(
     for i, argument in ipairs(action.args) do
         if i == 1 and record ~= nil then
             words[i] = record
+        elseif i == 2 and action.recordPair then
+            words[i] = 1
         elseif boolMask & (1 << (i - 1)) ~= 0 then
             local word: integer? = nil
             if argument.op == ""

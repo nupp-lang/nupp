@@ -300,35 +300,24 @@ export function checkStructItems(d: source.Declaration, items: {tokens.StructIte
 end
 
 local function managedResult(d: source.Declaration, layout: layouts.Layout, names: layouts.Scope, at: integer): nil
-    if #d.parameters == 0 then
-        for i, ty in ipairs(layout.types) do
-            if ty ~= "Array<i64>" then
-                tokens.reject(d.source, at, "expected an Array<i64> field " .. layout.fields[i])
-            end
+    local child: layouts.Layout? = nil
+    if #d.parameters > 0 then
+        local types = d.parameterTypes
+        local first = types and types[1]
+        if not first or d.boolMask ~= 2 then
+            tokens.reject(d.source, at, "expected a record and boolean parameter for a managed record literal")
         end
-        for _, item in ipairs(assert(d.body[1].structItems)) do
-            if item.value.text ~= "{}" then
-                tokens.reject(d.source, item.value.at, "expected an empty array initializer")
-            end
-        end
-        d.managedResult = {arrays = (1 << layout.words) - 1, maps = 0, flags = 0, child = 0, key = ""}
-        return
-    end
-    local types = d.parameterTypes
-    local first = types and types[1]
-    if not first or d.boolMask ~= 2 then
-        tokens.reject(d.source, at, "expected a record and boolean parameter for a managed record literal")
-    end
-    local child = resolve(d.source, names, first)
-    if child.kind ~= "record" or child.words < 1 or child.words > flow.MAX_FIELDS then
-        tokens.reject(d.source, first.at, "expected a flat i64 child record")
-    end
-    for _, ty in ipairs(child.types) do
-        if ty ~= "i64" then
+        child = resolve(d.source, names, first)
+        if child.kind ~= "record" or child.words < 1 or child.words > flow.MAX_FIELDS then
             tokens.reject(d.source, first.at, "expected a flat i64 child record")
         end
+        for _, ty in ipairs(child.types) do
+            if ty ~= "i64" then
+                tokens.reject(d.source, first.at, "expected a flat i64 child record")
+            end
+        end
     end
-    local managed: tokens.Managed = {arrays = 0, maps = 0, flags = 0, child = 0, key = child.key}
+    local managed: tokens.Managed = {arrays = 0, maps = 0, flags = 0, child = 0, key = child and child.key or ""}
     local expected: {[string]: string} = {}
     for i, field in ipairs(layout.fields) do
         local ty = layout.types[i]
@@ -339,10 +328,10 @@ local function managedResult(d: source.Declaration, layout: layouts.Layout, name
                 managed.maps = managed.maps | bit
             end
             expected[field] = "{}"
-        elseif ty == "boolean" then
+        elseif child and ty == "boolean" then
             managed.flags = managed.flags | bit
             expected[field] = d.parameters[2]
-        elseif ty == child.name and managed.child == 0 then
+        elseif child and ty == child.name and managed.child == 0 then
             managed.child = i
             expected[field] = d.parameters[1]
         elseif ty == "i64" then
@@ -351,7 +340,10 @@ local function managedResult(d: source.Declaration, layout: layouts.Layout, name
             tokens.reject(d.source, at, "unsupported managed record field " .. field)
         end
     end
-    if managed.child == 0 or managed.arrays == 0 or managed.flags == 0 then
+    if managed.arrays == 0 then
+        tokens.reject(d.source, at, "expected at least one owned collection")
+    end
+    if child and (managed.child == 0 or managed.flags == 0) then
         tokens.reject(d.source, at, "expected a child reference, a collection and a boolean field")
     end
     for _, item in ipairs(assert(d.body[1].structItems)) do

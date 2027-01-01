@@ -32,17 +32,27 @@ local function checkedResults(): nil
     local declarations = modules.resolve(root, files)
     local d = assert(declarations[#declarations])
     assert(d.name == root .. ".compute" and d.structured)
-    local graph = sourcegraph.lower(d, {})
-    control.verify(graph, {})
+    local signatures: ir.Signatures = {}
+    local helpers: {[string]: control.Graph} = {}
+    for _, item in ipairs(declarations) do
+        if item.structured and item.name ~= d.name then
+            local helper = sourcegraph.lower(item, {})
+            control.verify(helper, {})
+            helpers[item.name] = helper
+            signatures[item.name] = 3
+        end
+    end
+    local graph = sourcegraph.lower(d, signatures)
+    control.verify(graph, signatures)
     local facts = bounds.analyze(graph, 8192)
     boundscheck.check(graph, facts, {})
     local reduced = bounds.reduce(graph, facts)
-    control.verify(reduced, {})
+    control.verify(reduced, signatures)
 
     local function check(op: integer, x: integer, y: integer, expected: integer?): nil
         assert(arithmetic.compute(op, x, y) == expected)
         for _, g in ipairs({graph, reduced}) do
-            local value, site = evaluator.evaluateOptionalScalar(g, op, x, y)
+            local value, site = evaluator.evaluateOptionalScalar(g, op, x, y, nil, nil, helpers)
             assert(site == 0 and value == expected)
         end
     end

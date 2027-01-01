@@ -7,6 +7,7 @@ import compiler.edit.callabi
 import compiler.edit.bounds
 import compiler.edit.capacity
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.arithmetic
 import compiler.edit.sourcegraph
 import compiler.edit.selection
@@ -560,7 +561,8 @@ local function compileBodies(
             or signature == callabi.RECORD_PREDICATE
             or signature == callabi.OPTIONAL_RECORD
         then
-            recordInput = assert(assert(d.recordKeys)[1])
+            local keys = assert(d.recordKeys)
+            recordInput = keys[2] and graphinputs.pairKey(keys[1], keys[2]) or assert(keys[1])
         end
         local i = position
         if reuse then

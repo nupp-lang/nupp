@@ -146,7 +146,6 @@ export function classify(d: source.Declaration): (integer, boolean)
     local keys = d.recordKeys
     local wideRecord = keys
         and keys[1]
-        and not keys[2]
         and arity >= 2
         and arity <= 5
         and mask == 0
@@ -157,7 +156,7 @@ export function classify(d: source.Declaration): (integer, boolean)
         and not d.optionalResult
         and not d.boolResult
         and not d.textResult
-    local signature = wideRecord and control.recordHelper(arity)
+    local signature = wideRecord and control.recordHelper(arity, keys and keys[2] ~= nil)
         or record and control.RECORD_CALL
         or d.structResult and control.STRUCT_PAIR
         or predicate and (mask == 1 and control.WORD_TEST or control.SET_TEST)

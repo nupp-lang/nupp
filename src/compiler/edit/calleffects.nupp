@@ -88,7 +88,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
         elseif callee and (a.recordCall or control.takesRecord(known[callee.text])) then
             local called = effects[callee.text] or 0
             if not a.recordCall
-                or known[callee.text] ~= control.recordHelper(#a.args)
+                or known[callee.text] ~= control.recordHelper(#a.args, a.recordPair)
                 or not a.ownedRecordCall and not d.recordKeys
                 or (a.kind ~= "bind" and a.kind ~= "call")
                 or a.unpack

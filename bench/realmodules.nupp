@@ -790,11 +790,17 @@ export function read(path: string): string
             assert(count == 4 and pushes == 4 and pops == 0)
         end
         return result
+    elseif path == "compiler.edit.egraph" then
+        local fields, count = migrate(text):gsub("literals: Map<", "literals: HashMap<")
+        assert(count == 1)
+        return buffers(fields, false, nil, nil, "literals")
     elseif path == "compiler.edit.interning" then
         -- The constructor owns a concrete hash map, never an interface.
         local fields, count = migrate(text):gsub("buckets: Map<", "buckets: HashMap<")
         assert(count == 1)
-        return buffers(fields, false, nil, nil, "buckets")
+        local reset, pops = fields:gsub("table%.remove%(cells%)", "cells:pop()")
+        assert(pops == 3)
+        return buffers(reset, false, nil, nil, "buckets")
     elseif path == "compiler.edit.x64writer" or path == "compiler.edit.readbytes" then
         return buffers(text, true, nil)
     elseif path == "compiler.edit.fieldwriter" then
