@@ -1,0 +1,203 @@
+import bench.realmodules
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import tests.compiler.ir.boundscheck
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.textliteral
+import compiler.edit.workspace
+
+const ROOT = "decoderbuffers"
+const DECODE = ROOT .. ".decode"
+const ESCAPE = "compiler.edit.literals.escapedCode"
+const APPEND = "byteparameters.append"
+const INVALID = "compiler.edit.utf8scan.invalidOffset"
+const PACK = "compiler.edit.utf8encode.pack"
+const DIGIT = "compiler.edit.literals.digit"
+const SIMPLE = "compiler.edit.literals.simpleByte"
+const READ = "compiler.edit.literals.readEscape"
+local type Graphs = {[string]: control.Graph}
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected scalar call " .. name)
+end
+
+local function bytes(text: string): {integer}
+    local data: {integer} = {}
+    for i = 1, #text do
+        data[i] = assert(text:byte(i))
+    end
+
+    return data
+end
+
+local function quoted(graphs: Graphs, leaf: function(string, integer): integer): nil
+    local graph = assert(graphs["compiler.edit.quoted.scan"])
+    assert(graph.body.arity == 4 and graph.byteMask == 2)
+    local prefixed = bytes([=[prefix "a\z   b" rest]=])
+    local destination: {integer} = {}
+    local n, after, failure = evaluator.evaluatePairInto(graph, prefixed, destination, leaf, graphs, 7)
+    assert(n == 2 and after == 16 and failure == 0 and table.concat(destination, ",") == "97,98")
+    for _, start in ipairs({math.mininteger, -1, 0, #prefixed, math.maxinteger}) do
+        local value, cursor, site = evaluator.evaluatePairInto(graph, prefixed, destination, leaf, graphs, start)
+        assert(value == nil and cursor == start and site == 0 and #destination == 2)
+    end
+    assert(not pcall(evaluator.evaluatePairInto, graph, prefixed, destination, leaf, graphs))
+    local validator = assert(graphs[INVALID])
+    local valid: {
+        string
+    } = {
+        [[""]],
+        [["café 🌍"]],
+        [["\a\b\f\n\r\t\v\\\"\'"]],
+        [["\065\0\x00\xC3\169\u{1F30D}"]],
+        "\"raw\rCR\"",
+        "\"\\\r\n\\\n\r\"",
+        "\"a\\z \r\n\t\vb\"",
+        [["ends here"; ignored]]
+    }
+    for _, source in ipairs(valid) do
+        local decoded, nextAt = textliteral.scan(source, 1)
+        assert(decoded ~= nil, source)
+        local input, output = bytes(source), {0, 65}
+        local size, cursor, site = evaluator.evaluatePairInto(graph, input, output, leaf, graphs, 0)
+        assert(site == 0 and size == #decoded + 2 and cursor == nextAt - 1, source)
+        assert(table.concat(output, ",") == table.concat(bytes("\0A" .. decoded), ","), source)
+        assert(table.concat(input, ",") == table.concat(bytes(source), ","), "input changed")
+    end
+
+    for _, source in ipairs({
+        "",
+        "'x'",
+        string.char(34, 92),
+        [["abc]],
+        "\"a\nb\"",
+        [["x\q"]],
+        [["x\x1g"]],
+        [["\x"]],
+        [["\256"]],
+        [["\u{}"]],
+        [["\u{110000}"]],
+        [["\u{D800}"]],
+        "\"a\\z  "
+    }) do
+        local decoded, nextAt = textliteral.scan(source, 1)
+        assert(decoded == nil, source)
+        local output: {integer} = {}
+        local size, cursor, site = evaluator.evaluatePairInto(graph, bytes(source), output, leaf, graphs, 0)
+        assert(site == 0 and size == nil and cursor == nextAt - 1, source .. " at " .. tostring(cursor))
+    end
+
+    local invalid: {
+        {string}
+    } = {
+        {[["x\xC0\xAF"]], "x" .. string.char(192, 175)},
+        {[["x\xED\xA0\x80"]], "x" .. string.char(237, 160, 128)},
+        {[["x\xC3"]], "x" .. string.char(195)},
+        {"\"x" .. string.char(128) .. "\"", "x" .. string.char(128)}
+    }
+    for _, case in ipairs(invalid) do
+        local source, raw = case[1], case[2]
+        local decoded, nextAt = textliteral.scan(source, 1)
+        assert(decoded == nil and nextAt == 3, source)
+        local output: {integer} = {}
+        local size, cursor, site = evaluator.evaluatePairInto(graph, bytes(source), output, leaf, graphs, 0)
+        assert(site == 0 and size == #raw and cursor == #source, source)
+        assert(table.concat(output, ",") == table.concat(bytes(raw), ","), source)
+        local bad, failure = evaluator.evaluate(validator, 0, 0, leaf, {output}, graphs)
+        assert(failure == 0 and bad == 1, source)
+    end
+end
+
+export function adoption(): nil
+    local sources = realmodules.decoderSources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    assert(workspace.refresh(work, sources))
+    local leaves: ir.Signatures = {
+        ["compiler.edit.literals.hex"] = control.SCAN,
+        ["compiler.edit.literals.decimalByte"] = control.SCAN_PAIR,
+        ["compiler.edit.literals.skipSpace"] = control.OFFSET,
+        ["compiler.edit.literals.chunkEnd"] = control.OFFSET,
+        [SIMPLE] = 1,
+        [READ] = control.SCAN_PAIR,
+        ["compiler.edit.literals.hexByte"] = control.SCAN_PAIR,
+        ["compiler.edit.literals.unicode"] = control.SCAN_PAIR,
+        [DIGIT] = 1,
+        [ESCAPE] = control.SCAN_PAIR,
+        [APPEND] = control.BYTE_CALL,
+        ["compiler.edit.quoted.append"] = control.BYTE_CALL,
+        [INVALID] = control.VIEW,
+        [PACK] = control.PAIR
+    }
+    local graphs: Graphs = {}
+    local declarations = modules.resolve(ROOT, sources)
+    for i, d in ipairs(declarations) do
+        local graph = sourcegraph.lower(d)
+        assert(graph.slot == i)
+        control.verify(graph, leaves)
+        graphs[d.name] = graph
+    end
+
+    local decode = assert(graphs[DECODE])
+    assert(decode.byteSpan and decode.byteMask == 2 and decode.body.arity == 3)
+    local calls: {[integer]: string} = {}
+    for at, op in ipairs(decode.body.operations) do
+        if op.kind == flow.SCAN or op.kind == flow.BYTE_CALL or op.kind == flow.VIEW then
+            calls[op.kind] = decode.body.names[at]
+            assert(decode.body.numbers[at] == (op.kind == flow.SCAN and 1 or 2))
+        end
+    end
+    assert(calls[flow.SCAN] == ESCAPE and calls[flow.BYTE_CALL] == APPEND and calls[flow.VIEW] == INVALID)
+
+    local digit, simple = assert(graphs[DIGIT]), assert(graphs[SIMPLE])
+
+    local function leaf(name: string, value: integer): integer
+        assert(name == DIGIT or name == SIMPLE, name)
+        local parsed, site = evaluator.evaluate(name == DIGIT and digit or simple, value, 0, noLeaf)
+        assert(site == 0)
+        return parsed
+    end
+
+    local function check(source: string, start: string, expected: string, offset: integer): nil
+        local input, output = bytes(source), bytes(start)
+        local result, site = evaluator.evaluate(decode, 0, 0, leaf, {input, output}, graphs)
+        assert(site == 0 and result == offset, source .. " returned " .. tostring(result))
+        assert(table.concat(input, ",") == table.concat(bytes(source), ","), "input changed")
+        assert(table.concat(output, ",") == table.concat(bytes(expected), ","), "wrong decoded bytes")
+    end
+
+    check("", "prefix", "prefix", 6)
+    check([[\xC3\xA9\u{1F30D}\x00]], "A", "Aé🌍\0", 8)
+    check([[\x41\xFF]], "", "A" .. string.char(255), 1)
+    check([[\xC3\u{E9}]], "", string.char(195) .. "é", 0)
+    check([[\x41\xG0]], "B", "BA", -7)
+    check([[\u{D800}]], "B", "B", -8)
+    check([[\195\z   \169]], "A", "Aé", 3)
+    check([[\65\256]], "", "A", -7)
+    check("!", "", "", -1)
+    check("\\", "", "", -2)
+    check(string.rep([[\x41]], 140), "B", "B" .. string.rep("A", 140), 141)
+    local shared = bytes([[\x41]])
+    assert(not pcall(evaluator.evaluate, decode, 0, 0, leaf, {shared, shared}, graphs))
+    assert(table.concat(shared, ",") == table.concat(bytes([[\x41]]), ","))
+    local copy = assert(graphs[ROOT .. ".copy"])
+    local facts = bounds.analyze(copy, 8192)
+    boundscheck.check(copy, facts)
+    local reduced = bounds.reduce(copy, facts)
+    control.verify(reduced, {})
+    for _, g in ipairs({copy, reduced}) do
+        local input: {integer}, output: {integer} = {0, 255, 42}, {7}
+        local count, consumed, site = evaluator.evaluatePairInto(g, input, output, noLeaf, graphs)
+        assert(site == 0 and count == 4 and consumed == 3 and table.concat(output, ",") == "7,0,255,42")
+        assert(not pcall(evaluator.evaluatePairInto, g, input, input, noLeaf, graphs))
+        count, consumed, site = evaluator.evaluatePairInto(g, {}, output, noLeaf, graphs)
+        assert(site == 0 and count == nil and consumed == 4)
+        count, consumed, site = evaluator.evaluatePairInto(g, {65}, output, noLeaf, graphs)
+        assert(site > 0 and count == nil and consumed == 0 and #output == 5)
+    end
+    quoted(graphs, leaf)
+    workspace.close(work)
+end

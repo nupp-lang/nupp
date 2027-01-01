@@ -1,5 +1,6 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
+import compiler.edit.lexeme
 import compiler.edit.literals
 import compiler.edit.textliteral
 
@@ -49,6 +50,7 @@ export type Statement = {
     arguments: {Token}
 }
 export type Cursor = {
+    booleans: {[string]: boolean}?,
     pairResult: boolean?,
     byteSpan: string?,
     source: string,
@@ -74,23 +76,12 @@ end
 export function advance(c: Cursor): Token
     local old = c.token
     local text = c.source
-    local at = c.next
-    while at <= #text do
-        if text:sub(at, at):match("%s") then
-            at += 1
-        elseif text:sub(at, at + 3) == "--[[" then
-            local last = text:find("]]", at + 4, true)
-            if last == nil then
-                reject(text, at, "unterminated block comment")
-            end
-            at = last + 2
-        elseif text:sub(at, at + 1) == "--" then
-            at = text:find("\n", at + 2, true) or #text + 1
-        else
-            break
-        end
+    local start = lexeme.triviaEnd(text, c.next - 1)
+    if start < 0 then
+        reject(text, -start, "unterminated block comment")
     end
-    if text:sub(at, at) == "\"" then
+    local at = start + 1
+    if text:byte(at) == 34 then
         local value, nextAt = textliteral.scan(text, at)
         if value == nil then
             reject(text, nextAt, "invalid string literal")
@@ -99,15 +90,9 @@ export function advance(c: Cursor): Token
         c.next = nextAt
         return old
     end
-    local word = text:match("^[%a_][%w_]*", at)
-        or text:match("^0[xX][%w_]*", at)
-        or text:match("^%d+", at)
-        or text:match("^<<", at)
-        or text:match("^>>", at)
-        or text:match("^[<>=~+%-]=", at)
-        or text:sub(at, at)
-    c.token = {text = word as string, at = at}
-    c.next = at + #c.token.text
+    local stop = lexeme.tokenEnd(text, start)
+    c.token = {text = text:sub(at, stop), at = at}
+    c.next = stop + 1
 
     return old
 end
@@ -186,8 +171,16 @@ end
 
 local function scalarOperand(c: Cursor): Token
     local t = c.token
+    local booleans = c.booleans
+    if booleans and booleans[t.text] then
+        reject(c.source, t.at, "a boolean parameter is only valid as a guard")
+    end
     if take(c, "#") then
-        local key = name(c).text
+        local root = name(c)
+        if booleans and booleans[root.text] then
+            reject(c.source, root.at, "a boolean parameter is only valid as a guard")
+        end
+        local key = root.text
         if take(c, ".") then
             key ..= "." .. name(c).text
         end
@@ -212,10 +205,28 @@ local function scalarOperand(c: Cursor): Token
     return name(c)
 end
 
+-- Imports qualify a single name. Longer paths can only name fields,
+-- which the binder checks against the borrowed parameter's layout.
+local function member(c: Cursor, first: Token): Token
+    local field = name(c)
+    if c.token.text ~= "." then
+        return {text = first.text .. "." .. field.text, at = first.at}
+    end
+    local path = {first.text, field.text}
+    while take(c, ".") do
+        path[#path + 1] = name(c).text
+    end
+    if c.token.text == "(" then
+        reject(c.source, first.at, "cannot call a nested field")
+    end
+
+    return {text = table.concat(path, "."), at = first.at}
+end
+
 local function indexOperand(c: Cursor): IndexOperand
     local index = scalarOperand(c)
     if index.text:match("^[%a_]") and take(c, ".") then
-        index.text ..= "." .. name(c).text
+        index = member(c, index)
     end
     local sign, digits = index.text:match("^(%-?)(%d+)$")
     if sign and digits then
@@ -231,7 +242,7 @@ local function access(c: Cursor, first: Token): Token
         return first
     end
     if take(c, ".") then
-        return {text = first.text .. "." .. name(c).text, at = first.at}
+        return member(c, first)
     end
     if c.token.text == "[" then
         local bracket = advance(c)
@@ -305,11 +316,14 @@ export function textComparison(c: Cursor, item: Statement, parameter: string): n
     end
 end
 
-export function scanGuard(c: Cursor, key: string): integer
-    expect(c, "if")
-    expect(c, key)
-    expect(c, "==")
-    expect(c, "nil")
+-- A comparison on a plain offset starts the next statement. Consume
+-- only a nil guard here. The session checks the resolved result type.
+export function scanGuard(c: Cursor, key: string): integer?
+    local first, after = c.token, c.next
+    if not (take(c, "if") and take(c, key) and take(c, "==") and take(c, "nil")) then
+        c.token, c.next = first, after
+        return nil
+    end
     expect(c, "then")
     local at = c.token.at
     expect(c, "return")

@@ -1,0 +1,27 @@
+-- Append the low 32 bits, least significant byte first.
+export function append(output: {integer}, n: integer): integer
+    output[#output + 1] = n & 255
+    output[#output + 1] = (n >> 8) & 255
+    output[#output + 1] = (n >> 16) & 255
+    output[#output + 1] = (n >> 24) & 255
+
+    return #output
+end
+
+export function words(output: {integer}, fields: {integer}): integer
+    local i: integer = 0
+    while i < #fields do
+        local n = fields[i + 1]
+        local _ = append(output, n)
+        i += 1
+    end
+
+    return #output
+end
+
+export function encode(fields: {integer}): {integer}
+    local output: {integer} = {}
+    local _ = words(output, fields)
+
+    return output
+end

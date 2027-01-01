@@ -1,5 +1,6 @@
 -- Adopted precedence, lowest first. All supported binary operators associate left.
 import compiler.edit.tokens
+import compiler.edit.predicates
 
 const PRECEDENCE: {
     [string]: integer
@@ -88,7 +89,11 @@ export function expression(c: Cursor): Expression
     return {left = value, right = value, op = ""}
 end
 
-export function returnValues(c: Cursor): (Expression, tokens.Token?)
+export function returnValues(c: Cursor, booleanResult: boolean?): (Expression, tokens.Token?)
+    if booleanResult then
+        local value = predicates.literal(c)
+        return {left = value, right = value, op = ""}, nil
+    end
     local first: Expression
     if c.token.text == "nil" then
         local absent = advance(c)
@@ -125,14 +130,177 @@ export function comparison(c: Cursor): Expression
     return {left = left, right = parse(c), op = op.text, operatorAt = op.at}
 end
 
+export function takeBooleanGuard(c: Cursor): tokens.Token?
+    local booleans = c.booleans
+    if booleans and booleans[c.token.text] then
+        return advance(c)
+    end
+
+    return nil
+end
+
+export function guard(c: Cursor): Expression
+    local boolean = takeBooleanGuard(c)
+    if boolean then
+        return {left = boolean, right = boolean, op = "boolean", operatorAt = boolean.at}
+    end
+
+    return comparison(c)
+end
+
 -- A leading tree of returns can keep the decision representation. If any
 -- operand needs evaluation, the same tree is lowered through the graph.
 export function startsDecision(c: Cursor): boolean
-    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    local peek: Cursor = {source = c.source, next = c.next, token = c.token, booleans = c.booleans}
     while take(peek, "if") do
-        comparison(peek)
+        guard(peek)
         expect(peek, "then")
     end
 
     return peek.token.text == "return"
+end
+
+-- Only a whole return from a string leaf may index a constant map.
+-- Keep qualified map names out of the scalar array operand grammar.
+local function lookup(c: Cursor, parameter: string): tokens.Statement?
+    if not c.token.text:match("^[%a_]") then
+        return nil
+    end
+    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    local root = tokens.name(peek)
+    local path = root.text
+    if tokens.take(peek, ".") then
+        path ..= "." .. tokens.name(peek).text
+    end
+    if not tokens.take(peek, "[") then
+        return nil
+    end
+    if root.text == parameter then
+        tokens.reject(c.source, root.at, "expected a constant map, got the string parameter")
+    end
+    local key = peek.token
+    tokens.expect(peek, parameter)
+    tokens.expect(peek, "]")
+    c.next, c.token = peek.next, peek.token
+
+    return {left = {text = path, at = root.at}, op = "lookup", right = key, yes = 0, no = 0, arguments = {}}
+end
+
+export function statement(
+    c: Cursor,
+    body: {tokens.Statement},
+    depth: integer,
+    parameter: string?,
+    textResult: boolean?,
+    continuation: boolean?,
+    booleanResult: boolean?
+): integer
+    if depth > 64 then
+        tokens.reject(c.source, c.token.at, "branch nesting exceeds 64")
+    end
+    local id = #body + 1
+    local branch = continuation or tokens.take(c, "if")
+    if not branch then
+        tokens.expect(c, "return")
+    end
+    if not branch and (c.pairResult or booleanResult) then
+        local first, second = returnValues(c, booleanResult)
+        body[
+            id
+        ] = {
+            left = first.left,
+            right = first.right,
+            op = first.op == "" and "return" or first.op,
+            operatorAt = first.operatorAt,
+            second = second,
+            yes = 0,
+            no = 0,
+            arguments = {}
+        }
+        return id
+    end
+    if not branch and c.token.text == "nil" then
+        local absent = tokens.advance(c)
+        body[id] = {left = absent, op = "return", right = absent, yes = 0, no = 0, arguments = {}}
+        return id
+    end
+    if not branch and depth == 1 and parameter then
+        local read = lookup(c, parameter)
+        if read then
+            body[id] = read
+            return id
+        end
+    end
+    local acceptsText = branch and parameter ~= nil or not branch and textResult == true
+    local value: tokens.Token
+    local returned: Expression? = nil
+    local boolean = branch and takeBooleanGuard(c) or nil
+    if boolean then
+        value = boolean
+    elseif acceptsText or parameter then
+        value = acceptsText and c.token.literal ~= nil and tokens.advance(c) or tokens.operand(c)
+    elseif branch then
+        value = parse(c)
+    else
+        returned = expression(c)
+        value = returned.left
+    end
+    local item: tokens.Statement = {
+        left = value,
+        op = returned and returned.op ~= "" and returned.op or "return",
+        right = returned and returned.right or value,
+        operatorAt = returned and returned.operatorAt,
+        yes = 0,
+        no = 0,
+        arguments = {}
+    }
+    body[id] = item
+    if branch then
+        if boolean then
+            item.op, item.operatorAt = "boolean", boolean.at
+        else
+            if not ORDERS[c.token.text] then
+                tokens.reject(c.source, c.token.at, "expected a signed comparison")
+            end
+            local op = tokens.advance(c)
+            item.op, item.operatorAt = op.text, op.at
+            if parameter then
+                item.right = c.token.literal ~= nil and tokens.advance(c) or tokens.operand(c)
+                tokens.textComparison(c, item, parameter)
+            else
+                item.right = parse(c)
+            end
+        end
+        tokens.expect(c, "then")
+        item.yes = statement(c, body, depth + 1, parameter, textResult, nil, booleanResult)
+        if tokens.take(c, "elseif") then
+            -- The final arm consumes the chain's single closing end.
+            item.no = statement(c, body, depth + 1, parameter, textResult, true, booleanResult)
+        elseif tokens.take(c, "else") then
+            item.no = statement(c, body, depth + 1, parameter, textResult, nil, booleanResult)
+            tokens.expect(c, "end")
+        else
+            tokens.expect(c, "end")
+            item.no = statement(c, body, depth + 1, parameter, textResult, nil, booleanResult)
+        end
+    elseif parameter and value.literal == nil and value.text:match("^[%a_][%w_]*") == parameter then
+        tokens.reject(
+            c.source,
+            value.at,
+            textResult and "expected a string constant result" or "expected an i64 result"
+        )
+    elseif item.op == "return" and not value.infix and tokens.take(c, "(") then
+        if value.widenByte then
+            tokens.reject(c.source, value.at, "cannot call a converted byte")
+        end
+        item.op = "call"
+        if not tokens.take(c, ")") then
+            repeat
+                item.arguments[#item.arguments + 1] = tokens.name(c)
+            until not tokens.take(c, ",")
+            tokens.expect(c, ")")
+        end
+    end
+
+    return id
 end

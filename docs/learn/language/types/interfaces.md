@@ -125,7 +125,7 @@ and a conflict is NUPP2118:
   not suspend. A method's own guarantee is inferred from its body, so this is
   checked once the file's effects have settled, and only a proven suspension is
   reported: a body whose calls cannot be followed keeps the claim, as a bodyless
-  declaration would. An `@nosuspend` region asks more of what it calls, and says so
+  declaration would. An `@nosuspend` function asks more of what it calls, and says so
   at the call.
 
 A struct is held to one more thing. Its layout is closed, so a parent member no

@@ -1,6 +1,7 @@
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.modules
 import compiler.edit.sourcegraph
 import compiler.edit.utf8scan
@@ -24,6 +25,12 @@ export function scan(): nil
     accepts([["\a\b\f\n\r\t\v\\\"\'"]], "\a\b\f\n\r\t\v\\\"'")
     accepts([["\065\0\x00\xC3\169\u{1F30D}"]], "A\0\0é🌍")
     accepts([["\u{10FFFF}"]], string.char(0xf4, 0x8f, 0xbf, 0xbf))
+    -- Exercise both sides of a seed conversion chunk boundary. The
+    -- multibyte scalar is deliberately split across adjacent chunks.
+    for _, length in ipairs({255, 256, 257, 1025}) do
+        local prefix = string.rep("x", length)
+        accepts([["]] .. prefix .. [[\u{1F30D}\0"]], prefix .. "🌍\0")
+    end
     accepts("\"raw\rCR\"", "raw\rCR")
     accepts("\"\\\r\n\\\n\r\"", "\n\n")
     accepts("\"a\\z \r\n\t\vb\"", "ab")
@@ -42,6 +49,10 @@ export function scan(): nil
     rejects([["x\xED\xA0\x80"]], 3)
     rejects([["x\xF4\x90\x80\x80"]], 3)
     rejects([["x\xC3"]], 3)
+    local prefix = [["ab\u{1F30D}\z  \065]]
+    rejects(prefix .. [[\xC3\q"]], #prefix + 1)
+    rejects(prefix .. string.char(192) .. [["]], #prefix + 1)
+    rejects(prefix .. [[\xC3"]], #prefix + 1)
     rejects("\"x" .. string.char(0x80) .. "\"", 3)
     rejects("\"x" .. string.char(0xc3) .. "\\q\"", 3)
 end
@@ -95,7 +106,7 @@ export function validation(): nil
             data[i] = assert(input:byte(i))
         end
         for _, g in ipairs({graph, reduced}) do
-            local value, site = control.evaluate(g, 0, 0, unreachable, {data})
+            local value, site = evaluator.evaluate(g, 0, 0, unreachable, {data})
             assert(site == 0 and value == offset, label .. " offset " .. tostring(value) .. " site " .. tostring(site))
         end
     end

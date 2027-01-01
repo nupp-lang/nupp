@@ -1,0 +1,32 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import tests.compiler.ir.widegraph
+
+local function run(target: native.Target): nil
+    local revisions, sites = widegraph.fixture(target)
+    local path = ".nupp/widegraph_" .. target
+    local probes: {macho.Probe} = {}
+    for i, at in ipairs({0, 7, -1, #widegraph.INPUT}) do
+        probes[i] = {name = "read", x = 0, y = 0, z = at, byteSpan = widegraph.INPUT, mode = "finish", report = true}
+    end
+    local previous: link.Executable? = nil
+    for i, revision in ipairs(revisions) do
+        local image = link.update(path, revision, probes, previous)
+        link.verify(image)
+        local bias = i == 1 and 7 or 77
+        local failure = arrayprobes.record(0, task.BOUNDS, sites[i])
+        local expected = arrayprobes.record(
+            widegraph.expected(0, bias),
+            task.DONE,
+            0
+        ) .. arrayprobes.record(widegraph.expected(7, bias), task.DONE, 0) .. failure .. failure
+        arrayprobes.launch(image.path, expected)
+        previous = image
+    end
+end
+
+run("arm64")
+run("x86_64")

@@ -8,6 +8,7 @@ import compiler.edit.ir
 import compiler.edit.resumeslots
 import compiler.edit.slots
 import compiler.edit.task
+import compiler.edit.valuepredicates
 
 export const WORDS: integer = slots.WORDS
 export const POINT: integer = 5
@@ -93,15 +94,15 @@ export function build(g: control.Graph, facts: control.Facts, reverse: boolean, 
                 assert(called.arity == 1 and called.child == "" and (child == "" or child == called.revision))
                 child = called.revision
             end
-            local values: {integer}, locations: {integer} = {}, {}
+            local live: {integer}, locations: {integer} = {}, {}
             for v = 0, #g.body.types - 1 do
-                if facts.incoming[dest] & (1 << v) ~= 0 and facts.literals[v] == nil then
-                    local j = #values + 1
-                    locations[j] = reverse and resumeslots.reverse(values) or resumeslots.forward(values)
-                    values[j] = v
+                if valuepredicates.has(facts.incoming[dest], v) and facts.literals[v] == nil then
+                    local j = #live + 1
+                    locations[j] = reverse and resumeslots.reverse(live) or resumeslots.forward(live)
+                    live[j] = v
                 end
             end
-            points[#points + 1] = {id = w.point, wait = w, dest = dest, values = values, slots = locations}
+            points[#points + 1] = {id = w.point, wait = w, dest = dest, values = live, slots = locations}
         end
     end
 

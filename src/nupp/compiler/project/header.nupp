@@ -67,7 +67,12 @@ export type Header = {
 
     --- The dependencies the module loads as it initializes: not the ones it reads
     --- types alone from, nor the ones a function requires when it runs.
-    loads: {string}
+    loads: {string},
+
+    --- The names of the functions the file exports by statement, which it publishes
+    --- before its own top-level code runs (`cst.forwardedFunctionName`). A module that
+    --- imports this one in a cycle may copy one of these while both are starting.
+    forwards: {string}
 }
 
 local function declarationKind(stat): string
@@ -242,7 +247,14 @@ end
 --- of the project either way, and saying so is what keeps a syntax error from also
 --- reading as a module that vanished.
 export function of(path: string, moduleName: string?, parsed: parser.ParseResult?): Header
-    local produced: Header = {path = path, moduleName = moduleName, declarations = {}, dependencies = {}, loads = {}}
+    local produced: Header = {
+        path = path,
+        moduleName = moduleName,
+        declarations = {},
+        dependencies = {},
+        loads = {},
+        forwards = {},
+    }
     if not parsed or #parsed.errors > 0 then
         return produced
     end
@@ -339,6 +351,10 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
     end
     for _, block in ipairs(parsed.root.blocks or {}) do
         for _, stat in ipairs(block.stats or {}) do
+            local forwarded = cst.forwardedFunctionName(stat)
+            if forwarded and forwarded.text then
+                produced.forwards[#produced.forwards + 1] = forwarded.text
+            end
             local declaration, isAnnotation, deprecated, exported = annotatedDeclaration(stat)
             if stat.kind == "exportStmt" and stat.published then
                 local parts: {string} = {}
@@ -416,6 +432,8 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
             end
         end
     end
+
+    table.sort(produced.forwards)
 
     return produced
 end

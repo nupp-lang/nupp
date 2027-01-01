@@ -86,7 +86,7 @@ declarations when their signatures are explicit and their bindings do not
 change. Reassignment, competing bindings, and reads before publication prevent
 that conversion.
 
-For repository migrations, run the same refactor from the repository root.
+To convert many files, run the same refactor from the repository root.
 The script previews edits and reports files that need review. Pass `--write`
 to apply the edits.
 
@@ -159,11 +159,11 @@ rather than showing them against text it no longer has.
 
 ## Workspace folders
 
-A project is a manifest, `package.nupp` or `nupp.lua`. Each one is read under its own manifest, with its own
+A project is a manifest, `package.nupp`. Each one is read under its own manifest, with its own
 dependencies, lint levels, language mode and target, so a file is checked the
 same way whichever window opened it and whichever folder the server was
-launched against. A project still searches its neighbors for modules, so a
-import that crosses projects resolves as it always did. See
+launched against. A project still searches its neighbors for modules, so an
+`import` that crosses projects resolves. See
 [modules.md](../language/modules.md) for how a module name maps to a file.
 
 A folder the client opened is usually one project, and does not have to be. One
@@ -175,7 +175,7 @@ to the project above it.
 
 Each project has its own incremental graph, built the first time something asks
 that project a question. Buffers the editor has open are overlays in all of
-them: a file open in one folder is the module another folder requires, and both
+them: a file open in one folder is the module another folder imports, and both
 read what you are typing rather than what is saved.
 
 Which project answered travels with the answer. `nupp/inspect` names it in
@@ -207,7 +207,7 @@ Warning, and `note` to Information.
 
 One diagnostic is deliberately quieter in an editor than in a build:
 `missing-import` is an error in a build and a warning here. A file
-you are typing into is half-written by definition, and the import is usually
+you are typing into is half-written by definition, and the `import` is usually
 the next thing you add. See [lints.md](../../reference/lints.md) for the levels a
 project sets for the rest of them.
 

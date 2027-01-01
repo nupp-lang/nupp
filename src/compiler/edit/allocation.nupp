@@ -1,10 +1,13 @@
--- Locations 0..62 name private stack words. Higher IDs name registers. A and B are the
+-- Locations 0..256 name private stack words. Higher IDs name registers. A and B are the
 -- two allocatable registers. Smaller negative numbers name rematerializations.
 import compiler.edit.arrayabi
 import compiler.edit.coloring
 import compiler.edit.recovery
 import compiler.edit.ir
 import compiler.edit.machine
+import compiler.edit.valuewords
+import compiler.edit.valuepredicates
+import compiler.edit.valueset
 
 const A = machine.A
 const B = machine.B
@@ -89,23 +92,23 @@ end
 
 local function block(f: machine.Function, p: Plan, id: integer): {Step}
     local code: {Step} = {}
-    local a: integer = id == 1 and 0 or -1
+    local a: integer = id == 1 and f.graph.body.arity > 0 and 0 or -1
     local arity = f.graph.body.arity
     local b: integer = id == 1 and arity >= 2 and 1 or -1
-    local saved: integer = id == 1 and 0 or f.facts.incoming[id]
+    local saved = id == 1 and valuewords.empty() or f.facts.incoming[id]
     if id == 1 and arity > 2 then
         -- The prologue already put arguments beyond A and B in their homes.
-        saved = ((1 << arity) - 1) & ~3
+        saved = valueset.difference(valuewords.prefix(arity), valuewords.prefix(2))
     end
     for j, ins in ipairs(f.blocks[id]) do
         local moves: {Move} = {}
         local x, y = ins.x, ins.immediate == nil and ins.y or -1
 
         local function save(reg: integer, v: integer, replace: boolean, other: integer): nil
-            if v >= 0 and saved & (1 << v) == 0 and f.facts.literals[v] == nil then
-                if (replace and other == v) or ins.after & (1 << v) ~= 0 and (replace or ins.edge > 0) then
+            if v >= 0 and not valuepredicates.has(saved, v) and f.facts.literals[v] == nil then
+                if (replace and other == v) or valuepredicates.has(ins.after, v) and (replace or ins.edge > 0) then
                     move(p, moves, reg, v)
-                    saved = saved | (1 << v)
+                    saved = valueset.add(saved, v)
                 end
             end
         end
@@ -137,7 +140,7 @@ local function whole(f: machine.Function, p: Plan, id: integer): {Step}
     local code: {Step} = {}
     for j, ins in ipairs(f.blocks[id]) do
         local moves: {Move}, post: {Move} = {}, {}
-        if id == 1 and j == 1 then
+        if id == 1 and j == 1 and f.graph.body.arity > 0 then
             move(p, moves, A, home(p, 0))
             if f.graph.body.arity >= 2 then
                 move(p, moves, B, home(p, 1))
@@ -155,7 +158,7 @@ local function whole(f: machine.Function, p: Plan, id: integer): {Step}
             return temp
         end
 
-        if ins.kind == ir.RETURN or machine.scalarCall(ins.kind) then
+        if ins.kind == ir.RETURN or machine.scalarCall(ins.kind) and ins.x >= 0 then
             left = A
             move(p, moves, source(f, p, ins.x), A)
         elseif ins.x >= 0 then
@@ -176,7 +179,7 @@ local function whole(f: machine.Function, p: Plan, id: integer): {Step}
                 move(p, moves, left, dst)
                 left = dst
             end
-            if ins.after & (1 << ins.result) ~= 0 and dst ~= result then
+            if valuepredicates.has(ins.after, ins.result) and dst ~= result then
                 move(p, post, dst, result)
             end
         end

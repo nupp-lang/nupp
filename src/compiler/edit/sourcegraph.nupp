@@ -9,6 +9,7 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.rows
 import compiler.edit.source
+import compiler.edit.statements
 import compiler.edit.infix
 import compiler.edit.tokens
 
@@ -31,9 +32,9 @@ local function fork(scope: Scope): Scope
     return copy
 end
 
-export function lower(d: source.Declaration): control.Graph
+export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Graph
     assert(d.structured)
-    if not d.byteSpan and (#d.parameters > 2 or d.pairResult) then
+    if not d.byteSpan and (#d.parameters > 2 or d.pairResult or d.boolMask) then
         source.requireScalarGraph(d)
     end
     if #d.actions > 256 then
@@ -55,10 +56,15 @@ export function lower(d: source.Declaration): control.Graph
     local recordWidths, recordFields = d.recordWidths, d.recordFields
     local g: control.Graph = {
         slot = d.slot,
+        recordLinks = d.recordLinks,
+        recordScalars = d.recordScalars,
         recordWidths = recordWidths,
         byteSpan = d.byteSpan,
         byteMask = d.byteMask,
+        boolMask = d.boolMask,
+        boolResult = d.boolResult,
         optionalResult = d.optionalResult,
+        arrayResult = d.arrayResult,
         pairResult = d.pairResult,
         span = d.span,
         body = b,
@@ -66,12 +72,14 @@ export function lower(d: source.Declaration): control.Graph
         arguments = {}
     }
     local scope: Scope = {order = {}, values = {}, arrays = {}}
+    local booleans: {[string]: integer} = {}
     local arrays: {integer} = {}
     local byteArrays: {[integer]: boolean} = {}
     local borrowed: {[integer]: integer} = {}
     local growing: {[integer]: boolean} = {}
     local cells = 0
     local literals: {[integer]: integer} = {}
+    local counts: {[integer]: boolean} = {}
     local constants: {integer}, offsets: {integer} = {}, {}
     local at = d.first
 
@@ -86,7 +94,7 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     local function open(params: {integer}): nil
-        if #b.blocks >= 62 then
+        if #b.blocks >= control.BLOCKS then
             tokens.reject(d.source, at, "too many graph blocks")
         end
         b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
@@ -108,6 +116,9 @@ export function lower(d: source.Declaration): control.Graph
             result = value(kind == ir.COMPARE and ir.BOOL or ir.I64)
         end
         local i = #b.operations + 1
+        if i + #constants > control.OPERATIONS then
+            tokens.reject(d.source, position, "too many graph operations")
+        end
         b.operations[i] = {kind = kind, result = result, x = x, y = y}
         b.positions[i], b.names[i] = position, name
         b.blocks[#b.blocks].count += 1
@@ -148,6 +159,9 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     local function readScalar(s: Scope, t: tokens.Token): integer
+        if booleans[t.text] ~= nil then
+            tokens.reject(d.source, t.at, "a boolean parameter is only valid as a guard")
+        end
         local field = recordFields and recordFields[t.text]
         if field then
             return recordOp(flow.GETFIELD, field, -1, t.at)
@@ -170,10 +184,12 @@ export function lower(d: source.Declaration): control.Graph
         if #b.blocks == 1 then
             local first = emit(ir.CONSTANT, 0, 0, "", t.at)
             b.numbers[#b.operations], literals[n] = n, first
+            control.countFact(counts, first, ir.CONSTANT, n, 0)
             return first
         end
         local v = value(ir.I64)
         literals[n] = v
+        control.countFact(counts, v, ir.CONSTANT, n, 0)
         constants[#constants + 1], offsets[#offsets + 1] = n, t.at
 
         return v
@@ -220,13 +236,13 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     local function binary(kind: integer, x: integer, y: integer, op: string, at: integer, right: tokens.Token): integer
-        if kind == bitwise.SHL or kind == bitwise.SHR then
-            if not right.text:match("^%d+$") or source.integerValue(d.source, right) >= 64 then
-                tokens.reject(d.source, right.at, "expected a constant shift count from 0 to 63")
-            end
+        if (kind == bitwise.SHL or kind == bitwise.SHR) and not counts[y] then
+            tokens.reject(d.source, right.at, "expected a shift count known to be between 0 and 63")
         end
+        local v = emit(kind, x, y, op, at)
+        control.countFact(counts, v, kind, x, y)
 
-        return emit(kind, x, y, op, at)
+        return v
     end
 
     local function read(s: Scope, t: tokens.Token): integer
@@ -311,8 +327,20 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     local function branch(s: Scope, test: infix.Expression): (integer, integer)
-        local name, x, y, flip = ir.comparison(test.op, read(s, test.left), read(s, test.right))
-        local v = emit(ir.COMPARE, x, y, name, assert(test.operatorAt))
+        local position = assert(test.operatorAt)
+        local v: integer
+        local flip = false
+        if test.op == "boolean" then
+            local condition = booleans[test.left.text]
+            if condition == nil then
+                tokens.reject(d.source, test.left.at, "expected a boolean parameter")
+            end
+            local one = readScalar(s, {text = "1", at = position})
+            v = emit(ir.COMPARE, condition, one, "eq", position)
+        else
+            local name, x, y, invert = ir.comparison(test.op, read(s, test.left), read(s, test.right))
+            v, flip = emit(ir.COMPARE, x, y, name, position), invert
+        end
         emit(ir.BRANCH, v, #b.edges, "", at)
         local yes = edge()
         local no = edge()
@@ -321,41 +349,91 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     local function call(s: Scope, callee: tokens.Token, argument: integer, kind: integer?): integer
-        if s.values[callee.text] ~= nil or s.arrays[callee.text] ~= nil then
+        if s.values[callee.text] ~= nil or s.arrays[callee.text] ~= nil or booleans[callee.text] ~= nil then
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
 
-        return emit(kind or ir.CALL, argument, kind == flow.BYTE_CALL and -1 or 1, callee.text, callee.at)
+        local arrayCall = kind == flow.BYTE_CALL
+            or kind == flow.BUFFER_CALL
+            or kind == flow.RESULT_CALL
+            or kind == flow.ARRAY_PRODUCER
+
+        return emit(kind or ir.CALL, argument, arrayCall and -1 or 1, callee.text, callee.at)
     end
 
-    local function statement(s: Scope, a: source.Action, top: boolean): nil
+    local function statement(s: Scope, a: statements.Action, top: boolean): nil
         local key, kind = a.key.text, a.kind
-        if kind == "list" or kind == "bind" or kind == "alias" then
+        if booleans[key] ~= nil then
+            tokens.reject(d.source, a.key.at, "cannot shadow or assign a boolean parameter")
+        end
+        if kind == "list" or kind == "arrayCall" or kind == "bind" or kind == "alias" then
             if s.values[key] ~= nil or s.arrays[key] ~= nil then
                 tokens.reject(d.source, at, "duplicate local " .. key)
             end
         end
-        if kind == "list" then
+        if kind == "list" or kind == "arrayCall" then
             if not top or #b.blocks ~= 1 then
                 tokens.reject(d.source, at, "array literals must precede control flow")
             end
             if #arrays >= flow.MAX_FIELDS then
                 tokens.reject(d.source, at, "too many array owners")
             end
-            cells += #a.args
+            local initial = kind == "list" and #a.args or 0
+            cells += initial
             if cells > flow.MAX_FIELDS then
                 tokens.reject(d.source, at, "too many array cells")
             end
+            local argument: integer? = nil
+            local input: integer? = nil
+            local resultBytes = a.byteArray == true
+            if kind == "arrayCall" and #a.args == 0 then
+                argument = -1
+                local callee = assert(a.callee)
+                local signature = leaves and leaves[callee.text]
+                if a.byteArray == nil and signature == control.U8_EMPTY then
+                    resultBytes = true
+                end
+                if leaves and signature ~= control.nullaryProducerSignature(resultBytes) then
+                    tokens.reject(d.source, callee.at, "expected a nullary producer of the declared array type")
+                end
+            elseif kind == "arrayCall" then
+                local e = a.args[1]
+                local name = not e.left.index and not e.left.widenByte and statements.arrayName(e)
+                input = name and s.arrays[name] or nil
+                local inputBytes: boolean? = nil
+                if input then
+                    if d.byteSpan and input == 1 or d.span then
+                        tokens.reject(d.source, e.left.at, "expected an Array argument, got a Span")
+                    end
+                    inputBytes = byteArrays[input] == true
+                    if not borrowed[input] then
+                        growing[input] = true
+                    end
+                    argument = input
+                else
+                    argument = evaluate(s, e)
+                end
+                local callee = assert(a.callee)
+                if leaves and leaves[callee.text] ~= control.producerSignature(a.byteArray == true, inputBytes) then
+                    tokens.reject(d.source, e.left.at, "array producer argument type mismatch")
+                end
+            end
             local owner = #arrays + 1
-            arrays[owner] = #a.args
-            if a.byteArray then
+            arrays[owner] = initial
+            if resultBytes then
                 byteArrays[owner] = true
             end
             arrayOp(flow.LIST, owner, -1, -1, at)
-            for i, expression in ipairs(a.args) do
-                local index = readScalar(s, {text = tostring(i - 1), at = expression.left.at})
-                local item = element(s, owner, expression)
-                arrayOp(flow.INIT, owner, index, item, expression.left.at)
+            if argument then
+                call(s, assert(a.callee), argument, input and flow.ARRAY_PRODUCER or flow.RESULT_CALL)
+                b.numbers[#b.operations] = owner
+                growing[owner] = true
+            else
+                for i, expression in ipairs(a.args) do
+                    local index = readScalar(s, {text = tostring(i - 1), at = expression.left.at})
+                    local item = element(s, owner, expression)
+                    arrayOp(flow.INIT, owner, index, item, expression.left.at)
+                end
             end
             s.arrays[key] = owner
         elseif kind == "clear" then
@@ -396,8 +474,23 @@ export function lower(d: source.Declaration): control.Graph
                 if not byteArrays[owner] then
                     tokens.reject(d.source, e.left.at, "expected an Array<u8> argument")
                 end
-                local argument = evaluate(s, a.args[2])
-                local result = call(s, target, argument, flow.BYTE_CALL)
+                local second = a.args[2]
+                local name = statements.arrayName(second)
+                local fields = name and s.arrays[name]
+                if leaves and (leaves[target.text] == control.BUFFER_CALL) ~= (fields ~= nil) then
+                    local expected = fields and "i64" or "Array<i64>"
+                    tokens.reject(d.source, second.left.at, "expected " .. expected .. " as the second argument")
+                end
+                if fields then
+                    if byteArrays[fields] or d.byteSpan and fields == 1 then
+                        tokens.reject(d.source, second.left.at, "expected an Array<i64> argument")
+                    end
+                    if not borrowed[fields] then
+                        growing[fields] = true
+                    end
+                end
+                local argument = fields or evaluate(s, second)
+                local result = call(s, target, argument, fields and flow.BUFFER_CALL or flow.BYTE_CALL)
                 b.numbers[#b.operations] = owner
                 if borrowed[owner] == nil then
                     growing[owner] = true
@@ -480,6 +573,25 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     local function finishWith(s: Scope, e: infix.Expression?, second: tokens.Token?): nil
+        local result = d.arrayResult
+        if result then
+            local name = e and not e.left.index and not e.left.widenByte and statements.arrayName(e)
+            local owner = name and s.arrays[name]
+            if not owner or borrowed[owner] or arrays[owner] ~= 0 or second then
+                tokens.reject(d.source, at, "expected an initially empty local array by name")
+            end
+            if (byteArrays[owner] == true) ~= (result == "u8") then
+                tokens.reject(d.source, at, "expected an owned Array<" .. result .. "> result")
+            end
+            if g.resultOwner and g.resultOwner ~= owner then
+                tokens.reject(d.source, at, "all returns must transfer the same array owner")
+            end
+            g.resultOwner = owner
+            growing[owner] = true
+            local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
+            emit(ir.RETURN, length, 0, "", at)
+            return
+        end
         assert((second ~= nil) == (d.pairResult == true))
         local tag = d.optionalResult and ir.PRESENT or 0
         local first: integer
@@ -499,8 +611,8 @@ export function lower(d: source.Declaration): control.Graph
         emit(ir.RETURN, first, tag, "", at)
     end
 
-    local function scan(s: Scope, a: source.Action): nil
-        local miss = assert(a.scanMiss)
+    local function scan(s: Scope, a: statements.Action): nil
+        local miss = a.scanMiss
         local callee = assert(a.callee)
         local key = a.key.text
         if s.values[key] ~= nil or s.arrays[key] ~= nil then
@@ -511,6 +623,14 @@ export function lower(d: source.Declaration): control.Graph
         end
         assert(d.byteSpan and a.args[1].left.text == d.parameters[1])
         local offset = evaluate(s, a.args[2])
+        if not miss then
+            local third = a.args[3]
+            local endValue = third and evaluate(s, third) or 0
+            local value = emit(third and flow.SCAN_RANGE or flow.SCAN, offset, endValue, callee.text, callee.at, ir.I64)
+            b.numbers[#b.operations] = 1
+            s.order[#s.order + 1], s.values[key] = key, value
+            return
+        end
         local zero = readScalar(s, {text = "0", at = miss.at})
         local payload = emit(flow.SCAN, offset, 1, callee.text, callee.at, ir.I64)
         b.numbers[#b.operations] = 1
@@ -622,22 +742,30 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     local args: {integer} = {}
+    local boolMask = d.boolMask or 0
     for i = 1, b.arity do
-        args[i] = value(recordWidths and recordWidths[i] and ir.RECORD or ir.I64)
+        local ty = boolMask & (1 << (i - 1)) ~= 0 and ir.BOOL
+            or (recordWidths and recordWidths[i] and ir.RECORD or ir.I64)
+        args[i] = value(ty)
     end
     open(args)
     local mask, byteMask = d.arrayMask or 0, d.byteMask or 0
     for i, key in ipairs(d.parameters) do
         local bit = 1 << (i - 1)
+        -- A leading span consumes a second word for its length. Both the
+        -- destination and any trailing scalar follow that word.
+        local word = i == 1 and i or i + lengthWord
         if mask & bit ~= 0 then
             local owner = #arrays + 1
-            arrays[owner], scope.arrays[key], borrowed[owner] = 0, owner, i
+            arrays[owner], scope.arrays[key], borrowed[owner] = 0, owner, word
             if byteMask & bit ~= 0 then
                 byteArrays[owner] = true
             end
-            arrayOp(flow.ARGARRAY, owner, args[i], -1, d.first)
+            arrayOp(flow.ARGARRAY, owner, args[word], -1, d.first)
+        elseif boolMask & bit ~= 0 then
+            booleans[key] = args[word]
         elseif not recordWidths or not recordWidths[i] then
-            scope.order[#scope.order + 1], scope.values[key] = key, args[i + lengthWord]
+            scope.order[#scope.order + 1], scope.values[key] = key, args[word]
         end
     end
     sequence(scope, 1, #d.actions + 1, true)
@@ -650,14 +778,50 @@ export function lower(d: source.Declaration): control.Graph
     if next(borrowed) ~= nil then
         g.arrayParams = borrowed
     end
-    if next(growing) ~= nil then
-        g.growing = growing
+
+    local function publish(ret: tokens.Statement): nil
+        local input = array(scope, ret.arguments[1].text, at)
+        assert(b.arity == 1 and borrowed[input] == 1 and byteArrays[input])
+        local output = #arrays + 1
+        arrays[output], byteArrays[output], growing[output] = 0, true, true
+        g.resultOwner = output
+        arrayOp(flow.LIST, output, -1, -1, at)
+
+        local zero = readScalar(scope, {text = "0", at = at})
+        local one = readScalar(scope, {text = "1", at = at})
+        local header = #b.blocks
+        local entry = jump()
+        b.edges[entry], g.arguments[entry] = header, {zero}
+        local index = value(ir.I64)
+        open({index})
+        local length = arrayOp(flow.LENGTH, input, -1, -1, at)
+        local more = emit(ir.COMPARE, index, length, "lt", at)
+        emit(ir.BRANCH, more, #b.edges, "", at)
+        local yes, no = edge(), edge()
+
+        b.edges[yes] = #b.blocks
+        open({})
+        length = arrayOp(flow.LENGTH, input, -1, -1, at)
+        arrayOp(flow.BOUNDS, input, index, length, at)
+        local byte = arrayOp(flow.LOAD, input, index, -1, at)
+        arrayOp(flow.PUSH, output, byte, -1, at)
+        local nextIndex = emit(arithmetic.ADD, index, one, "+", at)
+        local back = jump()
+        b.edges[back], g.arguments[back] = header, {nextIndex}
+
+        b.edges[no] = #b.blocks
+        open({})
+        local written = arrayOp(flow.LENGTH, output, -1, -1, at)
+        emit(ir.RETURN, written, 0, "", at)
     end
 
     local function finishBody(id: integer): nil
         local ret = d.body[id]
         at = ret.left.at
-        if ret.yes ~= 0 then
+        if ret.op == "publish" then
+            assert(d.arrayResult == "bytes")
+            publish(ret)
+        elseif ret.yes ~= 0 then
             local yes, no = branch(scope, {
                 left = ret.left,
                 right = ret.right,
@@ -687,6 +851,9 @@ export function lower(d: source.Declaration): control.Graph
     end
 
     finishBody(1)
+    if next(growing) ~= nil then
+        g.growing = growing
+    end
 
     -- Define each exact integer once in the entry block. It dominates
     -- every use, even when the first mention was in a conditional arm.

@@ -1,0 +1,68 @@
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.binary
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+
+const ROOT = "compiler.edit.storage"
+
+local function probe(data: {integer}): macho.Probe
+    return {
+        name = ROOT .. ".pack",
+        x = 0,
+        y = 0,
+        xs = data,
+        byteMask = 1,
+        arrayResult = "bytes",
+        mode = "finish",
+        report = true,
+        countFrees = true
+    }
+end
+
+local function run(target: native.Target): nil
+    local work = workspace.open(ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, realmodules.capture(ROOT)))
+    local path = ".nupp/bytecopy_" .. target
+
+    local function check(group: string, data: {integer}): nil
+        local image = link.update(path .. group, revision, {probe(data)}, nil)
+        link.verify(image)
+        local frees = #data > 0 and 1 or 0
+        local expected = binary.wide(
+            #data
+        ) .. binary.wide(
+            task.DONE
+        ) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(0) .. binary.wide(data[1] or 0)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    check("_empty", {})
+    check("_nul", {0, 255, 128, 0})
+    check("_raw", {255, 128, 0, 254})
+    -- Cross both the seed's 256-byte chunk and several native reallocations.
+    local large: {integer} = {}
+    for i = 1, 257 do
+        large[i] = i % 8 == 1 and 253 or 0
+    end
+    check("_growth", large)
+
+    local wrong = probe({255})
+    wrong.y = 1
+    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    wrong.y = 0
+    wrong.byteMask = 0
+    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    wrong.byteMask = 1
+    for _, result in ipairs({"u8", "i64"}) do
+        wrong.arrayResult = result
+        assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

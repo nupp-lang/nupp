@@ -111,6 +111,11 @@ PATCH_ONLY=1 ./bin/nupp run bench/first-edit/resume.nupp
 ./bin/nupp run bench/first-edit/rowcode.nupp
 ./bin/nupp run bench/first-edit/predicates.nupp
 ./bin/nupp run bench/first-edit/stringabi.nupp
+./bin/nupp run bench/first-edit/widegraph.nupp
+./bin/nupp run bench/first-edit/widespills.nupp
+./bin/nupp run bench/first-edit/fieldio.nupp
+./bin/nupp run bench/first-edit/mixedrecords.nupp
+./bin/nupp run bench/first-edit/recordlinks.nupp
 ./bin/nupp run bench/first-edit/bootstrap.nupp
 ```
 
@@ -150,7 +155,7 @@ over a long literal. A separate leaf returns an absent integer, zero,
 the signed minimum or another input. Each optional integer writes its
 payload followed by the presence flag. See the [calling convention](../../specs/design/planning/rewrite-core/unified-backend.md#borrowed-string-input).
 
-The same driver runs the [simple escape lookup](../../src/compiler/edit/escapes.nupp).
+The same driver runs the [simple escape fixture](../escapes.nupp).
 For [static string results](../../specs/design/planning/rewrite-core/unified-backend.md#static-string-results)
 it checks presence, length and the first eight bytes after validating
 the returned address against the callee's fragment.
@@ -176,7 +181,22 @@ and disjoint record storage, checks visible mutation and a failed
 addition, then edits an executable. It also runs the compiler's
 work budget and three-part hash-consing key on both targets. The
 four-argument case keeps all inputs live across checked arithmetic.
+The same driver checks a boolean guard on the hash calculation and
+the [bucket update](../../src/compiler/edit/probe.nupp) over an
+integer array, including growth, exact budgets and exhaustion.
 The driver checks assertion positions relative to the declaration.
+
+Run these signed checks with `./bin/nupp run bench/first-edit/NAME.nupp`,
+substituting the driver name for `NAME`.
+
+| Driver | What the executable checks |
+| --- | --- |
+| [arrayresults](arrayresults.nupp) | Empty and grown byte and word results, including failure cleanup |
+| [arraycallers](arraycallers.nupp) | Transfer to a caller, forwarding and failure after transfer |
+| [arrayproducers](arrayproducers.nupp) | Borrowed array inputs and the compiler's binary field encoder |
+| [bytecopy](bytecopy.nupp) | Independent byte storage, embedded zeros, growth and release |
+| [valuewords](valuewords.nupp) | Empty and multiword sets, an imported element width edit and undo |
+| [wordpredicates](wordpredicates.nupp) | Membership, equality and disjointness with aliased and separate arrays |
 
 Run only the signed probes for literal offsets with
 `BYTE_OFFSETS=1 ./bin/nupp run bench/first-edit/sourceloops.nupp`.
@@ -187,7 +207,12 @@ the first bad byte in malformed escapes. The hex escape cases check
 two calls on a borrowed span, including a zero byte and invalid
 digits in both positions. Two failing readers have identical local
 assertion offsets. Their site words must identify different declarations
-through the high 32 bits.
+through the high 32 bits. The [mixed input probes](edition/decoderbuffers.nupp)
+decode into an existing byte array. They also check the release count
+after growth on a normal return and a failed assertion.
+The [quoted literal probes](../decoderprobes.nupp) exercise the real
+scanner from a nonzero offset, including escaped quotes, line endings,
+malformed input and bytes past the closing quote.
 Use `SCALAR_UTF8=1` instead to check the encoder's packed bytes,
 lengths and assertion sites for invalid scalars. The same run checks
 imported calls, discarded results and nested failure locations.
@@ -280,7 +305,8 @@ checks each declaration key. The linker visits only the changed slots.
 | Add an unused parameter to `run` | `run` | 1 | 0 | 0 |
 | Repeat the edit after reopening | None | 0 | 32 | 26 |
 
-Each declaration occupies a 1024-byte development slot. Apple `ld` places
+Each declaration occupies one or more 1024-byte development slots.
+Crossing a slot boundary triggers a new layout. Apple `ld` places
 the text on the first link. An edit clones the executable on APFS, patches
 the changed code, signs the copy, verifies the signature and publishes it
 by rename. Counts include the ranges written in declaration slots. They

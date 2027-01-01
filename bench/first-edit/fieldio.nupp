@@ -1,0 +1,67 @@
+import bench.arrayprobes
+import compiler.edit.fieldreader
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.fieldio
+
+local function run(target: native.Target): nil
+    local work = workspace.open(fieldio.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, fieldio.sources()))
+    local path = ".nupp/fieldio_" .. target
+
+    local function probe(group: string, inputs: {macho.Probe}, results: {integer}): nil
+        local expected = ""
+        for i, input in ipairs(inputs) do
+            input.mode, input.report = "finish", true
+            expected ..= arrayprobes.record(results[i], task.DONE, 0)
+        end
+        local image = link.update(path .. group, revision, inputs, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    local text = fieldio.INPUT
+    probe(
+        "_readers",
+        {
+            {name = fieldio.LITTLE, x = 0, y = 0, z = 1, byteSpan = text},
+            {name = fieldio.BIG, x = 0, y = 0, z = 2, byteSpan = text}
+        },
+        {fieldreader.little(text, 1), fieldreader.big(text, 2)}
+    )
+
+    local fields = fieldio.words()
+    probe("_grow", {{name = fieldio.WORDS, x = 0, y = 0, xs = {42, 255}, ys = fields, byteMask = 1}}, {2 + #fields * 4})
+    probe("_readback", {{name = fieldio.READBACK, x = 0, y = 0, xs = {42, 255}, ys = fields, byteMask = 1}}, {
+        0x7f80ff00
+    })
+    probe(
+        "_short",
+        {
+            {name = fieldio.WORDS, x = 0, y = 0, xs = {42, 255}, ys = {}, byteMask = 1},
+            {name = fieldio.READBACK, x = 0, y = 0, xs = {}, ys = {-1}, byteMask = 1}
+        },
+        {2, 0xffffffff}
+    )
+
+    local invalid: {
+        macho.Probe
+    } = {
+        {name = fieldio.READBACK, x = 0, y = 0, xs = {}, ys = {}, byteMask = 3, mode = "finish"},
+        {name = fieldio.READBACK, x = 0, y = 0, xs = {}, byteMask = 1, mode = "finish"},
+        {name = fieldio.READBACK, x = 0, y = 0, xs = {0}, alias = true, byteMask = 1, mode = "finish"},
+        {name = fieldio.READBACK, x = 0, y = 0, xs = {256}, ys = {}, byteMask = 1, mode = "finish"},
+        {name = fieldio.LITTLE, x = 0, y = 0, byteSpan = text, mode = "finish"},
+        {name = fieldio.BIG, x = 0, y = 0, z = 0, xs = {0, 0, 0, 0}, mode = "finish"}
+    }
+    for _, input in ipairs(invalid) do
+        assert(not pcall(link.update, path .. "_invalid", revision, {input}, nil))
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

@@ -233,7 +233,7 @@ an edit, because it cannot invent the body of the branch you are missing.
 
 This is the [`exhaustiveness` lint](../../../reference/lints.md#exhaustiveness), a
 `correctness` lint at `warning`. A project raises it to `error`
-in `nupp.lua`, and a single deliberate exception writes
+in `package.nupp`, and a single deliberate exception writes
 `@allow("exhaustiveness")` on the statement.
 
 Exhaustiveness counts single literal types and unions of them. It does not run

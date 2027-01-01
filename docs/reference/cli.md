@@ -541,7 +541,7 @@ Options:
 
 Write new modules in `.nupp` files. The checker reports unknown variables
 and missing types on public declarations. See [File types](../learn/language/file-types.md)
-for the different rules for legacy input. `--target` names a manifest
+for an example. `--target` names a manifest
 target and cannot be combined with explicit files.
 
 `--deny` takes what the `lints` table in the manifest takes -- a lint's name, its
@@ -1940,8 +1940,7 @@ The first non-option argument names the program. The remaining arguments,
 including options, go to the program as varargs and in `io.cli.args`.
 Index 0 holds the program name and index 1 holds its first argument.
 
-`nupp run` checks a `.nupp` file and runs it on the Nupp VM. Legacy
-`.lua` scripts can read the same arguments through `arg`.
+`nupp run` checks a `.nupp` file and runs it on the Nupp VM.
 
 ```text [nupp run src/main.nupp]
 Hello, world
@@ -2364,8 +2363,7 @@ append counted from the length, a constant position, `number`, the long sized
 names, an empty `{}`, and a string made from byte values and read only as bytes,
 which becomes a `bytes.Buffer`. Every other such site is reported as a `NUPP2157`
 warning with its rule and its reason, a note `rule: RULE` under `--json`, and
-left unchanged. The `groups.lua` in the package's `tests` directory becomes
-`groups.nupp` when it checks as Nupp. The manifest takes `edition = 2`, so running the tool again
+left unchanged. The manifest takes `edition = 2`, so running the tool again
 changes nothing. Positions are in the files as they were before the run, and
 each migrated file lists its `rewrites` by rule and position.
 

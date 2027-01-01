@@ -1,0 +1,119 @@
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.fieldreader
+import compiler.edit.fieldwriter
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "fieldio"
+export const LITTLE = "compiler.edit.fieldreader.little"
+export const BIG = "compiler.edit.fieldreader.big"
+export const APPEND = "compiler.edit.fieldwriter.append"
+export const WORDS = "compiler.edit.fieldwriter.words"
+export const READBACK = ROOT .. ".readback"
+export const INPUT = "!" .. string.char(0, 255, 128, 127, 1)
+
+const CLIENT = [[import compiler.edit.fieldreader
+import compiler.edit.fieldwriter
+
+export function readback(output: Array<u8>, fields: Array<i64>): i64
+    local size = fieldwriter.words(output, fields)
+    if size < 4 then
+        return size
+    end
+    local a = i64(output[size - 4])
+    local b = i64(output[size - 3])
+    local c = i64(output[size - 2])
+    local d = i64(output[size - 1])
+    return a | (b << 8) | (c << 16) | (d << 24)
+end]]
+
+export function sources(): modules.Sources
+    local result = realmodules.capture("compiler.edit.fieldreader")
+    for name, text in pairs(realmodules.capture("compiler.edit.fieldwriter")) do
+        result[name] = text
+    end
+    result[ROOT] = CLIENT
+
+    return result
+end
+
+export function words(): {integer}
+    local fields: {integer} = {0, -1, math.mininteger, math.maxinteger}
+    for i = 1, 24 do
+        fields[#fields + 1] = i
+    end
+    fields[#fields + 1] = 0x7f80ff00
+
+    return fields
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected scalar call " .. name)
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local target = workspace.open(ROOT, "arm64", 1)
+    assert(workspace.refresh(target, edition))
+    workspace.close(target)
+
+    local signatures: ir.Signatures = {
+        [LITTLE] = control.OFFSET,
+        [APPEND] = control.BYTE_CALL,
+        [WORDS] = control.BUFFER_CALL
+    }
+    local graphs: {[string]: control.Graph} = {}
+    for slot, declaration in ipairs(modules.resolve(ROOT, edition)) do
+        local graph = sourcegraph.lower(declaration)
+        assert(graph.slot == slot)
+        control.verify(graph, signatures)
+        graphs[declaration.name] = graph
+    end
+    local readback = assert(graphs[READBACK])
+    local found = false
+    for i, op in ipairs(readback.body.operations) do
+        if op.kind == flow.BUFFER_CALL then
+            assert(not found and readback.body.names[i] == WORDS)
+            assert(readback.body.numbers[i] == 1 and op.x == 2 and op.y == -1)
+            found = true
+        end
+    end
+    assert(found)
+
+    local data: {integer} = {}
+    for i = 1, #INPUT do
+        data[i] = assert(INPUT:byte(i))
+    end
+    for _, name in ipairs({LITTLE, BIG}) do
+        local graph = assert(graphs[name])
+        for at = 0, #INPUT - 4 do
+            local expected = name == LITTLE and fieldreader.little(INPUT, at) or fieldreader.big(INPUT, at)
+            local value, site = evaluator.evaluate(graph, 0, 0, unexpected, {data}, graphs, at)
+            assert(value == expected and site == 0)
+        end
+        for _, at in ipairs({math.mininteger, -1, #INPUT - 3, math.maxinteger}) do
+            local _, site = evaluator.evaluate(graph, 0, 0, unexpected, {data}, graphs, at)
+            assert(site > 0)
+        end
+    end
+
+    local writer = assert(graphs[WORDS])
+    for _, name in ipairs({WORDS, READBACK}) do
+        local fields, output, expected = words(), {42, 255}, {42, 255}
+        local before = table.concat(fields, ",")
+        assert(fieldwriter.words(expected, fields) == 2 + #fields * 4)
+        local size, site = evaluator.evaluate(assert(graphs[name]), 0, 0, unexpected, {output, fields}, graphs)
+        assert(size == (name == WORDS and #expected or 0x7f80ff00) and site == 0)
+        assert(table.concat(output, ",") == table.concat(expected, ","))
+        assert(table.concat(fields, ",") == before)
+    end
+    local prefix: {integer} = {42, 255}
+    local size, site = evaluator.evaluate(writer, 0, 0, unexpected, {prefix, {}}, graphs)
+    assert(size == 2 and site == 0 and #prefix == 2 and prefix[1] == 42 and prefix[2] == 255)
+    assert(not pcall(evaluator.evaluate, writer, 0, 0, unexpected, {prefix, prefix}, graphs))
+end

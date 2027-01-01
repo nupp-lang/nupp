@@ -2,6 +2,7 @@
 -- independent certificate checker.
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.loopexamples
 import compiler.edit.modules
@@ -41,8 +42,8 @@ local function expect(
     expected: integer,
     site: integer
 ): nil
-    local original, originalSite = control.evaluate(graph, argument, 0, identity)
-    local reduced, reducedSite = control.evaluate(bounds.reduce(graph, facts), argument, 0, identity)
+    local original, originalSite = evaluator.evaluate(graph, argument, 0, identity)
+    local reduced, reducedSite = evaluator.evaluate(bounds.reduce(graph, facts), argument, 0, identity)
     assert(original == expected and originalSite == site)
     assert(reduced == original and reducedSite == originalSite)
 end

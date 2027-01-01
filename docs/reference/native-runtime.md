@@ -14,7 +14,7 @@ the runtime with the program.
 
 Use standard library APIs directly. For example, a program using
 `io.http` does not need to declare the runtime's HTTP libraries in
-`nupp.lua`. Declare your own native dependencies in the
+`package.nupp`. Declare your own native dependencies in the
 [build manifest](../learn/projects/build.md#c-dependencies).
 
 ## Release support matrix

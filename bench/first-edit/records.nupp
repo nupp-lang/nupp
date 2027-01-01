@@ -2,6 +2,7 @@
 import bench.realmodules
 import bench.arrayprobes
 import compiler.edit.link
+import compiler.edit.binary
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.task
@@ -118,6 +119,10 @@ local function wide(target: native.Target): nil
     local total = first + second
     total += third
     return total + w
+end
+
+export function pick(cells: Array<i64>, first: i64, offset: i64, bias: i64): i64
+    return cells[first + offset] + bias
 end]]
     local work = workspace.open("wide", target, 1)
     local revision = assert(workspace.refresh(work, {wide = program}))
@@ -139,6 +144,64 @@ end]]
             0
         ) .. record(-3311, task.DONE, 0) .. record(21, task.DONE, 0) .. record(0, task.ASSERTION, site)
     )
+    local pick: macho.Probe = {
+        name = "wide.pick",
+        x = 0,
+        xs = {21, 34, 55},
+        y = 1,
+        z = 1,
+        w = -13,
+        mode = "finish",
+        report = true
+    }
+    local path = ".nupp/wide_array_" .. target
+    run(link.update(path, revision, {pick}, nil), record(42, task.DONE, 0))
+    pick.w = nil
+    assert(not pcall(link.update, path .. "_invalid", revision, {pick}, nil))
+    pick.w, pick.byteMask = -13, 1
+    assert(not pcall(link.update, path .. "_invalid", revision, {pick}, nil))
+    workspace.close(work)
+end
+
+local function bucketSearch(target: native.Target): nil
+    local root = "compiler.edit.probe"
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, realmodules.capture(root)))
+    local path = ".nupp/probe_" .. target
+    local last: integer = 0x10000200003
+    local cells: {integer} = {11, 22, 22, 33, last, 44}
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function check(key: integer, remaining: integer, result: integer, rest: integer, frees: integer): nil
+        probes[
+            #probes + 1
+        ] = {
+            name = root .. ".intern",
+            x = 0,
+            xs = cells,
+            y = key,
+            z = 91,
+            w = remaining,
+            mode = "finish",
+            report = true,
+            pairResult = true,
+            countFrees = true
+        }
+        expected ..= binary.wide(
+            result
+        ) .. binary.wide(task.DONE) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(0) .. binary.wide(rest)
+    end
+
+    check(11, 0, 0, -1, 0)
+    check(last, 2, 0, -1, 0)
+    check(last, 3, 44, 0, 0)
+    run(link.update(path, revision, probes, nil), expected)
+    probes, expected = {}, ""
+    -- The first ID equals the second key. Only keys may match.
+    check(22, 2, 33, 0, 0)
+    check(33, 3, 91, 0, 1)
+    run(link.update(path .. "_miss", revision, probes, nil), expected)
     workspace.close(work)
 end
 
@@ -179,9 +242,98 @@ local function nodekey(target: native.Target): nil
     end
     local rejected = link.update(path .. "_invalid", revision, invalid, nil)
     run(rejected, reference)
+
+    local bucket = root .. ".bucket"
+    local head = assert(program:find("export function bucket", 1, true))
+    local multiply = assert(program:find("*", head, true)) - head + 1
+    local guards: {
+        macho.Probe
+    } = {
+        {name = bucket, x = 1, y = 2, z = 3, w = 0, mode = "finish", report = true},
+        {name = bucket, x = -1, y = 0, z = 0, w = 0, mode = "finish", report = true},
+        {name = bucket, x = math.maxinteger, y = 2, z = 3, w = 1, mode = "finish", report = true},
+        {name = bucket, x = math.maxinteger, y = 2, z = 3, w = 0, mode = "finish", report = true}
+    }
+    local selected = link.update(path .. "_bucket", revision, guards, nil)
+    run(
+        selected,
+        record(
+            580,
+            task.DONE,
+            0
+        ) .. record(65473, task.DONE, 0) .. record(0, task.DONE, 0) .. record(0, task.OVERFLOW, multiply)
+    )
+    for _, invalidFlag in ipairs({-1, 2}) do
+        local probe: macho.Probe = {name = bucket, x = 1, y = 2, z = 3, w = invalidFlag, mode = "finish"}
+        local accepted, reason = pcall(link.update, path .. "_bad_flag", revision, {probe}, nil)
+        assert(not accepted and tostring(reason):find("expected a boolean argument", 1, true), tostring(reason))
+    end
     workspace.close(work)
 end
 
+local function replay(target: native.Target): nil
+    local sources = realmodules.capture("compiler.edit.literaloffset")
+    sources.replay = [[import compiler.edit.literaloffset
+
+export function locate(text: Span<u8>, start: i64, offset: i64): i64
+    local at = literaloffset.invalidSource(text, start, offset)
+    return at
+end]]
+    local work = workspace.open("replay", target, 1)
+    local revision = assert(workspace.refresh(work, sources))
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function locate(input: string, start: integer, offset: integer, at: integer): nil
+        probes[
+            #probes + 1
+        ] = {
+            name = "replay.locate",
+            x = 0,
+            y = 0,
+            z = start,
+            w = offset,
+            byteSpan = input,
+            mode = "finish",
+            report = true
+        }
+        expected ..= record(at, task.DONE, 0)
+    end
+
+    locate([[xxa\255]], 2, 1, 3)
+    locate([[x\z  \xff]], 1, 0, 5)
+    locate([[x\u{1f30d}a\255]], 1, 5, 11)
+    locate("xx\\q", 2, 0, -1)
+    run(link.update(".nupp/replay_" .. target, revision, probes, nil), expected)
+    workspace.close(work)
+end
+
+local function lexemes(target: native.Target): nil
+    local root = "compiler.edit.lexeme"
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, realmodules.capture(root)))
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function token(name: string, text: string, start: integer, result: integer): nil
+        probes[
+            #probes + 1
+        ] = {name = root .. "." .. name, x = 0, y = 0, z = start, byteSpan = text, mode = "finish", report = true}
+        expected ..= record(result, task.DONE, 0)
+    end
+
+    token("triviaEnd", " --[[x]] --\n_y", 0, 12)
+    token("triviaEnd", " --[[x]", 0, -2)
+    token("tokenEnd", "x0XA_t!", 1, 6)
+    token("tokenEnd", "x>>=", 1, 3)
+    run(link.update(".nupp/lexemes_" .. target, revision, probes, nil), expected)
+    workspace.close(work)
+end
+
+lexemes("arm64")
+lexemes("x86_64")
+replay("arm64")
+replay("x86_64")
 validate("arm64")
 validate("x86_64")
 production("arm64")
@@ -190,3 +342,5 @@ wide("arm64")
 wide("x86_64")
 nodekey("arm64")
 nodekey("x86_64")
+bucketSearch("arm64")
+bucketSearch("x86_64")

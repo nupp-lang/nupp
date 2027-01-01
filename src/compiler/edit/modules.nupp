@@ -7,6 +7,7 @@ import compiler.edit.bitwise
 import compiler.edit.layouts
 import compiler.edit.literals
 import compiler.edit.source
+import compiler.edit.statements
 import compiler.edit.infix
 import compiler.edit.task
 import compiler.edit.tokens
@@ -23,6 +24,7 @@ local type Scope = {
     maps: {[string]: ConstantMap},
     constants: {[string]: string},
     functions: {[string]: string},
+    nullaryArrays: Sources,
     generics: {[string]: string}
 }
 
@@ -58,7 +60,7 @@ export function equal(a: Sources, b: Sources): boolean
 end
 
 local function scope(): Scope
-    return {strings = {}, types = {}, maps = {}, constants = {}, functions = {}, generics = {}}
+    return {strings = {}, types = {}, maps = {}, constants = {}, functions = {}, nullaryArrays = {}, generics = {}}
 end
 
 -- Only a typed constant literal enters Scope.maps. The subset exposes
@@ -125,9 +127,10 @@ local function bind(
     d.name = path .. "." .. raw.name
     d.inputs = table.clone(raw.inputs)
     local aggregates = arguments.expand(d, names.types)
+    local body = d.body
     d.body, d.actions = {}, {}
-    if raw.body[1].op == "lookup" then
-        lookup(d, raw.body[1], names)
+    if body[1].op == "lookup" then
+        lookup(d, body[1], names)
         return d
     end
     local parameters: {[string]: integer} = {}
@@ -178,6 +181,9 @@ local function bind(
                 tokens.reject(d.source, t.at, "expected a declared record field, got " .. t.text)
             end
             return t.text
+        end
+        if locals[root] and t.text:match("^[^.]+%.[^.]+%.") then
+            tokens.reject(d.source, t.at, "expected a borrowed record field, got " .. t.text)
         end
         if locals[root] or parameters[t.text] or t.text:match("^%-?%d+$") then
             return t.text
@@ -256,10 +262,19 @@ local function bind(
         return {text = t.text, at = t.at, infix = bound}
     end
 
-    local function call(t: tokens.Token, action: source.Action?): tokens.Token
+    local function call(t: tokens.Token, action: statements.Action?): tokens.Token
         local root = t.text:match("^([^.]+)") or ""
-        if action and action.byteCall and not bytes[action.args[1].left.text] then
-            tokens.reject(d.source, action.args[1].left.at, "expected an Array<u8> argument")
+        if records[root] or aggregates and aggregates[root] then
+            tokens.reject(d.source, t.at, "cannot call an aggregate parameter")
+        end
+        if action and action.byteCall then
+            if not bytes[action.args[1].left.text] then
+                tokens.reject(d.source, action.args[1].left.at, "expected an Array<u8> argument")
+            end
+            local second = statements.arrayName(action.args[2])
+            if second and (bytes[second] or d.byteSpan and second == d.parameters[1]) then
+                tokens.reject(d.source, action.args[2].left.at, "expected an i64 or Array<i64> argument")
+            end
         end
         local generic = names.generics[t.text]
         if generic and not parameters[root] and not locals[root] then
@@ -291,6 +306,14 @@ local function bind(
             tokens.reject(d.source, t.at, "unknown function " .. t.text)
         end
 
+        if action and action.kind == "arrayCall" and #action.args == 0 then
+            local result = names.nullaryArrays[fn]
+            if not result or action.byteArray ~= nil and action.byteArray ~= (result == "u8") then
+                tokens.reject(d.source, t.at, "expected a nullary producer of the declared array type")
+            end
+            action.byteArray = result == "u8"
+        end
+
         return {text = fn, at = t.at}
     end
 
@@ -306,7 +329,7 @@ local function bind(
 
         local i = first
         while i < finish do
-            local action: source.Action = table.clone(raw.actions[i])
+            local action: statements.Action = table.clone(raw.actions[i])
             d.actions[i] = action
             local region = action.region
             if region then
@@ -347,6 +370,11 @@ local function bind(
                     action.kind = ref.kind
                     d.inputs[#d.inputs + 1] = ref.key
                 end
+                local annotation = action.arrayType
+                if annotation then
+                    action.byteArray = arguments.bindArrayAnnotation(d, names.types, annotation)
+                    action.arrayType = nil
+                end
                 local callee = action.callee
                 if callee then
                     action.callee = call(callee, action)
@@ -354,6 +382,10 @@ local function bind(
                 local target = action.key.text:match("^[%a_][%w_]*") or ""
                 if action.key.index or (action.kind == "write" and records[target]) then
                     action.key = resolve(action.key)
+                elseif action.kind == "write" and action.key.text ~= target then
+                    if not locals[target] or action.key.text:match("^[^.]+%.[^.]+%.") then
+                        tokens.reject(d.source, action.key.at, "expected a writable field, got " .. action.key.text)
+                    end
                 end
                 action.args = {}
                 for j, original in ipairs(raw.actions[i].args) do
@@ -385,7 +417,8 @@ local function bind(
                     action.scanMiss = {first = first, second = second and resolve(second) or nil, at = miss.at}
                 end
                 local kind = action.kind
-                if kind == "bind" or kind == "alias" or kind == "list" or kind == "struct" or kind == "record" then
+                local ownedArray = kind == "list" or kind == "arrayCall"
+                if kind == "bind" or kind == "alias" or ownedArray or kind == "struct" or kind == "record" then
                     if records[action.key.text] then
                         tokens.reject(d.source, action.key.at, "cannot shadow a borrowed record parameter")
                     end
@@ -395,8 +428,8 @@ local function bind(
                         and not action.scalar
                         and action.args[1].op == ""
                         and array(action.args[1].left.text)
-                    locals[action.key.text] = (kind == "list" or alias) and "array" or "value"
-                    if kind == "list" and action.byteArray or alias and bytes[action.args[1].left.text] then
+                    locals[action.key.text] = (ownedArray or alias) and "array" or "value"
+                    if ownedArray and action.byteArray or alias and bytes[action.args[1].left.text] then
                         bytes[action.key.text] = true
                     end
                 end
@@ -428,11 +461,13 @@ local function bind(
     end
 
     bindRange(1, #raw.actions + 1)
-    for i, statement in ipairs(raw.body) do
+    for i, statement in ipairs(body) do
         local s: tokens.Statement = table.clone(statement)
         d.body[i] = s
         if s.op == "call" then
             s.left = call(s.left)
+        elseif s.op == "publish" then
+            checkConversion("bytes", s.left.at)
         elseif s.op == "return" and s.left.literal == nil and s.left.text == "nil" then
             if not d.optionalResult then
                 tokens.reject(d.source, s.left.at, "nil requires an optional result")
@@ -594,6 +629,9 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         for name, fn in pairs(api.functions) do
             names.functions[prefix .. name] = fn
         end
+        for fn, result in pairs(api.nullaryArrays) do
+            names.nullaryArrays[fn] = result
+        end
         for name, fn in pairs(api.generics) do
             names.generics[prefix .. name] = fn
         end
@@ -620,6 +658,13 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         declarations[i] = d
         local visible = raw.generic and names.generics or names.functions
         visible[raw.name] = d.name
+        local result = d.arrayResult
+        if #d.parameters == 0 and result then
+            names.nullaryArrays[d.name] = result
+            if raw.public then
+                public.nullaryArrays[d.name] = result
+            end
+        end
         if raw.public then
             local exported = raw.generic and public.generics or public.functions
             exported[raw.name] = d.name
@@ -634,6 +679,7 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         and sameMaps(old.public, public)
         and equal(old.public.constants, public.constants)
         and equal(old.public.functions, public.functions)
+        and equal(old.public.nullaryArrays, public.nullaryArrays)
         and equal(old.public.generics, public.generics)
     then
         public = old.public
@@ -695,6 +741,7 @@ local function sameOutline(old: Unit, text: string, syntax: source.Module): bool
             or before.boolMask ~= d.boolMask
             or before.boolResult ~= d.boolResult
             or before.optionalResult ~= d.optionalResult
+            or before.arrayResult ~= d.arrayResult
             or before.pairResult ~= d.pairResult
             or before.textInput ~= d.textInput
             or before.textResult ~= d.textResult

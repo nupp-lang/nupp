@@ -2,6 +2,7 @@
 -- and fragment publication. Both executables come from workspace edits.
 import bench.arrayprobes
 import bench.realmodules
+import bench.decoderprobes
 import compiler.edit.binary
 import compiler.edit.link
 import compiler.edit.literals
@@ -331,6 +332,12 @@ local function nativeByteOffsets(path: string, revision: session.Revision): nil
     pair("escapedCode", "u", -1, nil, -1)
     pair("escapedCode", "u", 1, nil, 1)
     run("_escaped_invalid")
+
+    pair("escapedCode", "2550", 0, 255, 3)
+    pair("escapedCode", "256", 0, nil, 2)
+    pair("escapedCode", "!z \t\nb", 1, -1, 5)
+    pair("escapedCode", "z", 0, -1, 1)
+    run("_escaped_decimal")
 
     local invalid: {
         macho.Probe
@@ -888,6 +895,7 @@ elseif os.getenv("BYTE_OFFSETS") == "1" then
         local revision = compileBytes("compiler.edit.literals", target, nil)
         nativeByteOffsets(".nupp/source_" .. target .. "_offsets", revision)
         nativeScanFailures(target)
+        decoderprobes.check(target)
     end
 
     verifyOffsets("arm64")

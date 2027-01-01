@@ -7,9 +7,13 @@ import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.native
+import compiler.edit.valuepredicates
+import compiler.edit.valuewords
+import compiler.edit.valueset
 
 export const A: integer = -1
 export const B: integer = -2
+export const RANGE_OFFSET: integer = 128
 export type Instruction = {
     kind: integer,
     x: integer,
@@ -17,12 +21,14 @@ export type Instruction = {
     result: integer,
     immediate: integer?,
     returnTag: integer?,
+    scanOptional: boolean?,
     field: integer?,
     name: string,
     owner: integer,
+    secondOwner: integer?,
     site: integer,
     edge: integer,
-    after: integer
+    after: valuewords.Set
 }
 export type Function = {
     graph: control.Graph,
@@ -32,11 +38,21 @@ export type Function = {
 }
 
 export function scalarCall(kind: integer): boolean
-    return kind == ir.CALL or kind == flow.PAIR_CALL
+    return kind == ir.CALL or kind == flow.PAIR_CALL or kind == flow.RESULT_CALL
+end
+
+export function resultCall(kind: integer): boolean
+    return kind == flow.RESULT_CALL or kind == flow.ARRAY_PRODUCER
 end
 
 export function arrayCall(kind: integer): boolean
-    return kind == flow.BORROW or kind == flow.VIEW or kind == flow.BYTE_CALL or kind == flow.SCAN
+    return kind == flow.BORROW
+        or kind == flow.VIEW
+        or kind == flow.BYTE_CALL
+        or kind == flow.BUFFER_CALL
+        or kind == flow.ARRAY_PRODUCER
+        or kind == flow.SCAN
+        or kind == flow.SCAN_RANGE
 end
 
 export function frameRead(kind: integer): boolean
@@ -65,7 +81,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
             local k = op.kind
             -- A discarded second component needs no load. The call itself
             -- must still run and propagate failure even when both are dead.
-            local deadLoad = (k == flow.LENGTH or frameRead(k)) and live & (1 << op.result) == 0
+            local deadLoad = (k == flow.LENGTH or frameRead(k)) and not valuepredicates.has(live, op.result)
             if k ~= ir.CONSTANT and k ~= ir.COMPARE and not deadLoad then
                 local ins: Instruction = {
                     kind = k,
@@ -85,8 +101,9 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                 elseif bitwise.contains(k) then
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
                     if k == bitwise.SHL or k == bitwise.SHR then
-                        local count = assert(facts.literals[op.y])
-                        assert(count >= 0 and count < 64)
+                        -- Dynamic counts have already passed the graph's range check.
+                        local count = facts.literals[op.y]
+                        assert(count == nil or count >= 0 and count < 64)
                         ins.immediate = count
                     end
                 elseif k == arithmetic.ADD or k == arithmetic.SUB or k == arithmetic.MUL then
@@ -121,8 +138,22 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif arrayCall(k) then
                     ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
+                    if k == flow.BUFFER_CALL or k == flow.ARRAY_PRODUCER then
+                        -- Both operands name array owners, never SSA values.
+                        ins.secondOwner, ins.x = op.x, -1
+                    elseif k == flow.SCAN_RANGE then
+                        ins.x, ins.y = op.y, 1
+                    elseif k == flow.SCAN then
+                        -- The IR uses y as a result tag. Both calls consume
+                        -- the length in SSA value 1, even on a direct return.
+                        assert(op.y == 0 or op.y == 1)
+                        ins.scanOptional, ins.y = op.y == 1, 1
+                    end
                 elseif scalarCall(k) then
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
+                    if k == flow.RESULT_CALL then
+                        ins.owner = b.numbers[i]
+                    end
                 elseif frameRead(k) then
                     ins.result = op.result
                 elseif k == flow.SECOND then
@@ -148,15 +179,33 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     ins.immediate = n
                 end
                 if ins.result >= 0 then
-                    live = live & ~(1 << ins.result)
+                    live = valueset.remove(live, ins.result)
                 end
                 if ins.x >= 0 then
-                    live = live | (1 << ins.x)
+                    live = valueset.add(live, ins.x)
                 end
                 if ins.y >= 0 then
-                    live = live | (1 << ins.y)
+                    live = valueset.add(live, ins.y)
                 end
                 reverse[#reverse + 1] = ins
+                if k == flow.SCAN_RANGE then
+                    -- Stage the first scalar in x3/rcx, outside the allocator.
+                    -- The call then consumes the second scalar and span length.
+                    reverse[
+                        #reverse + 1
+                    ] = {
+                        kind = RANGE_OFFSET,
+                        x = op.x,
+                        y = -1,
+                        result = -1,
+                        name = "",
+                        owner = 0,
+                        site = 0,
+                        edge = 0,
+                        after = live
+                    }
+                    live = valueset.add(live, op.x)
+                end
             end
         end
         local code: {Instruction} = {}
@@ -206,8 +255,20 @@ export function listing(f: Function): string
                 s ..= "getfield " .. x .. ", #" .. tostring(ins.field)
             elseif ins.kind == flow.SETFIELD then
                 s = "setfield " .. x .. ", #" .. tostring(ins.field) .. ", " .. y
+            elseif ins.kind == RANGE_OFFSET then
+                s = "range.offset " .. x
+            elseif ins.kind == flow.SCAN_RANGE then
+                s ..= "range " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN then
-                s ..= "scan " .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"
+                local action = ins.scanOptional and "scan " or "offset "
+                s ..= action .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"
+            elseif resultCall(ins.kind) then
+                local input = ins.kind == flow.ARRAY_PRODUCER and "array" .. tostring(ins.secondOwner) or x
+                s ..= "call.array " .. ins.name .. "(" .. input .. ") -> array" .. tostring(ins.owner)
+            elseif ins.kind == flow.BUFFER_CALL then
+                s ..= "call.buffers " .. ins.name .. "(array" .. tostring(
+                    ins.owner
+                ) .. ", array" .. tostring(ins.secondOwner) .. ")"
             elseif arrayCall(ins.kind) then
                 local action = ins.kind == flow.BORROW and "borrow "
                     or ins.kind == flow.VIEW and "view "

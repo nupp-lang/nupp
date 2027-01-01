@@ -1,7 +1,8 @@
 import bench.realmodules
 import compiler.edit.decisions
-import compiler.edit.escapes
+import bench.escapes
 import compiler.edit.ir
+import compiler.edit.link
 import compiler.edit.modules
 import compiler.edit.session
 import compiler.edit.store
@@ -205,8 +206,8 @@ export function label(x: string): string return data.LABEL end]]
 end
 
 export function simpleEscapes(): nil
-    local root = "compiler.edit.escapes"
-    local declarations = modules.resolve(root, realmodules.capture(root))
+    local root = "escapes"
+    local declarations = modules.resolve(root, {escapes = realmodules.migrate(link.read("bench/escapes.nupp"))})
     local d = declarations[1]
     assert(d.name == root .. ".simple" and d.textResult and d.optionalResult)
     local body = ir.check(d.source, d, {})

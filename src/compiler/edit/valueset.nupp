@@ -1,0 +1,83 @@
+-- Immutable sets of dense SSA IDs. Keep the empty suffix implicit.
+-- No operation mutates a published set. Unchanged updates share it.
+import compiler.edit.valuepredicates
+import compiler.edit.valuewords
+
+export function isEmpty(s: valuewords.Set): boolean
+    return #s == 0
+end
+
+export function add(s: valuewords.Set, v: integer): valuewords.Set
+    assert(v >= 0)
+    if valuepredicates.has(s, v) then
+        return s
+    end
+    local at = (v >> 6) + 1
+    local out = table.clone(s)
+    for i = #s + 1, at do
+        out[i] = 0
+    end
+    out[at] = out[at] | (1 << (v & 63))
+
+    return out
+end
+
+local function trim(s: valuewords.Set): valuewords.Set
+    while #s > 0 do
+        if s[#s] ~= 0 then
+            return s
+        end
+        table.remove(s)
+    end
+
+    return s
+end
+
+export function remove(s: valuewords.Set, v: integer): valuewords.Set
+    if not valuepredicates.has(s, v) then
+        return s
+    end
+    local at = (v >> 6) + 1
+    local out = table.clone(s)
+    out[at] = out[at] & ~(1 << (v & 63))
+
+    return trim(out)
+end
+
+export function equal(a: valuewords.Set, b: valuewords.Set): boolean
+    if a == b then
+        return true
+    end
+
+    return valuepredicates.equal(a, b)
+end
+
+export function union(a: valuewords.Set, b: valuewords.Set): valuewords.Set
+    if #a < #b then
+        a, b = b, a
+    end
+    local out = a
+    for i, word in ipairs(b) do
+        local combined = a[i] | word
+        if combined ~= a[i] then
+            if out == a then
+                out = table.clone(a)
+            end
+            out[i] = combined
+        end
+    end
+
+    return out
+end
+
+export function difference(a: valuewords.Set, b: valuewords.Set): valuewords.Set
+    if valuepredicates.disjoint(a, b) then
+        return a
+    end
+    local out = table.clone(a)
+    for i = 1, math.min(#a, #b) do
+        out[i] = a[i] & ~b[i]
+    end
+
+    return trim(out)
+end

@@ -1,4 +1,4 @@
--- Simple escapes in double-quoted source text.
+-- Independent static result fixture for the string ABI and byte decoder.
 const SIMPLE: {
     [string]: string
 } = {

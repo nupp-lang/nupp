@@ -28,6 +28,7 @@ export const PROJECT_QUERY: {
     projectAnnotations = true,
     projectRestorePolicies = true,
     projectCycle = true,
+    projectForwards = true,
     moduleCallGuarantees = true,
     moduleCallGuarantee = true,
     moduleCallableFact = true,

@@ -59,7 +59,7 @@ anywhere in the file is refused, because the type's identity would then name a
 function the discharge no longer calls.
 It may raise, and it may suspend: a terminal that waits for what the resource
 owns to finish is a *settling* terminal, and discharging it parks the coroutine
-the way any wait does, so it is refused inside a `@nosuspend` region. General
+the way any wait does, so it is refused inside a `@nosuspend` function. General
 affine policies name the exact function; `own.Closeable` selects `close` through
 an explicit `own.Affine` claim.
 

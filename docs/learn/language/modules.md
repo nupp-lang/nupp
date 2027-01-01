@@ -46,7 +46,7 @@ configured.
 
 Only that canonical name may be used by static imports. This prevents one file
 from being initialized twice under different `package.loaded` keys. Keep the interface
-with the [source that provides it](file-types.md#migrating-a-declaration-file).
+with the [source that provides it](file-types.md#one-file-per-module).
 
 One name belongs to one file. When two files derive the same name -- the same
 path under two include roots, or `util.nupp` beside `util/init.nupp` -- neither
@@ -295,8 +295,17 @@ Runtime initialization is still eager. Each module publishes its stable export
 table and hoisted function closures before loading dependencies. That makes the
 cycle above safe: neither function is called until both modules finish loading.
 
-Top-level code can't read or call an export of an imported module in its own
-cycle, because that module may not have initialized yet. It reports `NUPP2169`:
+Top-level code can copy a function that a module in its own cycle declares with
+`export function`, because that function is published before anything loads:
+
+```nupp:fragment
+import b
+
+const area = b.area                  -- accepted: `area` is a function statement in `b`
+```
+
+Anything else it reads there, and any call it makes, is refused, because that
+module may not have initialized yet. It reports `NUPP2169`:
 
 ```nupp:fragment
 import b
@@ -305,7 +314,17 @@ export const scale = b.base * 2      -- refused: `b` imports this module too
 ```
 
 Compute the value inside a function, or move `base` to a module outside the
-cycle. An import of types alone loads nothing, so it never closes a cycle.
+cycle. A constant that names a function, `export const area = compute`, is a
+value like `base`: export the function statement itself to copy it. An import
+of types alone loads nothing, so it never closes a cycle.
+
+A copy holds the function before its module has started. If something calls
+through the copy that early, which top-level code outside the two files can
+arrange, the call raises an error that names both:
+
+```text
+b.area was called before b finished starting: they import each other, and top-level code ran first
+```
 
 An initialization failure clears the partial `package.loaded` entry and rethrows
 the original error rather than leaving a half-loaded module cached.

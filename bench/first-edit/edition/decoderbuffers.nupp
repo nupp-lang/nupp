@@ -1,0 +1,47 @@
+import byteparameters
+import compiler.edit.literals
+import compiler.edit.quoted
+import compiler.edit.utf8scan
+
+-- Return a UTF-8 offset in the output, or -1 minus the bad escape offset
+-- in the input. A malformed escape leaves previously decoded bytes intact.
+export function decode(text: Span<u8>, output: Array<u8>): i64
+    local input = text
+    local bytes: Array<u8> = output
+    local at = 0
+    while at < #input do
+        if i64(input[at]) ~= 92 then
+            return -1 - at
+        end
+        local marker = at + 1
+        local code, nextAt = literals.escapedCode(text, marker)
+        if code == nil then
+            return -1 - nextAt
+        end
+        if i64(input[marker]) == 117 then
+            local size = byteparameters.append(bytes, code)
+        elseif code >= 0 then
+            bytes:push(u8(code))
+        end
+        at = nextAt
+    end
+
+    local bad = utf8scan.invalidOffset(bytes)
+
+    return bad
+end
+
+-- Force the first read after growth to use the original input.
+export function copy(text: Span<u8>, output: Array<u8>): (i64?, i64)
+    local at = 0
+    while at < #text do
+        output:push(u8(i64(text[at])))
+        at += 1
+    end
+    if at == 0 then
+        return nil, #output
+    end
+    assert(i64(text[0]) == 0)
+
+    return #output, at
+end

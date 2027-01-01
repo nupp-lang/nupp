@@ -20,6 +20,7 @@ export type Job = {
     body: rows.Body?,
     target: native.Target,
     base: integer,
+    distances: native.Slots?,
     slots: native.Slots,
     share: boolean
 }
@@ -52,6 +53,7 @@ export type GraphJob = {
     target: native.Target,
     leaves: ir.Signatures,
     base: integer,
+    distances: native.Slots?,
     slots: native.Slots
 }
 
@@ -80,7 +82,7 @@ export function selectGraph(job: GraphJob): Timings
         local allocated = os.monotonic()
         locationcheck.check(f, plan)
         local checked = os.monotonic()
-        local result = encoding.encode(f, plan, base, slots)
+        local result = encoding.encode(f, plan, base, slots, job.distances)
         allocateMs += allocated - begin
         checkMs += checked - allocated
         encodeMs += os.monotonic() - checked
@@ -122,6 +124,7 @@ export function selectBody(job: Job): Result
             target = job.target,
             base = job.base,
             slots = job.slots,
+            distances = job.distances,
             leaves = assert(job.leaves)
         })
         return {fragment = t.fragment, optimizeMs = os.monotonic() - started - t.encodeMs, encodeMs = t.encodeMs}

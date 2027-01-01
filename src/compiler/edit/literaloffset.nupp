@@ -1,0 +1,41 @@
+-- Map an invalid decoded byte to its zero-based source offset.
+import compiler.edit.literals
+import compiler.edit.utf8encode
+
+-- Replay only bytes already decoded, even if a later escape failed.
+export function invalidSource(text: string, start: integer, offset: integer): integer
+    local at = start
+    local remaining = offset
+    while at < #text do
+        local stop = literals.chunkEnd(text, at)
+        local raw = stop - at
+        if remaining < raw then
+            return at + remaining
+        end
+        remaining -= raw
+
+        local slash = assert(text:byte(stop + 1))
+        assert(slash == 92)
+        local marker = stop + 1
+        local code, nextAt = literals.readEscape(text, marker)
+        if code == nil then
+            return -1
+        end
+        local width: integer = 0
+        if code >= 0 then
+            if assert(text:byte(marker + 1)) == 117 then
+                local _, size = utf8encode.pack(code)
+                width = size
+            else
+                width = 1
+            end
+        end
+        if remaining < width then
+            return stop + remaining
+        end
+        remaining -= width
+        at = nextAt
+    end
+
+    return -1
+end

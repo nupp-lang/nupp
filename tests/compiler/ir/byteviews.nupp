@@ -1,5 +1,6 @@
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.link
@@ -25,7 +26,7 @@ local function check(
     expected: integer,
     args: {{integer}}?
 ): nil
-    local result, site = control.evaluate(g, x, y, noLeaf, args, helpers)
+    local result, site = evaluator.evaluate(g, x, y, noLeaf, args, helpers)
     assert(site == 0 and result == expected, tostring(result))
 end
 

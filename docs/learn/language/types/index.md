@@ -118,16 +118,14 @@ shaped.b = 2 -- NUPP2004: no field "b" in {a: number}
 
 ## Typed module boundaries
 
-Two rules apply to every `.nupp` file on top of everything else it is checked
+Two rules apply to every file on top of everything else it is checked
 for:
 
 - An unknown variable is reported, for a name no project file answers to.
 - An exported declaration needs a type annotation, so nothing untyped crosses a
   module boundary.
 
-A `.lua` file is held to neither, since an unknown name there may be a global
-the program sets at run time. See [File types](../file-types.md) for what
-each extension holds.
+See [File types](../file-types.md) for an example of each.
 
 ## Escape hatches
 
@@ -139,7 +137,7 @@ cannot be returned or stored as a `T`; narrow it or cast it. Reading a field of
 swallows unions too, so `any | string` is `any`:
 
 ```nupp
-local config: any = require("settings")
+local config: any = os.getenv("SETTINGS")
 print(config.missing.deeper()) -- checks clean
 ```
 

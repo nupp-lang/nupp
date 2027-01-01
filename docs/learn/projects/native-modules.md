@@ -13,7 +13,7 @@ interface. Callers import that module in the usual way.
 ## Declaring the module
 
 For example, a library called `counter` can export a C function named
-`counter_add`. Configure the library in `nupp.lua` and put the Nupp binding
+`counter_add`. Configure the library in `package.nupp` and put the Nupp binding
 in the ordinary module.
 
 ```nupp:fragment [src/demo/counter.nupp]
@@ -25,16 +25,17 @@ end
 ```
 
 ```nupp:fragment
-local counter = require("demo.counter")
+import demo.counter
+
 assert(counter.add(19, 23) == 42)
 ```
 
-## Legacy extension ABI
+## Extension ABI
 
-The rest of this page describes the older extension interface in
-`native/include/nuppextension.h` for maintainers of existing hosts. Its
+The rest of this page describes the extension interface in
+`native/include/nuppextension.h` for maintainers of hosts. Its
 registration, resource and checkpoint protocols require a compatible host.
-The current source compiler rejects companion declarations. A library
+The compiler rejects companion declarations. A library
 exposing only the extension entry point needs a C adapter that exposes
 individual symbols before it can be called through `cdef`.
 

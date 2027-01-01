@@ -1,0 +1,56 @@
+-- Decode one quoted literal into an independent byte buffer.
+import compiler.edit.literals
+import compiler.edit.utf8encode
+
+local function append(output: {integer}, code: integer): integer
+    local packed, size = utf8encode.pack(code)
+    local i: integer = 0
+    while i < size do
+        output[#output + 1] = packed & 255
+        packed = packed >> 8
+        i += 1
+    end
+
+    return #output
+end
+
+-- Offsets are zero based. Retain bytes decoded before any failure.
+export function scan(text: string, output: {integer}, start: integer): (integer?, integer)
+    if start < 0 then
+        return nil, start
+    end
+    if start >= #text then
+        return nil, start
+    end
+    if assert(text:byte(start + 1)) ~= 34 then
+        return nil, start
+    end
+    local at = start + 1
+    while at < #text do
+        local byte = assert(text:byte(at + 1))
+        if byte == 34 then
+            return #output, at + 1
+        elseif byte == 10 then
+            return nil, at
+        end
+        at += 1
+        if byte == 92 then
+            local code, nextAt = literals.readEscape(text, at)
+            if code == nil then
+                return nil, nextAt
+            end
+            if assert(text:byte(at + 1)) == 117 then
+                local _ = append(output, code)
+                byte = -1
+            else
+                byte = code
+            end
+            at = nextAt
+        end
+        if byte >= 0 then
+            output[#output + 1] = byte
+        end
+    end
+
+    return nil, at
+end

@@ -582,8 +582,8 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 62
-modules. Twenty-one compile as roots after the measurement harness migrates
+as a prerequisite to milestone 17. The editor and linker reach 74
+modules. Twenty-nine compile as roots after the measurement harness migrates
 supported declarations and asserted byte reads. Seven emit no functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
@@ -592,7 +592,7 @@ also runs natively with a borrowed UTF-8 string and an
 [optional integer result](unified-backend.md#optional-integer-results).
 The [integer literal parser](unified-backend.md#integer-literal-parser),
 [UTF-8 scanner](unified-backend.md#utf-8-scanner) and
-[simple escape decoder](unified-backend.md#static-string-results)
+[static escape fixture](unified-backend.md#static-string-results)
 run on both targets. The [hash-consing helpers](unified-backend.md#borrowed-records-and-wider-scalar-arguments)
 exercise an aliased record update and a three-argument key. The seed
 still drives compilation and linking. The [byte scans](unified-backend.md#byte-offsets-and-limits)
@@ -614,12 +614,35 @@ now unpacks that pair and appends the bytes to a
   optional codes and offsets from both hex and Unicode readers.
   Nested integer expressions preserve checked evaluation order.
   The UTF-8 validator can read a packed array as a borrowed span.
+  A [decoder](unified-backend.md#decoding-into-a-byte-array) can
+  grow a separate destination without invalidating input bounds.
+  The [offset reader](unified-backend.md#calling-an-offset-reader)
+  supports whitespace skips and decimal byte escapes. The lexer uses
+  the [quoted literal scanner](unified-backend.md#scanning-a-quoted-literal)
+  for escaped literals. Its 15-function dependency closure compiles
+  on both targets after the capture harness translates byte storage.
+  The [lexer](unified-backend.md#lexer-offsets-and-larger-functions)
+  scans token boundaries and maps invalid UTF-8 back to the source
+  on both targets. The seed still assembles the string.
   Publish an owned string after validation succeeds. Use these
   operations to compile the complete string literal decoder, the
-  hash-consing index and the binary writer.
-  Borrowed records currently hold only integer fields. Add general
-  argument and result types, managed fields, calls with struct values, function
-  values, optional narrowing and operations on strings, bytes and maps. Extend
+  hash-consing index and the binary writer. The [bucket selector and
+  collision loop](unified-backend.md#hash-consing-collision-checks)
+  now compile from the production functions. The index still needs
+  a record containing a map of arrays and a shared budget reference.
+  [Borrowed records](unified-backend.md#larger-graphs-and-borrowed-records)
+  now support scalar reads and writes through inline structs and one
+  nonoptional record reference. The binary writer can pass two array
+  descriptors to a helper. [Owned arrays](unified-backend.md#owned-array-results)
+  can cross synchronous calls. The field encoder, three set constructors,
+  three set predicates and the budgeted bucket update compile with the
+  adopted array syntax. [Byte publication](unified-backend.md#publishing-immutable-bytes)
+  copies packed input into independent storage. The census includes the
+  seed-only byte packer in the original dependencies. No source root
+  compiles unchanged. Connect the immutable result to the UTF-8 reader.
+  Add general argument and result types, managed fields, calls with
+  struct values, function values, optional narrowing and operations on
+  strings, bytes and maps. Extend
   exact constants to the remaining numeric operators and types.
   Move one-based storage and pattern uses to the adopted collection
   and text APIs. Make the file, hash and signing boundaries available

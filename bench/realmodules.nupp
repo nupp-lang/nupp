@@ -482,10 +482,97 @@ export function migrate(text: string): string
     return table.concat(result)
 end
 
+-- The seed represents both byte buffers and full-width integer arrays
+-- as {integer}. Select the element type at capture, leaving the original
+-- expressions, control flow and imports intact.
+local function buffers(text: string, packed: boolean, wordArray: string?): string
+    local items = tokens(text)
+    local parts: {string} = {}
+    local start: integer, i: integer = 1, 1
+
+    local function replace(last: integer, replacement: string): nil
+        parts[#parts + 1] = text:sub(start, items[i].first - 1) .. replacement
+        start, i = items[last].last + 1, last + 1
+    end
+
+    local function matches(words: {string}): boolean
+        for j, word in ipairs(words) do
+            if tokenText(items, i + j - 1) ~= word then
+                return false
+            end
+        end
+
+        return true
+    end
+
+    while i <= #items do
+        local name = items[i].text
+        if name == "integer" then
+            replace(i, "i64")
+        elseif name == "string" and tokenText(items, i - 1) == ":" then
+            replace(i, "Span<u8>")
+        elseif name == "{" and matches({"{", "integer", "}"}) then
+            local bytes = packed and (wordArray == nil or tokenText(items, i - 2) ~= wordArray)
+            replace(i + 2, bytes and "Array<u8>" or "Array<i64>")
+        elseif name == "assert" and tokenText(items, i + 3) == ":" then
+            local input, index = tokenText(items, i + 2), tokenText(items, i + 6)
+            assert(identifier(input) and identifier(index))
+            assert(matches({"assert", "(", input, ":", "byte", "(", index, "+", "1", ")", ")"}))
+            replace(i + 10, "i64(" .. input .. "[" .. index .. "])")
+        elseif identifier(name) and matches({name, "[", "#", name, "+", "1", "]", "="}) then
+            local first = i + 8
+            local last = first
+            while last < #items and not endsDeclaration(text, items, last) do
+                last += 1
+            end
+            local value = text:sub(items[first].first, items[last].last)
+            if packed and name ~= wordArray then
+                value = "u8(" .. value .. ")"
+            end
+            replace(last, name .. ":push(" .. value .. ")")
+        elseif (not packed or name == wordArray) and tokenText(items, i + 1) == "[" and identifier(name) then
+            local index = tokenText(items, i + 2)
+            assert(identifier(index) and matches({name, "[", index, "+", "1", "]"}))
+            replace(i + 5, name .. "[" .. index .. "]")
+        elseif tokenText(items, i + 1) == "[" and identifier(name) then
+            error("unsupported packed buffer access: " .. name)
+        else
+            i += 1
+        end
+    end
+    parts[#parts + 1] = text:sub(start)
+
+    return table.concat(parts)
+end
+
 export function read(path: string): string
     assert(path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
-    return migrate(link.read("src/" .. stem .. ".nupp"))
+    local text = link.read("src/" .. stem .. ".nupp")
+    if path == "compiler.edit.storage" then
+        -- Strip only the frozen seed binding. The constructor and its
+        -- argument must come from the actual source being compiled.
+        local unbound, count = text:gsub("import compiler%.edit%.seedbytes%s+const bytes = seedbytes%.copy", "")
+        assert(count == 1)
+        local result, signatures = unbound:gsub("%): string", "): bytes")
+        assert(signatures == 1)
+        return buffers(result, true, nil)
+    elseif path == "compiler.edit.quoted"
+        or path == "compiler.edit.literaloffset"
+        or path == "compiler.edit.lexeme"
+        or path == "compiler.edit.fieldreader"
+    then
+        return buffers(text, true, nil)
+    elseif path == "compiler.edit.fieldwriter" then
+        return buffers(text, true, "fields")
+    elseif path == "compiler.edit.probe"
+        or path == "compiler.edit.valuewords"
+        or path == "compiler.edit.valuepredicates"
+    then
+        return buffers(text, false, nil)
+    end
+
+    return migrate(text)
 end
 
 export function capture(root: string): modules.Sources
@@ -539,3 +626,16 @@ export function width(code: i64): i64
     local size, ignored = relay(code)
     return size
 end]]
+
+export function decoderSources(): modules.Sources
+    local sources: modules.Sources = {}
+    for _, root in ipairs({"compiler.edit.quoted", "compiler.edit.utf8scan"}) do
+        for path, text in pairs(capture(root)) do
+            sources[path] = text
+        end
+    end
+    sources.byteparameters = link.read("bench/first-edit/edition/byteparameters.nupp")
+    sources.decoderbuffers = link.read("bench/first-edit/edition/decoderbuffers.nupp")
+
+    return sources
+end

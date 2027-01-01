@@ -259,14 +259,7 @@ affine obligation without cleanup, and `@unsafe own.adopt<Owner>(raw)` creates
 one with the target's cleanup policy. These compiler-recognized calls require
 `@unsafe` even inside an annotated block.
 
-The former contextual forms are rejected with a fix that inserts `@` at the
-old marker. Comments, strings, grouping and ordinary identifiers are preserved.
-
-| Rejected form | Replacement |
-| --- | --- |
-| `unsafe do ... end` | `@unsafe do ... end` |
-
-Names such as `unsafe`, `adopt` and `release` remain ordinary identifiers
+Names such as `unsafe`, `adopt` and `release` are ordinary identifiers
 outside these annotation forms.
 
 ## Inline functions

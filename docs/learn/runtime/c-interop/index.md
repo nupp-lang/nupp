@@ -23,7 +23,7 @@ Declarations arrive by one of four routes:
 - `cheader("mini.h")`, when the header should be typed with no generated file
   to keep in step.
 - `nupp import-c mini.h`, when a committed module you can edit is worth having.
-- `bindings.bridge` in `nupp.lua`, when the header holds `static inline`
+- `bindings.bridge` in `package.nupp`, when the header holds `static inline`
   functions or typed function-like macros.
 
 Going the other way, `nupp export-c` publishes ordinary Nupp struct layouts for
@@ -57,18 +57,18 @@ boundary. See [modules.md](../../language/modules.md) for how that boundary is d
 ### Logical libraries
 
 A project can give a native library one name across platforms. Declare the name
-in `nupp.lua` and use it in the `from` clause:
+in `package.nupp` and use it in the `from` clause:
 
-```lua
-return {
+```nupp:fragment [package.nupp]
+return Manifest(
    libraries = {
       physics = {
          name = "tecs_physics",
          env = "TECS_PHYSICS_LIBRARY",
          search = { "target/release", "target/debug" },
       },
-   },
-}
+   }
+)
 ```
 
 ```nupp
@@ -101,7 +101,7 @@ native dependencies; its binary target does not provide static dependency linkag
 
 For a library that imports another library, name its runtime dependencies:
 
-```lua
+```nupp:fragment
 libraries = {
    physics = { search = { "native" }, dependencies = { "support" } },
    support = { search = { "native" } },
@@ -359,8 +359,8 @@ A C dependency is the route to prefer, because the build then owns the compiler
 flags, the shared library, the binding module, the cache key, and the packaging
 together. A header-only dependency needs no dummy `.c` file:
 
-```lua [nupp.lua]
-return {
+```nupp:fragment [package.nupp]
+return Manifest(
    include = { "src" },
 
    dependencies = {
@@ -388,8 +388,8 @@ return {
       outDir = "build",
       entries = { "main" },
       dependencies = { "image" },
-   },
-}
+   }
+)
 ```
 
 `bridge = true` selects the eligible `static inline` definitions in the named
@@ -416,7 +416,7 @@ use a handwritten C wrapper and an ownership-refined `cdef` for that boundary.
 After `nupp build`, the generated module carries the dependency's name:
 
 ```nupp:fragment [src/main.nupp]
-local image = require("image")
+import image
 
 print(image.image_triple(14))       -- 42
 print(image.IMAGE_CLAMP(20, 2, 8)) -- 8
@@ -873,7 +873,7 @@ parallel header generator.
 ## Build native dependencies reproducibly
 
 For C code that ships with the project, declare a `kind = "c"` dependency in
-`nupp.lua` and pin a remote source to an exact revision. Let the build target
+`package.nupp` and pin a remote source to an exact revision. Let the build target
 depend on it, so headers, generated bindings, native libraries, and Nupp
 modules share one cache key and one build graph. See [C
 dependencies](../../projects/build.md#c-dependencies) for the provider configuration.

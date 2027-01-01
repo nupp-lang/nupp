@@ -1,17 +1,18 @@
 -- Function-local hash-consing of ordered triples. A bucket only narrows
 -- the search. The packed key contains all three IDs, including polarity.
 import compiler.edit.nodekey
+import compiler.edit.probe
 import compiler.edit.workbudget
 
 export type Index = {
     buckets: {[integer]: {integer}},
-    keys: {[integer]: integer},
+    count: integer,
     collide: boolean,
     budget: workbudget.Budget
 }
 
 export function new(budget: workbudget.Budget, collide: boolean): Index
-    return {buckets = {}, keys = {}, collide = collide, budget = budget}
+    return {buckets = {}, count = 0, collide = collide, budget = budget}
 end
 
 export function charge(b: workbudget.Budget): nil
@@ -21,21 +22,22 @@ export function charge(b: workbudget.Budget): nil
 end
 
 -- The caller owns the nodes. Return the first ID for this exact key or
--- register the proposed ID. Rebuilding an index can leave holes in keys.
+-- register the proposed ID. IDs may be sparse.
 export function intern(index: Index, tag: integer, x: integer, y: integer, id: integer): integer
     charge(index.budget)
     local key = nodekey.triple(tag, x, y)
-    local hash = index.collide and 0 or ((tag * 65599 + x * 257 + y) & 0xffff)
+    local hash = nodekey.bucket(tag, x, y, index.collide)
     local bucket: {integer} = index.buckets[hash] or {}
-    for _, prior in ipairs(bucket) do
-        charge(index.budget)
-        if index.keys[prior] == key then
-            return prior
-        end
+    local prior = #bucket
+    local result, left = probe.intern(bucket, key, id, index.budget.left)
+    index.budget.left = left
+    if left < 0 then
+        error("sharing budget", 0)
     end
-    index.keys[id] = key
-    bucket[#bucket + 1] = id
-    index.buckets[hash] = bucket
+    if #bucket ~= prior then
+        index.buckets[hash] = bucket
+        index.count += 1
+    end
 
-    return id
+    return result
 end
