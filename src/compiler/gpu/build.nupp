@@ -1,0 +1,114 @@
+-- Builds a compute lane one operation at a time. The routines and the
+-- lexing spike write their kernels with it, and so will a front end.
+import compiler.gpu.lane
+
+export function span(name: string, t: integer, writable: boolean): lane.Parameter
+    return {name = name, type = t, span = true, writable = writable}
+end
+
+export function scalar(name: string, t: integer): lane.Parameter
+    return {name = name, type = t, span = false, writable = false}
+end
+
+-- A compute lane with no blocks. Value 0 is the element index, and the
+-- scalar parameters follow it in order.
+export function start(name: string, parameters: {lane.Parameter}, gather: boolean): lane.Lane
+    local k: lane.Lane = {
+        name = name,
+        stage = lane.COMPUTE,
+        inputs = {},
+        outputs = {},
+        gather = gather,
+        parameters = parameters,
+        types = {lane.U32},
+        blocks = {},
+        operations = {},
+        numbers = {},
+        names = {},
+        proved = {},
+        operands = {},
+        edges = {},
+        arguments = {},
+        params = {},
+        regions = {}
+    }
+    for _, p in ipairs(parameters) do
+        if lane.scalar(p) then
+            k.types[#k.types + 1] = p.type
+        end
+    end
+
+    return k
+end
+
+export function value(k: lane.Lane, t: integer): integer
+    k.types[#k.types + 1] = t
+
+    return #k.types - 1
+end
+
+-- Opens the next block and gives its zero-based number, as edges name it.
+export function open(k: lane.Lane, params: {integer}): integer
+    k.blocks[#k.blocks + 1] = {first = #k.operations, count = 0}
+    k.params[#k.blocks] = params
+
+    return #k.blocks - 1
+end
+
+export function emit(k: lane.Lane, kind: integer, t: integer, x: integer, y: integer): integer
+    local result: integer = 0
+    if kind ~= lane.STORE and not lane.terminator(kind) then
+        result = value(k, t)
+    end
+    k.operations[#k.operations + 1] = {kind = kind, result = result, x = x, y = y}
+    k.blocks[#k.blocks].count += 1
+
+    return result
+end
+
+export function constant(k: lane.Lane, t: integer, n: number): integer
+    local result = emit(k, lane.CONSTANT, t, 0, 0)
+    k.numbers[#k.operations] = n
+
+    return result
+end
+
+-- A LOAD, STORE or LENGTH of the span at a parameter position.
+export function access(k: lane.Lane, kind: integer, position: integer, t: integer, x: integer, y: integer): integer
+    local result = emit(k, kind, t, x, y)
+    k.numbers[#k.operations] = position
+
+    return result
+end
+
+export function compare(k: lane.Lane, name: string, x: integer, y: integer): integer
+    local result = emit(k, lane.COMPARE, lane.BOOL, x, y)
+    k.names[#k.operations] = name
+
+    return result
+end
+
+export function select(k: lane.Lane, t: integer, condition: integer, yes: integer, no: integer): integer
+    local result = emit(k, lane.SELECT, t, condition, 0)
+    k.operands[#k.operations] = {yes, no}
+
+    return result
+end
+
+-- Ends the block and gives the number before its first edge. The caller
+-- fills each edge with `connect` once its target is open.
+export function leave(k: lane.Lane, kind: integer, x: integer): integer
+    local base = #k.edges
+    emit(k, kind, 0, x, base)
+    for _ = 1, kind == lane.BRANCH and 2 or (kind == lane.JUMP and 1 or 0) do
+        k.edges[#k.edges + 1] = 0
+        k.arguments[#k.edges] = {}
+    end
+
+    return base
+end
+
+export function connect(k: lane.Lane, edge: integer, target: integer, arguments: {integer}): nil
+    k.edges[edge] = target
+    k.arguments[edge] = arguments
+end
