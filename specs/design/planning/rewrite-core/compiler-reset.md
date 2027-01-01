@@ -582,8 +582,8 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 63
-modules. Twenty-one compile as roots after the measurement harness migrates
+as a prerequisite to milestone 17. The editor and linker reach 64
+modules. Twenty-two compile as roots after the measurement harness migrates
 supported declarations and asserted byte reads. Seven emit no functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
@@ -625,7 +625,10 @@ now unpacks that pair and appends the bytes to a
   the source.
   Publish an owned string after validation succeeds. Use these
   operations to compile the complete string literal decoder, the
-  hash-consing index and the binary writer.
+  hash-consing index and the binary writer. The [bucket selector and
+  collision loop](unified-backend.md#hash-consing-collision-checks)
+  now compile from the production functions. The index still needs
+  a record containing a map of arrays and a shared budget reference.
   Borrowed records currently hold only integer fields. Add general
   argument and result types, managed fields, calls with struct values, function
   values, optional narrowing and operations on strings, bytes and maps. Extend

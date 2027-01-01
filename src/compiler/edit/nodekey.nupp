@@ -12,3 +12,11 @@ export function triple(tag: integer, x: integer, y: integer): integer
 
     return prefix | y
 end
+
+export function bucket(tag: integer, x: integer, y: integer, collide: boolean): integer
+    if collide then
+        return 0
+    end
+
+    return (tag * 65599 + x * 257 + y) & 65535
+end

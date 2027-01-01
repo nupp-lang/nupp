@@ -33,9 +33,12 @@ compiler.edit.machine arrayCall
 compiler.edit.machine clobbers
 compiler.edit.machine frameRead
 compiler.edit.machine scalarCall
+compiler.edit.macho wideArray
 compiler.edit.modules equal
 compiler.edit.native parameterRegister
+compiler.edit.nodekey bucket
 compiler.edit.nodekey triple
+compiler.edit.probe find
 compiler.edit.recovery read
 compiler.edit.refinement inRange
 compiler.edit.task compute

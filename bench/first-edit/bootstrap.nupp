@@ -88,8 +88,8 @@ local function signatureBlocker(message: string, statement: string, column: inte
     if not open then
         return nil
     end
-    if message:find("expected a boolean result", 1, true) then
-        return "boolean-result-signature"
+    if message:find("boolean guards require", 1, true) then
+        return "mixed-boolean-signature"
     end
     local close = statement:find(")", open + 1, true)
     local result: integer? = nil
