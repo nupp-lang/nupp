@@ -25,7 +25,7 @@ end
 export function intern(index: Index, tag: integer, x: integer, y: integer, id: integer): integer
     charge(index.budget)
     local key = nodekey.triple(tag, x, y)
-    local hash = index.collide and 0 or ((tag * 65599 + x * 257 + y) & 0xffff)
+    local hash = nodekey.bucket(tag, x, y, index.collide)
     local bucket: {integer} = index.buckets[hash] or {}
     for _, prior in ipairs(bucket) do
         charge(index.budget)

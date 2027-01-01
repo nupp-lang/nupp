@@ -179,6 +179,32 @@ local function nodekey(target: native.Target): nil
     end
     local rejected = link.update(path .. "_invalid", revision, invalid, nil)
     run(rejected, reference)
+
+    local bucket = root .. ".bucket"
+    local head = assert(program:find("export function bucket", 1, true))
+    local multiply = assert(program:find("*", head, true)) - head + 1
+    local guards: {
+        macho.Probe
+    } = {
+        {name = bucket, x = 1, y = 2, z = 3, w = 0, mode = "finish", report = true},
+        {name = bucket, x = -1, y = 0, z = 0, w = 0, mode = "finish", report = true},
+        {name = bucket, x = math.maxinteger, y = 2, z = 3, w = 1, mode = "finish", report = true},
+        {name = bucket, x = math.maxinteger, y = 2, z = 3, w = 0, mode = "finish", report = true}
+    }
+    local selected = link.update(path .. "_bucket", revision, guards, nil)
+    run(
+        selected,
+        record(
+            580,
+            task.DONE,
+            0
+        ) .. record(65473, task.DONE, 0) .. record(0, task.DONE, 0) .. record(0, task.OVERFLOW, multiply)
+    )
+    for _, invalidFlag in ipairs({-1, 2}) do
+        local probe: macho.Probe = {name = bucket, x = 1, y = 2, z = 3, w = invalidFlag, mode = "finish"}
+        local accepted, reason = pcall(link.update, path .. "_bad_flag", revision, {probe}, nil)
+        assert(not accepted and tostring(reason):find("expected a boolean argument", 1, true), tostring(reason))
+    end
     workspace.close(work)
 end
 

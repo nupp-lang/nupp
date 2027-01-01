@@ -49,6 +49,7 @@ export type Statement = {
     arguments: {Token}
 }
 export type Cursor = {
+    booleans: {[string]: boolean}?,
     pairResult: boolean?,
     byteSpan: string?,
     source: string,
@@ -186,8 +187,16 @@ end
 
 local function scalarOperand(c: Cursor): Token
     local t = c.token
+    local booleans = c.booleans
+    if booleans and booleans[t.text] then
+        reject(c.source, t.at, "a boolean parameter is only valid as a guard")
+    end
     if take(c, "#") then
-        local key = name(c).text
+        local root = name(c)
+        if booleans and booleans[root.text] then
+            reject(c.source, root.at, "a boolean parameter is only valid as a guard")
+        end
+        local key = root.text
         if take(c, ".") then
             key ..= "." .. name(c).text
         end

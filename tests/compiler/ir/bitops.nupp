@@ -3,11 +3,13 @@ import compiler.edit.allocation
 import compiler.edit.modules
 import compiler.edit.binary
 import compiler.edit.control
+import compiler.edit.cons
 import compiler.edit.encoding
 import compiler.edit.bitwise
 import compiler.edit.locationcheck
 import compiler.edit.machine
 import compiler.edit.native
+import compiler.edit.nodekey
 import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.sourcegraph
@@ -121,9 +123,78 @@ local function checkWide(target: native.Target, g: control.Graph): nil
     end
 end
 
+local function buckets(d: source.Declaration): nil
+    local graph = sourcegraph.lower(d)
+    control.verify(graph, {})
+    assert(graph.body.arity == 4 and d.boolMask == 8)
+    for _, tag in ipairs({0, 1, -9, 1048575}) do
+        for _, x in ipairs({0, -123, 1048575}) do
+            local y = -tag
+            local expected = (tag * 65599 + x * 257 + y) & 65535
+            local value, site = control.evaluate(graph, tag, x, unexpected, nil, nil, y, 0)
+            assert(value == expected and site == 0 and nodekey.bucket(tag, x, y, false) == expected)
+            value, site = control.evaluate(graph, tag, x, unexpected, nil, nil, y, 1)
+            assert(value == 0 and site == 0 and nodekey.bucket(tag, x, y, true) == 0)
+        end
+    end
+    local hit, site = control.evaluate(graph, math.maxinteger, math.maxinteger, unexpected, nil, nil, 3, 1)
+    assert(hit == 0 and site == 0)
+    for _, invalid in ipairs({-1, 2}) do
+        assert(not pcall(control.evaluate, graph, 1, 2, unexpected, nil, nil, 3, invalid))
+    end
+    for _, body in ipairs({
+        "if collide == 1 then return a end return b + c",
+        "local value = collide return value",
+        "return collide + a"
+    }) do
+        local text = "export function bad(a: i64, b: i64, c: i64, collide: boolean): i64 " .. body .. " end"
+        assert(not pcall(session.compile, text, "arm64", store.new(), nil, true), body)
+    end
+    local head = "local function flag(ok: boolean): i64 if ok then return 1 end return 0 end\n"
+    local single = sourcegraph.lower(source.parse(head)[1])
+    control.verify(single, {})
+    assert(control.evaluate(single, 0, 0, unexpected) == 0)
+    assert(control.evaluate(single, 1, 0, unexpected) == 1)
+    for _, misuse in ipairs({"local v = flag(n) return v", "return flag(n)"}) do
+        local client = "export function client(n: i64): i64 " .. misuse .. " end"
+        assert(not pcall(session.compile, head .. client, "arm64", store.new(), nil, true), misuse)
+    end
+    local loop = sourcegraph.lower(
+        source.parse(
+            [[export function stop(done: boolean, n: i64): i64
+        while done do
+            if n == 0 then return 0 end
+            n -= 1
+        end
+        return n end]]
+        )[1]
+    )
+    control.verify(loop, {})
+    assert(control.evaluate(loop, 0, 4, unexpected) == 4)
+    assert(control.evaluate(loop, 1, 4, unexpected) == 0)
+    local mask = graph.boolMask
+    graph.boolMask = 1
+    assert(not pcall(control.verify, graph, {}))
+    graph.boolMask = mask
+    for _, forced in ipairs({false, true}) do
+        local index = cons.new({left = 6}, forced)
+        local b = index.budget
+        local other = forced and 2 or 65537
+        assert(cons.intern(index, 0, 0, 1, 11) == 11 and b.left == 5)
+        assert(cons.intern(index, 0, 0, other, 12) == 12 and b.left == 3)
+        assert(cons.intern(index, 0, 0, other, 13) == 12 and b.left == 0)
+        local ids = assert(index.buckets[forced and 0 or 1])
+        assert(#ids == 2 and ids[1] == 11 and ids[2] == 12)
+        assert(not pcall(cons.intern, index, 0, 0, 1, 13) and #ids == 2)
+    end
+    checkWide("arm64", graph)
+    checkWide("x86_64", graph)
+end
+
 function M.wideInputs(): nil
     local root = "compiler.edit.nodekey"
-    local d = modules.resolve(root, realmodules.capture(root))[1]
+    local declarations = modules.resolve(root, realmodules.capture(root))
+    local d = declarations[1]
     local g = sourcegraph.lower(d)
     control.verify(g, {})
     for _, tag in ipairs({0, 1, 1048575}) do
@@ -180,6 +251,8 @@ function M.wideInputs(): nil
     checkWide("x86_64", g)
     checkWide("arm64", four)
     checkWide("x86_64", four)
+    assert(declarations[2].name == root .. ".bucket")
+    buckets(declarations[2])
 end
 
 return M

@@ -35,6 +35,7 @@ compiler.edit.machine frameRead
 compiler.edit.machine scalarCall
 compiler.edit.modules equal
 compiler.edit.native parameterRegister
+compiler.edit.nodekey bucket
 compiler.edit.nodekey triple
 compiler.edit.recovery read
 compiler.edit.refinement inRange

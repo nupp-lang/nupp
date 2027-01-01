@@ -32,6 +32,7 @@ export type Wait = {
 }
 export type Graph = {
     slot: integer?,
+    boolMask: integer?,
     byteMask: integer?,
     byteArrays: {[integer]: boolean}?,
     byteSpan: boolean?,
@@ -119,6 +120,12 @@ end
 export function verify(g: Graph, leaves: ir.Signatures): Facts
     local b = g.body
     assert(b.framed and b.arity >= 1 and b.arity <= 4 and #g.parameters[1] == b.arity)
+    local boolMask = g.boolMask or 0
+    assert(boolMask >> b.arity == 0, "boolean mask exceeds parameter count")
+    if boolMask ~= 0 then
+        assert(not g.span and not g.byteSpan and not g.recordWidths and not g.arrays)
+        assert(not g.waits and not g.optionalResult and not g.pairResult)
+    end
     if g.pairResult then
         assert(g.byteSpan and not g.waits or scalarPair(g), "expected a synchronous byte span or scalar pair")
     end
@@ -200,7 +207,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
 
         for j, v in ipairs(g.parameters[i]) do
             assert(i ~= 1 or v == j - 1)
-            define(v, i == 1 and widths[j] and ir.RECORD or ir.I64)
+            local booleanArg = i == 1 and boolMask & (1 << v) ~= 0
+            define(v, booleanArg and ir.BOOL or i == 1 and widths[j] and ir.RECORD or ir.I64)
             bound = bound | (1 << v)
         end
         assert(block.first == cursor and block.count > 0)
@@ -405,7 +413,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(op.y == 1 and leaves[b.names[cursor]] == 1, "expected a unary leaf")
                 calls = true
             elseif k == ir.COMPARE then
-                use(op.x)
+                -- A boolean argument can only guard an edge. Its ABI
+                -- word is normalized at entry, never coerced to i64.
+                if op.x >= 0 and op.x < b.arity and boolMask & (1 << op.x) ~= 0 then
+                    assert(b.names[cursor] == "eq" and literals[op.y] == 1, "invalid boolean guard")
+                    need = need | ((1 << op.x) & ~made)
+                else
+                    use(op.x)
+                end
                 use(op.y)
                 assert(b.names[cursor] == "eq" or b.names[cursor] == "lt")
                 assert(j + 1 == block.count and b.operations[cursor + 1].kind == ir.BRANCH)
@@ -560,6 +575,14 @@ local function interpret(
     end
     if w ~= nil then
         values[4] = w
+    end
+    if g.boolMask then
+        for arg = 1, b.arity do
+            if g.boolMask & (1 << (arg - 1)) ~= 0 then
+                local word = values[arg]
+                assert(word == 0 or word == 1, "expected a boolean argument")
+            end
+        end
     end
     for arg, width in pairs(g.recordWidths or {}) do
         assert(#assert(arguments)[arg] == width, "record argument has the wrong width")

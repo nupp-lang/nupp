@@ -125,12 +125,30 @@ export function comparison(c: Cursor): Expression
     return {left = left, right = parse(c), op = op.text, operatorAt = op.at}
 end
 
+export function takeBooleanGuard(c: Cursor): tokens.Token?
+    local booleans = c.booleans
+    if booleans and booleans[c.token.text] then
+        return advance(c)
+    end
+
+    return nil
+end
+
+export function guard(c: Cursor): Expression
+    local boolean = takeBooleanGuard(c)
+    if boolean then
+        return {left = boolean, right = boolean, op = "boolean", operatorAt = boolean.at}
+    end
+
+    return comparison(c)
+end
+
 -- A leading tree of returns can keep the decision representation. If any
 -- operand needs evaluation, the same tree is lowered through the graph.
 export function startsDecision(c: Cursor): boolean
-    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    local peek: Cursor = {source = c.source, next = c.next, token = c.token, booleans = c.booleans}
     while take(peek, "if") do
-        comparison(peek)
+        guard(peek)
         expect(peek, "then")
     end
 
