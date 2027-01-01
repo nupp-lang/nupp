@@ -2027,6 +2027,59 @@ exercise transfer to a native caller. Flat integer payloads are the
 first step. Records containing collections or other references need
 a plan for each nested lifetime before they can escape.
 
+### Cost of a local budget
+
+On the MacBook Pro, one invocation of the allocating caller took
+9.76 ms including launch on ARM64. A thousand took 9.62 ms. Process
+startup hid the cost of the work. The table uses 250,000 calls
+per launch and the median of seven launches after one warmup.
+
+The [caller](../../../../tests/compiler/ir/recordclients.nupp) starts
+with 12, calls the budget helper twice and returns 10. The borrowed
+variant starts each iteration with a fresh one-word record in the
+probe frame and calls the same helper twice. The scalar variant
+subtracts one twice with overflow checks. All three check the last
+result and completion status. Caller sizes exclude helpers.
+
+| Target | Variant | Caller bytes | All seven bodies | Compile | Run including launch |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ARM64 | Allocate and drop | 232 | 1,572 | 9.30 ms | 20.77 ms |
+| ARM64 | Borrow | 108 | 1,448 | 10.35 ms | 11.20 ms |
+| ARM64 | Scalar | 116 | 1,456 | 7.66 ms | 10.18 ms |
+| x64 under Rosetta | Allocate and drop | 222 | 1,558 | 9.37 ms | 31.96 ms |
+| x64 under Rosetta | Borrow | 98 | 1,434 | 8.10 ms | 21.01 ms |
+| x64 under Rosetta | Scalar | 180 | 1,516 | 8.32 ms | 19.63 ms |
+
+The extra 124 caller bytes cost about 38 ns per call on ARM64 and
+44 ns under Rosetta. These differences include the constructor call,
+allocation, error paths and cleanup. The small difference between
+borrowing and scalar arithmetic is within the observed launch variation.
+Compile time covers a fresh workspace refresh for the same seven
+functions, with one warmup and five timed samples. It excludes loading
+the seed, source capture, linking and signing. The measurements used
+the owned-record revision before the wider call was added.
+
+### Constructing the sharing index
+
+The [factory](../../../../src/compiler/edit/indexfactory.nupp) takes
+a budget reference and a collision flag. Its result owns a map and
+an array. The caller must already own the budget and retain it for
+the lifetime of the index. Only a synchronous helper can borrow the
+index. The native entry probe cannot return its pointer fields.
+
+The five visible words and two empty four-word descriptors occupy
+one allocation. The constructor writes the descriptor addresses after
+the last possible relocation. The caller releases the backing buffers
+before their container and the container before the budget. A failed
+constructor leaves no published owner to follow.
+
+The [sharing API](../../../../src/compiler/edit/cons.nupp) returns a
+boolean when charging one unit and an optional integer when interning
+a node. Zero is a valid ID. A missing result discards the partial
+optimization. The decision pass uses the original decisions, the
+e-graph preserves the input expression, and bounds analysis retains
+the runtime checks. Unrelated invariant failures still propagate.
+
 ## Evidence from the loop
 
 ### What the original listings establish

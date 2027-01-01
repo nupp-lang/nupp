@@ -582,8 +582,8 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 95
-modules. Forty compile as roots after capture migrates the
+as a prerequisite to milestone 17. The editor and linker reach 98
+modules. Forty-two compile as roots after capture migrates the
 supported seed declarations and storage operations. Seven emit no
 functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
@@ -640,10 +640,13 @@ now unpacks that pair and appends the bytes to a
   Lookup, insertion, exact comparison and budget exhaustion compile
   together. The [budget constructor](unified-backend.md#owned-record-results)
   returns an owned record. A caller can change its fields and lend
-  the same record to multiple helpers. The seed still constructs the
-  index and handles fallback.
-  Lower the constructor and the callers that abandon an optimization
-  on exhaustion.
+  the same record to multiple helpers. The [index constructor](unified-backend.md#constructing-the-sharing-index)
+  owns its map and array and borrows the budget. The sharing API
+  distinguishes a missing result from a valid zero ID. Compile the
+  callers that abandon an optimization on exhaustion. Use caller
+  storage for records proved local, starting with a one-word budget.
+  Recheck mutation, cleanup on errors and incremental invalidation
+  against the [allocation comparison](unified-backend.md#cost-of-a-local-budget).
   [Borrowed records](unified-backend.md#larger-graphs-and-borrowed-records)
   support integer and boolean fields through inline structs and one
   nonoptional record reference. A local can borrow a direct word-array
