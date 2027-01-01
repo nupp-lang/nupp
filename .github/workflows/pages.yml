@@ -20,7 +20,10 @@ jobs:
       contents: read
       pages: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # With no saved compiler for the pinned seed, the two cold stages alone
+    # take over 40 minutes, and a build that times out saves nothing for the
+    # next one.
+    timeout-minutes: 90
     concurrency:
       group: pages-build-${{ github.ref }}
       # A build takes longer than the gap between merges on a busy day, so
