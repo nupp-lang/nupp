@@ -59,7 +59,7 @@ local function unexpected(name: string, _: integer): integer
     error("unexpected scalar call " .. name)
 end
 
-export function marginsAfterMutation(): nil
+local function marginsAfterMutation(): nil
     local text = [[export function read(data: Array<u8>, at: i64): i64
     local alias = data
     local limit = #data - 4
@@ -85,6 +85,7 @@ end]]
 end
 
 export function adoption(): nil
+    marginsAfterMutation()
     local edition = sources()
     local target = workspace.open(ROOT, "arm64", 1)
     local revision = assert(workspace.refresh(target, edition))
