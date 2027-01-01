@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.arithmetic
 import compiler.edit.bounds
 import compiler.edit.control
@@ -84,8 +85,10 @@ end]]
         assert(site == at)
     end
     facts.safe[op] = true
-    local admitted, problem = pcall(boundscheck.check, g, facts)
-    assert(not admitted and tostring(problem):find("overflow proof", 1, true), tostring(problem))
+    local problem = assert.raises(function()
+        boundscheck.check(g, facts)
+    end)
+    assert(tostring(problem):find("overflow proof", 1, true), tostring(problem))
 
     for _, name in ipairs({"arm64", "x86_64"}) do
         local target = name as native.Target
@@ -93,8 +96,10 @@ end]]
         assert(#revision.entries[1].code > 0 and revision.effects.product == session.FRAMED | session.FAILS)
         local diagnostic = session.failure(revision, "product", at)
         assert(diagnostic:find("integer overflow in product at '*'", 1, true), diagnostic)
-        local accepted, reason = pcall(session.compile, "@noraise\n" .. text, target, store.new(), nil, true, 1)
-        assert(not accepted and tostring(reason):find("possible failure in @noraise", 1, true), tostring(reason))
+        local reason = assert.raises(function()
+            session.compile("@noraise\n" .. text, target, store.new(), nil, true, 1)
+        end)
+        assert(tostring(reason):find("possible failure in @noraise", 1, true), tostring(reason))
     end
 end
 
@@ -170,7 +175,9 @@ export function bad(x: i64): i64 return sum(x) end]],
         sum .. [[
 export function bad(xs: Array<i64>): i64 return sum(xs) end]]
     }) do
-        assert(not pcall(session.compile, bad, "arm64", store.new(), nil, true, 1), bad)
+        assert.raises(function()
+            session.compile(bad, "arm64", store.new(), nil, true, 1)
+        end)
     end
 end
 
@@ -212,12 +219,16 @@ export function joins(): nil
             local y: i64 = Pair(x = x)
             return y.x
         end]]
-    assert(not pcall(session.compile, wrong, "arm64", cache, nil, true))
+    assert.raises(function()
+        session.compile(wrong, "arm64", cache, nil, true)
+    end)
     assert(#session.compile(nested, "arm64", cache, nil, true).checked == 1)
     assert(#session.compile(nested, "x86_64", cache, nil, true).checked == 1)
     for _, bad in ipairs({"return j", "return unknown"}) do
         local text = nested:gsub("return total", bad)
-        assert(not pcall(session.compile, text, "arm64", cache, nil, true))
+        assert.raises(function()
+            session.compile(text, "arm64", cache, nil, true)
+        end)
     end
 end
 
@@ -243,7 +254,10 @@ local function edits(target: native.Target): nil
         "export function weight(i: i64, y: i64): i64 return y end"
     }) do
         f.weights = bad
-        assert(not pcall(workspace.refresh, w, f) and w.current == direct)
+        assert.raises(function()
+            workspace.refresh(w, f)
+        end)
+        assert(w.current == direct)
     end
     f.weights = helper
     f.loops = assert(f.loops):gsub("i == k", "i <= k")

@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
@@ -111,7 +112,10 @@ export function adoption(): nil
                 assert(original == (graph == direct and 0 or CHILD))
                 for _, bad in ipairs({1, CHILD + 1}) do
                     graph.body.numbers[i] = bad
-                    assert(not pcall(control.verify, graph, leaves), "accepted forged child link")
+                    -- Reject forged child link.
+                    assert.raises(function()
+                        control.verify(graph, leaves)
+                    end)
                 end
                 graph.body.numbers[i] = original
                 control.verify(graph, leaves)
@@ -123,7 +127,10 @@ export function adoption(): nil
     local link = assert(assert(assert(aliased.recordLinks)[1])[CHILD])
     local key = link.key
     link.key = "forged"
-    assert(not pcall(control.verify, aliased, leaves), "accepted a forged child layout key")
+    -- Reject a forged child layout key.
+    assert.raises(function()
+        control.verify(aliased, leaves)
+    end)
     link.key = key
     control.verify(aliased, leaves)
 
@@ -151,7 +158,9 @@ end]],
     return result
 end]]
     }) do
-        assert(not pcall(workspace.edit, work, ROOT, IMPORTS .. wrong), wrong)
+        assert.raises(function()
+            workspace.edit(work, ROOT, IMPORTS .. wrong)
+        end)
         assert(work.current == restored)
     end
     workspace.close(work)

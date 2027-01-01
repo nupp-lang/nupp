@@ -107,7 +107,11 @@ against one-worker builds. See the
 
 Run the following from the repository root on the MBP. Run the two
 closure commands in order. The second starts with an empty in-memory
-cache and opens the first process's mapped file.
+cache and opens the first process's mapped file. A cold lookup maps
+the file, searches the directory and copies the candidate bytes. It
+unmaps the file before checking the digest and returning to the
+compiler. The mapped counter sums the sizes of these mappings. It can
+exceed the file size. The touched counter counts requested bytes.
 
 ```sh
 SCALE_LAUNCH=1 ./bin/nupp run bench/first-edit/scaling.nupp

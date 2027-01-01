@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.packedfields
 import compiler.edit.control
@@ -106,7 +107,9 @@ export function adoption(): nil
         "n: i64): bytes local data: bytes = packedfields.word(n) return data"
     }) do
         local bad = IMPORT .. "export function invalid(" .. declaration .. " end"
-        assert(not pcall(workspace.edit, work, CLIENT, bad), declaration)
+        assert.raises(function()
+            workspace.edit(work, CLIENT, bad)
+        end)
         assert(work.current == revision)
     end
     workspace.close(work)

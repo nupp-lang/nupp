@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -121,7 +122,9 @@ export function adoption(): nil
     local bucket = {11, 40}
     value, site = evaluator.evaluate(three, 0, 23, unreachable, {bucket}, graphs, 60)
     assert(site == 0 and value == 3723 and #bucket == 3 and bucket[3] == 23)
-    assert(not pcall(evaluator.evaluate, borrowed, 0, 3, unreachable, {{}}, graphs, 87))
+    assert.raises(function()
+        evaluator.evaluate(borrowed, 0, 3, unreachable, {{}}, graphs, 87)
+    end)
 
     for _, case in ipairs({
         {element = "i64", call = "probe.intern(bucket, key, id)"},
@@ -136,7 +139,9 @@ export function adoption(): nil
             .. "local result, left = "
             .. case.call
             .. " return result + left end"
-        assert(not pcall(workspace.edit, work, ROOT, invalid), case.call)
+        assert.raises(function()
+            workspace.edit(work, ROOT, invalid)
+        end)
         assert(work.current == baseline)
     end
     workspace.close(work)

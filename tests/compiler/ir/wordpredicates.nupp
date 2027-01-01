@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -70,7 +71,9 @@ export function adoption(): nil
                 assert(original == 0 or original == 1)
                 for _, invalid in ipairs({-1, 2}) do
                     graph.body.numbers[index] = invalid
-                    assert(not pcall(control.verify, graph, {}))
+                    assert.raises(function()
+                        control.verify(graph, {})
+                    end)
                 end
                 graph.body.numbers[index] = original
                 checked += 1
@@ -105,7 +108,9 @@ export function run(xs: Array<i64>, v: i64): i64
 end]]
     }) do
         sources.bad = text
-        assert(not pcall(workspace.refresh, invalid, sources), text)
+        assert.raises(function()
+            workspace.refresh(invalid, sources)
+        end)
     end
     workspace.close(invalid)
 end

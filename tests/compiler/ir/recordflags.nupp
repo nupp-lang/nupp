@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -126,33 +127,31 @@ export function adoption(): nil
         assert(row[1] == flag and row[2] == -19 and row[3] == 0)
     end
 
-    assert(
-        not pcall(evaluator.evaluate, direct, 0, 2, unexpected, {{0, 9, 0, 0}}, graphs, nil, nil, {
-            [1] = {[INDEX_CHILD] = {0}}
-        })
-    )
-    assert(
-        not pcall(evaluator.evaluate, direct, 0, 0, unexpected, {{0, 9, 2, 0}}, graphs, nil, nil, {
-            [1] = {[INDEX_CHILD] = {0}}
-        })
-    )
-    assert(
-        not pcall(evaluator.evaluate, child, 0, 0, unexpected, {{0, 9, 0}}, graphs, nil, nil, {
-            [1] = {[ROW_CHILD] = {-1, 7}}
-        })
-    )
+    assert.raises(function()
+        evaluator.evaluate(direct, 0, 2, unexpected, {{0, 9, 0, 0}}, graphs, nil, nil, {[1] = {[INDEX_CHILD] = {0}}})
+    end)
+    assert.raises(function()
+        evaluator.evaluate(direct, 0, 0, unexpected, {{0, 9, 2, 0}}, graphs, nil, nil, {[1] = {[INDEX_CHILD] = {0}}})
+    end)
+    assert.raises(function()
+        evaluator.evaluate(child, 0, 0, unexpected, {{0, 9, 0}}, graphs, nil, nil, {[1] = {[ROW_CHILD] = {-1, 7}}})
+    end)
 
     local flagMasks = assert(direct.recordFlags)
     local valid = assert(flagMasks[1])
     for _, corrupt in ipairs({0, 2 | valid, 16 | valid}) do
         flagMasks[1] = corrupt
-        assert(not pcall(control.verify, direct, leaves))
+        assert.raises(function()
+            control.verify(direct, leaves)
+        end)
     end
     flagMasks[1] = valid
     control.verify(direct, leaves)
     for _, corrupt in ipairs({0, 3, 5}) do
         childLayout.flags = corrupt
-        assert(not pcall(control.verify, child, leaves))
+        assert.raises(function()
+            control.verify(child, leaves)
+        end)
     end
     childLayout.flags = 1
     control.verify(child, leaves)
@@ -165,7 +164,9 @@ export function adoption(): nil
         "local result = nodekey.bucket(1, 2, 3, index.count) return result"
     }) do
         local bad = IMPORTS .. "export function invalid(index: catalog.Index, flag: boolean): i64 " .. body .. " end"
-        assert(not pcall(workspace.edit, work, ROOT, bad), body)
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
         assert(work.current == baseline)
     end
     workspace.close(work)

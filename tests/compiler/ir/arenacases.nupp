@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.evaluator
 import compiler.edit.modules
@@ -37,12 +38,18 @@ local function columns(): nil
     local rows = tokenrows.new()
     assert(tokenrows.lookup(rows, 1) == 0)
     assert(tokenrows.append(rows, tokenrows.WORD, 0, 4, 17) == 1)
-    assert(not pcall(tokenrows.append, rows, tokenrows.NUMBER, 3, 4, 0))
-    assert(not pcall(tokenrows.append, rows, tokenrows.WORD, 4, 5, 0))
+    assert.raises(function()
+        tokenrows.append(rows, tokenrows.NUMBER, 3, 4, 0)
+    end)
+    assert.raises(function()
+        tokenrows.append(rows, tokenrows.WORD, 4, 5, 0)
+    end)
     assert(tokenrows.lookup(rows, 2) == 0)
     assert(tokenrows.append(rows, tokenrows.COMMENT_ERROR, 8, 8, 0) == 2)
     assert(tokenrows.lookup(rows, 300) == 2 and tokenrows.lookup(rows, 1) == 1)
-    assert(not pcall(tokenrows.append, rows, tokenrows.EOF, 8, 8, 0))
+    assert.raises(function()
+        tokenrows.append(rows, tokenrows.EOF, 8, 8, 0)
+    end)
     assert(#rows.kinds == 2 and #rows.starts == 2 and #rows.stops == 2 and #rows.nameIds == 2)
 
     local files = sources()
@@ -108,7 +115,9 @@ local function scanners(): nil
     assert(#arena.rows.kinds == 4)
 
     local empty = tokenarena.new("")
-    assert(not pcall(tokenarena.read, empty, 0))
+    assert.raises(function()
+        tokenarena.read(empty, 0)
+    end)
     token(empty, 2, "", 1, nil, 1)
     assert(#empty.rows.kinds == 1)
 
@@ -143,7 +152,9 @@ local function cursors(): nil
     tokens.accept(c, look)
     assert(c.ordinal == 2 and c.token.text == "second")
     local other = tokens.cursor(c.source)
-    assert(not pcall(tokens.accept, other, look))
+    assert.raises(function()
+        tokens.accept(other, look)
+    end)
     assert(other.ordinal == 0 and #other.arena.rows.kinds == 0)
     tokens.advance(c)
     tokens.advance(c)
@@ -221,7 +232,9 @@ end]]
     assert(second.text == editedText and first.text == program)
 
     local units = work.units
-    assert(not pcall(workspace.edit, work, root, program .. "\n--[[not closed"))
+    assert.raises(function()
+        workspace.edit(work, root, program .. "\n--[[not closed")
+    end)
     assert(work.current == edited and work.units == units)
     assert(assert(work.units[root]).syntax.arena == second and assert(work.units.model).syntax.arena == dependency)
     token(first, 1, "import", 1, nil, 7)

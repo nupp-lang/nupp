@@ -503,7 +503,7 @@ local function compileBodies(
     previous: Revision?,
     share: boolean,
     workers: integer?,
-    checkpoint: (function(): nil)?,
+    cancelled: (function(): boolean)?,
     reuse: Index?,
     layout: {Entry}?
 ): Revision?
@@ -547,8 +547,8 @@ local function compileBodies(
     end
     local nextBase = macho.SLOT
     for position, d in ipairs(declarations) do
-        if checkpoint then
-            checkpoint()
+        if cancelled and cancelled() then
+            return nil
         end
         local signature, trackFailure = callabi.classify(d)
         local recordInput = d.recordResult
@@ -773,8 +773,8 @@ local function compileBodies(
         if job then
             if streaming then
                 accept(revision, cache, i, selection.selectBody(job))
-                if checkpoint then
-                    checkpoint()
+                if cancelled and cancelled() then
+                    return nil
                 end
             else
                 work[#work + 1] = {index = i, job = job}
@@ -784,7 +784,10 @@ local function compileBodies(
             nextBase += extent(revision.entries[i].code)
         end
     end
-    local results, tasks = batchselect.schedule(work, limit, checkpoint)
+    local results, tasks = batchselect.schedule(work, limit, cancelled)
+    if not results then
+        return nil
+    end
     revision.tasks = tasks
     for i, item in ipairs(work) do
         accept(revision, cache, item.index, results[i])
@@ -813,31 +816,34 @@ local function compileBodies(
     return revision
 end
 
-export function compileDeclarations(
+export function compileEdit(
     declarations: {source.Declaration},
     target: native.Target,
     cache: store.Cache,
     previous: Revision?,
     share: boolean,
     workers: integer?,
-    checkpoint: (function(): nil)?
-): Revision
+    cancelled: (function(): boolean)?
+): Revision?
     -- External branches have fixed widths. Logical call distances in
     -- failure sites do not depend on byte addresses. One correction can
     -- therefore place every body, even when several grew together.
-    local function place(layout: {Entry}?): Revision
-        return assert(compileBodies(declarations, target, cache, previous, share, workers, checkpoint, nil, layout))
+    local function place(layout: {Entry}?): Revision?
+        return compileBodies(declarations, target, cache, previous, share, workers, cancelled, nil, layout)
     end
 
     local estimate = previous and previous.entries
     local initial = place(estimate)
-    if not batchselect.canDispatch(workers or 1, #declarations) then
+    if not initial or not batchselect.canDispatch(workers or 1, #declarations) then
         return initial
     end
     for i, entry in ipairs(initial.entries) do
         local old = estimate and estimate[i]
         if extent(entry.code) ~= (old and extent(old.code) or macho.SLOT) then
             local final = place(initial.entries)
+            if not final then
+                return nil
+            end
             for j, placed in ipairs(final.entries) do
                 assert(#placed.code == #initial.entries[j].code, "relocation changed fragment length")
             end
@@ -856,6 +862,17 @@ export function compileDeclarations(
     return initial
 end
 
+export function compileDeclarations(
+    declarations: {source.Declaration},
+    target: native.Target,
+    cache: store.Cache,
+    previous: Revision?,
+    share: boolean,
+    workers: integer?
+): Revision
+    return assert(compileEdit(declarations, target, cache, previous, share, workers))
+end
+
 -- The module binder has verified stable imports, order, names and
 -- specialization demand. Only changed declarations are supplied here.
 export function reselect(
@@ -863,13 +880,13 @@ export function reselect(
     declarations: {source.Declaration},
     cache: store.Cache,
     workers: integer,
-    checkpoint: function(): nil
+    cancelled: function(): boolean
 ): Revision?
     if not previous.index then
         return nil
     end
 
-    return compileBodies(declarations, previous.target, cache, previous, true, workers, checkpoint, previous.index, nil)
+    return compileBodies(declarations, previous.target, cache, previous, true, workers, cancelled, previous.index, nil)
 end
 
 -- An earlier edit can move a failure site without changing its key.

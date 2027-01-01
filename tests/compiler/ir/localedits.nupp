@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.modules
 import compiler.edit.native
 import compiler.edit.session
@@ -57,13 +58,19 @@ function M.transactionAndFallback(): nil
 
     local edited = ORIGINAL:gsub("11", "12")
     assert(workspace.edit(w, "lib", edited, cancel) == nil and polls == 5)
-    assert(not pcall(workspace.edit, w, "lib", "import app\n" .. ORIGINAL))
+    assert.raises(function()
+        workspace.edit(w, "lib", "import app\n" .. ORIGINAL)
+    end)
     local bad = ORIGINAL:gsub("11", "missing")
-    assert(not pcall(workspace.edit, w, "lib", bad))
+    assert.raises(function()
+        workspace.edit(w, "lib", bad)
+    end)
     assert(w.current == first and w.units.lib == unit and w.files.lib == ORIGINAL)
     assert(w.visited == 3 and w.parsed == parsed and w.bound == bound and store.snapshot(w.cache) == snapshot)
     local signature = ORIGINAL:gsub("leaf%(x: i64%)", "leaf(x: i64, y: i64)")
-    assert(not pcall(workspace.edit, w, "lib", signature))
+    assert.raises(function()
+        workspace.edit(w, "lib", signature)
+    end)
     assert(w.current == first and w.units.lib == unit)
     local extra = ORIGINAL .. "\nexport function another(x: i64): i64 return x end"
     local full = assert(workspace.edit(w, "lib", extra))
@@ -104,8 +111,10 @@ end]]
     local fresh = assert(workspace.edit(w, "app", changed))
     assert(fresh.index == cold.index and fresh.proofs["app.run"] ~= proof)
     local unsafe = body:gsub("xs%[0%]", "xs[x]")
-    local ok, message = pcall(workspace.edit, w, "app", unsafe)
-    assert(not ok and tostring(message):find("@noraise", 1, true))
+    local message = assert.raises(function()
+        workspace.edit(w, "app", unsafe)
+    end)
+    assert(tostring(message):find("@noraise", 1, true))
     assert(w.current == fresh and cold.proofs["app.run"] == proof)
     local undo = assert(workspace.edit(w, "app", body))
     assert(#undo.checked == 0 and undo.proofs["app.run"] == proof)

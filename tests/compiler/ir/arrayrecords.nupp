@@ -1,3 +1,4 @@
+import assert
 -- One owned allocation contains the record and its empty array descriptors.
 -- A borrow can grow the arrays independently. Dropping the owner frees each.
 import compiler.edit.allocation
@@ -63,10 +64,14 @@ local function allocationSite(g: control.Graph, leaves: ir.Signatures, target: n
     local plan = allocation.allocate(f)
     locationcheck.check(f, plan)
     ins.site += 1
-    assert(not pcall(locationcheck.check, f, plan))
+    assert.raises(function()
+        locationcheck.check(f, plan)
+    end)
     ins.site -= 1
     ins.owner = 0
-    assert(not pcall(locationcheck.check, f, plan))
+    assert.raises(function()
+        locationcheck.check(f, plan)
+    end)
     ins.owner = 1
     locationcheck.check(f, plan)
 end
@@ -88,14 +93,20 @@ export function adoption(): nil
     allocationSite(producer, leaves, "x86_64")
     local positions = producer.body.positions
     positions[4] += 1
-    assert(not pcall(control.verify, producer, leaves))
+    assert.raises(function()
+        control.verify(producer, leaves)
+    end)
     positions[4] -= 1
     layout.arrays = 3
-    assert(not pcall(control.verify, producer, leaves))
+    assert.raises(function()
+        control.verify(producer, leaves)
+    end)
     layout.arrays = 7
     control.verify(producer, leaves)
     leaves["model.new"] = control.I64_EMPTY
-    assert(not pcall(control.verify, caller, leaves))
+    assert.raises(function()
+        control.verify(caller, leaves)
+    end)
     leaves["model.new"] = control.EMPTY_RECORD
     control.verify(caller, leaves)
     for _, invalid in ipairs({
@@ -105,7 +116,10 @@ export function adoption(): nil
         MODEL:gsub("Array<i64>", "Array<u8>", 1),
         (MODEL:gsub("Array<i64>", "i64", 1))
     }) do
-        assert(invalid ~= MODEL and not pcall(workspace.edit, work, "model", invalid))
+        assert(invalid ~= MODEL)
+        assert.raises(function()
+            workspace.edit(work, "model", invalid)
+        end)
         assert(work.current == revision)
     end
     for _, invalid in ipairs({
@@ -114,7 +128,10 @@ export function adoption(): nil
         CLIENT:gsub("model.fill%(nodes%)", "nodes.tokens", 1),
         (CLIENT:gsub("model.fill%(nodes%)", "#nodes", 1))
     }) do
-        assert(invalid ~= CLIENT and not pcall(workspace.edit, work, ROOT, invalid))
+        assert(invalid ~= CLIENT)
+        assert.raises(function()
+            workspace.edit(work, ROOT, invalid)
+        end)
         assert(work.current == revision)
     end
     workspace.close(work)

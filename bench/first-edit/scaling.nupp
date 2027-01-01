@@ -1,3 +1,4 @@
+import assert
 -- SCALE_TIMINGS=1 samples the same first private edit in fresh workspaces.
 -- Capture, cold compilation, verification and linking stay outside edit time.
 -- SCALE_WORKERS=1 instead compares compiler worker limits without linking.
@@ -120,8 +121,10 @@ local function validate(
             at - 1
         ) .. string.char(assert(restored.contents:byte(at)) ~ 1) .. restored.contents:sub(at + 1)
         link.publish(path, broken)
-        local ok, message = pcall(link.update, path, change, probes, original)
-        assert(not ok and tostring(message):find("executable changed since linking", 1, true))
+        local message = assert.raises(function()
+            link.update(path, change, probes, original)
+        end)
+        assert(tostring(message):find("executable changed since linking", 1, true))
         assert(link.read(path) == broken)
         assert(os.remove(path))
     end

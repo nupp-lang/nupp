@@ -1,3 +1,4 @@
+import assert
 import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.packedfields
@@ -71,7 +72,9 @@ end]]
             local old = base.revision.entries[1]
             assert(old.key ~= entry.key and old.code ~= entry.code)
             probe.byteMask = old.byteMask
-            assert(not pcall(link.update, path .. "_stale", revision, {probe}, nil))
+            assert.raises(function()
+                link.update(path .. "_stale", revision, {probe}, nil)
+            end)
             probe.byteMask = mask
         end
         local image = link.update(path, revision, {probe}, base)
@@ -130,7 +133,9 @@ local function run(target: native.Target): nil
     )
     local invalid = constructors[1]
     invalid.x = 1
-    assert(not pcall(link.update, path .. "_invalid", revision, {invalid}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {invalid}, nil)
+    end)
     for _, n in ipairs({0, 1, 63, 64, 65, 127, 128, 255, 256}) do
         local probes: {
             macho.Probe

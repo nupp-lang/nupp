@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -97,8 +98,12 @@ export function adoption(): nil
             assert(site == 0 and value == key(tag, 12, 47, flag == 1))
         end
     end
-    assert(not pcall(evaluator.evaluate, caller, 17, 12, unreachable, nil, graphs, 47, 2))
-    assert(not pcall(evaluator.evaluate, caller, 17, 12, unreachable, nil, graphs, 47))
+    assert.raises(function()
+        evaluator.evaluate(caller, 17, 12, unreachable, nil, graphs, 47, 2)
+    end)
+    assert.raises(function()
+        evaluator.evaluate(caller, 17, 12, unreachable, nil, graphs, 47)
+    end)
     for _, d in ipairs({-7, 2, 9}) do
         local value, site = evaluator.evaluate(permutation, 3, 5, unreachable, nil, graphs, 7, d)
         assert(value == permute(3, 5, 7, d, 1000) and site == 0)
@@ -117,13 +122,19 @@ export function adoption(): nil
                 local third = caller.body.operations[i - 2]
                 assert(third.kind == flow.CALL_INPUT and third.y == 3)
                 third.y, last.y = last.y, third.y
-                assert(not pcall(control.verify, caller, leaves), "accepted permuted call inputs")
+                -- Reject permuted call inputs.
+                assert.raises(function()
+                    control.verify(caller, leaves)
+                end)
                 third.y, last.y = last.y, third.y
             end
             local stagedName, stagedNumber = caller.body.names[i - 1], caller.body.numbers[i - 1]
             caller.body.operations[i - 1] = operation
             caller.body.names[i - 1], caller.body.numbers[i - 1] = caller.body.names[i], arity
-            assert(not pcall(control.verify, caller, leaves), "accepted missing call input")
+            -- Reject missing call input.
+            assert.raises(function()
+                control.verify(caller, leaves)
+            end)
             caller.body.operations[i - 1] = last
             caller.body.names[i - 1], caller.body.numbers[i - 1] = stagedName, stagedNumber
             calls += 1
@@ -151,7 +162,9 @@ export function adoption(): nil
             .. "local value = "
             .. call
             .. " return value end"
-        assert(not pcall(workspace.edit, work, ROOT, bad), call)
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
         assert(work.current == restored)
     end
     workspace.close(work)

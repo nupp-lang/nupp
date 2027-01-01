@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
@@ -45,7 +46,9 @@ local function quoted(graphs: Graphs, leaf: function(string, integer): integer):
         local value, cursor, site = evaluator.evaluatePairInto(graph, prefixed, destination, leaf, graphs, start)
         assert(value == nil and cursor == start and site == 0 and #destination == 2)
     end
-    assert(not pcall(evaluator.evaluatePairInto, graph, prefixed, destination, leaf, graphs))
+    assert.raises(function()
+        evaluator.evaluatePairInto(graph, prefixed, destination, leaf, graphs)
+    end)
     local validator = assert(graphs[INVALID])
     local valid: {
         string
@@ -181,7 +184,9 @@ export function adoption(): nil
     check("\\", "", "", -2)
     check(string.rep([[\x41]], 140), "B", "B" .. string.rep("A", 140), 141)
     local shared = bytes([[\x41]])
-    assert(not pcall(evaluator.evaluate, decode, 0, 0, leaf, {shared, shared}, graphs))
+    assert.raises(function()
+        evaluator.evaluate(decode, 0, 0, leaf, {shared, shared}, graphs)
+    end)
     assert(table.concat(shared, ",") == table.concat(bytes([[\x41]]), ","))
     local copy = assert(graphs[ROOT .. ".copy"])
     local facts = bounds.analyze(copy, 8192)
@@ -192,7 +197,9 @@ export function adoption(): nil
         local input: {integer}, output: {integer} = {0, 255, 42}, {7}
         local count, consumed, site = evaluator.evaluatePairInto(g, input, output, noLeaf, graphs)
         assert(site == 0 and count == 4 and consumed == 3 and table.concat(output, ",") == "7,0,255,42")
-        assert(not pcall(evaluator.evaluatePairInto, g, input, input, noLeaf, graphs))
+        assert.raises(function()
+            evaluator.evaluatePairInto(g, input, input, noLeaf, graphs)
+        end)
         count, consumed, site = evaluator.evaluatePairInto(g, {}, output, noLeaf, graphs)
         assert(site == 0 and count == nil and consumed == 4)
         count, consumed, site = evaluator.evaluatePairInto(g, {65}, output, noLeaf, graphs)

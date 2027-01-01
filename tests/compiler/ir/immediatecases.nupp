@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.evaluator
 import compiler.edit.immediates
@@ -80,7 +81,9 @@ export function adoption(): nil
         "export function arm(reg: i64, n: i64): Array<u8> local out: Array<u8> = {} return bytes(out) end",
         "export function arm(reg: i64, n: i64): bytes local out: Array<i64> = {} return bytes(out) end"
     }) do
-        assert(not pcall(workspace.edit, work, ROOT, wrong), wrong)
+        assert.raises(function()
+            workspace.edit(work, ROOT, wrong)
+        end)
         assert(work.current == original)
     end
     workspace.close(work)

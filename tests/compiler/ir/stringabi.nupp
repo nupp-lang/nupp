@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.decisions
 import bench.escapes
@@ -25,9 +26,15 @@ export function comparisons(): nil
     assert(#declarations == 1 and d.name == "probe.classify")
     local body = ir.check(d.source, d, {})
     ir.verify(body, {})
-    assert(not pcall(image.write, {probe = body}))
-    assert(not pcall(ir.evaluateText, body, string.char(0xff)))
-    assert(not pcall(ir.evaluate, {probe = body}, "probe", 0, 0))
+    assert.raises(function()
+        image.write({probe = body})
+    end)
+    assert.raises(function()
+        ir.evaluateText(body, string.char(0xff))
+    end)
+    assert.raises(function()
+        ir.evaluate({probe = body}, "probe", 0, 0)
+    end)
 
     local expected: {
         [string]: integer
@@ -69,8 +76,10 @@ export function rejections(): nil
         [[export function f(x: string): string? return 1 end]],
         [[export function f(x: string): string return x end]]
     }) do
-        local ok, err = pcall(session.compile, text, "arm64", store.new(), nil, true, 1)
-        assert(not ok and tostring(err):match("^1:%d+: "), text .. "\n" .. tostring(err))
+        local err = assert.raises(function()
+            session.compile(text, "arm64", store.new(), nil, true, 1)
+        end)
+        assert(tostring(err):match("^1:%d+: "), text .. "\n" .. tostring(err))
     end
 end
 
@@ -97,8 +106,10 @@ end]]
             model = "export function get(x: i64): i64 return x end"
         })
     )
-    local ok, message = pcall(workspace.edit, calls, "model", "export function get(x: string): i64 return 1 end")
-    assert(not ok and tostring(message):find("cannot pass scalar arguments", 1, true), tostring(message))
+    local message = assert.raises(function()
+        workspace.edit(calls, "model", "export function get(x: string): i64 return 1 end")
+    end)
+    assert(tostring(message):find("cannot pass scalar arguments", 1, true), tostring(message))
     assert(calls.current == prior)
     workspace.close(calls)
 end
@@ -121,10 +132,18 @@ end]]
     assert(ir.evaluateString(maybe, "empty", true) == "")
     assert(ir.evaluateString(maybe, "word", true) == "nil")
     assert(ir.evaluateString(maybe, "missing", true) == nil)
-    assert(not pcall(ir.evaluateText, plain, "named"))
-    assert(not pcall(ir.evaluateOptionalText, maybe, "missing"))
-    assert(not pcall(ir.evaluateString, maybe, "missing", false))
-    assert(not pcall(image.write, {plain = plain}))
+    assert.raises(function()
+        ir.evaluateText(plain, "named")
+    end)
+    assert.raises(function()
+        ir.evaluateOptionalText(maybe, "missing")
+    end)
+    assert.raises(function()
+        ir.evaluateString(maybe, "missing", false)
+    end)
+    assert.raises(function()
+        image.write({plain = plain})
+    end)
 
     -- Identical decoded results collapse. Empty and absent must stay
     -- distinct even when every terminal hashes to the same bucket.
@@ -141,18 +160,26 @@ end]]
     local payload = maybe.operations[last - 1]
     assert(payload.kind == ir.TEXT_LITERAL and maybe.operations[last].y == ir.ABSENT)
     maybe.names[last - 1] = "not empty"
-    assert(not pcall(ir.verify, maybe, {}))
+    assert.raises(function()
+        ir.verify(maybe, {})
+    end)
     maybe.operations[last].y = ir.PRESENT
     maybe.names[last - 1] = string.char(255)
-    assert(not pcall(ir.verify, maybe, {}))
+    assert.raises(function()
+        ir.verify(maybe, {})
+    end)
     maybe.names[last - 1] = ""
     maybe.operations[last].x = 0
-    assert(not pcall(ir.verify, maybe, {}))
+    assert.raises(function()
+        ir.verify(maybe, {})
+    end)
     maybe.operations[last].x = payload.result
     payload.kind = ir.CONSTANT
     maybe.types[payload.result + 1] = ir.I64
     maybe.numbers[last - 1] = 0
-    assert(not pcall(ir.verify, maybe, {}))
+    assert.raises(function()
+        ir.verify(maybe, {})
+    end)
 end
 
 export function resultDependencies(): nil
@@ -199,7 +226,9 @@ export function label(x: string): string return data.LABEL end]]
         [[export function f(s: string): string return data.names[s] end]],
         [[const ints: Map<string, i64> = {["k"] = 1} export function f(s: string): string? return ints[s] end]]
     }) do
-        assert(not pcall(workspace.edit, w, "app", "import data\n" .. bad))
+        assert.raises(function()
+            workspace.edit(w, "app", "import data\n" .. bad)
+        end)
         assert(w.current == undo)
     end
     workspace.close(w)

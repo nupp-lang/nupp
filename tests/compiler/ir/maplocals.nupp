@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -95,13 +96,17 @@ local function dependencies(): nil
         "export function find(k: i64): i64 return k end",
         "import maplocals\nexport function find(k: i64): i64 return k end"
     }) do
-        assert(not pcall(workspace.edit, work, RUNTIME, runtime))
+        assert.raises(function()
+            workspace.edit(work, RUNTIME, runtime)
+        end)
         assert(work.current == after)
     end
     local restored = assert(workspace.edit(work, ROOT, bare))
     assert(#restored.entries == 1 and restored.entries[1].key == before.entries[1].key)
     workspace.close(work)
-    assert(not pcall(modules.resolve, ROOT, {[ROOT] = keyed}))
+    assert.raises(function()
+        modules.resolve(ROOT, {[ROOT] = keyed})
+    end)
 end
 
 export function adoption(): nil
@@ -167,7 +172,9 @@ export function adoption(): nil
         "local copy = m return 0"
     }) do
         local bad = "export function bad(key: i64): i64 local m: Map<i64, i64> = {} " .. body .. " end"
-        assert(not pcall(workspace.edit, work, ROOT, bad), body)
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
         assert(work.current == restored)
     end
     workspace.close(work)

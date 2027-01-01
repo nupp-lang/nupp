@@ -1,3 +1,4 @@
+import assert
 import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.packedfields
@@ -66,11 +67,17 @@ local function run(target: native.Target): nil
         report = true,
         arrayResult = "u8"
     }
-    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {wrong}, nil)
+    end)
     wrong.arrayResult, wrong.xs = "bytes", {}
-    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {wrong}, nil)
+    end)
     wrong.name, wrong.byteMask = ROOT .. ".words", 1
-    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {wrong}, nil)
+    end)
     workspace.close(work)
 end
 

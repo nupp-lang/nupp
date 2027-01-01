@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
@@ -165,5 +166,7 @@ export function adoption(): nil
     local prefix: {integer} = {42, 255}
     local size, site = evaluator.evaluate(writer, 0, 0, unexpected, {prefix, {}}, graphs)
     assert(size == 2 and site == 0 and #prefix == 2 and prefix[1] == 42 and prefix[2] == 255)
-    assert(not pcall(evaluator.evaluate, writer, 0, 0, unexpected, {prefix, prefix}, graphs))
+    assert.raises(function()
+        evaluator.evaluate(writer, 0, 0, unexpected, {prefix, prefix}, graphs)
+    end)
 end

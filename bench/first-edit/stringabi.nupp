@@ -1,3 +1,4 @@
+import assert
 -- Darwin probes for string decisions in the production operator classifiers.
 import bench.arrayprobes
 import bench.realmodules
@@ -17,8 +18,9 @@ const ROOT = "compiler.edit.arithmetic"
 const ENTRY = ROOT .. ".classify"
 
 local function rejects(path: string, revision: session.Revision, p: macho.Probe): nil
-    local ok = pcall(link.update, path, revision, {p}, nil)
-    assert(not ok, "accepted wrong probe ABI for " .. p.name)
+    assert.raises(function()
+        link.update(path, revision, {p}, nil)
+    end)
 end
 
 local function launch(exe: link.Executable, expected: string): nil

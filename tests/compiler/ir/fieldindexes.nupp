@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.bounds
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -114,11 +115,17 @@ export function adoption(): nil
         "nodes.count[i] = 1 return 0",
         "nodes.missing[i] = 1 return 0"
     }) do
-        assert(not pcall(lower, body), body)
+        assert.raises(function()
+            lower(body)
+        end)
     end
     local map = [[export record Nodes
         first: HashMap<i64, i64>
     end]]
-    assert(not pcall(lower, "return nodes.first[i]", map))
-    assert(not pcall(lower, "nodes.first[i] = 1 return 0", map))
+    assert.raises(function()
+        lower("return nodes.first[i]", map)
+    end)
+    assert.raises(function()
+        lower("nodes.first[i] = 1 return 0", map)
+    end)
 end
