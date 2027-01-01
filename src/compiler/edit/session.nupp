@@ -208,7 +208,6 @@ local function summary(d: source.Declaration, effects: {[string]: integer}, inde
             if not a.recordCall
                 or known[callee.text] ~= signature
                 or not a.ownedRecordCall and not d.recordKeys
-                or a.ownedRecordCall and wideRecord
                 or a.kind ~= "bind"
                 or a.unpack
                 or not wideRecord and #a.args ~= 1

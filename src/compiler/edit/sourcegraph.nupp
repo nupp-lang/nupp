@@ -334,17 +334,17 @@ export function lower(
                 end
                 local expected = recordInputs and recordInputs[target.text]
                 local result: integer
+                local owner: integer? = nil
                 if a.ownedRecordCall then
-                    local owner = ownedLocals[e.left.text]
+                    owner = ownedLocals[e.left.text]
                     local owned = g.ownedRecords
-                    if wide or not owner or not expected or not owned or owned[owner] ~= expected then
+                    if not owner or not expected or not owned or owned[owner] ~= expected then
                         tokens.reject(d.source, e.left.at, "owned record argument has the wrong nominal type")
                     end
                     recordlower.register(g, target.text, expected)
-                    result = call(s, target, owner, flow.OWNED_RECORD_CALL, -1)
-                    b.numbers[#b.operations] = 0
-                elseif wide then
-                    local record = recordlower.input(g, d, target, e.left, expected, true)
+                end
+                if wide then
+                    local record = owner or recordlower.input(g, d, target, e.left, expected, true)
                     result = widecall.lower(
                         g,
                         d.source,
@@ -358,6 +358,9 @@ export function lower(
                         end,
                         record
                     )
+                elseif owner then
+                    result = call(s, target, owner, flow.OWNED_RECORD_CALL, -1)
+                    b.numbers[#b.operations] = 0
                 else
                     result = recordlower.call(g, d, #constants, target, e.left, expected)
                 end

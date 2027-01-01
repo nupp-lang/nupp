@@ -379,8 +379,37 @@ local function interpret(
                 assert(#result == 1 and #result[1] == length and #arrays[owner] == 0)
                 assert(not key or length == child.recordSize)
                 arrays[owner], values[v], pending = result[1], length, extra
+            elseif k == flow.OWNED_RECORD_CALL then
+                local name = b.names[i]
+                local child = assert(assert(helpers)[name])
+                local wide = b.numbers[i] == 5
+                assert(wide or b.numbers[i] == 0)
+                local key = assert(assert(g.ownedRecords)[op.x])
+                local payload = arrays[op.x]
+                local widths = assert(child.recordWidths)
+                assert(key == assert(g.recordInputs)[name] and key == assert(child.recordKeys)[1])
+                assert(widths[1] == #payload and not widths[2] and not child.recordLinks and not child.recordArrays)
+                assert(child.body.arity == (wide and 5 or 1) and not child.optionalResult and not child.pairResult)
+                assert(not child.boolResult and (child.boolMask or 0) == 0 and not child.arrayResult)
+                assert(not wide or assert(g.callMasks)[name] == 0)
+                local result, site = interpret(
+                    child,
+                    0,
+                    wide and values[op.y + 1] or 0,
+                    leaf,
+                    {payload},
+                    helpers,
+                    wide and values[b.operations[i - 3].x + 1] or nil,
+                    wide and values[b.operations[i - 2].x + 1] or nil,
+                    nil,
+                    nil,
+                    wide and values[b.operations[i - 1].x + 1] or nil
+                )
+                if site ~= 0 then
+                    return 0, helperSite(g, child, site), false, 0
+                end
+                values[v] = result
             elseif k == flow.BORROW
-                or k == flow.OWNED_RECORD_CALL
                 or k == flow.PAIR_CALL
                 or k == flow.BYTE_CALL
                 or k == flow.BUFFER_CALL
@@ -390,12 +419,6 @@ local function interpret(
                 local pair = k == flow.PAIR_CALL
                 if pair then
                     assert(scalarPair(child) and child.body.arity == 1)
-                elseif k == flow.OWNED_RECORD_CALL then
-                    local key = assert(assert(g.ownedRecords)[op.x])
-                    assert(key == assert(g.recordInputs)[b.names[i]] and key == assert(child.recordKeys)[1])
-                    assert(child.body.arity == 1 and not child.optionalResult and not child.pairResult)
-                    assert(not child.boolResult and not child.arrayResult)
-                    owner = op.x
                 elseif k == flow.BYTE_CALL then
                     assert(child.byteMask == 1 and child.body.arity == 2 and not assert(child.arrayParams)[2])
                 elseif k == flow.BUFFER_CALL then

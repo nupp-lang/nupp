@@ -461,7 +461,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 )
             )
             if staged > 0 then
-                assert(k == flow.CALL_INPUT or k == flow.SCALAR_CALL or k == flow.WORD_PAIR_CALL, "interrupted call")
+                assert(
+                    k == flow.CALL_INPUT
+                    or k == flow.SCALAR_CALL
+                    or k == flow.WORD_PAIR_CALL
+                    or k == flow.OWNED_RECORD_CALL,
+                    "interrupted call"
+                )
             end
             local produces = not last
             if g.span then
@@ -774,9 +780,19 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 )
             elseif k == flow.OWNED_RECORD_CALL then
                 local name = b.names[cursor]
-                assert(not g.waits and op.x <= allocated and op.y == -1 and b.numbers[cursor] == 0)
-                assert(owned[op.x] and owned[op.x] == assert(g.recordInputs)[name] and leaves[name] == RECORD_CALL)
-                calls = true
+                local arity = b.numbers[cursor]
+                assert(not g.waits and op.x <= allocated)
+                assert(owned[op.x] and owned[op.x] == assert(g.recordInputs)[name])
+                if arity == 5 then
+                    assert(staged == 3 and leaves[name] == WIDE_RECORD_CALL and assert(g.callMasks)[name] == 0)
+                    use(op.y)
+                    for input = cursor - staged, cursor - 1 do
+                        use(b.operations[input].x)
+                    end
+                else
+                    assert(arity == 0 and staged == 0 and op.y == -1 and leaves[name] == RECORD_CALL)
+                end
+                staged, calls = 0, true
             elseif k == flow.RECORD_CALL then
                 local name = b.names[cursor]
                 local arg, field = op.x + 1, b.numbers[cursor]

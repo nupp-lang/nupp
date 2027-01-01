@@ -524,7 +524,7 @@ local function bind(
                         and j == 1
                         and callee
                         and not action.unpack
-                        and #actions[i].args == 1
+                        and (#actions[i].args == 1 or #actions[i].args == 5)
                         and arg.op == ""
                         and not arg.left.index
                         and not arg.left.infix

@@ -76,7 +76,7 @@ export function lower(
         tokens.reject(text, target.at, "expected a scalar frame matching the call arguments")
     end
     local boolMask = mask >> 8
-    if boolMask >> arity ~= 0 then
+    if boolMask >> arity ~= 0 or record ~= nil and boolMask ~= 0 then
         tokens.reject(text, target.at, "boolean call mask exceeds the argument count")
     end
     local words: {integer} = {}
@@ -107,7 +107,7 @@ export function lower(
         b,
         text,
         #constants,
-        flow.SCALAR_CALL,
+        action.ownedRecordCall and flow.OWNED_RECORD_CALL or flow.SCALAR_CALL,
         words[1],
         words[2],
         target.text,

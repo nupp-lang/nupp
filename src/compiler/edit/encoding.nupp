@@ -606,8 +606,8 @@ export function encode(
                 guard(ins, task.ALLOCATION, "eq", false)
             elseif machine.arrayCall(ins.kind) or machine.scalarCall(ins.kind) then
                 -- The second argument is already in B. Consume staged rdi
-                -- before it becomes the first scalar or descriptor pointer.
-                if not arm and machine.stagedCall(ins.kind) then
+                -- before loading the first scalar, descriptor or record payload.
+                if not arm and machine.stagedCall(ins.kind) and ins.y >= 0 then
                     -- All homes have now been read, so r8 and r9 are free.
                     local arity = assert(ins.arity)
                     if arity == 5 then

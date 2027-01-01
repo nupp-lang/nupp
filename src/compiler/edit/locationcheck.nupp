@@ -128,7 +128,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
     local fieldIndex: integer, lastRecordUse = 0, 0
     if owned > 0 or g.byteSpan or f.facts.calls then
         for at, op in ipairs(g.body.operations) do
-            if machine.stagedCall(op.kind) or op.kind == flow.RECORD_CALL or op.kind == flow.OWNED_RECORD_CALL then
+            if machine.stagedCall(op.kind) or op.kind == flow.RECORD_CALL then
                 checkedCalls[op.result] = at
             elseif machine.ownedField(op.kind) then
                 fields[#fields + 1] = at
@@ -299,7 +299,14 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 local op = g.body.operations[at]
                 assert(not g.waits and at - staged > sourceBlock.first and at < last)
                 assert(ins.kind == op.kind and ins.name == g.body.names[at] and ins.y == op.y and ins.immediate == nil)
-                if ins.kind == flow.WORD_PAIR_CALL then
+                local ownedCall = ins.kind == flow.OWNED_RECORD_CALL
+                if ownedCall then
+                    assert(at > lastRecordUse and ins.owner == op.x and ins.x == -1 and s.left == 0)
+                    lastRecordUse = at
+                    assert(ins.owner <= allocated and growing[ins.owner] and not params[ins.owner])
+                    assert(not results[ins.owner] and assert(records[ins.owner]) == assert(g.recordInputs)[ins.name])
+                    assert(ins.arity == g.body.numbers[at] and (ins.arity == 0 or ins.arity == 5))
+                elseif ins.kind == flow.WORD_PAIR_CALL then
                     assert(staged > 0 and ins.owner == op.x and ins.x == -1 and s.left == 0)
                     assert(ins.y >= 0 and g.body.types[ins.y + 1] == ir.I64)
                     local second = g.body.operations[at + 1]
@@ -313,7 +320,9 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     assert(ins.x == op.x and ins.owner == 0 and s.left == A)
                 end
                 assert(ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
-                if ins.kind == flow.RECORD_CALL then
+                if ownedCall and ins.arity == 0 then
+                    assert(staged == 0 and ins.y == -1 and s.right == 0)
+                elseif ins.kind == flow.RECORD_CALL then
                     assert(staged == 0 and ins.y == -1 and s.right == 0)
                     assert(ins.x >= 0 and ins.x < g.body.arity and g.body.types[ins.x + 1] == ir.RECORD)
                     local field = assert(ins.field)
@@ -323,9 +332,11 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     assert(ins.arity == staged + 2 and ins.arity == g.body.numbers[at])
                     assert(scalar(g, ins.y) and s.right == B)
                     if staged == 3 then
-                        assert(ins.kind == flow.SCALAR_CALL and ins.x >= 0 and ins.x < g.body.arity)
                         assert(g.body.types[ins.y + 1] == ir.I64 and assert(g.callMasks)[ins.name] == 0)
-                        control.checkRecordCall(g, ins.x + 1, 0, ins.name)
+                        if not ownedCall then
+                            assert(ins.kind == flow.SCALAR_CALL and ins.x >= 0 and ins.x < g.body.arity)
+                            control.checkRecordCall(g, ins.x + 1, 0, ins.name)
+                        end
                     else
                         assert(ins.kind == flow.WORD_PAIR_CALL or scalar(g, ins.x))
                     end
@@ -459,7 +470,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     else
                         assert(j < #block and ins.scanOptional == (block[j + 1].kind == flow.PRESENCE))
                     end
-                elseif ins.kind ~= flow.WORD_PAIR_CALL then
+                elseif not machine.stagedCall(ins.kind) then
                     assert(ins.y == -1 and s.right == 0)
                 end
                 if ins.kind == flow.FORWARD_BYTES
@@ -531,22 +542,12 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     assert(not g.byteSpan or ins.owner ~= 1 and other ~= 1)
                     local packed = assert(g.byteArrays)
                     assert(packed[ins.owner] and not packed[other] and (params[ins.owner] or growing[ins.owner]))
-                elseif ins.kind == flow.OWNED_RECORD_CALL then
-                    local at = assert(checkedCalls[ins.result], "unexpected owned record call")
-                    checkedCalls[ins.result] = nil
-                    assert(at > sourceBlock.first and at < last and at > lastRecordUse)
-                    lastRecordUse = at
-                    local op = g.body.operations[at]
-                    assert(ins.kind == op.kind and ins.name == g.body.names[at] and ins.owner == op.x)
-                    assert(ins.x == -1 and s.left == 0 and ins.immediate == nil and not g.waits)
-                    assert(ins.owner <= allocated and growing[ins.owner] and not params[ins.owner])
-                    assert(not results[ins.owner] and assert(records[ins.owner]) == assert(g.recordInputs)[ins.name])
                 elseif ins.kind == flow.BORROW or ins.kind == flow.VIEW then
                     assert(ins.x == -1 and s.left == 0 and ins.immediate == nil)
                     local packed = g.byteArrays and g.byteArrays[ins.owner]
                     assert((packed == true) == (ins.kind == flow.VIEW))
                     assert(not g.waits and not (g.byteSpan and ins.owner == 1))
-                else
+                elseif ins.kind ~= flow.OWNED_RECORD_CALL then
                     if ins.kind == flow.BYTE_CALL then
                         assert(assert(g.byteArrays)[ins.owner] and (params[ins.owner] or growing[ins.owner]))
                     end
