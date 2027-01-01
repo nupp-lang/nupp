@@ -8,12 +8,12 @@ import bytes.span.{Span}
 --- What a binding reads from the kernel it was made from, including whether
 --- that kernel has since been closed.
 export type KernelView = {
-    @readonly _handle: any,
-    @readonly _released: boolean,
-    @readonly _readonlyBuffers: integer,
-    @readonly _writableBuffers: integer,
-    @readonly _uniformBytes: integer,
-    @readonly _threads: integer
+    @readonly handle: any,
+    @readonly released: boolean,
+    @readonly readonlyBuffers: integer,
+    @readonly writableBuffers: integer,
+    @readonly uniformBytes: integer,
+    @readonly threads: integer
 }
 
 --- The provider's release of a root allocation or a compiled kernel's
@@ -106,11 +106,11 @@ end
 --- nothing left to release.
 function Buffer.close(takes self): nil
     local buffer = @unsafe own.release(self)
-    if not buffer._root or buffer._state.released then
+    if not buffer.root or buffer.state.released then
         return
     end
-    buffer._state.released = true
-    local context = buffer._context
+    buffer.state.released = true
+    local context = buffer.context
     local release = context._releaseBuffer as Release
     release(context, buffer)
 end
@@ -142,13 +142,13 @@ end
 --- Releases the compiled kernel through its context without suspending.
 --- Bindings that name it refuse to dispatch afterwards.
 function Kernel.close(borrows self): nil
-    if self._released then
+    if self.released then
         return
     end
-    self._released = true
-    local context = self._anchor
+    self.released = true
+    local context = self.anchor
     local release = context._releaseKernel as Release
-    release(context, self._handle)
+    release(context, self.handle)
 end
 
 --- The canonical shader artifact emitted for a verified GPU kernel.
@@ -200,7 +200,7 @@ export record Phases is api.Phases
 end
 
 restorepolicies.holdsContents(Buffer, Allocation, function(value: any): restorepolicies.Holder
-    return value._state
+    return value.state
 end)
 
 export function markClosed(state: any): nil

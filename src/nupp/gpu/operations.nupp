@@ -80,7 +80,7 @@ function Shared.get<T>(borrows self: Shared<T>, index: integer): T
         error("nupp: GPU shared-scratch index out of bounds", 2)
     end
 
-    return self._values[at + 1]
+    return self.values[at + 1]
 end
 
 function Shared.set<T>(exclusive self: Shared<T>, index: integer, value: T): nil
@@ -88,7 +88,7 @@ function Shared.set<T>(exclusive self: Shared<T>, index: integer, value: T): nil
     if at == nil or at < 0 or at >= self.count then
         error("nupp: GPU shared-scratch index out of bounds", 2)
     end
-    self._values[at + 1] = value
+    self.values[at + 1] = value
 end
 
 local sharedType: any = types.Shared
@@ -120,21 +120,21 @@ function Phases.scratch<T>(borrows self: Phases, initial: T, count: integer): Sh
         values[index] = initial
     end
 
-    return types.Shared(_values = values, count = size)
+    return types.Shared(values = values, count = size)
 end
 
 function Phases.run(borrows self: Phases, scoped stage: function(uint32): nil): nil
-    for index = 0, self._size - 1 do
+    for index = 0, self.size - 1 do
         stage(math.u32.wrap(index))
     end
 end
 
 function Phases.reducesum(borrows self: Phases, exclusive valuesInput: api.Shared<float32>): nil
     local values = valuesInput as Shared<float32>
-    if values.count ~= self._size or self._size < 1 or self._size & (self._size - 1) ~= 0 then
+    if values.count ~= self.size or self.size < 1 or self.size & (self.size - 1) ~= 0 then
         error("nupp: fixed-tree reduction needs one power-of-two value per lane", 2)
     end
-    local stride = self._size // 2
+    local stride = self.size // 2
     while stride > 0 do
         local active = stride
         self:run(function(localIndex: uint32)
@@ -154,16 +154,16 @@ function Phases.inclusivescan(
 ): nil
     local values = valuesInput as Shared<uint32>
     local temporary = temporaryInput as Shared<uint32>
-    if values.count ~= self._size
-        or temporary.count ~= self._size
-        or self._size < 1
-        or self._size & (self._size - 1) ~= 0
+    if values.count ~= self.size
+        or temporary.count ~= self.size
+        or self.size < 1
+        or self.size & (self.size - 1) ~= 0
     then
         error("nupp: fixed scan needs two power-of-two arrays with one value per lane", 2)
     end
     local offset: integer = 1
     local valuesAreSource = true
-    while offset < self._size do
+    while offset < self.size do
         local distance: integer = offset
         if valuesAreSource then
             self:run(function(localIndex: uint32)
@@ -199,7 +199,7 @@ end
 
 --- Creates CPU phase state after its methods have been installed.
 export function phases(size: integer): api.Phases
-    return types.Phases(_size = size)
+    return types.Phases(size = size)
 end
 
 --- The C type a buffer element names: the scalar an array witness stands for,
@@ -214,13 +214,13 @@ export function elementType(element: any): any
 end
 
 function Buffer.dimensions<T>(borrows self: Buffer<T>): {integer}
-    liveBuffer(self._state)
-    return copied(self._shape)
+    liveBuffer(self.state)
+    return copied(self.shape)
 end
 
 function Buffer.strides<T>(borrows self: Buffer<T>): {integer}
-    liveBuffer(self._state)
-    return copied(self._strides)
+    liveBuffer(self.state)
+    return copied(self.axisStrides)
 end
 
 --- Refuses an allocation bound for reading and for writing in the same binding.
@@ -242,41 +242,41 @@ export function refuseReadWriteAlias(bound: {any}, state: any): nil
 end
 
 function Buffer.isdense<T>(borrows buffer: Buffer<T>): boolean
-    liveBuffer(buffer._state)
-    local _, _, dense = layoutfacts.layoutFacts(buffer._shape, buffer._strides, 2)
+    liveBuffer(buffer.state)
+    local _, _, dense = layoutfacts.layoutFacts(buffer.shape, buffer.axisStrides, 2)
     return dense
 end
 
 function Buffer.isinjective<T>(borrows buffer: Buffer<T>): boolean
-    liveBuffer(buffer._state)
-    local _, _, _, injective = layoutfacts.layoutFacts(buffer._shape, buffer._strides, 2)
+    liveBuffer(buffer.state)
+    local _, _, _, injective = layoutfacts.layoutFacts(buffer.shape, buffer.axisStrides, 2)
     return injective
 end
 
 function Buffer.layout<T>(borrows buffer: Buffer<T>): Layout
-    liveBuffer(buffer._state)
-    return gpu.layout.Layout(buffer._shape, buffer._strides, buffer._offset)
+    liveBuffer(buffer.state)
+    return gpu.layout.Layout(buffer.shape, buffer.axisStrides, buffer.offset)
 end
 
 function Buffer.view<T>(borrows buffer: Buffer<T>, layout: Layout): affine(Buffer<T>) borrows (buffer)
-    liveBuffer(buffer._state)
+    liveBuffer(buffer.state)
     local offset = layout:offset()
     local extent = layout:extent()
-    if offset > buffer._capacity or extent > buffer._capacity - offset then
+    if offset > buffer.capacity or extent > buffer.capacity - offset then
         error("nupp: GPU tensor view exceeds its allocation", 2)
     end
 
     return types.Buffer<T>(
-        _elementType = nil,
-        _anchor = buffer,
-        _context = buffer._context,
-        _width = buffer._width,
-        _offset = offset,
-        _capacity = buffer._capacity,
-        _root = false,
-        _state = buffer._state,
-        _shape = layout:dimensions(),
-        _strides = layout:strides(),
+        elementType = nil,
+        anchor = buffer,
+        context = buffer.context,
+        width = buffer.width,
+        offset = offset,
+        capacity = buffer.capacity,
+        root = false,
+        state = buffer.state,
+        shape = layout:dimensions(),
+        axisStrides = layout:strides(),
         count = layout.count
     )
 end
@@ -286,40 +286,40 @@ function Buffer.subview<T>(
     origin: {integer},
     shape: {integer}
 ): affine(Buffer<T>) borrows (self)
-    liveBuffer(self._state)
-    if #origin ~= #self._shape or #shape ~= #self._shape then
+    liveBuffer(self.state)
+    if #origin ~= #self.shape or #shape ~= #self.shape then
         error("nupp: GPU tensor subview rank does not match its buffer", 2)
     end
-    local count, extent = layoutfacts.layoutFacts(shape, self._strides, 2)
-    local offset = self._offset
+    local count, extent = layoutfacts.layoutFacts(shape, self.axisStrides, 2)
+    local offset = self.offset
     for index = #shape, 1, -1 do
         local first = origin[index]
         local dimension = shape[index]
         if type(first) ~= "number"
             or first % 1 ~= 0
             or first < 0
-            or first > self._shape[index]
-            or dimension > self._shape[index] - first
+            or first > self.shape[index]
+            or dimension > self.shape[index] - first
         then
             error("nupp: GPU tensor subview is outside its buffer", 2)
         end
-        offset = offset + first * self._strides[index]
+        offset = offset + first * self.axisStrides[index]
     end
-    if offset > self._capacity or extent > self._capacity - offset then
+    if offset > self.capacity or extent > self.capacity - offset then
         error("nupp: GPU tensor subview exceeds its allocation", 2)
     end
 
     return types.Buffer<T>(
-        _elementType = nil,
-        _anchor = self,
-        _context = self._context,
-        _width = self._width,
-        _offset = offset,
-        _capacity = self._capacity,
-        _root = false,
-        _state = self._state,
-        _shape = copied(shape),
-        _strides = copied(self._strides),
+        elementType = nil,
+        anchor = self,
+        context = self.context,
+        width = self.width,
+        offset = offset,
+        capacity = self.capacity,
+        root = false,
+        state = self.state,
+        shape = copied(shape),
+        axisStrides = copied(self.axisStrides),
         count = count
     )
 end
