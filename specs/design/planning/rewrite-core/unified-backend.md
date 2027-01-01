@@ -1084,6 +1084,45 @@ errors are hidden by the first rejection. Neither editor nor linker
 builds independently. Follow the [bootstrap gates](compiler-reset.md#independent-bootstrap-and-removal-gates)
 before changing defaults or removing the current host.
 
+### Choosing short x64 branches
+
+A short x64 branch measures its displacement from the end of the
+two-byte instruction. It reaches a target from 126 bytes before the
+instruction to 129 bytes after its start. The
+[resolver](../../../../src/compiler/edit/native.nupp) uses its first
+layout if every edge fits. ARM64 branches, transfers to fixed slots
+and the digest stub already reserve their final widths.
+
+When a local branch needs more space, the resolver passes part widths
+and triples of source index, target index and long width to the
+[layout pass](../../../../src/compiler/edit/branchlayout.nupp).
+Each round compares all edges against the same offsets. Widening a
+jump to five bytes or a conditional branch to six can move another
+target out of range. If four rounds all change the layout, the fifth
+widens every remaining short branch. The pass returns one offset per
+part and updates widths in place. The resolver emits each instruction
+once, including calls whose final position moved during layout.
+
+The [direct tests](../../../../tests/compiler/ir/branchlayoutcases.nupp)
+check both range limits, a chain of four dependent changes and the
+final displacement of a call to a fixed slot. The
+[signed caller](../../../../bench/first-edit/branchlayout.nupp)
+checks the offsets against the updated widths and releases the result.
+The layout function occupies 776 bytes on ARM64 and 954 bytes on x64.
+
+The MBP comparison used the pinned seed and the instruction writers
+at `ee0002f84`. Each run resolved 200 copies of an x64 body. Every
+fifth part was a two-byte branch to the matching part counted from
+the end. Other parts occupied four bytes. The outputs matched before
+timing. The table gives medians of six paired runs in alternating
+order.
+
+| Parts | Repeated emission | Emit after layout |
+| ---: | ---: | ---: |
+| 8 | 0.354 ms | 0.360 ms |
+| 32 | 1.632 ms | 1.641 ms |
+| 160 | 31.686 ms | 26.649 ms |
+
 ### Compiler constant bindings
 
 At the next step the [resolver](../../../../src/compiler/edit/modules.nupp)

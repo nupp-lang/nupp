@@ -1,0 +1,87 @@
+import bench.realmodules
+import compiler.edit.branchlayout
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "compiler.edit.branchlayout"
+export type Case = {
+    widths: {integer},
+    edges: {integer},
+    offsets: {integer}
+}
+
+export function cases(): {Case}
+    return {
+        {widths = {}, edges = {}, offsets = {0}},
+        {widths = {2, 127, 1}, edges = {0, 2, 5}, offsets = {0, 2, 129, 130}},
+        {widths = {2, 128, 1}, edges = {0, 2, 5}, offsets = {0, 5, 133, 134}},
+        {widths = {126, 2}, edges = {1, 0, 6}, offsets = {0, 126, 128}},
+        {widths = {127, 2}, edges = {1, 0, 6}, offsets = {0, 127, 133}},
+        -- Widening the second branch moves the first target out of range.
+        {widths = {2, 2, 125, 4, 0}, edges = {1, 4, 6, 0, 3, 5}, offsets = {0, 5, 11, 136, 140, 140}},
+        -- One more edge widens on each of four rounds. Round five also
+        -- widens the final adjacent branch even though it fits.
+        {
+            widths = {2, 78, 2, 47, 31, 2, 47, 31, 2, 47, 31, 2, 47, 81, 10, 2, 0},
+            edges = {0, 4, 5, 2, 7, 5, 5, 10, 5, 8, 13, 5, 11, 14, 5, 15, 16, 6},
+            offsets = {0, 5, 83, 88, 135, 166, 171, 218, 249, 254, 301, 332, 337, 384, 465, 475, 481, 481}
+        }
+    }
+end
+
+local function caller(): nil
+    local fill = string.rep("x", 125)
+    local parts = {"--", "--", fill, "next", "entry"}
+    local patches: {
+        native.Patch
+    } = {
+        {index = 2, to = 2, order = "eq", invert = false, callee = ""},
+        {index = 1, to = 1, order = "", invert = false, callee = ""},
+        {index = 5, to = 0, order = "", invert = false, callee = "helper", call = true}
+    }
+    local code = native.resolve("x86_64", parts, {[1] = 4, [2] = 5}, patches, 400, {helper = 100})
+    local first = string.char(0xe9) .. packedfields.word(136 - 5)
+    local second = string.char(0x0f, 0x84) .. packedfields.word(140 - 11)
+    local last = string.char(0xe8) .. packedfields.word(100 - 400 - 140 - 5)
+    assert(code == first .. second .. fill .. "next" .. last)
+end
+
+local function unexpected(name: string, _: integer): integer
+    error(name)
+end
+
+export function adoption(): nil
+    caller()
+    local files = realmodules.capture(ROOT)
+    local work = workspace.open(ROOT, "arm64", 1)
+    assert(workspace.refresh(work, files))
+    local declaration = modules.resolve(ROOT, files)[1]
+    local graph = sourcegraph.lower(declaration)
+    control.verify(graph, {})
+    for _, case in ipairs(cases()) do
+        local widths = table.clone(case.widths)
+        local actual = branchlayout.positions(widths, case.edges)
+        local inputs = {table.clone(case.widths), table.clone(case.edges)}
+        local result, site = evaluator.evaluateArray(graph, 0, 0, unexpected, inputs)
+        assert(site == 0 and #actual == #case.widths and #result == #actual)
+        for i, offset in ipairs(case.offsets) do
+            if i <= #actual then
+                assert(result[i] == offset and actual[i] == offset)
+            end
+            if i > 1 then
+                local width = offset - case.offsets[i - 1]
+                assert(widths[i - 1] == width and inputs[1][i - 1] == width)
+            end
+        end
+    end
+    local bad = {0, 0, 2}
+    assert(not pcall(branchlayout.positions, {2}, bad))
+    local empty, failure = evaluator.evaluateArray(graph, 0, 0, unexpected, {{2}, bad})
+    assert(failure > 0 and #empty == 0)
+    workspace.close(work)
+end
