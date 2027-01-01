@@ -7,7 +7,6 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.storage
 import compiler.edit.seedfile
-import compiler.edit.task
 import compiler.edit.utf8scan
 
 local type Graph = control.Graph
@@ -239,7 +238,7 @@ local function interpret(
             elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
                 local a, c = values[op.x + 1], values[op.y + 1]
                 -- Keep the evaluator independent of the selector's overflow proofs.
-                local result = task.compute(k, a, c)
+                local result = arithmetic.compute(k, a, c)
                 if result == nil then
                     return 0, flow.site(b, i), false, 0
                 end
@@ -895,6 +894,19 @@ export function evaluateOptionalBytes(
     assert(#published == 1 and #published[1] == length)
 
     return published[1], cursor, 0
+end
+
+export function evaluateOptionalScalar(
+    g: Graph,
+    x: integer,
+    y: integer,
+    z: integer?,
+    w: integer?,
+    fifth: integer?
+): (integer?, integer)
+    assert(g.optionalResult and not g.arrays and not g.byteSpan and not g.pairResult and not g.recordWidths)
+    local value, site, present = interpret(g, x, y, unexpectedLeaf, nil, nil, z, w, nil, nil, fifth)
+    return present and value or nil, site
 end
 
 export function evaluateOptional(

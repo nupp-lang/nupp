@@ -12,7 +12,6 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.refinement
 import compiler.edit.rows
-import compiler.edit.task
 
 local type Values = {[integer]: integer}
 export type State = {
@@ -207,8 +206,8 @@ local function arithmeticFact(s: State, op: rows.Operation): boolean
     local add = op.kind == arithmetic.ADD
     local low, high = s.lo[op.y] or MIN, s.hi[op.y] or MAX
     local a, b = add and low or high, add and high or low
-    local left = task.compute(op.kind, s.lo[op.x] or MIN, a)
-    local right = task.compute(op.kind, s.hi[op.x] or MAX, b)
+    local left = arithmetic.compute(op.kind, s.lo[op.x] or MIN, a)
+    local right = arithmetic.compute(op.kind, s.hi[op.x] or MAX, b)
     s.lo[op.result] = left or ((add == (a < 0)) and MIN or MAX)
     s.hi[op.result] = right or ((add == (b < 0)) and MIN or MAX)
 

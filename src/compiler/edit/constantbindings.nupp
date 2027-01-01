@@ -7,7 +7,6 @@ import compiler.edit.exact
 import compiler.edit.layouts
 import compiler.edit.literals
 import compiler.edit.source
-import compiler.edit.task
 import compiler.edit.tokens
 
 local type ConstantMap = {
@@ -121,7 +120,7 @@ local function evaluateConstant(text: string, code: {tokens.Token}, names: Scope
             local x, y = values[index], values[index + 1]
             if kind then
                 local a, b = literals.integer(x), literals.integer(y)
-                local result = a and b and task.compute(kind, a, b)
+                local result = a and b and arithmetic.compute(kind, a, b)
                 values[index] = result and tostring(result) or exact.compute(text, t, x, y)
             else
                 values[index] = exact.bits(text, t, x, y)

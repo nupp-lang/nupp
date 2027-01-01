@@ -10,7 +10,7 @@ import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.native
 import compiler.edit.rows
-import compiler.edit.task
+import compiler.edit.taskabi
 
 const word = packedfields.word
 const byte = string.char
@@ -92,7 +92,7 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
     end
 
     local function finish(status: integer, index: integer): nil
-        if descriptors and status == task.DONE then
+        if descriptors and status == taskabi.DONE then
             -- Keep the result in x0 / rax. Both the count and status
             -- are constants and may even share the same register.
             put(native.load(target, 1, descriptors.owners))
@@ -104,7 +104,7 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
             leave()
             return
         end
-        if descriptors and (status ~= task.WAITING or descriptors.exits[index]) then
+        if descriptors and (status ~= taskabi.WAITING or descriptors.exits[index]) then
             -- adr x1, record / lea rsi, [rip + record]
             local recordId = assert(descriptors.exits[index])
             put(arm and word(0) or byte(0x48, 0x8d, 0x35) .. word(0))
@@ -162,7 +162,7 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
         -- x10 and rcx are scratch here. The successful path needs no
         -- store and every failure can still use the same cleanup tail.
         put(native.load(target, arm and 10 or 1, flow.site(b, i)))
-        local label = edge(i, task.OVERFLOW)
+        local label = edge(i, taskabi.OVERFLOW)
         if arm and op.kind == arithmetic.MUL then
             -- smulh x9,x0,x1; mul x0,x0,x1; cmp x9,x0,asr #63
             put(packedfields.words({0x9b417c09, 0x9b017c00, 0xeb80fd3f}))
@@ -211,7 +211,7 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
             checked(i, op)
         elseif k == flow.BOUNDS then
             put(native.load(target, arm and 10 or 1, flow.site(b, i)))
-            patches[#patches + 1] = {at = #code, label = edge(i, task.BOUNDS), arm = -1, intel = -1}
+            patches[#patches + 1] = {at = #code, label = edge(i, taskabi.BOUNDS), arm = -1, intel = -1}
             put(native.jump(target, 0, false))
         elseif k == flow.NEW or k == flow.LIST then
             bases[op.result] = nextField
@@ -236,20 +236,20 @@ local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, co
                 drop(x, -1)
             end
         elseif k == flow.YIELD then
-            finish(task.WAITING, 0)
+            finish(taskabi.WAITING, 0)
             labels.resume = #code
             put(arm and word(0xf100007f) or byte(0x48, 0x85, 0xc9))
-            jump(edge(i, task.CANCELLED), 1, 0x85)
+            jump(edge(i, taskabi.CANCELLED), 1, 0x85)
         else
             assert(k == 127)
             readValue(x, 0)
             store(3, 0)
-            finish(task.DONE, i)
+            finish(taskabi.DONE, i)
         end
     end
     for _, exit in ipairs(exits) do
         labels[exit.label] = #code
-        if exit.status == task.OVERFLOW or exit.status == task.BOUNDS then
+        if exit.status == taskabi.OVERFLOW or exit.status == taskabi.BOUNDS then
             store(4, arm and 10 or 1)
         end
         if not descriptors then

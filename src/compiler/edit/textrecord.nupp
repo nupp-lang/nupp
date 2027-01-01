@@ -6,7 +6,7 @@ import compiler.edit.arraycode
 import compiler.edit.frame
 import compiler.edit.native
 import compiler.edit.packedfields
-import compiler.edit.task
+import compiler.edit.taskabi
 
 const byte = string.char
 const word = packedfields.word
@@ -107,7 +107,7 @@ export function encode(target: native.Target, base: integer, field: integer, sit
     put(native.load(target, 0, WIDTH))
     put(arraycode.recordWord(arm, false, 2, 0, result + arrayabi.LENGTH))
     put(arraycode.recordWord(arm, false, 2, 0, result + arrayabi.CAPACITY))
-    put(native.load(target, status, task.DONE))
+    put(native.load(target, status, taskabi.DONE))
     put(native.load(target, arm and 9 or 1, 0))
     branch(FINISH, "")
 
@@ -115,7 +115,7 @@ export function encode(target: native.Target, base: integer, field: integer, sit
     put(arm and word(0xf94013e2) or byte(0x48, 0x8b, 0x14, 0x24))
     put(arraycode.result(target, result))
     put(native.load(target, 0, 0))
-    put(native.load(target, status, task.ALLOCATION))
+    put(native.load(target, status, taskabi.ALLOCATION))
     put(native.load(target, arm and 9 or 1, site))
     labels[FINISH] = #parts + 1
     put(arraycode.recordWord(arm, false, 2, arm and 9 or 1, 4))

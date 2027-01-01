@@ -6,7 +6,6 @@ import compiler.edit.indexfactory
 import compiler.edit.interning
 import compiler.edit.workbudget
 import compiler.edit.arithmetic
-import compiler.edit.task
 
 export const INPUT: integer = 0
 export const LITERAL: integer = 1
@@ -118,7 +117,7 @@ local function rewrite(g: Graph, id: integer, n: Node, high: integer): boolean
     local x, y = root(g, n.x), root(g, n.y)
     local a, b = g.values[x], g.values[y]
     if a ~= nil and b ~= nil then
-        local value = task.compute(kind, a, b)
+        local value = arithmetic.compute(kind, a, b)
         if value ~= nil and value <= high and value >= -high - 1 then
             return merge(g, id, literal(g, value))
         end
