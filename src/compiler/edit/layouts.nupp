@@ -3,6 +3,7 @@
 import compiler.edit.binary
 import compiler.edit.typesyntax
 import compiler.edit.tokens
+import compiler.edit.wordspan
 
 -- Compound aliases carry nominal dependencies across the import
 -- boundary, even when the underlying declaration is private.
@@ -76,7 +77,8 @@ end
 local function field(text: string, at: integer, raw: string, names: Scope): Field
     local result: Field = {name = "", references = {}, words = 1}
     local size: integer = #raw
-    result.name = raw:gsub("([%a_][%w_.]*)()", function(word: string, after: integer): string
+
+    local function qualify(word: string, after: integer): string
         if word == "i64"
             or word == "u8"
             or word == "boolean"
@@ -113,14 +115,34 @@ local function field(text: string, at: integer, raw: string, names: Scope): Fiel
 
         -- Parentheses distinguish an optional callback alias from a
         -- callback returning an optional, also inside collections.
-        if target.name:sub(1, 9) == "function(" and raw:sub(after, after) == "?" then
-            return "(" .. target.name .. ")"
+        if raw:sub(after, after) == "?" then
+            if target.name:sub(1, 9) == "function(" then
+                return "(" .. target.name .. ")"
+            end
+            -- The use site already supplies the optional suffix.
+            if target.name:sub(#target.name) == "?" then
+                return target.name:sub(1, #target.name - 1)
+            end
         end
 
         return target.name
-    end)
-    -- An optional alias used as T? still has just one nil alternative.
-    result.name = result.name:gsub("%?%?", "?")
+    end
+
+    local parts: {string} = {}
+    local cursor: integer = 0
+    while cursor < #raw do
+        local first, stop = wordspan.nextWord(raw, cursor)
+        if not first then
+            parts[#parts + 1] = raw:sub(cursor + 1)
+            break
+        end
+        if first > cursor then
+            parts[#parts + 1] = raw:sub(cursor + 1, first)
+        end
+        parts[#parts + 1] = qualify(raw:sub(first + 1, stop), stop + 1)
+        cursor = stop
+    end
+    result.name = table.concat(parts)
     local first = result.references[1]
     if first and first.kind == "struct" and (result.name == first.name or result.name == first.name .. "?") then
         result.inline = first
@@ -148,8 +170,14 @@ local function expand(text: string, names: Scope, aliases: {typesyntax.Layout}):
     for _, raw in ipairs(aliases) do
         local count: integer = 0
         local target = assert(raw.alias)
-        for word in target:gmatch("[%a_][%w_.]*") do
-            local dependents = users[word]
+        local cursor: integer = 0
+        while cursor < #target do
+            local first, stop = wordspan.nextWord(target, cursor)
+            if not first then
+                break
+            end
+            cursor = stop
+            local dependents = users[target:sub(first + 1, stop)]
             if dependents then
                 dependents[#dependents + 1] = raw
                 count += 1

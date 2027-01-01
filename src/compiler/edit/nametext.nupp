@@ -1,0 +1,50 @@
+-- Helpers for the parser's already tokenized names. Only the host
+-- substring and search calls convert the span offsets to seed indices.
+import compiler.edit.lexeme
+import compiler.edit.wordspan
+
+export function start(text: string): boolean
+    local lead = text:byte(1)
+    return lead ~= nil and lexeme.wordClass(lead) == 1
+end
+
+local function part(text: string, at: integer): string?
+    local stop = wordspan.nameEnd(text, at)
+    if stop == at then
+        return nil
+    end
+
+    return text:sub(at + 1, stop)
+end
+
+export function root(text: string): string?
+    return part(text, text:byte(1) == 35 and 1 or 0)
+end
+
+export function prefix(text: string): string?
+    return part(text, 0)
+end
+
+export function identifier(text: string): boolean
+    return #text > 0 and wordspan.nameEnd(text, 0) == #text
+end
+
+export function qualified(text: string): boolean
+    local first, stop = wordspan.nextWord(text, 0)
+    return first == 0 and stop == #text
+end
+
+export function head(text: string): string
+    local dot = text:find(".", 1, true)
+    return dot and text:sub(1, dot - 1) or text
+end
+
+export function nested(text: string): boolean
+    local dot = text:find(".", 1, true)
+    if not dot or dot == 1 then
+        return false
+    end
+    local nextDot = text:find(".", dot + 1, true)
+
+    return nextDot ~= nil and nextDot > dot + 1
+end

@@ -582,8 +582,8 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 103
-modules. Forty-five compile as roots after capture migrates the
+as a prerequisite to milestone 17. The editor and linker reach 106
+modules. Forty-seven compile as roots after capture migrates the
 supported seed declarations and storage operations. Seven emit no
 functions. Neither top-level root
 compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
@@ -673,8 +673,11 @@ now unpacks that pair and appends the bytes to a
   struct values, function values, optional narrowing and operations on
   strings, bytes and maps. Extend
   exact constants to the remaining numeric operators and types.
-  Move one-based storage and pattern uses to the adopted collection
-  and text APIs. Finish file access, hash calls on byte ranges and signing in the
+  The [byte scanners](unified-backend.md#scanning-names-and-numbers-without-patterns)
+  replace pattern searches and substitutions under `src/compiler/edit`.
+  Move remaining one-based storage and substring operations to the
+  adopted collection and text APIs. Finish file access, hash calls on
+  byte ranges and signing in the
   replacement runtime.
 - [ ] **17. Prove independence before changing defaults.** Build the
   compiler driver, editor and linker from the intended sources. Use the

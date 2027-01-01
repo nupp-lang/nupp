@@ -1,0 +1,159 @@
+import bench.realmodules
+import compiler.edit.callabi
+import compiler.edit.control
+import compiler.edit.digitspan
+import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.rows
+import compiler.edit.sourcegraph
+import compiler.edit.wordspan
+import compiler.edit.workspace
+
+export const ROOT = "compiler.edit.wordspan"
+export const ENTRY = ROOT .. ".nextWord"
+export const DIGITS = "compiler.edit.digitspan"
+export const DECIMAL = DIGITS .. ".decimal"
+export const HEX = DIGITS .. ".hex"
+export const HEX_PREFIX = DIGITS .. ".hexPrefix"
+export const NAME_END = ROOT .. ".nameEnd"
+export const PATH_END = ROOT .. ".pathEnd"
+
+export type Case = {
+    name: string,
+    data: string,
+    at: integer,
+    value: integer?,
+    stop: integer?
+}
+
+export function sources(): modules.Sources
+    local files = realmodules.capture(ROOT)
+    for name, text in pairs(realmodules.capture(DIGITS)) do
+        files[name] = text
+    end
+
+    return files
+end
+
+export function cases(root: string): {Case}
+    if root == DIGITS then
+        return {
+            {name = DECIMAL, data = "skip -00042", at = 5, value = 9},
+            {name = DECIMAL, data = "-00", at = 0, value = 3},
+            {name = DECIMAL, data = "x0", at = 1, value = 2},
+            {name = DECIMAL, data = "012", at = 0, value = 1},
+            {name = DECIMAL, data = "12", at = -1, value = -1},
+            {name = DECIMAL, data = "12", at = 2, value = -1},
+            {name = DECIMAL, data = "-", at = 0, value = -1},
+            {name = DECIMAL, data = "+1", at = 0, value = -1},
+            {name = DECIMAL, data = "00\0", at = 0, value = -1},
+            {name = HEX, data = "lead00Af", at = 4, value = 6},
+            {name = HEX, data = "000", at = 0, value = 3},
+            {name = HEX, data = "0G", at = 0, value = -1},
+            {name = HEX, data = "-a", at = 0, value = -1},
+            {name = HEX_PREFIX, data = "x0X", at = 1, value = 3},
+            {name = HEX_PREFIX, data = "0xab", at = 0, value = 2},
+            {name = HEX_PREFIX, data = "x0", at = 1, value = -1},
+            {name = HEX_PREFIX, data = "0y", at = 0, value = -1}
+        }
+    end
+
+    return {
+        {name = ENTRY, data = "", at = 0, stop = 0},
+        {name = ENTRY, data = "123 !!!", at = 0, stop = 7},
+        {name = ENTRY, data = ":;  foo.Bar_1!", at = 0, value = 4, stop = 13},
+        {name = ENTRY, data = "a.2._b", at = 0, value = 0, stop = 6},
+        {name = ENTRY, data = "id...!", at = 0, value = 0, stop = 5},
+        {name = ENTRY, data = "a\0b", at = 1, value = 2, stop = 3},
+        {name = ENTRY, data = "lower_7", at = 7, stop = 7},
+        {name = ENTRY, data = string.char(255) .. "_0!", at = 0, value = 1, stop = 3},
+        {name = NAME_END, data = ":;  foo.Bar_1!", at = 4, value = 7},
+        {name = NAME_END, data = "7abc", at = 0, value = 0},
+        {name = NAME_END, data = "7abc", at = 1, value = 4},
+        {name = NAME_END, data = "foo.Bar", at = 3, value = 3},
+        {name = NAME_END, data = "_9\0", at = 0, value = 2},
+        {name = NAME_END, data = "", at = 0, value = 0},
+        {name = PATH_END, data = "", at = 0, value = 0},
+        {name = PATH_END, data = "./a_9/B", at = 0, value = 7},
+        {name = PATH_END, data = "x:./A_1/B c", at = 2, value = 9},
+        {name = PATH_END, data = "/a-é", at = 0, value = 2},
+        {name = PATH_END, data = "x\0y", at = 0, value = 1},
+        {name = PATH_END, data = "é/a", at = 0, value = 0}
+    }
+end
+
+local function bytes(text: string): {integer}
+    local items: {integer} = {}
+    for i = 1, #text do
+        items[i] = assert(text:byte(i))
+    end
+
+    return items
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local files = sources()
+    local scalar: {
+        [string]: function(string, integer): integer
+    } = {
+        [DECIMAL] = digitspan.decimal,
+        [HEX] = digitspan.hex,
+        [HEX_PREFIX] = digitspan.hexPrefix,
+        [NAME_END] = wordspan.nameEnd,
+        [PATH_END] = wordspan.pathEnd
+    }
+    for _, root in ipairs({ROOT, DIGITS}) do
+        local work = workspace.open(root, "arm64", 1)
+        assert(workspace.refresh(work, files))
+        local graphs: {[string]: control.Graph} = {}
+        local leaves: {[string]: rows.Body} = {}
+        local signatures: ir.Signatures = {}
+        local declarations = modules.resolve(root, files)
+        for _, d in ipairs(declarations) do
+            signatures[d.name] = callabi.classify(d)
+        end
+        for _, d in ipairs(declarations) do
+            if d.structured then
+                local graph = sourcegraph.lower(d, signatures)
+                control.verify(graph, signatures)
+                graphs[d.name] = graph
+            else
+                leaves[d.name] = ir.check(d.source, d, {})
+            end
+        end
+
+        local function leaf(name: string, value: integer): integer
+            local graph = graphs[name]
+            if graph then
+                local result, site = evaluator.evaluate(graph, value, 0, unreachable)
+                assert(site == 0)
+                return result
+            end
+
+            return ir.evaluate(leaves, name, value, 0)
+        end
+
+        for _, case in ipairs(cases(root)) do
+            local graph = assert(graphs[case.name])
+            assert(graph.byteSpan and graph.body.arity == 3)
+            local data = bytes(case.data)
+            local label = ("case %s %q at %d"):format(case.name, case.data, case.at)
+            if case.name == ENTRY then
+                local expected, stop = wordspan.nextWord(case.data, case.at)
+                assert(expected == case.value and stop == case.stop, label)
+                local result, finish, site = evaluator.evaluatePair(graph, data, leaf, case.at, nil, graphs)
+                assert(site == 0 and result == case.value and finish == case.stop, label)
+            else
+                assert(assert(scalar[case.name])(case.data, case.at) == case.value, label)
+                local result, site = evaluator.evaluate(graph, 0, 0, leaf, {data}, graphs, case.at)
+                assert(site == 0 and result == case.value, label)
+            end
+        end
+        workspace.close(work)
+    end
+end

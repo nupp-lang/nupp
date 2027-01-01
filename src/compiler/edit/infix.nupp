@@ -1,4 +1,5 @@
 -- Adopted precedence, lowest first. All supported binary operators associate left.
+import compiler.edit.nametext
 import compiler.edit.tokens
 import compiler.edit.predicates
 
@@ -67,7 +68,7 @@ export function structuredOperand(t: tokens.Token): boolean
     return t.infix ~= nil
         or t.widenByte == true
         or t.text:sub(1, 1) == "#"
-        or index ~= nil and (index.op ~= nil or index.left.text:match("^[%a_]") ~= nil)
+        or index ~= nil and (index.op ~= nil or nametext.start(index.left.text))
 end
 
 export function binaryOperator(op: string): boolean
@@ -140,7 +141,7 @@ export function returnValues(
         and not target.index
         and not target.infix
         and not target.literal
-        and target.text:match("^[%a_][%w_.]*$")
+        and nametext.qualified(target.text)
         and take(c, "(")
     then
         local input: tokens.Token? = nil
@@ -199,7 +200,7 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
     end
 
     local left = c.token
-    if left.text:match("^[%a_][%w_]*$") then
+    if nametext.identifier(left.text) then
         local look: Cursor = {source = c.source, next = c.next, token = left}
         advance(look)
         local op = look.token
@@ -256,7 +257,7 @@ end
 -- Only a whole return from a string leaf may index a constant map.
 -- Keep qualified map names out of the scalar array operand grammar.
 local function lookup(c: Cursor, parameter: string): tokens.Statement?
-    if not c.token.text:match("^[%a_]") then
+    if not nametext.start(c.token.text) then
         return nil
     end
     local peek: Cursor = {source = c.source, next = c.next, token = c.token}
@@ -423,7 +424,7 @@ export function statement(
             tokens.expect(c, "end")
             item.no = statement(c, body, depth + 1, parameter, textResult, nil, booleanResult)
         end
-    elseif parameter and value.literal == nil and value.text:match("^[%a_][%w_]*") == parameter then
+    elseif parameter and value.literal == nil and nametext.prefix(value.text) == parameter then
         tokens.reject(
             c.source,
             value.at,

@@ -1,5 +1,7 @@
 -- Lower scalar expressions and checked accesses without changing source
 -- evaluation order. Statement lowering shares the same constant pool.
+import compiler.edit.digitspan
+import compiler.edit.nametext
 import compiler.edit.arithmetic
 import compiler.edit.bitwise
 import compiler.edit.control
@@ -119,7 +121,7 @@ export function readScalar(ctx: Context, origin: integer, s: Scope, t: tokens.To
     if id ~= nil then
         return id
     end
-    if not t.text:match("^%-?%d+$") then
+    if digitspan.decimal(t.text, 0) < 0 then
         tokens.reject(ctx.text, t.at, "unknown integer " .. t.text)
     end
     local n = source.integerValue(ctx.text, t)
@@ -142,7 +144,7 @@ export function readScalar(ctx: Context, origin: integer, s: Scope, t: tokens.To
 end
 
 export function subscript(ctx: Context, origin: integer, s: Scope, t: tokens.Token): (integer, integer)
-    local owner = array(ctx, s, assert(t.text:match("^([%a_][%w_]*)")), t.at)
+    local owner = array(ctx, s, assert(nametext.prefix(t.text)), t.at)
     local sub = assert(t.index)
     local index = readScalar(ctx, origin, s, {text = sub.left.text, at = sub.left.at})
     local right = sub.right
@@ -250,7 +252,7 @@ export function element(ctx: Context, origin: integer, s: Scope, owner: integer,
         end
         return evaluate(ctx, origin, s, e)
     end
-    if e.op == "" and e.left.text:match("^%-?%d+$") then
+    if e.op == "" and digitspan.decimal(e.left.text, 0) >= 0 then
         local n = source.integerValue(ctx.text, e.left)
         if n < 0 or n > 255 then
             tokens.reject(ctx.text, conversion or e.left.at, "integer outside u8 range")

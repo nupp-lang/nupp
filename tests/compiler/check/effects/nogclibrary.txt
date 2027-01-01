@@ -24,6 +24,8 @@ compiler.edit.control nullaryProducerSignature
 compiler.edit.control producerSignature
 compiler.edit.control scalarPair
 compiler.edit.control scanPair
+compiler.edit.digitspan decimal
+compiler.edit.digitspan hexPrefix
 compiler.edit.fieldreader big
 compiler.edit.fieldreader little
 compiler.edit.fieldwriter append grows 1
@@ -45,6 +47,7 @@ compiler.edit.limits workers
 compiler.edit.literals chunkEnd
 compiler.edit.literals decimalByte
 compiler.edit.literals decimalEnd
+compiler.edit.literals digit
 compiler.edit.literals escapedCode
 compiler.edit.literals hex
 compiler.edit.literals hexByte

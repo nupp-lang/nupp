@@ -1,0 +1,84 @@
+-- Scan an entire suffix of a numeric token using zero-based byte offsets.
+-- A valid all-zero suffix returns its end; an invalid suffix returns -1.
+
+import compiler.edit.literals
+
+export function decimal(text: string, at: integer): integer
+    local size = #text
+    if at < 0 then
+        return -1
+    end
+    if at >= size then
+        return -1
+    end
+    if assert(text:byte(at + 1)) == 45 then
+        at += 1
+        if at == size then
+            return -1
+        end
+    end
+    local first = size
+    while at < size do
+        local byte = assert(text:byte(at + 1))
+        if byte < 48 then
+            return -1
+        end
+        if byte > 57 then
+            return -1
+        end
+        if byte ~= 48 then
+            if first == size then
+                first = at
+            end
+        end
+        at += 1
+    end
+
+    return first
+end
+
+export function hexPrefix(text: string, at: integer): integer
+    local limit = #text - 2
+    if at < 0 then
+        return -1
+    end
+    if at > limit then
+        return -1
+    end
+    if assert(text:byte(at + 1)) ~= 48 then
+        return -1
+    end
+    local nextAt = at + 1
+    local marker = assert(text:byte(nextAt + 1)) | 32
+    if marker ~= 120 then
+        return -1
+    end
+
+    return at + 2
+end
+
+export function hex(text: string, at: integer): integer
+    local size = #text
+    if at < 0 then
+        return -1
+    end
+    if at >= size then
+        return -1
+    end
+    local first = size
+    while at < size do
+        local byte = assert(text:byte(at + 1))
+        local digit = literals.digit(byte)
+        if digit == 16 then
+            return -1
+        end
+        if digit ~= 0 then
+            if first == size then
+                first = at
+            end
+        end
+        at += 1
+    end
+
+    return first
+end

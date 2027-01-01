@@ -4,9 +4,11 @@ import compiler.edit.arguments
 import compiler.edit.constantbindings
 import compiler.edit.arithmetic
 import compiler.edit.bitwise
+import compiler.edit.digitspan
 import compiler.edit.layouts
 import compiler.edit.localmaps
 import compiler.edit.mapruntime
+import compiler.edit.nametext
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.infix
@@ -152,9 +154,9 @@ local function bind(
     end
 
     local function resolveScalar(t: tokens.IndexOperand): string
-        local length = t.text:match("^#([%a_][%w_.]*)$")
-        if length then
-            local prefix = assert(length:match("^[^.]+"))
+        local length = t.text:sub(1, 1) == "#" and t.text:sub(2) or nil
+        if length and nametext.qualified(length) then
+            local prefix = nametext.head(length)
             local literal = names.strings[length]
             if literal ~= nil and not locals[prefix] and not parameters[prefix] then
                 local size = tostring(#literal)
@@ -169,7 +171,7 @@ local function bind(
 
             return t.text
         end
-        local root = t.text:match("^[%a_][%w_]*") or ""
+        local root = nametext.prefix(t.text) or ""
         if locals[root] == "ownedRecord" then
             if locals[t.text] ~= "ownedField" then
                 tokens.reject(d.source, t.at, "expected a declared owned record field")
@@ -182,17 +184,18 @@ local function bind(
             end
             return t.text
         end
-        if locals[root] and t.text:match("^[^.]+%.[^.]+%.") then
+        if locals[root] and nametext.nested(t.text) then
             tokens.reject(d.source, t.at, "expected a borrowed record field, got " .. t.text)
         end
-        if locals[root] or parameters[t.text] or t.text:match("^%-?%d+$") then
+        if locals[root] or parameters[t.text] or digitspan.decimal(t.text, 0) >= 0 then
             return t.text
         end
-        if aggregates and aggregates[t.text:match("^[^.]+") or ""] then
+        local head = nametext.head(t.text)
+        if aggregates and aggregates[head] then
             tokens.reject(d.source, t.at, "expected a declared struct field, got " .. t.text)
         end
         local value = names.constants[t.text]
-        if value == nil or parameters[t.text:match("^([^.]+)") or ""] then
+        if value == nil or parameters[head] then
             tokens.reject(d.source, t.at, "unknown integer " .. t.text)
         end
         source.integerValue(d.source, {text = value, at = t.at})
@@ -223,7 +226,7 @@ local function bind(
         end
         local index = t.index
         if index then
-            local root = assert(t.text:match("^([%a_][%w_]*)"))
+            local root = assert(nametext.prefix(t.text))
             if locals[root] == "ownedRecord" or not locals[root] and not arrayParameter(root) then
                 tokens.reject(d.source, t.at, "unknown array " .. root)
             end
@@ -279,7 +282,7 @@ local function bind(
     end
 
     local function call(t: tokens.Token, action: statements.Action?): tokens.Token
-        local root = t.text:match("^([^.]+)") or ""
+        local root = nametext.head(t.text)
         if not (action and action.mapHelper) and (records[root] or aggregates and aggregates[root]) then
             tokens.reject(d.source, t.at, "cannot call an aggregate parameter")
         end
@@ -447,7 +450,7 @@ local function bind(
                 local ctor = action.constructor
                 if ctor then
                     local ref = names.types[ctor.text]
-                    local prefix = ctor.text:match("^[^.]+") or ""
+                    local prefix = nametext.head(ctor.text)
                     if not ref
                         or (ref.kind ~= "record" and ref.kind ~= "struct")
                         or locals[prefix]
@@ -478,13 +481,13 @@ local function bind(
                 if callee then
                     action.callee = call(callee, action)
                 end
-                local target = action.key.text:match("^[%a_][%w_]*") or ""
+                local target = nametext.prefix(action.key.text) or ""
                 if action.key.index
                     or action.kind == "write" and (records[target] or locals[target] == "ownedRecord")
                 then
                     action.key = resolve(action.key)
                 elseif action.kind == "write" and action.key.text ~= target then
-                    if not locals[target] or action.key.text:match("^[^.]+%.[^.]+%.") then
+                    if not locals[target] or nametext.nested(action.key.text) then
                         tokens.reject(d.source, action.key.at, "expected a writable field, got " .. action.key.text)
                     end
                 end
@@ -604,7 +607,7 @@ local function bind(
         if t.literal ~= nil then
             return t
         end
-        local prefix = t.text:match("^[%a_][%w_]*") or ""
+        local prefix = nametext.prefix(t.text) or ""
         local value = names.strings[t.text]
         if value == nil or t.index or locals[prefix] or parameters[prefix] then
             tokens.reject(d.source, t.at, "expected a string constant, got " .. t.text)

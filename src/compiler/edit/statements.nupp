@@ -1,5 +1,6 @@
 -- Parse initializers and structured statement ranges. Module binding
 -- resolves calls, named array widths and field positions afterwards.
+import compiler.edit.nametext
 import compiler.edit.bitwise
 import compiler.edit.infix
 import compiler.edit.tokens
@@ -68,7 +69,7 @@ const startsDecision = infix.startsDecision
 -- A qualified call with named initializers can be parsed before we
 -- know the imported layout. Binding validates its field order and types.
 local function construct(c: Cursor, layouts: Layouts, inputs: {string}): Action?
-    if c.token.text == "i64" or not c.token.text:match("^[%a_]") then
+    if c.token.text == "i64" or not nametext.start(c.token.text) then
         return nil
     end
     local peek: Cursor = {source = c.source, next = c.next, token = c.token}
@@ -85,7 +86,7 @@ local function construct(c: Cursor, layouts: Layouts, inputs: {string}): Action?
         return nil
     end
     local field = advance(peek)
-    if not field.text:match("^[%a_]") or peek.token.text ~= "=" then
+    if not nametext.start(field.text) or peek.token.text ~= "=" then
         return nil
     end
     local constructor: tokens.Token = {text = full, at = prefix.at}
@@ -118,7 +119,7 @@ end
 -- Only a bare name can forward a descriptor. Indexing or taking the
 -- length of an array still passes a scalar to the byte writer.
 export function arrayName(e: Expression): string?
-    if e.op == "" and (e.left.internal or e.left.text:match("^[%a_][%w_]*$")) then
+    if e.op == "" and (e.left.internal or nametext.identifier(e.left.text)) then
         return e.left.text
     end
 
@@ -212,7 +213,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
     local kind = "write"
     local methodAt: integer? = nil
     if binding then
-        if not key.text:match("^[%a_][%w_]*$") then
+        if not nametext.identifier(key.text) then
             reject(c.source, key.at, "expected a local name")
         end
         if take(c, ",") then
@@ -330,7 +331,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         args[1] = comparison(c)
         expect(c, ")")
     elseif take(c, ":") then
-        if not key.text:match("^[%a_][%w_]*$") then
+        if not nametext.identifier(key.text) then
             reject(c.source, key.at, "expected an array name")
         end
         local method = name(c)
@@ -350,7 +351,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         return {kind = "call", key = key, callee = key, fields = {}, args = {argument}}
     elseif c.token.text == "+=" or c.token.text == "-=" then
         local op = advance(c)
-        if key.index or not key.text:match("^[%a_]") then
+        if key.index or not nametext.start(key.text) then
             reject(c.source, key.at, "expected a scalar or field assignment")
         end
         args[1] = {left = key, right = infix.parse(c), op = op.text:sub(1, 1), operatorAt = op.at}

@@ -1,6 +1,7 @@
 -- Portable IR v1. Values and blocks are dense, zero-based on the wire.
 -- The wire subset uses parameters and local definitions. The join and
 -- back-edge verifier in control checks uses of dominating definitions.
+import compiler.edit.digitspan
 import compiler.edit.source
 import compiler.edit.tokens
 import compiler.edit.utf8scan
@@ -67,7 +68,7 @@ local function value(text: string, d: source.Declaration, b: Body, t: tokens.Tok
             return i - 1
         end
     end
-    if not t.text:match("^%-?%d+$") then
+    if digitspan.decimal(t.text, 0) < 0 then
         tokens.reject(text, t.at, "unknown integer " .. t.text)
     end
     local n = source.integerValue(text, t)

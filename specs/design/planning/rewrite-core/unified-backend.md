@@ -2149,6 +2149,36 @@ programs exercise nine of these cases on both targets. The host still
 validates the directory, patches its page hashes and verifies the
 resulting signed image.
 
+### Scanning names and numbers without patterns
+
+The replacement uses byte offsets for identifier prefixes, qualified
+names inside type expressions and numeric tokens. The
+[word reader](../../../../src/compiler/edit/wordspan.nupp) returns
+the half-open range of the next name. The resolver uses the same
+ranges when it counts dependencies and expands aliases. This preserves
+the punctuation around generic arguments, callbacks and optional types.
+The [linker](../../../../src/compiler/edit/link.nupp) checks that a
+nonempty development path consists of letters, digits, underscores,
+dots and slashes.
+
+The [digit reader](../../../../src/compiler/edit/digitspan.nupp)
+checks every digit and returns the offset of the first nonzero digit.
+An all-zero token returns its length. Invalid input returns −1.
+This lets index normalization and exact constants discard leading
+zeros without converting large integers to machine words. The
+literal parser and exact fallback share one hexadecimal digit decoder.
+
+Across the original editor and linker dependency list, the two scanner
+roots add six distinct functions. Their code totals 1,352 ARM64 bytes
+and 1,336 x64 bytes beyond the previous census. The counts exclude
+duplicate imports of the lexer and literal parser. They measure the
+newly compiled subset. The final executable size remains open.
+
+The token representation still uses seed strings for substrings.
+The [native probes](../../../../bench/first-edit/scannercases.nupp)
+check the offsets and digits before that conversion. The census harness
+itself still uses host patterns to migrate seed source.
+
 ## Evidence from the loop
 
 ### What the original listings establish
