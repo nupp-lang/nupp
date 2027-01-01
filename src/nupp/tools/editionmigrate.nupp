@@ -25,7 +25,12 @@ A table used as both a list and a map, and a list that holds `nil`, are flagged:
 `Array` has a value at every index and counts the ones that are `nil`.
 
 A struct that both sides of a binding, an argument or a store may still change is
-flagged, since edition 2 copies it there (`nupp.tools.editionstructs`).
+flagged, since edition 2 copies it there (`nupp.tools.editionstructs`). A
+parameter the function changes is marked `exclusive`, which is what edition 1
+meant by it: the caller's struct is the one changed.
+
+A local bound to an empty `{}` is sorted as edition 2's check will sort it: its
+keys move when it is a list and stay when it is a map.
 
 Any other site the new edition reads differently -- a position held in a name
 the tool cannot follow, a string edition 2 validates where it is made, a
@@ -721,6 +726,90 @@ local function moveBytes(p: any, root: any, env: any, parents: {[any]: any}, sou
     return rewritten
 end
 
+--- What a file does with one local bound to an empty `{}`.
+local record TableUses
+    --- Its length is taken, or `ipairs` or a `table` function takes it.
+    list: boolean
+
+    --- A value that is not nil is written under a computed key.
+    written: boolean
+
+    --- It is read or written by name, or handed to a function that may fill it.
+    other: boolean
+end
+
+--- What the use `use` of such a local, whose parent is `parent`, adds to `uses`.
+local function tableUse(env: any, parents: {[any]: any}, use: any, parent: any, uses: TableUses): nil
+    if parent.kind == "unop" and parent.op and parent.op.kind == "#" then
+        uses.list = true
+    elseif parent.kind == "args" then
+        local call = parents[parent]
+        local callee = call and call.kind == "call" and call.obj or nil
+        local library = callee and callee.kind == "dotIndex" and isGlobal(env, callee.obj, "table")
+        local first = parent.exprs and parent.exprs[1] == use
+        if first and callee and (library or isGlobal(env, callee, "ipairs")) then
+            uses.list = true
+        elseif not (callee and isGlobal(env, callee, "pairs")) then
+            uses.other = true
+        end
+    elseif parent.kind == "dotIndex" then
+        uses.other = true
+    elseif parent.kind == "bracketIndex" and parent.obj == use then
+        local statement = parents[parent]
+        if statement and statement.kind == "assignStmt" then
+            for index, target in ipairs(statement.targets or {}) do
+                local value = target == parent and statement.exprs and statement.exprs[index] or nil
+                if value and value.kind ~= "nilExpr" then
+                    uses.written = true
+                end
+            end
+        end
+    end
+end
+
+--- Sorts the locals under `root` bound to an empty `{}` as edition 2's check
+--- will (`nupp.compiler.check.editiontables`): one whose length is taken, or
+--- that `ipairs` or a `table` function takes, is a list, and joins `listed`, so
+--- its keys are positions. One that is none of those and is written under a
+--- computed key is a map, and joins `mapped`, so its keys stay. One used by
+--- name as well, or handed to another function, is left for its keys to be
+--- flagged.
+local function sortTables(
+    root: any,
+    env: any,
+    parents: {[any]: any},
+    listed: {[any]: boolean},
+    mapped: {[any]: boolean}
+): nil
+    local found: {[any]: TableUses} = {}
+    eachNode(root, function(node: any): nil
+        if node.kind == "localStmt" and node.names and node.exprs then
+            for index, name in ipairs(node.names) do
+                local made = node.exprs[index]
+                local empty = made and made.kind == "tableExpr" and #(made.fields or {}) == 0
+                if empty and name.definition then
+                    found[name.definition] = TableUses(list = false, written = false, other = false)
+                end
+            end
+        end
+    end)
+    eachNode(root, function(node: any, parent: any): nil
+        local definition = definitionOf(node)
+        local uses = definition and found[definition] or nil
+        if uses and parent then
+            tableUse(env, parents, node, parent, uses as TableUses)
+        end
+    end)
+    for definition, uses in pairs(found) do
+        local list = uses.list or listed[definition] == true
+        if list and not uses.other then
+            listed[definition] = true
+        elseif not list and uses.written and not uses.other then
+            mapped[definition] = true
+        end
+    end
+end
+
 --- The first pass, from edition 1's types: positions moved to count from 0.
 local function movePositions(p: any, root: any, env: any, source: string): nil
     local handled: {[any]: boolean} = {}
@@ -978,6 +1067,11 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
         end
     end)
 
+    -- The locals bound to an empty `{}` that edition 2 types as maps, by
+    -- definition: their keys are keys, and stay as they are.
+    local mapped: {[any]: boolean} = {}
+    sortTables(root, env, parents, listed, mapped)
+
     -- Whether the key of `node` is a position whatever type its table has: the
     -- table is filled as a list, or the key is measured by its length, as `t[#t]`
     -- and `t[#t - 1]` are.
@@ -998,13 +1092,16 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
         if node.kind == "bracketIndex" and not handled[node] and node.expr and node.expr.kind ~= "string" then
             local objType = node.obj and node.obj.inferredType
             if open(objType) and numeric(node.expr.inferredType) and not measured(node) then
-                p.flag(
-                    node,
-                    "position",
-                    (
-                        "`%s` has no declared type, so the tool cannot tell whether `%s` is a position or a key"
-                    ):format(p.text(node.obj), p.text(node.expr))
-                )
+                local definition = definitionOf(node.obj)
+                if not (definition and mapped[definition]) then
+                    p.flag(
+                        node,
+                        "position",
+                        (
+                            "`%s` has no declared type, so the tool cannot tell whether `%s` is a position or a key"
+                        ):format(p.text(node.obj), p.text(node.expr))
+                    )
+                end
             elseif (positional(objType) or open(objType) and measured(node)) and mentionsMoving(node.expr) then
                 local key = node.expr
                 local countable = numeric(key.inferredType) and not untyped(key.inferredType)
@@ -1486,7 +1583,11 @@ local function planText(source: string, path: string, env: any, inside: boolean)
     end)
     movePositions(p, parsed.root, env, source)
     flagHoles(p, parsed.root)
-    editionstructs.flag(parsed, p.text, p.flag)
+    editionstructs.flag(parsed, p.text, p.flag, function(param: any): nil
+        -- The function changes its caller's struct, which `exclusive` says.
+        p.prepend(param, "exclusive ")
+        p.rewrote(param, editionstructs.RULE)
+    end)
     local moved, first = applied(source, edits)
 
     -- A fix gives a value a type, which can show an error where it is used, and

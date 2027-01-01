@@ -43,7 +43,8 @@ end
 
 function M.anArgumentIsFlaggedWhenTheFunctionWritesIt(): nil
     local writes = "local function set(p: Point): nil\n    p.x = 2\nend\nlocal a = Point(1)\nset(a)\nreturn a"
-    assert.eq(flagged(writes), "1 5")
+    -- The migration marks the parameter `exclusive`, which leaves nothing to flag.
+    assert.eq(flagged(writes), "")
     local reads = "local function get(p: Point): int64\n    return p.x\nend\nlocal a = Point(1)\nreturn get(a)"
     assert.eq(flagged(reads), "")
     local given = "local function set(exclusive p: Point): nil\n    p.x = 2\nend\nlocal a = Point(1)\nset(a)\nreturn a"

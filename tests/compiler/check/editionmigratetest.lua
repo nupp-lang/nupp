@@ -550,6 +550,30 @@ function M.aPackagesModulesOutsideItsIncludeRootsMigrateWithIt()
     remove(dir)
 end
 
+function M.anEmptyTablesKeysFollowWhatItIs()
+    local plan = planned(
+        table.concat(
+            {
+                "local function run(ids: {integer}, at: integer): boolean",
+                "    local seen = {}",
+                "    local order = {}",
+                "    for _, id in ipairs(ids) do",
+                "        seen[id] = true",
+                "        order[#order + 1] = id",
+                "    end",
+                "    return seen[at] == true and order[at] == at",
+                "end",
+                "return run",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(plan.text, "seen[id] = true", "a map's key is written as it was")
+    contains(plan.text, "return seen[at] == true and order[at - 1] == at", "and read so, while a list's moves")
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
+end
+
 function M.aRunGoesOnFromThePlansAnEarlierOneKept()
     local dir = tempProject({
         ["nupp.lua"] = "return {\n    include = {\"src\"},\n}\n",
