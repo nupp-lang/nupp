@@ -22,6 +22,7 @@ export const SCAN: integer = -4
 export const SCAN_PAIR: integer = -5
 export const VIEW: integer = -6
 export const OFFSET: integer = -7
+export const SCAN_RANGE: integer = -8
 export const BORROW_SITE: integer = 0x100000000
 export type Wait = {
     point: integer,
@@ -385,11 +386,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.y)
                 assert(arithmetic.classify(b.names[cursor]) == k and flow.site(b, cursor) > 0)
                 assert(not b.cleanup or #assert(assert(b.cleanup)[cursor]) == 0)
-            elseif k == flow.SCAN then
+            elseif k == flow.SCAN or k == flow.SCAN_RANGE then
                 use(op.x)
                 use(1)
                 assert(g.byteSpan and b.numbers[cursor] == 1)
-                if op.y == 0 then
+                if k == flow.SCAN_RANGE then
+                    use(op.y)
+                    assert(leaves[b.names[cursor]] == SCAN_RANGE)
+                elseif op.y == 0 then
                     assert(leaves[b.names[cursor]] == OFFSET, "expected a plain offset scan")
                 else
                     assert(op.y == 1 and j + 3 <= block.count)
@@ -684,11 +688,17 @@ local function interpret(
                     return 0, flow.site(b, i), false, 0
                 end
                 values[v] = result
-            elseif k == flow.SCAN then
+            elseif k == flow.SCAN or k == flow.SCAN_RANGE then
                 local child = assert(assert(helpers)[b.names[i]])
-                local optional = op.y == 1
-                assert(op.y == 0 or optional)
-                assert(child.byteSpan and (child.byteMask or 0) == 0 and child.body.arity == 3 and not child.waits)
+                local range = k == flow.SCAN_RANGE
+                local optional = not range and op.y == 1
+                assert(range or op.y == 0 or optional)
+                assert(
+                    child.byteSpan
+                    and (child.byteMask or 0) == 0
+                    and child.body.arity == (range and 4 or 3)
+                    and not child.waits
+                )
                 assert((child.optionalResult == true) == optional, "wrong scan result type")
                 assert((child.pairResult == true) == (optional and scanPair(b, i)), "wrong scan result arity")
                 local result, site, present, extra = interpret(
@@ -698,7 +708,8 @@ local function interpret(
                     leaf,
                     {arrays[1]},
                     helpers,
-                    values[op.x + 1]
+                    values[op.x + 1],
+                    range and values[op.y + 1] or nil
                 )
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0

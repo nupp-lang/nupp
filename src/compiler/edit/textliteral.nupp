@@ -1,7 +1,7 @@
 -- Decode the adopted double-quoted literal and validate the resulting bytes.
+import compiler.edit.literaloffset
 import compiler.edit.literals
 import compiler.edit.quoted
-import compiler.edit.utf8encode
 import compiler.edit.utf8scan
 
 const CHUNK: integer = 256
@@ -13,37 +13,6 @@ local function decodedText(output: {integer}): string
     end
 
     return table.concat(chunks)
-end
-
--- Replay only for an invalid UTF-8 byte, including bytes decoded before
--- a later malformed escape. Offsets within raw runs map directly.
-local function invalidSource(source: string, at: integer, offset: integer): integer
-    while true do
-        local stop = literals.chunkEnd(source, at - 1) + 1
-        local raw = stop - at
-        if offset < raw then
-            return at + offset
-        end
-        offset -= raw
-
-        assert(source:byte(stop) == 92)
-        local code, nextAt = literals.readEscape(source, stop)
-        assert(code ~= nil)
-        local width: integer = 0
-        if code >= 0 then
-            if source:byte(stop + 1) == 117 then
-                local _, size = utf8encode.pack(code)
-                width = size
-            else
-                width = 1
-            end
-        end
-        if offset < width then
-            return stop + offset
-        end
-        offset -= width
-        at = nextAt + 1
-    end
 end
 
 -- The lexer uses one-based source positions.
@@ -72,7 +41,9 @@ export function scan(source: string, at: integer): (string?, integer)
     local text = decodedText(output)
     local invalid = utf8scan.invalidOffset(text)
     if invalid < #text then
-        return nil, invalidSource(source, first, invalid)
+        local fault = literaloffset.invalidSource(source, at, invalid)
+        assert(fault >= 0)
+        return nil, fault + 1
     end
     if size == nil then
         return nil, cursor + 1

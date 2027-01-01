@@ -173,7 +173,14 @@ end
 
 -- Three words: presence (2 means malformed), byte length, padded prefix.
 -- Validate the entire returned range against the callee slot before reading it.
-local function captureText(target: native.Target, slot: integer, pc: integer, at: integer, optional: boolean): string
+local function captureText(
+    target: native.Target,
+    slot: integer,
+    extent: integer,
+    pc: integer,
+    at: integer,
+    optional: boolean
+): string
     local arm = target == "arm64"
     local base = arm and word(0x10000009) .. native.load(target, 10, slot - pc) .. word(0x8b0a0129)
         or byte(0x4c, 0x8d, 0x05) .. word(slot - pc - 7)
@@ -204,7 +211,7 @@ local function captureText(target: native.Target, slot: integer, pc: integer, at
 
     -- Unsigned subtraction rejects pointers below the slot or past its end.
     put(arm and word(0xcb090009) or byte(0x49, 0x89, 0xc1, 0x4d, 0x29, 0xc1))
-    put(native.load(target, 10, SLOT))
+    put(native.load(target, 10, extent))
     put(arm and word(0xeb09014a) or byte(0x4d, 0x29, 0xca))
     branch(done, "uge", true)
     put(arm and word(0xeb01015f) or byte(0x49, 0x39, 0xd2)) -- remaining >= length
@@ -240,7 +247,13 @@ local function captureText(target: native.Target, slot: integer, pc: integer, at
     return native.resolve(target, parts, labels, patches, pc, {})
 end
 
-local function entry(target: native.Target, slots: native.Slots, probes: {Probe}, growth: boolean): (string, integer)
+local function entry(
+    target: native.Target,
+    slots: native.Slots,
+    extents: {[integer]: integer},
+    probes: {Probe},
+    growth: boolean
+): (string, integer)
     local buffers: {string} = {}
     for _, probe in ipairs(probes) do
         local mask = probe.byteMask or 0
@@ -496,7 +509,7 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             resume(dest, probe.mode == "cancel")
         end
         if probe.textResult then
-            code ..= captureText(target, dest, #code, at, probe.optionalResult == true)
+            code ..= captureText(target, dest, assert(extents[dest]), #code, at, probe.optionalResult == true)
             at += 24
         else
             save()
@@ -580,7 +593,13 @@ export function object(
     growth: boolean?
 ): string
     local arm = target == "arm64"
-    local start, fix = entry(target, slots, probes, growth == true)
+    local extents: {[integer]: integer} = {}
+    local address: integer = SLOT
+    for _, fragment in ipairs(fragments) do
+        extents[address] = #fragment
+        address += #fragment
+    end
+    local start, fix = entry(target, slots, extents, probes, growth == true)
     local prefix = ""
     local calls = ""
     local imports = ""
