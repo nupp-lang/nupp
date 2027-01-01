@@ -22,6 +22,7 @@ export type Entry = {
     pairResult: boolean?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
+    recordScalars: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
     arrayMask: integer?,
@@ -739,6 +740,7 @@ local function compileBodies(
             pairResult = d.pairResult,
             byteSpan = d.byteSpan,
             recordWidths = d.recordWidths,
+            recordScalars = d.recordScalars,
             recordKeys = d.recordKeys,
             optionalResult = d.optionalResult,
             boolMask = d.boolMask

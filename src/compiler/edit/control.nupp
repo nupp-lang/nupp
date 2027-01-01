@@ -40,6 +40,7 @@ export type Graph = {
     byteArrays: {[integer]: boolean}?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
+    recordScalars: {[integer]: integer}?,
     optionalResult: boolean?,
     pairResult: boolean?,
     span: boolean?,
@@ -227,7 +228,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     end
     assert(byteMask == (g.byteMask or 0), "byte array parameter mismatch")
     local widths = g.recordWidths or {}
+    local scalars = g.recordScalars or {}
+    for arg, mask in pairs(scalars) do
+        assert(math.type(mask) == "integer" and mask >= 0 and mask >> assert(widths[arg]) == 0)
+    end
     for arg, width in pairs(widths) do
+        assert(scalars[arg] ~= nil, "missing record field types")
         assert(arg >= 1 and arg <= b.arity and width > 0 and width <= flow.MAX_FIELDS)
         assert(not g.waits and not g.byteSpan and not g.span and next(paramsByOwner) == nil)
     end
@@ -415,6 +421,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 local width = assert(widths[op.x + 1], "invalid record argument")
                 local offset = b.numbers[cursor]
                 assert(math.type(offset) == "integer" and offset >= 0 and offset < width)
+                assert(assert(scalars[op.x + 1]) & (1 << offset) ~= 0, "not an i64 field")
                 assert(b.types[op.x + 1] == ir.RECORD)
                 need = valueset.add(need, op.x)
                 if k == flow.SETFIELD then

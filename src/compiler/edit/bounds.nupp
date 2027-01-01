@@ -418,6 +418,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         byteArrays = g.byteArrays,
         byteMask = g.byteMask,
         boolMask = g.boolMask,
+        recordScalars = g.recordScalars,
         recordWidths = g.recordWidths,
         optionalResult = g.optionalResult,
         pairResult = g.pairResult,

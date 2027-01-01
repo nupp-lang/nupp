@@ -1,0 +1,69 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.mixedrecords
+
+local function run(target: native.Target): nil
+    local root = mixedrecords.ROOT
+    local path = ".nupp/mixedrecords_" .. target
+    local work = workspace.open(root, target, 1)
+    local cold = assert(workspace.refresh(work, {mixedrecords = mixedrecords.CLIENT, model = mixedrecords.MODEL}))
+    local name = mixedrecords.UPDATE
+    local probes: {
+        macho.Probe
+    } = {
+        {
+            name = name,
+            x = 0,
+            y = 0,
+            recordX = {0, 91, 7, math.mininteger},
+            alias = true,
+            mode = "finish",
+            report = true
+        },
+        {
+            name = name,
+            x = 0,
+            y = 0,
+            recordX = {0, 91, 7, -42},
+            recordY = {0, math.maxinteger, 45, 99},
+            mode = "finish",
+            report = true
+        }
+    }
+
+    local function check(image: link.Executable, other: integer): nil
+        link.verify(image)
+        arrayprobes.launch(
+            image.path,
+            arrayprobes.record(math.mininteger, task.DONE, 0) .. arrayprobes.record(other, task.DONE, 0)
+        )
+    end
+
+    local initial = link.update(path, cold, probes, nil)
+    check(initial, 45)
+    local changed = assert(workspace.edit(work, "model", mixedrecords.editedModel()))
+    assert(table.concat(changed.selected) == name)
+    local patched = link.update(path, changed, probes, initial)
+    check(patched, math.maxinteger)
+    local restored = assert(workspace.edit(work, "model", mixedrecords.MODEL))
+    check(link.update(path, restored, probes, patched), 45)
+
+    local invalid: {
+        macho.Probe
+    } = {
+        {name = name, x = 0, y = 0, recordX = {1, 91, 7, 42}, alias = true, mode = "finish"},
+        {name = name, x = 0, y = 0, recordX = {0, 91, 7, 42}, recordY = {-1, 10, 45, 99}, mode = "finish"},
+        {name = name, x = 0, y = 0, recordX = {91, 7, 42}, alias = true, mode = "finish"}
+    }
+    for _, probe in ipairs(invalid) do
+        assert(not pcall(link.update, path .. "_invalid", restored, {probe}, nil))
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

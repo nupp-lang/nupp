@@ -281,7 +281,10 @@ end
 local function recordKey(p: macho.Probe, entry: session.Entry): string
     local widths, keys = entry.recordWidths, entry.recordKeys
     if not widths then
-        assert(not keys and not p.recordX and not p.recordY, "unexpected record argument for " .. p.name)
+        assert(
+            not keys and not entry.recordScalars and not p.recordX and not p.recordY,
+            "unexpected record argument for " .. p.name
+        )
         return ""
     end
     local arity = assert(entry.arity)
@@ -318,8 +321,13 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
         end
         if width then
             assert(key and width > 0 and items and #items == width and value == 0, "wrong record width for " .. p.name)
+            local mask = assert(assert(entry.recordScalars)[position])
             for i = 1, width do
                 assert(items[i] ~= nil, "missing record word for " .. p.name)
+                -- Probe inputs cannot manufacture a managed reference.
+                if mask & (1 << (i - 1)) == 0 then
+                    assert(items[i] == 0, "expected zero placeholder for opaque field in " .. p.name)
+                end
             end
             parts[#parts + 1] = binary.word(#key) .. key .. argumentKey(items)
         else

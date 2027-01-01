@@ -57,6 +57,7 @@ export type RecordField = {
 export type Declaration = {
     slot: integer?,
     recordWidths: {[integer]: integer}?,
+    recordScalars: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     recordFields: {[string]: RecordField}?,
     byteSpan: boolean?,
@@ -459,7 +460,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}): Action
         return {kind = "call", key = key, callee = key, fields = {}, args = {argument}}
     elseif c.token.text == "+=" or c.token.text == "-=" then
         local op = advance(c)
-        if not key.text:match("^[%a_][%w_]*$") and not key.text:match("^[%a_][%w_]*%.[%a_][%w_]*$") then
+        if key.index or not key.text:match("^[%a_]") then
             reject(c.source, key.at, "expected a scalar or field assignment")
         end
         args[1] = {left = key, right = infix.parse(c), op = op.text:sub(1, 1), operatorAt = op.at}

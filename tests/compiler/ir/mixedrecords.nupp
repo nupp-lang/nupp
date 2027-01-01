@@ -1,0 +1,101 @@
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "mixedrecords"
+export const UPDATE = ROOT .. ".update"
+export const MODEL = [[local struct Point
+    value: i64
+end
+
+local struct Pair
+    marker: i64
+    point: Point
+end
+
+export record Row
+    cache: Array<i64>
+    pair: Pair
+    stamp: i64
+end]]
+
+export const CLIENT = [[import model
+
+export function update(left: model.Row, right: model.Row): i64
+    left.pair.point.value = left.stamp
+    return right.pair.point.value
+end
+
+export function identity(x: i64): i64
+    return x
+end]]
+
+export function editedModel(): string
+    local edited = MODEL:gsub("marker: i64\n    point: Point", "point: Point\n    marker: i64")
+    return edited
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected scalar call " .. name)
+end
+
+export function adoption(): nil
+    local inputs: modules.Sources = {mixedrecords = CLIENT, model = MODEL}
+    local work = workspace.open(ROOT, "arm64", 1)
+    local original = assert(workspace.refresh(work, inputs))
+    local declaration = modules.resolve(ROOT, inputs)[1]
+    assert(declaration.name == UPDATE)
+    local graph = sourcegraph.lower(declaration)
+    local widths = assert(graph.recordWidths)
+    assert(widths[1] == 4 and widths[2] == 4)
+    control.verify(graph, {})
+
+    local first, second = {0, 91, 7, -42}, {0, 10, 45, 99}
+    local value, site = control.evaluate(graph, 0, 0, unreachable, {first, second})
+    assert(value == 45 and site == 0 and first[3] == -42 and second[3] == 45)
+    assert(first[1] == 0 and first[2] == 91 and first[4] == -42)
+    first[3], first[4] = 7, math.mininteger
+    value, site = control.evaluate(graph, 0, 0, unreachable, {first, first})
+    assert(value == math.mininteger and site == 0 and first[3] == math.mininteger)
+
+    local reads: integer, writes: integer = 0, 0
+    for i, op in ipairs(graph.body.operations) do
+        if op.kind == flow.GETFIELD or op.kind == flow.SETFIELD then
+            local old = graph.body.numbers[i]
+            graph.body.numbers[i] = 0
+            assert(not pcall(control.verify, graph, {}), "accepted hidden field access")
+            graph.body.numbers[i] = old
+            if op.kind == flow.GETFIELD then
+                reads += 1
+            else
+                writes += 1
+            end
+        end
+    end
+    assert(reads == 2 and writes == 1)
+    control.verify(graph, {})
+
+    local changed = assert(workspace.edit(work, "model", editedModel()))
+    assert(table.concat(changed.selected) == UPDATE)
+    assert(changed.entries[1].key ~= original.entries[1].key)
+    assert(changed.entries[1].code ~= original.entries[1].code)
+    assert(changed.entries[2].code == original.entries[2].code)
+
+    for _, body in ipairs({
+        "return left.cache",
+        "left.cache = 1\n    return 0",
+        "return left.pair",
+        "left.pair.point = 1\n    return 0",
+        "return left.cache.value"
+    }) do
+        local bad = "import model\nexport function update(left: model.Row): i64\n    " .. body .. "\nend"
+        assert(not pcall(workspace.edit, work, ROOT, bad), body)
+        assert(work.current == changed)
+    end
+    local restored = assert(workspace.edit(work, "model", MODEL))
+    assert(restored.entries[1].key == original.entries[1].key)
+    assert(restored.entries[1].code == original.entries[1].code)
+    workspace.close(work)
+end
