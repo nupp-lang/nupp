@@ -256,7 +256,7 @@ local function identity(
         parts[#parts + 1] = "borrowed-u8-v1"
     end
     if d.textInput then
-        parts[#parts + 1] = "borrowed-utf8-v1"
+        parts[#parts + 1] = "borrowed-utf8-v2"
     end
     for _, input in ipairs(d.inputs) do
         parts[#parts + 1] = input

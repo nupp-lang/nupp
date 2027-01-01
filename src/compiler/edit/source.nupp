@@ -362,28 +362,32 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             known[key.text] = true
             local typed = public or c.text == ":"
             local stringType = false
+            local mapStrings: boolean? = nil
             if typed then
                 expect(c, ":")
                 if c.text == "Map" then
-                    local entries, stringValues = mapliteral.parse(c)
-                    constants[
-                        #constants + 1
-                    ] = {
-                        name = key,
-                        public = public,
-                        typed = true,
-                        value = key,
-                        entries = entries,
-                        stringValues = stringValues or nil
-                    }
-                    continue
-                end
-                stringType = take(c, "string")
-                if not stringType then
+                    mapStrings = mapliteral.annotation(c)
+                elseif take(c, "string") then
+                    stringType = true
+                else
                     expect(c, "i64")
                 end
             end
             expect(c, "=")
+            if mapStrings ~= nil or not typed and c.text == "{" then
+                local entries = mapliteral.parse(c, typed)
+                constants[
+                    #constants + 1
+                ] = {
+                    name = key,
+                    public = public,
+                    typed = typed,
+                    value = key,
+                    entries = entries,
+                    stringValues = mapStrings or nil
+                }
+                continue
+            end
             if stringType or not typed and c.literal ~= nil then
                 local literal = c.literal ~= nil and advance(c) or operand(c)
                 constants[

@@ -155,6 +155,7 @@ local function exactBytes(target: native.Target): nil
     if "café" == value then return 1 end
     if value == "a\0b" then return 2 end
     if "" == value then return 3 end
+    if value == "Q\0é" then return 6 end
     if value ~= "prefix" then return 4 end
     return 5
 end
@@ -162,8 +163,8 @@ export function integerValue(value: i64): i64 return value end]]
     }
     local work = workspace.open("exact", target, 1)
     local revision = assert(workspace.refresh(work, files))
-    local values: {string} = {"café", "a\0b", "", "cafe", "a\0c", "prefiy", "prefix"}
-    local results: {integer} = {1, 2, 3, 4, 4, 4, 5}
+    local values: {string} = {"café", "a\0b", "", "cafe", "a\0c", "prefiy", "prefix", "Q\0é", "Q\0è", "café!"}
+    local results: {integer} = {1, 2, 3, 4, 4, 4, 5, 6, 4, 4}
     local probes: {macho.Probe} = {}
     local expected = ""
     for i, value in ipairs(values) do
@@ -182,10 +183,10 @@ export function integerValue(value: i64): i64 return value end]]
     workspace.close(work)
 end
 
--- The early failures must jump past the remaining byte tests. This
+-- The early failures must jump past the remaining word and byte tests. This
 -- distance exceeds the x64 short branch range even after relaxation.
 local function longLiteral(target: native.Target): nil
-    local value = string.rep("1234567", 6)
+    local value = string.rep("1234567", 12) .. "end"
     local text = [[export function match(s: string): i64
     if s == "]]
         .. value
@@ -244,7 +245,7 @@ local function staticResults(target: native.Target): nil
     local entry = root .. ".simple"
     local path = ".nupp/escape_text_" .. target
     local work = workspace.open(root, target, 1)
-    local revision = assert(workspace.refresh(work, {escapes = realmodules.migrate(link.read("bench/escapes.nupp"))}))
+    local revision = assert(workspace.refresh(work, {escapes = link.read("bench/escapes.nupp")}))
     local values: {string} = {"a", "b", "f", "n", "r", "t", "v", "\\", "\"", "'", "unknown", ""}
     for i = 1, #values, 2 do
         local probes: {macho.Probe} = {}
