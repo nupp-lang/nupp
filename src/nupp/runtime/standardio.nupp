@@ -54,7 +54,7 @@ import nupp
 import io.internal.pathtypes
 import io.internal.uritypes
 import nupp.internal.loading
-import io.internal.process.{Options}
+import io.internal.process.{Options, Process}
 -- The process type is published from here; only types are named, so nothing is loaded.
 export io.internal.process.{Process}
 
