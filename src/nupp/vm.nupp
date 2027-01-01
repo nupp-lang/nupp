@@ -1,6 +1,6 @@
 @!internal
 
-const provider = require("nupp.runtime.provider.coregames")
+import nupp.runtime.provider.coregames
 
-export const spawn = provider.spawn
-export const Recording = provider.Recording
+export const spawn = coregames.spawn
+export const Recording = coregames.Recording

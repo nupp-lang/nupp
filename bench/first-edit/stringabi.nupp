@@ -2,7 +2,8 @@
 import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.arithmetic
-import compiler.edit.binary
+import compiler.edit.seedpad
+import compiler.edit.packedfields
 import compiler.edit.bitwise
 import bench.escapes
 import compiler.edit.link
@@ -26,7 +27,7 @@ local function launch(exe: link.Executable, expected: string): nil
 end
 
 local function result(kind: integer?): string
-    return binary.wide(kind or 0) .. binary.wide(kind and 1 or 0)
+    return packedfields.wide(kind or 0) .. packedfields.wide(kind and 1 or 0)
 end
 
 local function edit(
@@ -126,7 +127,7 @@ export function integerValue(value: i64): i64 return value end]]
     local expected = ""
     for i, value in ipairs(values) do
         probes[#probes + 1] = {name = "exact.classify", x = 0, y = 0, text = value}
-        expected ..= binary.wide(results[i])
+        expected ..= packedfields.wide(results[i])
     end
     local exe = link.update(path, revision, probes, nil)
     launch(exe, expected)
@@ -136,7 +137,7 @@ export function integerValue(value: i64): i64 return value end]]
     local repeated = assert(workspace.refresh(work, files))
     local updated = link.update(path, repeated, probes, exe)
     assert(updated.probes ~= exe.probes)
-    launch(updated, binary.wide(4) .. expected:sub(9))
+    launch(updated, packedfields.wide(4) .. expected:sub(9))
     workspace.close(work)
 end
 
@@ -157,7 +158,7 @@ end]]
         probes[#probes + 1] = {name = "wide.match", x = 0, y = 0, text = input}
     end
     local path = ".nupp/long_text_" .. target
-    launch(link.update(path, revision, probes, nil), binary.wide(1) .. string.rep(binary.wide(0), 3))
+    launch(link.update(path, revision, probes, nil), packedfields.wide(1) .. string.rep(packedfields.wide(0), 3))
     workspace.close(w)
 end
 
@@ -192,7 +193,9 @@ export function ordinary(x: i64): i64 return x end]]
 end
 
 local function stringRow(value: string?): string
-    return binary.wide(value and 1 or 0) .. binary.wide(value and #value or 0) .. binary.pad((value or ""):sub(1, 8), 8)
+    return packedfields.wide(
+        value and 1 or 0
+    ) .. packedfields.wide(value and #value or 0) .. seedpad.pad((value or ""):sub(1, 8), 8)
 end
 
 local function staticResults(target: native.Target): nil

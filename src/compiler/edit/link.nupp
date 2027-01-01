@@ -1,7 +1,10 @@
 -- Development linking on Darwin. Never modify a live executable. Clone its
 -- inode, replace the changed ranges, sign and verify, then publish by rename.
+import compiler.edit.nameguards
 import compiler.edit.adhoc
 import compiler.edit.binary
+import compiler.edit.seedpad
+import compiler.edit.packedfields
 import compiler.edit.flow
 import compiler.edit.macho
 import compiler.edit.native
@@ -54,21 +57,22 @@ export function verify(exe: Executable): nil
     assert(read(exe.path) == exe.contents, "executable changed since linking")
 end
 
-local function probeIndex(r: session.Revision): ({[string]: integer}, boolean)
+local function probeIndex(r: session.Revision): ({[string]: integer}, boolean, boolean)
     local index = r.index
     if index then
-        return index.byName, index.growthCount > 0
+        return index.byName, index.growthCount > 0, index.digestCount > 0
     end
 
     -- Synthetic revisions can supply just the entries.
     local byName: {[string]: integer} = {}
-    local growth = false
+    local growth, digest = false, false
     for i, entry in ipairs(r.entries) do
         byName[entry.name] = i
+        digest = digest or entry.digest == true
         growth = growth or entry.growth == true or entry.arrayResult ~= nil
     end
 
-    return byName, growth
+    return byName, growth, digest
 end
 
 local function revisionSlots(r: session.Revision): native.Slots
@@ -91,7 +95,8 @@ local function cold(
     r: session.Revision,
     probes: {macho.Probe},
     path: string,
-    growth: boolean
+    growth: boolean,
+    digest: boolean
 ): (integer, integer, integer)
     local slots = revisionSlots(r)
     local fragments: {string} = {}
@@ -99,10 +104,10 @@ local function cold(
     for i, entry in ipairs(r.entries) do
         assert(slots[entry.name] == macho.SLOT + written, "inconsistent fragment address")
         local extent = session.extent(entry.code)
-        fragments[i] = binary.pad(entry.code, extent)
+        fragments[i] = seedpad.pad(entry.code, extent)
         written += extent
     end
-    local object = macho.object(r.target, slots, probes, fragments, growth)
+    local object = macho.object(r.target, slots, probes, fragments, growth, digest)
     publish(path .. ".o", object)
     shell(
         "/usr/bin/ld -arch "
@@ -130,7 +135,7 @@ local function patch(r: session.Revision, base: Executable, path: string, costs:
         assert(previous.name == entry.name and previousSlots[entry.name] == address, "fragment moved without relink")
         assert(session.extent(entry.code) == session.extent(previous.code), "fragment resized without relink")
         local count = math.max(#previous.code, #entry.code)
-        changes[#changes + 1] = {at = base.start + address, data = binary.pad(entry.code, count)}
+        changes[#changes + 1] = {at = base.start + address, data = seedpad.pad(entry.code, count)}
         written += count
     end
     table.sort(changes, function(a: adhoc.Range, b: adhoc.Range): boolean
@@ -167,11 +172,11 @@ end
 
 local function argumentKey(items: {integer}?): string
     if not items then
-        return binary.word(-1)
+        return packedfields.word(-1)
     end
-    local data = binary.word(#items)
+    local data = packedfields.word(#items)
     for _, item in ipairs(items) do
-        data ..= binary.wide(item)
+        data ..= packedfields.wide(item)
     end
 
     return data
@@ -187,19 +192,29 @@ local function validateBytes(items: {integer}?, name: string): nil
 end
 
 local function extraKey(p: macho.Probe, words: integer): string
-    local z, w = p.z, p.w
-    assert((z ~= nil) == (words >= 3) and (w ~= nil) == (words == 4), "wrong scalar arity for " .. p.name)
+    local z, w, fifth = p.z, p.w, p.fifth
+    assert(
+        (z ~= nil) == (words >= 3) and (w ~= nil) == (words >= 4) and (fifth ~= nil) == (words == 5),
+        "wrong scalar arity for " .. p.name
+    )
     if z == nil then
         return ""
     elseif w == nil then
-        return "3" .. binary.wide(z)
+        return "3" .. packedfields.wide(z)
+    elseif fifth ~= nil then
+        return "5" .. packedfields.wide(z) .. packedfields.wide(w) .. packedfields.wide(fifth)
     end
 
-    return "4" .. binary.wide(z) .. binary.wide(w)
+    return "4" .. packedfields.wide(z) .. packedfields.wide(w)
+end
+
+local function checkBoolean(value: integer, name: string): nil
+    assert(math.type(value) == "integer" and (value == 0 or value == 1), "expected a boolean argument for " .. name)
 end
 
 local function scalarKey(p: macho.Probe, entry: session.Entry): string
     local arity, bools = entry.arity or 2, entry.boolMask or 0
+    assert(arity <= 4 and p.fifth == nil, "unexpected fifth argument for " .. p.name)
     local text = p.text
     local span = p.byteSpan
     if entry.byteSpan then
@@ -233,12 +248,12 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
                 "wrong byte destination arguments for " .. p.name
             )
             if start ~= nil then
-                trailing = binary.wide(start)
+                trailing = packedfields.wide(start)
             end
         else
             trailing = extraKey(p, logical + 1)
         end
-        return "byte span" .. binary.word(logical) .. binary.word(#span) .. span .. trailing
+        return "byte span" .. packedfields.word(logical) .. packedfields.word(#span) .. span .. trailing
     end
     assert(span == nil, "unexpected byte span argument for " .. p.name)
     if entry.textInput then
@@ -258,7 +273,7 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
             "wrong text arguments for " .. p.name
         )
         assert(utf8scan.invalidOffset(text) == #text, "invalid UTF-8 argument for " .. p.name)
-        return "text" .. binary.word(#text) .. text
+        return "text" .. packedfields.word(#text) .. text
     end
     assert(text == nil, "unexpected text argument for " .. p.name)
     local extra = extraKey(p, arity)
@@ -275,7 +290,7 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
         local values: {integer} = {p.x, p.y, p.z or 0, p.w or 0}
         for i = 1, arity do
             if bools & (1 << (i - 1)) ~= 0 then
-                assert(values[i] == 0 or values[i] == 1, "expected a boolean argument for " .. p.name)
+                checkBoolean(values[i], p.name)
             end
         end
     end
@@ -283,54 +298,111 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
     return extra
 end
 
-local function recordWords(name: string, items: {integer}, width: integer, mask: integer): string
+local function recordWords(name: string, items: {integer}, width: integer, mask: integer, flags: integer): string
     assert(width > 0 and width <= flow.MAX_FIELDS and #items == width, "wrong record width for " .. name)
-    assert(mask >= 0 and mask >> width == 0)
+    assert(mask >= 0 and flags >= 0 and (mask | flags) >> width == 0 and mask & flags == 0)
     for i in pairs(items) do
         assert(math.type(i) == "integer" and i >= 1 and i <= width, "extra record word for " .. name)
     end
     for i = 1, width do
         assert(math.type(items[i]) == "integer", "missing record word for " .. name)
-        if mask & (1 << (i - 1)) == 0 then
+        local bit = 1 << (i - 1)
+        if flags & bit ~= 0 then
+            checkBoolean(items[i], name)
+        elseif mask & bit == 0 then
             assert(items[i] == 0, "expected zero placeholder for opaque field in " .. name)
         end
     end
 
-    return argumentKey(items)
+    return packedfields.word(mask) .. packedfields.word(flags) .. argumentKey(items)
+end
+
+local function recordArraysKey(
+    name: string,
+    arrays: macho.Children?,
+    width: integer,
+    mask: integer,
+    maps: integer
+): string
+    if not arrays then
+        assert(mask == 0, "missing record arrays for " .. name)
+        return packedfields.word(0)
+    end
+    assert(mask > 0 and mask >> width == 0, "unexpected record arrays for " .. name)
+    for field in pairs(arrays) do
+        assert(math.type(field) == "integer" and field >= 1 and field <= width)
+        assert(mask & (1 << (field - 1)) ~= 0, "unexpected array field for " .. name)
+    end
+    local data = packedfields.word(mask) .. packedfields.word(maps)
+    for field = 1, width do
+        if mask & (1 << (field - 1)) ~= 0 then
+            local items = assert(arrays[field], "missing array field for " .. name)
+            if maps & (1 << (field - 1)) ~= 0 then
+                macho.requireMapStorage(items)
+            else
+                for i in pairs(items) do
+                    assert(math.type(i) == "integer" and i >= 1 and i <= #items)
+                end
+                for i = 1, #items do
+                    assert(math.type(items[i]) == "integer", "expected an i64 element for " .. name)
+                end
+            end
+            data ..= argumentKey(items)
+        end
+    end
+
+    return data
 end
 
 local function recordKey(p: macho.Probe, entry: session.Entry): string
     local widths, keys, links = entry.recordWidths, entry.recordKeys, entry.recordLinks
-    assert(not p.childrenX or p.recordX, "unexpected first record children for " .. p.name)
-    assert(not p.childrenY or (p.recordY and not p.alias), "unexpected second record children for " .. p.name)
+    local flags, arrayMasks = entry.recordFlags, entry.recordArrays
+    local bools = entry.boolMask or 0
+    assert(not (p.childrenX or p.arraysX) or p.recordX, "unexpected first record children for " .. p.name)
+    assert(
+        not (p.childrenY or p.arraysY) or (p.recordY and not p.alias),
+        "unexpected second record children for " .. p.name
+    )
     if not widths then
         assert(
-            not keys and not entry.recordScalars and not links and not p.recordX and not p.recordY,
+            not keys
+            and not entry.recordScalars
+            and not flags
+            and not links
+            and not arrayMasks
+            and not entry.recordMaps
+            and not p.recordX
+            and not p.recordY,
             "unexpected record argument for " .. p.name
         )
         return ""
     end
     local arity = assert(entry.arity)
-    assert(keys and (arity == 1 or arity == 2) and (widths[1] or widths[2]))
+    assert(keys and arity >= 1 and arity <= 5 and (widths[1] or widths[2]))
+    if entry.optionalResult then
+        assert(arity == 5 and widths[1] and not widths[2] and not entry.pairResult and not entry.arrayResult)
+    end
+    for position in pairs(widths) do
+        assert(position >= 1 and position <= 2 and position <= arity)
+    end
     assert(
         p.mode == "finish"
         and not p.transfer
-        and not p.countFrees
-        and p.z == nil
-        and p.w == nil
+        and (not p.countFrees or p.arraysX or p.arraysY)
+        and (arity <= 2 or bools == 0)
         and p.text == nil
         and p.byteSpan == nil
         and not p.xs
         and not p.ys
         and not p.textResult
         and (entry.arrayMask or 0) == 0
-        and (entry.boolMask or 0) == 0
-        and (arity == 2 or (not p.recordY and p.y == 0)),
+        and bools >> arity == 0
+        and (arity >= 2 or (not p.recordY and p.y == 0)),
         "wrong record arguments for " .. p.name
     )
     if p.alias then
         assert(
-            arity == 2 and widths[1] and widths[1] == widths[2] and keys[1] == keys[2] and p.recordX and not p.recordY,
+            arity >= 2 and widths[1] and widths[1] == widths[2] and keys[1] == keys[2] and p.recordX and not p.recordY,
             "incompatible record alias for " .. p.name
         )
     end
@@ -339,18 +411,38 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
             assert(position >= 1 and position <= arity and widths[position])
         end
     end
-    local parts: {string} = {"record"}
-    for position = 1, arity do
+    if flags then
+        for position, mask in pairs(flags) do
+            assert(position >= 1 and position <= arity and widths[position] and mask > 0)
+        end
+    end
+    if arrayMasks then
+        for position, mask in pairs(arrayMasks) do
+            assert(widths[position] and math.type(mask) == "integer" and mask > 0)
+        end
+    end
+    local maps = entry.recordMaps or {}
+    for position, bits in pairs(maps) do
+        assert(math.type(bits) == "integer" and bits > 0 and bits & assert(assert(arrayMasks)[position]) == bits)
+    end
+    assert(not p.alias or maps[1] == maps[2], "incompatible map field aliases")
+    local parts: {string} = {"record", packedfields.word(bools)}
+    for position = 1, math.min(arity, 2) do
         local width, key = widths[position], keys[position]
         local value = position == 1 and p.x or p.y
-        local items, children = p.recordX, p.childrenX
+        local items, children, arrays = p.recordX, p.childrenX, p.arraysX
         if position == 2 and not p.alias then
-            items, children = p.recordY, p.childrenY
+            items, children, arrays = p.recordY, p.childrenY, p.arraysY
         end
+        local booleanArg = bools & (1 << (position - 1)) ~= 0
         if width then
-            assert(key and items and value == 0, "wrong record width for " .. p.name)
+            assert(not booleanArg and key and items and value == 0, "wrong record width for " .. p.name)
             local mask = assert(assert(entry.recordScalars)[position])
-            parts[#parts + 1] = binary.word(#key) .. key .. recordWords(p.name, items, width, mask)
+            local fieldsMask = flags and flags[position] or 0
+            parts[#parts + 1] = packedfields.word(#key) .. key .. recordWords(p.name, items, width, mask, fieldsMask)
+            local arrayMask = arrayMasks and arrayMasks[position] or 0
+            assert((mask | fieldsMask) & arrayMask == 0, "array overlaps scalar field")
+            parts[#parts + 1] = recordArraysKey(p.name, arrays, width, arrayMask, maps[position] or 0)
             local fields = links and links[position]
             assert((fields ~= nil) == (children ~= nil), "wrong record children for " .. p.name)
             if fields and children then
@@ -359,36 +451,62 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
                 end
                 for field in pairs(fields) do
                     assert(math.type(field) == "integer" and field >= 1 and field <= width)
-                    assert(mask & (1 << (field - 1)) == 0, "child overlaps scalar field")
+                    assert((mask | fieldsMask | arrayMask) & (1 << (field - 1)) == 0, "record fields overlap")
                 end
                 -- Use the launcher's field order regardless of map insertion order.
                 for field = 1, width do
                     local child = fields[field]
                     if child then
                         local data = assert(children[field], "missing record child for " .. p.name)
-                        parts[#parts + 1] = binary.word(field) .. recordWords(p.name, data, child.width, child.scalars)
+                        parts[
+                            #parts + 1
+                        ] = packedfields.word(
+                            field
+                        ) .. recordWords(p.name, data, child.width, child.scalars, child.flags or 0)
                     end
                 end
             end
-            parts[#parts + 1] = binary.word(0)
+            parts[#parts + 1] = packedfields.word(0)
         else
             assert(not key and not items, "unexpected record argument for " .. p.name)
-            parts[#parts + 1] = binary.word(-1)
+            if booleanArg then
+                checkBoolean(value, p.name)
+            end
+            parts[#parts + 1] = packedfields.word(-1)
         end
     end
 
-    return table.concat(parts)
+    return table.concat(parts) .. extraKey(p, arity)
 end
 
-local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, boolean)
-    local byName, growth = probeIndex(r)
+local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, boolean, boolean)
+    local byName, growth, digest = probeIndex(r)
     local count = probes[1] and probes[1].countFrees == true
     local parts: {string} = {count and "count" or growth and "grow" or "fixed"}
+    if digest then
+        assert(growth)
+        parts[1] = "digest " .. parts[1]
+    end
     local extended = false
     for i, p in ipairs(probes) do
         assert((p.countFrees == true) == count and (not count or growth and p.report and p.mode == "finish"))
-        local mask = ((p.xs or p.byteSpan) and 1 or 0) | ((p.ys or (p.alias and not p.recordX)) and 2 or 0)
+        local mask = ((p.wordMap or p.xs or p.byteSpan) and 1 or 0) | ((p.ys or (p.alias and not p.recordX)) and 2 or 0)
         local entry = r.entries[assert(byName[p.name], "unknown entry point")]
+        assert(not p.reportBytes or entry.digest, "expected digest entry for " .. p.name)
+        if entry.digest then
+            assert(digest and entry.byteSpan and entry.arity == 1 and p.arrayResult == "bytes" and not p.pairResult)
+        end
+        assert((entry.wordMapMask or 0) == (p.wordMap and 1 or 0), "wrong borrowed map ABI for " .. p.name)
+        if p.wordMap then
+            macho.requireWordMap(p, growth)
+            assert(
+                (entry.arity == 2 or entry.arity == 1 and p.y == 0)
+                and (entry.boolMask or 0) == 0
+                and not entry.byteSpan
+                and not entry.textInput,
+                "expected a borrowed HashMap<i64, i64> and at most one i64 for " .. p.name
+            )
+        end
         local bytes_ = p.byteMask or 0
         assert(bytes_ == (entry.byteMask or 0) and bytes_ & mask == bytes_, "wrong byte array ABI for " .. p.name)
         assert(not p.alias or bytes_ == 0 or bytes_ == 3, "cannot alias arrays of different widths")
@@ -398,7 +516,15 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         if bytes_ & 2 ~= 0 then
             validateBytes(p.ys, p.name)
         end
-        assert(p.arrayResult == entry.arrayResult, "wrong array result ABI for " .. p.name)
+        assert(
+            not entry.managedRecord and p.recordResult == entry.recordResult and p.recordSize == entry.recordSize,
+            "wrong record result ABI for " .. p.name
+        )
+        if p.recordResult then
+            assert(entry.arrayResult == "i64" and entry.arity == 1 and (entry.boolMask or 0) == 0)
+        else
+            assert(not p.recordSize and p.arrayResult == entry.arrayResult, "wrong array result ABI for " .. p.name)
+        end
         assert((p.textResult == true) == (entry.textResult == true), "wrong text result ABI for " .. p.name)
         assert((p.optionalResult == true) == (entry.optionalResult == true), "wrong optional result ABI for " .. p.name)
         assert((p.pairResult == true) == (entry.pairResult == true), "wrong result pair ABI for " .. p.name)
@@ -419,10 +545,18 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             extra == "" or ((mask == 0 or entry.byteSpan) and not p.transfer) or macho.wideArray(p),
             "invalid extra arguments"
         )
-        if p.arrayResult then
+        if p.recordResult then
             macho.requireArrayResult(p, growth)
-            if p.arrayResult == "bytes" then
-                assert(entry.arity == 1, "expected a unary bytes constructor for " .. p.name)
+            extra = "record result:" .. packedfields.word(assert(p.recordSize)) .. assert(p.recordResult)
+        elseif p.arrayResult then
+            macho.requireArrayResult(p, growth)
+            if entry.byteSpan then
+                assert(entry.digest or entry.arity == 2, "expected a byte span and integer for " .. p.name)
+            elseif p.arrayResult == "bytes" then
+                assert(
+                    entry.arity == 1 and (entry.boolMask or 0) == 0,
+                    "expected a unary bytes constructor for " .. p.name
+                )
             end
             extra = "array result:" .. p.arrayResult .. ":" .. extra
         end
@@ -445,7 +579,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
                 and p.z == nil
                 and p.w == nil
                 and (arity == 2 or p.y == 0)
-            local array = (arity == 3 or arity == 4) and macho.wideArray(p)
+            local array = p.arrayResult == "bytes" or (arity == 3 or arity == 4) and macho.wideArray(p)
             assert(
                 (entry.byteSpan and p.byteSpan ~= nil or scalar or array)
                 and p.mode == "finish"
@@ -463,8 +597,10 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             )
             extra = "text result" .. extra
         end
-        if bytes_ ~= 0 then
-            extra = "byte arrays" .. binary.word(bytes_) .. extra
+        if p.wordMap then
+            extra = "word map" .. packedfields.word(assert(entry.arity))
+        elseif bytes_ ~= 0 then
+            extra = "byte arrays" .. packedfields.word(bytes_) .. extra
         end
         if extra ~= "" then
             extended = true
@@ -472,43 +608,43 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         parts[
             i + 1
         ] = argumentKey(
-            p.xs
+            p.wordMap or p.xs
         ) .. argumentKey(
             p.ys
         ) .. (
             p.alias and "a" or "b"
         ) .. (
-            p.report and "report" or ""
+            p.reportBytes and "reportBytes" or p.report and "report" or ""
         ) .. (
             p.mode or ""
-        ) .. "\0" .. binary.word(
+        ) .. "\0" .. packedfields.word(
             #p.name
-        ) .. p.name .. binary.wide(
+        ) .. p.name .. packedfields.wide(
             p.x
-        ) .. binary.wide(p.y) .. binary.wide(p.iterations or 0) .. (p.transfer or "") .. extra
+        ) .. packedfields.wide(p.y) .. packedfields.wide(p.iterations or 0) .. (p.transfer or "") .. extra
     end
 
     if extended then
         parts[1] = "extended " .. parts[1]
         for i = 2, #parts do
-            parts[i] = binary.word(#parts[i]) .. parts[i]
+            parts[i] = packedfields.word(#parts[i]) .. parts[i]
         end
     end
 
-    return binary.digest(table.concat(parts)), growth
+    return binary.digest(table.concat(parts)), growth, digest
 end
 
 export function update(path: string, r: session.Revision, probes: {macho.Probe}, base: Executable?): Executable
-    assert(path:match("^[%w_./]+$"), "expected a simple development path")
+    assert(nameguards.path(path), "expected a simple development path")
     local costs: Costs = {cloneMs = 0, checkMs = 0, writeMs = 0, sealMs = 0, hashBytes = 0}
     local contents: string? = nil
     local began = os.monotonic()
-    local key, growth = probeKey(probes, r)
+    local key, growth, digest = probeKey(probes, r)
     local start: integer, written: integer, bytesRead: integer = 0, 0, 0
     local pending = path .. ".next"
     assert(not base or r.layoutChanged or base.revision.entries == r.parent, "stale link base")
     if base == nil or r.layoutChanged or key ~= base.probes or path ~= base.path then
-        start, written, bytesRead = cold(r, probes, pending, growth)
+        start, written, bytesRead = cold(r, probes, pending, growth, digest)
     else
         start, bytesRead = base.start, #base.contents
         if #r.changed == 0 then

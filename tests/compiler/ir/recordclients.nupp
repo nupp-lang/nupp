@@ -1,0 +1,347 @@
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.allocation
+import compiler.edit.locationcheck
+import compiler.edit.machine
+import compiler.edit.localrecords
+import compiler.edit.modules
+import tests.compiler.ir.mapgraphs
+import compiler.edit.workspace
+import tests.compiler.ir.recordcalls
+import tests.compiler.ir.recordresults
+
+export const ROOT = "recordclients"
+export const TWICE = ROOT .. ".twice"
+export const BUMP = ROOT .. ".bump"
+export const OBSERVED = ROOT .. ".observed"
+export const WIDE = ROOT .. ".wide"
+export const APPLY = "recordapply.apply"
+export const PAIR = ROOT .. ".pair"
+export const MODEL = "recordfieldmodel"
+export const SWAPPED = "export record Pair second: i64 first: i64 end"
+const FACTORY = "recordfieldfactory"
+const PRODUCER = recordresults.FACTORY
+const NEW = recordresults.NEW
+const CONSUME = recordcalls.CONSUME
+const IMPORT = [[import compiler.edit.budgetfactory
+import compiler.edit.workbudget
+import recordfieldfactory
+import recordapply
+]]
+const CLIENT = IMPORT
+    .. [[
+export function twice(units: i64): i64
+    local b = budgetfactory.new(units)
+    local first = workbudget.consume(b)
+    local second = workbudget.consume(b)
+    return second
+end
+
+export function bump(units: i64): i64
+    local b = budgetfactory.new(units)
+    b.left += 3
+    local _ = workbudget.consume(b)
+    return b.left
+end
+
+export function observed(units: i64): i64
+    local b = budgetfactory.new(units)
+    local before = b.left
+    local _ = workbudget.consume(b)
+    return before - b.left
+end
+
+export function wide(units: i64): i64
+    local b = budgetfactory.new(units)
+    local first = recordapply.apply(b, 1, 2, 3, 4)
+    local second = recordapply.apply(b, first, 6, 7, 8)
+    return second + b.left
+end
+
+export function pair(units: i64): i64
+    local p = recordfieldfactory.new(units)
+    local old = p.second
+    p.second = 17
+    p.second += units
+    return p.first * 100 + p.second + old
+end]]
+
+export function sources(): modules.Sources
+    local edition = realmodules.capture(PRODUCER)
+    edition[ROOT] = CLIENT
+    edition.recordapply = [[import compiler.edit.workbudget
+export function apply(b: workbudget.Budget, a: i64, c: i64, d: i64, e: i64): i64
+    b.left += e
+    return a * 100 + c * 10 + d
+end]]
+    edition[MODEL] = "export record Pair first: i64 second: i64 end"
+    edition[
+        FACTORY
+    ] = [[import recordfieldmodel
+
+export function new(units: i64): recordfieldmodel.Pair
+    return {second = -17, first = units}
+end]]
+
+    return edition
+end
+
+export function bumpSite(): integer
+    local start = assert(CLIENT:find("export function bump", 1, true))
+    return assert(CLIENT:find("+=", start, true)) - start + 1
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function fields(
+    edition: modules.Sources,
+    work: workspace.Workspace,
+    graphs: {[string]: control.Graph},
+    leaves: ir.Signatures
+): nil
+    local bump = assert(graphs[BUMP])
+    local observed = assert(graphs[OBSERVED])
+    local pair = assert(graphs[PAIR])
+    for _, units in ipairs({-5, 0, 17}) do
+        local value, site = evaluator.evaluate(bump, units, 0, unreachable, nil, graphs)
+        assert(site == 0 and value == units + 2)
+        value, site = evaluator.evaluate(observed, units, 0, unreachable, nil, graphs)
+        assert(site == 0 and value == 1)
+        value, site = evaluator.evaluate(pair, units, 0, unreachable, nil, graphs)
+        assert(site == 0 and value == units * 101)
+    end
+    local _, failed = evaluator.evaluate(bump, math.maxinteger, 0, unreachable, nil, graphs)
+    assert(failed == bumpSite())
+
+    local widths, keys = assert(pair.ownedWidths), assert(pair.ownedRecords)
+    assert(widths[1] == 2)
+    widths[1] = 1
+    assert(not pcall(control.verify, pair, leaves), "accepted a field beyond declared width")
+    widths[1] = 2
+    local key = assert(keys[1])
+    keys[1] = "forged"
+    assert(not pcall(control.verify, pair, leaves), "accepted a forged owned layout")
+    keys[1] = key
+    local reads: integer, writes: integer = 0, 0
+    for i, op in ipairs(pair.body.operations) do
+        if op.kind == flow.OWNED_GET or op.kind == flow.OWNED_SET then
+            assert(op.x == 1 and pair.body.names[i] == key)
+            local old = pair.body.numbers[i]
+            pair.body.numbers[i] = 2
+            assert(not pcall(control.verify, pair, leaves), "accepted an out-of-bounds owned field")
+            pair.body.numbers[i] = old
+            if op.kind == flow.OWNED_GET then
+                assert(op.y == -1)
+                reads += 1
+            else
+                assert(op.y >= 0 and old == 1)
+                writes += 1
+            end
+        end
+    end
+    assert(reads >= 3 and writes == 2)
+    control.verify(pair, leaves)
+
+    local before = recordresults.entry(assert(work.current), PAIR)
+    local edited = assert(workspace.edit(work, MODEL, SWAPPED))
+    assert(recordresults.entry(edited, PAIR).key ~= before.key)
+    local changed = table.clone(edition)
+    changed[MODEL] = SWAPPED
+    local updated = mapgraphs.resolve(ROOT, changed, edited)
+    local updatedPair = assert(updated[PAIR])
+    local value, site = evaluator.evaluate(updatedPair, 19, 0, unreachable, nil, updated)
+    assert(site == 0 and value == 1919)
+    local count: integer = 0
+    for i, op in ipairs(updatedPair.body.operations) do
+        if op.kind == flow.OWNED_SET then
+            assert(updatedPair.body.numbers[i] == 0)
+            count += 1
+        end
+    end
+    assert(count == 2)
+    local restored = assert(workspace.edit(work, MODEL, assert(edition[MODEL])))
+    assert(recordresults.entry(restored, PAIR).key == before.key)
+end
+
+local function initializer(program: string, value: string): string
+    local changed, count = program:gsub("{left%s*=%s*units}", value)
+    assert(count == 1)
+    return changed
+end
+
+export function constantFactory(program: string): string
+    return initializer(program, "{left = 11}")
+end
+
+-- Only callers that construct the budget in their own storage depend
+-- on its initializer. A borrower still operates on the same layout.
+local function initializerEdit(edition: modules.Sources, work: workspace.Workspace): nil
+    local original = assert(work.current)
+    local factory = assert(edition[PRODUCER])
+    local files = table.clone(edition)
+    files[PRODUCER] = constantFactory(factory)
+    local changed = assert(workspace.edit(work, PRODUCER, assert(files[PRODUCER])))
+    local selected: {[string]: boolean} = {}
+    for _, name in ipairs(changed.selected) do
+        selected[name] = true
+    end
+    local patched: {[string]: boolean} = {}
+    for _, slot in ipairs(changed.changed) do
+        patched[changed.entries[slot].name] = true
+    end
+    for _, name in ipairs({NEW, TWICE, BUMP, OBSERVED, WIDE}) do
+        local before = recordresults.entry(original, name)
+        local after = recordresults.entry(changed, name)
+        assert(selected[name] and patched[name], name)
+        assert(before.key ~= after.key and before.code ~= after.code, name)
+    end
+    for _, name in ipairs({CONSUME, APPLY, PAIR}) do
+        local before = recordresults.entry(original, name)
+        local after = recordresults.entry(changed, name)
+        assert(not selected[name] and not patched[name], name)
+        assert(before.key == after.key and before.code == after.code, name)
+    end
+
+    local graphs, leaves = mapgraphs.resolve(ROOT, files, changed)
+    assert(not localrecords.constructor(assert(graphs[NEW])))
+    -- A forged local flag cannot replace the constant with the argument.
+    local forged = assert(graphs[TWICE])
+    forged.localRecords = {[1] = true}
+    local selectedBody = machine.select(forged, "arm64", control.verify(forged, leaves))
+    local plan = allocation.allocate(selectedBody)
+    assert(not pcall(locationcheck.check, selectedBody, plan))
+    local other: {[string]: boolean} = {[CONSUME] = true}
+    assert(not pcall(locationcheck.check, selectedBody, plan, other))
+    forged.localRecords = nil
+    local expected: {[string]: integer} = {[TWICE] = 9, [BUMP] = 13, [OBSERVED] = 1, [WIDE] = 12390}
+    for name, answer in pairs(expected) do
+        for _, units in ipairs({math.mininteger, math.maxinteger}) do
+            local value, site = evaluator.evaluate(assert(graphs[name]), units, 0, unreachable, nil, graphs)
+            assert(site == 0 and value == answer, name)
+        end
+    end
+
+    local restored = assert(workspace.edit(work, PRODUCER, factory))
+    assert(#restored.selected == 0 and #restored.entries == #original.entries)
+    for i, before in ipairs(original.entries) do
+        local after = restored.entries[i]
+        assert(after.name == before.name and after.key == before.key and after.code == before.code, before.name)
+    end
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local original = assert(workspace.refresh(work, edition))
+    initializerEdit(edition, work)
+    local graphs, leaves, records = mapgraphs.resolve(ROOT, edition, original)
+    assert(leaves[NEW] == control.RECORD_RESULT and leaves[CONSUME] == control.RECORD_CALL)
+    fields(edition, work, graphs, leaves)
+    local wide = assert(graphs[WIDE])
+    local wideCalls: integer = 0
+    for i, op in ipairs(wide.body.operations) do
+        if op.kind == flow.OWNED_RECORD_CALL then
+            wideCalls += 1
+            assert(wide.body.names[i] == APPLY and wide.body.numbers[i] == 5)
+            local last = wide.body.operations[i - 1]
+            assert(last.kind == flow.CALL_INPUT and last.y == 5)
+            last.y = 4
+            assert(not pcall(control.verify, wide, leaves))
+            last.y = 5
+            wide.body.numbers[i] = 0
+            assert(not pcall(control.verify, wide, leaves))
+            wide.body.numbers[i] = 5
+        end
+    end
+    assert(wideCalls == 2)
+    control.verify(wide, leaves)
+    local result, offset = evaluator.evaluate(wide, 10, 0, unreachable, nil, graphs)
+    assert(result == 12389 and offset == 0)
+    local caller = assert(graphs[TWICE])
+    local callee = assert(graphs[CONSUME])
+    assert(localrecords.constructor(assert(graphs[NEW])))
+    localrecords.mark(caller, {[NEW] = true})
+    local resultCalls: integer, borrowedCalls: integer = 0, 0
+    local owner: integer? = nil
+    for i, op in ipairs(caller.body.operations) do
+        if op.kind == flow.RESULT_CALL then
+            assert(caller.body.names[i] == NEW and caller.body.operations[i - 1].kind == flow.LIST)
+            owner = caller.body.numbers[i]
+            resultCalls += 1
+        elseif op.kind == flow.OWNED_RECORD_CALL then
+            assert(caller.body.names[i] == CONSUME)
+            borrowedCalls += 1
+        end
+    end
+    assert(resultCalls == 1 and borrowedCalls == 2)
+    local id = assert(owner)
+    assert(assert(caller.localRecords)[id])
+    local owned = assert(caller.ownedRecords)
+    local layout = assert(owned[id])
+    assert(layout == records[NEW] and layout == records[CONSUME])
+    owned[id] = "forged"
+    assert(not pcall(control.verify, caller, leaves), "accepted a forged owned record")
+    owned[id] = layout
+    local inputs = assert(caller.recordInputs)
+    for _, target in ipairs({NEW, CONSUME}) do
+        local expected = assert(inputs[target])
+        inputs[target] = "forged"
+        assert(not pcall(control.verify, caller, leaves), target)
+        inputs[target] = expected
+    end
+    control.verify(caller, leaves)
+
+    for _, units in ipairs({2, 1, 0, math.maxinteger}) do
+        local value, site = evaluator.evaluate(caller, units, 0, unreachable, nil, graphs)
+        assert(value == units - 2 and site == 0)
+    end
+    local program = assert(edition[recordcalls.PROVIDER])
+    local direct = recordcalls.failureSite(program)
+    for _, units in ipairs({math.mininteger, math.mininteger + 1}) do
+        local value, site = evaluator.evaluate(caller, units, 0, unreachable, nil, graphs)
+        assert(value == 0 and site == direct + (assert(caller.slot) - assert(callee.slot)) * control.BORROW_SITE)
+    end
+
+    local changed = assert(workspace.edit(work, recordcalls.PROVIDER, recordcalls.edited(program)))
+    assert(#changed.selected == 1 and changed.selected[1] == CONSUME)
+    local repaired = assert(workspace.edit(work, recordcalls.PROVIDER, program))
+    assert(recordresults.entry(repaired, TWICE).key == recordresults.entry(original, TWICE).key)
+
+    local wider = sources()
+    local factory = initializer(assert(wider[PRODUCER]), "{left = units, reserve = 7}")
+    local provider, fields = program:gsub("left:%s*i64", "reserve: i64 left: i64", 1)
+    assert(fields == 1)
+    wider[PRODUCER], wider[recordcalls.PROVIDER] = factory, provider
+    local widened = assert(workspace.refresh(work, wider))
+    assert(recordresults.entry(widened, NEW).recordSize == 2)
+    assert(recordresults.entry(widened, TWICE).key ~= recordresults.entry(original, TWICE).key)
+    local restored = assert(workspace.refresh(work, edition))
+    assert(recordresults.entry(restored, TWICE).key == recordresults.entry(original, TWICE).key)
+
+    local renamed = [[local record Other left: i64 end
+export function new(units: i64): Other
+    return {left = units}
+end]]
+    assert(not pcall(workspace.edit, work, PRODUCER, renamed))
+    assert(work.current == restored)
+    for _, body in ipairs({
+        "local b = budgetfactory.new(units) return #b",
+        "local b = budgetfactory.new(units) b:push(1) return 0",
+        "local b = budgetfactory.new(units) local alias = b local n = workbudget.consume(alias) return n",
+        "local b: Array<i64> = budgetfactory.new(units) return #b",
+        "local n = workbudget.consume(units) return n",
+        "local b = budgetfactory.new(units) return b",
+        "local b = budgetfactory.new(units) return b.unknown",
+        "local b = budgetfactory.new(units) b.unknown = units return 0"
+    }) do
+        local wrong = IMPORT .. "export function bad(units: i64): i64 " .. body .. " end"
+        assert(not pcall(workspace.edit, work, ROOT, wrong), body)
+        assert(work.current == restored)
+    end
+    workspace.close(work)
+end

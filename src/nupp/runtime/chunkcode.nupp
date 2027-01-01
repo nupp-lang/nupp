@@ -8,6 +8,7 @@ by an entry, a number of its own.
 ]]
 import nupp.runtime.hostcalls
 import nupp.runtime.provider.coresystem
+import nupp.internal.loading
 
 --- Whether what this program compiles as it runs is typed IR.
 export const typed: boolean = coresystem.native or os.getenv("NUPP_CHUNKS") == "ir"
@@ -36,7 +37,7 @@ export function install(bytes: string, name: string): integer?
     if bytes:sub(1, #IR) ~= IR then
         return hostcalls.install(bytes)
     end
-    local loader: function(string): any = require
+    local loader: function(string): any = loading.program
     local found, evaluator = pcall(loader, EVALUATOR)
     if not found then
         return nil

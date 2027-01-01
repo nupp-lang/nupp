@@ -11,13 +11,12 @@ Members are the harder half. `m.f` is a field of a module rather than a binding,
 so it has no declaration site of its own until the module that defines it is
 found and asked.
 ]]
-
-local lexer = require("nupp.compiler.syntax.lexer")
-local T = require("nupp.compiler.types")
-local text = require("nupp.tools.lsp.text")
-local tree = require("nupp.tools.lsp.tree")
-local complete = require("nupp.tools.lsp.complete")
-local wire = require("nupp.tools.lsp.wire")
+import nupp.compiler.syntax.lexer
+import nupp.tools.lsp.text
+import nupp.tools.lsp.tree
+import nupp.tools.lsp.complete
+import nupp.tools.lsp.wire
+import nupp.compiler.types
 
 local uriToPath, pathToUri = text.uriToPath, text.pathToUri
 local offsetAtPosition = text.offsetAtPosition
@@ -98,7 +97,7 @@ export type Api = {
     memberDocumentation: function(path: string, tok: lexer.Token?): string?,
 
     --- The type a receiver path names, plus the module it holds when it holds one.
-    resolveReceiver: function(checked: any, path: {string}): (T.Type?, string?)
+    resolveReceiver: function(checked: any, path: {string}): (types.Type?, string?)
 }
 
 --- Installs the navigation questions on a session.

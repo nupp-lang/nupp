@@ -1,0 +1,67 @@
+import bench.arrayprobes
+import bench.decoderprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.scannercases
+
+export function run(target: native.Target): nil
+    local files = scannercases.sources()
+    for _, root in ipairs({scannercases.ROOT, scannercases.DIGITS}) do
+        local work = workspace.open(root, target, 1)
+        local revision = assert(workspace.refresh(work, files))
+        local path = ".nupp/scannercases_" .. target .. "_" .. root
+        local probes: {macho.Probe} = {}
+        local expected = ""
+        local group: integer = 0
+
+        local function launch(): nil
+            group += 1
+            local image = link.update(path .. "_" .. tostring(group), revision, probes, nil)
+            link.verify(image)
+            arrayprobes.launch(image.path, expected)
+            probes, expected = {}, ""
+        end
+
+        for _, case in ipairs(scannercases.cases(root)) do
+            local pair = case.name == scannercases.ENTRY
+            probes[
+                #probes + 1
+            ] = {
+                name = case.name,
+                x = 0,
+                y = 0,
+                z = case.at,
+                byteSpan = case.data,
+                mode = "finish",
+                report = true,
+                optionalResult = pair,
+                pairResult = pair
+            }
+            if pair then
+                expected ..= decoderprobes.pairRecord(
+                    case.value or 0,
+                    task.DONE,
+                    0,
+                    0,
+                    case.value == nil and 0 or 1,
+                    assert(case.stop)
+                )
+            else
+                expected ..= arrayprobes.record(assert(case.value), task.DONE, 0)
+            end
+            if #probes == 3 then
+                launch()
+            end
+        end
+        if #probes > 0 then
+            launch()
+        end
+        workspace.close(work)
+    end
+end
+
+run("arm64")
+run("x86_64")

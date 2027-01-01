@@ -60,11 +60,11 @@ local function quoted(graphs: Graphs, leaf: function(string, integer): integer):
         [["ends here"; ignored]]
     }
     for _, source in ipairs(valid) do
-        local decoded, nextAt = textliteral.scan(source, 1)
+        local decoded, nextAt = textliteral.scan(source, 0)
         assert(decoded ~= nil, source)
         local input, output = bytes(source), {0, 65}
         local size, cursor, site = evaluator.evaluatePairInto(graph, input, output, leaf, graphs, 0)
-        assert(site == 0 and size == #decoded + 2 and cursor == nextAt - 1, source)
+        assert(site == 0 and size == #decoded + 2 and cursor == nextAt, source)
         assert(table.concat(output, ",") == table.concat(bytes("\0A" .. decoded), ","), source)
         assert(table.concat(input, ",") == table.concat(bytes(source), ","), "input changed")
     end
@@ -84,11 +84,11 @@ local function quoted(graphs: Graphs, leaf: function(string, integer): integer):
         [["\u{D800}"]],
         "\"a\\z  "
     }) do
-        local decoded, nextAt = textliteral.scan(source, 1)
+        local decoded, nextAt = textliteral.scan(source, 0)
         assert(decoded == nil, source)
         local output: {integer} = {}
         local size, cursor, site = evaluator.evaluatePairInto(graph, bytes(source), output, leaf, graphs, 0)
-        assert(site == 0 and size == nil and cursor == nextAt - 1, source .. " at " .. tostring(cursor))
+        assert(site == 0 and size == nil and cursor == nextAt, source .. " at " .. tostring(cursor))
     end
 
     local invalid: {
@@ -101,8 +101,8 @@ local function quoted(graphs: Graphs, leaf: function(string, integer): integer):
     }
     for _, case in ipairs(invalid) do
         local source, raw = case[1], case[2]
-        local decoded, nextAt = textliteral.scan(source, 1)
-        assert(decoded == nil and nextAt == 3, source)
+        local decoded, nextAt = textliteral.scan(source, 0)
+        assert(decoded == nil and nextAt == 2, source)
         local output: {integer} = {}
         local size, cursor, site = evaluator.evaluatePairInto(graph, bytes(source), output, leaf, graphs, 0)
         assert(site == 0 and size == #raw and cursor == #source, source)

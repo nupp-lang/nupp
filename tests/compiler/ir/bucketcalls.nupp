@@ -1,0 +1,143 @@
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.modules
+import bench.probe
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "bucketcalls"
+export const INTERN = "bench.probe.intern"
+export const BORROWED = ROOT .. ".borrowed"
+export const LOCAL = ROOT .. ".owned"
+export const THREE = ROOT .. ".three"
+const ADD = ROOT .. ".append"
+const IMPORT = "import bench.probe\n"
+const CLIENT = IMPORT
+    .. [[
+local function append(bucket: Array<i64>, value: i64, salt: i64): (i64, i64)
+    local previous = #bucket
+    bucket:push(value)
+    return salt - value, previous
+end
+
+export function borrowed(bucket: Array<i64>, key: i64, id: i64, remaining: i64): i64
+    local result, left = probe.intern(bucket, key, id, remaining)
+    return result * 100 + left * 10 + #bucket
+end
+
+export function owned(id: i64): i64
+    local bucket: Array<i64> = {}
+    local inserted, left = probe.intern(bucket, 37, id, 1)
+    local existing, remaining = probe.intern(bucket, 37, 400, left)
+    return inserted * 100 + existing + remaining + #bucket
+end
+
+export function three(bucket: Array<i64>, value: i64, salt: i64): i64
+    local result, previous = append(bucket, value, salt)
+    return result * 100 + previous * 10 + #bucket
+end]]
+
+export type Case = {
+    cells: {integer},
+    key: integer,
+    id: integer,
+    remaining: integer,
+    frees: integer
+}
+
+export function cases(): {Case}
+    return {
+        {cells = {}, key = 3, id = 87, remaining = 0, frees = 1},
+        {cells = {}, key = 3, id = 87, remaining = -1, frees = 0},
+        {cells = {3, 11}, key = 3, id = 87, remaining = 1, frees = 0},
+        {cells = {3, 11}, key = 5, id = -47, remaining = 2, frees = 1},
+        {cells = {3, 11, 5, -47}, key = 5, id = 90, remaining = 2, frees = 0},
+        {cells = {3, 11, 5, -47}, key = 5, id = 90, remaining = 1, frees = 0}
+    }
+end
+
+export function reference(case: Case): (integer, integer, {integer})
+    local cells = table.clone(case.cells)
+    local id, remaining = probe.intern(cells, case.key, case.id, case.remaining)
+    return id, remaining, cells
+end
+
+export function sources(): modules.Sources
+    local files = realmodules.capture("bench.probe")
+    files[ROOT] = CLIENT
+    return files
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local baseline = assert(workspace.refresh(work, edition))
+    local leaves: ir.Signatures = {[INTERN] = control.WORD_PAIR_FOUR, [ADD] = control.WORD_PAIR_THREE}
+    local graphs: {[string]: control.Graph} = {}
+    for slot, declaration in ipairs(modules.resolve(ROOT, edition)) do
+        local graph = sourcegraph.lower(declaration, leaves)
+        assert(graph.slot == slot)
+        control.verify(graph, leaves)
+        graphs[declaration.name] = graph
+    end
+
+    local producer, borrowed = assert(graphs[INTERN]), assert(graphs[BORROWED])
+    for _, case in ipairs(cases()) do
+        local expected, remaining, output = reference(case)
+        local direct = table.clone(case.cells)
+        local result, left, site = evaluator.evaluateArrayPair(
+            producer,
+            direct,
+            unreachable,
+            case.key,
+            case.id,
+            case.remaining
+        )
+        assert(result == expected and left == remaining and site == 0)
+        assert(table.concat(direct, ",") == table.concat(output, ","))
+        local wrapped = table.clone(case.cells)
+        local value, failure = evaluator.evaluate(
+            borrowed,
+            0,
+            case.key,
+            unreachable,
+            {wrapped},
+            graphs,
+            case.id,
+            case.remaining
+        )
+        assert(value == expected * 100 + remaining * 10 + #output and failure == 0)
+        assert(table.concat(wrapped, ",") == table.concat(output, ","))
+    end
+    local owned, three = assert(graphs[LOCAL]), assert(graphs[THREE])
+    local value, site = evaluator.evaluate(owned, -7, 0, unreachable, nil, graphs)
+    assert(site == 0 and value == -705)
+    local bucket = {11, 40}
+    value, site = evaluator.evaluate(three, 0, 23, unreachable, {bucket}, graphs, 60)
+    assert(site == 0 and value == 3723 and #bucket == 3 and bucket[3] == 23)
+    assert(not pcall(evaluator.evaluate, borrowed, 0, 3, unreachable, {{}}, graphs, 87))
+
+    for _, case in ipairs({
+        {element = "i64", call = "probe.intern(bucket, key, id)"},
+        {element = "i64", call = "probe.intern(bucket, key, id, remaining, key)"},
+        {element = "i64", call = "probe.intern(key, bucket, id, remaining)"},
+        {element = "u8", call = "probe.intern(bucket, key, id, remaining)"}
+    }) do
+        local invalid = IMPORT
+            .. "export function run(bucket: Array<"
+            .. case.element
+            .. ">, key: i64, id: i64, remaining: i64): i64 "
+            .. "local result, left = "
+            .. case.call
+            .. " return result + left end"
+        assert(not pcall(workspace.edit, work, ROOT, invalid), case.call)
+        assert(work.current == baseline)
+    end
+    workspace.close(work)
+end

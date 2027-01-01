@@ -1,6 +1,7 @@
 -- Leaf arguments use x0 through x3 or rdi, rsi, rdx, rcx. Results use
 -- x0 or rax. Literals use x9/x10 or rax/r8 to preserve incoming arguments.
-import compiler.edit.binary
+import compiler.edit.seedpad
+import compiler.edit.packedfields
 import compiler.edit.branches
 import compiler.edit.decisions
 import compiler.edit.x64fields
@@ -15,7 +16,7 @@ export type Fragment = {
     branches: integer,
     exhausted: boolean
 }
-const word = binary.word
+const word = packedfields.word
 const byte = string.char
 const X64_PARAMETERS: {integer} = {7, 6, 2, 1}
 
@@ -33,7 +34,7 @@ export function load(target: Target, reg: integer, n: integer): string
         elseif n >= -2147483648 and n < 0 then
             return byte(high and 0x49 or 0x48, 0xc7, 0xc0 + reg) .. word(n)
         end
-        return byte(high and 0x49 or 0x48, 0xb8 + reg) .. binary.wide(n)
+        return byte(high and 0x49 or 0x48, 0xb8 + reg) .. packedfields.wide(n)
     else
         local invert = n < 0
         local rest = invert and ~n or n
@@ -110,7 +111,7 @@ local function giveText(target: Target, text: string, presence: string): string
         -- ADR x0 addresses from the current PC. Its displacement is aligned.
         local distance = 4 + #tail
         local size = math.max(4, ((#text + 3) // 4) * 4)
-        return word(0x10000000 | ((distance >> 2) << 5)) .. tail .. binary.pad(text, size)
+        return word(0x10000000 | ((distance >> 2) << 5)) .. tail .. seedpad.pad(text, size)
     end
 
     -- LEA rax addresses from the end of the instruction.

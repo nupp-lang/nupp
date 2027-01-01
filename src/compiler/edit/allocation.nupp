@@ -164,7 +164,11 @@ local function whole(f: machine.Function, p: Plan, id: integer): {Step}
         elseif ins.x >= 0 then
             left = operand(ins.x, A)
         end
-        if ins.y >= 0 and ins.immediate == nil then
+        if machine.stagedCall(ins.kind) and ins.y >= 0 then
+            -- Finish reading all homes before the call setup can reuse r8/r9.
+            right = B
+            move(p, moves, source(f, p, ins.y), B)
+        elseif ins.y >= 0 and ins.immediate == nil then
             right = operand(ins.y, B)
         end
         if ins.result >= 0 then
@@ -211,9 +215,10 @@ export function allocate(f: machine.Function, registers: integer?): Plan
     -- Save the caller's logical frame pointer outside the spill area.
     local words = p.words + p.saved + (f.facts.calls and 1 or 0)
     local params, growing = f.graph.arrayParams or {}, f.graph.growing or {}
+    local localRecords = f.graph.localRecords or {}
     for owner, length in ipairs(f.graph.arrays or {}) do
         p.arrays[owner] = words
-        if params[owner] then
+        if params[owner] or localRecords[owner] then
             words += 1
         elseif growing[owner] then
             p.owned[#p.owned + 1] = owner

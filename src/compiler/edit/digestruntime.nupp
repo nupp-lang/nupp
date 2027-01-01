@@ -1,0 +1,117 @@
+-- Darwin's one-shot CommonCrypto boundary. The borrowed span lives
+-- through both calls. Only the caller owns the successful result.
+import compiler.edit.arrayabi
+import compiler.edit.frame
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.padding
+import compiler.edit.task
+
+const byte = string.char
+const word = packedfields.word
+const words = packedfields.words
+export const SIZE: integer = 32
+const DROP = 1
+const INVALID = 2
+const OOM = 3
+const FAILED = 4
+const FINISH = 5
+
+-- Return the two external branch relocations relative to this stub.
+export function prefix(target: native.Target): (string, integer, integer)
+    local arm = target == "arm64"
+    local parts: {string}, patches: {native.Patch}, labels: {[integer]: integer} = {}, {}, {}
+    local pc: integer = 0
+    local result = frame.ARRAY_RESULT
+    local data = result + arrayabi.DATA
+    local heap = result + arrayabi.HEAP
+    local status: integer = arm and 1 or 6
+
+    local function put(code: string): nil
+        parts[#parts + 1] = code
+        pc += #code
+    end
+
+    -- Use full-width local branches so relocation offsets remain fixed.
+    local function branch(label: integer, order: string): nil
+        patches[#patches + 1] = {index = #parts + 1, to = label, order = order, invert = false, callee = ""}
+        put(arm and word(0) or (order == "" and byte(0) or byte(0, 0)) .. word(0))
+    end
+
+    local function external(): integer
+        local at: integer = pc + (arm and 0 or 1)
+        put(arm and word(0x94000000) or byte(0xe8) .. word(0))
+        return at
+    end
+
+    -- Save the span and task frame. CC_LONG is unsigned 32-bit.
+    if arm then
+        put(words({0xa9bd7bfd, 0x910003fd, 0xa90107e0, 0xf90013e2, 0xd360fc29, 0xf100013f}))
+    else
+        put(byte(0x52, 0x57, 0x56, 0x48, 0x89, 0xf0, 0x48, 0xc1, 0xe8, 32))
+    end
+    branch(INVALID, "ne")
+    put(native.load(target, arm and 0 or 7, 0))
+    put(native.load(target, status, SIZE))
+    local alloc = external()
+    put(arm and words({0xf94013e2, 0xf100001f}) or byte(0x48, 0x8b, 0x54, 0x24, 16, 0x48, 0x85, 0xc0))
+    branch(OOM, "eq")
+
+    -- Keep the allocation accessible to the normal release stub until
+    -- CC_SHA256 returns the supplied pointer. Its third argument takes
+    -- the register that normally carries the task frame.
+    if arm then
+        put(words({0xd2800029, 0xf9000040 | (data << 10), 0xf9000049 | (heap << 10), 0xaa0003e2, 0xa94107e0}))
+    else
+        put(byte(0x48, 0x89, 0x42, data * 8, 0x48, 0xc7, 0x42, heap * 8) .. word(1))
+        put(byte(0x48, 0x89, 0xc2, 0x48, 0x8b, 0x34, 0x24, 0x48, 0x8b, 0x7c, 0x24, 8))
+    end
+    local digest = external()
+    if arm then
+        put(words({0xf94013e2, 0xf9400049 | (data << 10), 0xeb09001f}))
+    else
+        put(byte(0x48, 0x8b, 0x54, 0x24, 16, 0x48, 0x3b, 0x42, data * 8))
+    end
+    branch(DROP, "ne")
+    put(native.load(target, 0, SIZE))
+    put(native.load(target, status, task.DONE))
+    put(
+        arm and words({
+            0xa9000040 | (result << 15),
+            0xf900105f
+        }) or byte(0x48, 0x89, 0x42, result * 8, 0x48, 0x89, 0x42, result * 8 + 8, 0x48, 0xc7, 0x42, 32) .. word(0)
+    )
+    branch(FINISH, "")
+
+    labels[DROP] = #parts + 1
+    put(arm and word(0x91000040 | (result * 8 << 10)) or byte(0x48, 0x8d, 0x7a, result * 8))
+    put(native.jump(target, arrayabi.FREE - arrayabi.DIGEST - pc, true))
+    labels[INVALID] = #parts + 1
+    put(native.load(target, status, task.ASSERTION))
+    branch(FAILED, "")
+    labels[OOM] = #parts + 1
+    put(native.load(target, status, task.ALLOCATION))
+    labels[FAILED] = #parts + 1
+    put(native.load(target, 0, 0))
+    if arm then
+        put(words({0xa9007c5f | (result << 15), 0xa9007c5f | (data << 15), 0xd2800029, 0xf9001049}))
+    else
+        for i = result, heap do
+            put(byte(0x48, 0x89, 0x42, i * 8))
+        end
+        put(byte(0x48, 0xc7, 0x42, 32) .. word(1))
+    end
+    labels[FINISH] = #parts + 1
+    put(
+        arm and words({
+            0xf9000c40,
+            0xf9000041,
+            0xa8c37bfd,
+            0xd65f03c0
+        }) or byte(0x48, 0x89, 0x42, 24, 0x48, 0x89, 0x32, 0x48, 0x83, 0xc4, 24, 0xc3)
+    )
+    local code = native.resolve(target, parts, labels, patches, arrayabi.DIGEST, {})
+    assert(#code == pc)
+
+    return padding.pad(code, arrayabi.PUSH - arrayabi.DIGEST), alloc, digest
+end

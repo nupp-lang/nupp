@@ -1,4 +1,6 @@
 -- Adopted precedence, lowest first. All supported binary operators associate left.
+import compiler.edit.nameguards
+import compiler.edit.nametext
 import compiler.edit.tokens
 import compiler.edit.predicates
 
@@ -67,7 +69,7 @@ export function structuredOperand(t: tokens.Token): boolean
     return t.infix ~= nil
         or t.widenByte == true
         or t.text:sub(1, 1) == "#"
-        or index ~= nil and (index.op ~= nil or index.left.text:match("^[%a_]") ~= nil)
+        or index ~= nil and (index.op ~= nil or nameguards.start(index.left.text))
 end
 
 export function binaryOperator(op: string): boolean
@@ -89,10 +91,42 @@ export function expression(c: Cursor): Expression
     return {left = value, right = value, op = ""}
 end
 
-export function returnValues(c: Cursor, booleanResult: boolean?): (Expression, tokens.Token?)
+export function structLiteral(c: Cursor): {tokens.StructItem}
+    expect(c, "{")
+    local items: {tokens.StructItem} = {}
+    if not take(c, "}") then
+        repeat
+            if #items == 24 then
+                reject(c.source, c.token.at, "expected at most 24 field initializers")
+            end
+            local key = tokens.name(c)
+            expect(c, "=")
+            local value: tokens.Token
+            if c.token.text == "{" then
+                local brace = tokens.advance(c)
+                tokens.expect(c, "}")
+                value = {text = "{}", at = brace.at}
+            elseif c.booleans and c.booleans[c.token.text] then
+                value = tokens.advance(c)
+            else
+                value = parse(c)
+            end
+            items[#items + 1] = {key = key, value = value}
+        until not take(c, ",")
+        expect(c, "}")
+    end
+
+    return items
+end
+
+export function returnValues(
+    c: Cursor,
+    booleanResult: boolean?,
+    allowForward: boolean?
+): (Expression, tokens.Token?, tokens.Token?, tokens.Token?)
     if booleanResult then
         local value = predicates.literal(c)
-        return {left = value, right = value, op = ""}, nil
+        return {left = value, right = value, op = ""}, nil, nil, nil
     end
     local first: Expression
     if c.token.text == "nil" then
@@ -101,12 +135,33 @@ export function returnValues(c: Cursor, booleanResult: boolean?): (Expression, t
     else
         first = expression(c)
     end
+    local target = first.left
+    if (c.forwardBytes or c.forwardWords)
+        and allowForward
+        and first.op == ""
+        and not target.index
+        and not target.infix
+        and not target.literal
+        and nameguards.qualified(target.text)
+        and take(c, "(")
+    then
+        local input: tokens.Token? = nil
+        if c.forwardBytes then
+            expect(c, assert(c.byteSpan))
+        else
+            input = tokens.name(c)
+        end
+        expect(c, ",")
+        local operand = parse(c)
+        expect(c, ")")
+        return first, nil, operand, input
+    end
     if c.pairResult then
         expect(c, ",")
-        return first, parse(c)
+        return first, parse(c), nil, nil
     end
 
-    return first, nil
+    return first, nil, nil, nil
 end
 
 export function element(c: Cursor): Expression
@@ -139,13 +194,50 @@ export function takeBooleanGuard(c: Cursor): tokens.Token?
     return nil
 end
 
-export function guard(c: Cursor): Expression
+export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
     local boolean = takeBooleanGuard(c)
     if boolean then
-        return {left = boolean, right = boolean, op = "boolean", operatorAt = boolean.at}
+        return {left = boolean, right = boolean, op = "boolean", operatorAt = boolean.at}, nil, nil
     end
 
-    return comparison(c)
+    local left = c.token
+    if nameguards.identifier(left.text) then
+        local look: Cursor = {source = c.source, next = c.next, token = left}
+        advance(look)
+        local op = look.token
+        if (c.byteSpan or c.localMaps) and op.text == "==" then
+            advance(look)
+            if look.token.text == "nil" then
+                local absent = advance(look)
+                c.next, c.token = look.next, look.token
+                return {left = left, right = absent, op = "nil", operatorAt = op.at}, nil, nil
+            end
+        else
+            local target = left
+            if take(look, ".") then
+                target = tokens.member(look, left)
+            end
+            if (left.text ~= "i64" or target ~= left) and take(look, "(") then
+                local first = expression(look)
+                expect(look, ",")
+                local second = expression(look)
+                expect(look, ")")
+                c.next, c.token = look.next, look.token
+                return {
+                    left = target,
+                    right = target,
+                    op = "predicate",
+                    operatorAt = target.at
+                }, target, {first, second}
+            end
+            if target ~= left and (look.token.text == "then" or look.token.text == "do") then
+                c.next, c.token = look.next, look.token
+                return {left = target, right = target, op = "boolean", operatorAt = target.at}, nil, nil
+            end
+        end
+    end
+
+    return comparison(c), nil, nil
 end
 
 -- A leading tree of returns can keep the decision representation. If any
@@ -153,7 +245,10 @@ end
 export function startsDecision(c: Cursor): boolean
     local peek: Cursor = {source = c.source, next = c.next, token = c.token, booleans = c.booleans}
     while take(peek, "if") do
-        guard(peek)
+        local test, callee = guard(peek)
+        if callee or test.op == "boolean" and test.left.text:find(".", 1, true) then
+            return false
+        end
         expect(peek, "then")
     end
 
@@ -163,7 +258,7 @@ end
 -- Only a whole return from a string leaf may index a constant map.
 -- Keep qualified map names out of the scalar array operand grammar.
 local function lookup(c: Cursor, parameter: string): tokens.Statement?
-    if not c.token.text:match("^[%a_]") then
+    if not nameguards.start(c.token.text) then
         return nil
     end
     local peek: Cursor = {source = c.source, next = c.next, token = c.token}
@@ -186,6 +281,32 @@ local function lookup(c: Cursor, parameter: string): tokens.Statement?
     return {left = {text = path, at = root.at}, op = "lookup", right = key, yes = 0, no = 0, arguments = {}}
 end
 
+export function digest(c: Cursor, parameter: string): tokens.Statement?
+    local look: Cursor = {source = c.source, next = c.next, token = c.token}
+    if not take(look, "return") or look.token.text ~= "bytes" then
+        return nil
+    end
+    local root = advance(look)
+    if not take(look, ".") or not take(look, "digest") then
+        return nil
+    end
+    expect(look, "(")
+    if look.token.literal ~= "sha256" then
+        tokens.reject(c.source, look.token.at, "expected the sha256 digest algorithm")
+    end
+    advance(look)
+    expect(look, ")")
+    expect(look, ":")
+    expect(look, "compute")
+    expect(look, "(")
+    local input = look.token
+    expect(look, parameter)
+    expect(look, ")")
+    c.token, c.next = look.token, look.next
+
+    return {left = root, right = input, op = "digest", yes = 0, no = 0, arguments = {}}
+end
+
 export function statement(
     c: Cursor,
     body: {tokens.Statement},
@@ -203,8 +324,29 @@ export function statement(
     if not branch then
         tokens.expect(c, "return")
     end
-    if not branch and (c.pairResult or booleanResult) then
-        local first, second = returnValues(c, booleanResult)
+    if not branch and c.structReturn and c.token.text == "{" then
+        local literal = c.token
+        local items = structLiteral(c)
+        body[
+            id
+        ] = {left = literal, right = literal, op = "structReturn", yes = 0, no = 0, arguments = {}, structItems = items}
+        return id
+    end
+    if not branch and (c.pairResult or booleanResult or c.forwardWords) then
+        local first, second, operand, input = returnValues(c, booleanResult, true)
+        if operand then
+            body[
+                id
+            ] = {
+                left = first.left,
+                right = operand,
+                op = input and "forwardWords" or "forwardBytes",
+                yes = 0,
+                no = 0,
+                arguments = input and {input} or {}
+            }
+            return id
+        end
         body[
             id
         ] = {
@@ -238,7 +380,7 @@ export function statement(
     if boolean then
         value = boolean
     elseif acceptsText or parameter then
-        value = acceptsText and c.token.literal ~= nil and tokens.advance(c) or tokens.operand(c)
+        value = acceptsText and predicates.textOperand(c) or tokens.operand(c)
     elseif branch then
         value = parse(c)
     else
@@ -265,7 +407,7 @@ export function statement(
             local op = tokens.advance(c)
             item.op, item.operatorAt = op.text, op.at
             if parameter then
-                item.right = c.token.literal ~= nil and tokens.advance(c) or tokens.operand(c)
+                item.right = predicates.textOperand(c)
                 tokens.textComparison(c, item, parameter)
             else
                 item.right = parse(c)
@@ -283,7 +425,7 @@ export function statement(
             tokens.expect(c, "end")
             item.no = statement(c, body, depth + 1, parameter, textResult, nil, booleanResult)
         end
-    elseif parameter and value.literal == nil and value.text:match("^[%a_][%w_]*") == parameter then
+    elseif parameter and value.literal == nil and nametext.prefix(value.text) == parameter then
         tokens.reject(
             c.source,
             value.at,
@@ -296,6 +438,9 @@ export function statement(
         item.op = "call"
         if not tokens.take(c, ")") then
             repeat
+                if #item.arguments == 4 then
+                    tokens.reject(c.source, c.token.at, "expected at most four outgoing call arguments")
+                end
                 item.arguments[#item.arguments + 1] = tokens.name(c)
             until not tokens.take(c, ",")
             tokens.expect(c, ")")

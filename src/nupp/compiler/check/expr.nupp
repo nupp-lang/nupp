@@ -1597,12 +1597,12 @@ export function install(c: checkState.Checker): nil
                 -- run time.
                 local advice, isModule, fixes = c.missingRequire(nameText)
                 if advice then
-                    c.diag("missing-require", node, advice, fixes)
+                    c.diag("missing-import", node, advice, fixes)
                 elseif not isModule and c.opts and c.opts.strict then
                     fixes = c.edits.nameSpellingFix(nameTok, visibleNames())
                     c.diag("NUPP2105", nameTok, ("unknown variable %q"):format(nameText), fixes, {
                         help = fixes and "use the suggested visible name"
-                        or "declare the value, require its module, or correct " .. "the spelling"
+                        or "declare the value, import its module, or correct " .. "the spelling"
                     })
                 end
             end

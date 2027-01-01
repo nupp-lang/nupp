@@ -4,13 +4,13 @@
 -- is closed where its scope ends, at a return and at a break out of its loop
 -- unless something took it, and at the function's `failed:` label when a
 -- call fails while it is open.
-local cst = require("nupp.compiler.syntax.cst")
-local unit = require("nupp.compiler.vm.nativeunit")
-local names = require("nupp.compiler.cemit.names")
-local types = require("nupp.compiler.cemit.types")
-local closure = require("nupp.compiler.cemit.closure")
-local writer = require("nupp.compiler.cemit.writer")
-local expressions = require("nupp.compiler.cemit.expressions")
+import nupp.compiler.syntax.cst
+import nupp.compiler.cemit.names
+import nupp.compiler.cemit.types
+import nupp.compiler.cemit.closure
+import nupp.compiler.cemit.writer
+import nupp.compiler.cemit.expressions
+import nupp.compiler.vm.nativeunit
 
 const INTRINSICS = "nupp.runtime.vm.intrinsics"
 
@@ -255,7 +255,7 @@ local function returnStmt(w: any, s: any): nil
             line(w, "return 0;")
             return
         end
-        local ok, target = pcall(unit.callee, w.fn, e)
+        local ok, target = pcall(nativeunit.callee, w.fn, e)
         if ok and target ~= nil and w.state.handler[target] then
             local call = expressions.call(w, e)
             line(w, "NUPP_MUSTTAIL return " .. text(call) .. ";")

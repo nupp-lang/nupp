@@ -2,7 +2,7 @@
 -- in-memory refreshes and full native launches. Round zero warms each run.
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.modules
@@ -41,8 +41,8 @@ local function validate(path: string, root: string, revisions: {session.Revision
             before ..= arrayprobes.record(expected, task.DONE, 0)
             after ..= arrayprobes.record(changed or expected, task.DONE, 0)
         else
-            before ..= binary.wide(expected)
-            after ..= binary.wide(changed or expected)
+            before ..= packedfields.wide(expected)
+            after ..= packedfields.wide(changed or expected)
         end
         probes[#probes + 1] = probe
     end
@@ -82,7 +82,7 @@ end
 
 local function measure(path: string, root: string, cold: session.Revision): nil
     local probe: macho.Probe = {name = root .. ".workers", x = 4, y = 0, iterations = ITERATIONS}
-    local expected = binary.wide(4)
+    local expected = packedfields.wide(4)
     if root == FIELDS then
         probe.name, probe.x, probe.y = root .. ".modrm", 15, 14
         probe.mode, probe.report = "finish", true

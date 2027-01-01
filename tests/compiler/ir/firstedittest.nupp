@@ -2,15 +2,42 @@
 -- compiler.edit module loads it or asks it to compile a rejected program.
 import tests.compiler.ir.predicatecases
 import tests.compiler.ir.fragments
+import tests.compiler.ir.keywordcases
+import compiler.edit.nameguards
+import compiler.edit.nametext
+import tests.compiler.ir.guardcases
+import tests.compiler.ir.scannercases
 import tests.compiler.ir.lexemes
+import tests.compiler.ir.commandcases
+import tests.compiler.ir.locationcases
 import tests.compiler.ir.fieldio
+import tests.compiler.ir.packedcases
 import tests.compiler.ir.mixedrecords
 import tests.compiler.ir.recordlinks
+import tests.compiler.ir.recordflags
+import tests.compiler.ir.recordcalls
+import tests.compiler.ir.recordresults
+import tests.compiler.ir.recordclients
+import tests.compiler.ir.recordarrays
+import tests.compiler.ir.recordmaps
+import tests.compiler.ir.fiveinputs
+import tests.compiler.ir.digestcases
+import tests.compiler.ir.indexclients
+import tests.compiler.ir.sharingresults
+import tests.compiler.ir.interncases
 import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
 import tests.compiler.ir.arrayproducers
+import tests.compiler.ir.wordclients
+import tests.compiler.ir.bucketcalls
+import tests.compiler.ir.wordmapcases
+import tests.compiler.ir.maplocals
+import tests.compiler.ir.mapinputs
 import tests.compiler.ir.wordpredicates
+import tests.compiler.ir.wordguards
+import tests.compiler.ir.setsharing
 import tests.compiler.ir.widegraph
+import tests.compiler.ir.widecalls
 import tests.compiler.ir.widespills
 import compiler.edit.valuewords
 import compiler.edit.valuepredicates
@@ -35,6 +62,9 @@ import tests.compiler.ir.bytearrays
 import tests.compiler.ir.byteparameters
 import tests.compiler.ir.byteviews
 import tests.compiler.ir.decoderbuffers
+import tests.compiler.ir.decoderclients
+import tests.compiler.ir.escapedcases
+import tests.compiler.ir.paddingcases
 import tests.compiler.ir.boundstestcases
 import tests.compiler.ir.growthcases
 import tests.compiler.ir.growthproofs
@@ -49,6 +79,7 @@ import compiler.edit.machine
 import compiler.edit.recovery
 import bench.realmodules
 import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.cleanup
 import compiler.edit.decisions
 import compiler.edit.encoding
@@ -223,8 +254,8 @@ function M.declarationKeysAndCorruption(): nil
     for _, bad in ipairs({
         saved:sub(1, -2),
         saved:sub(1, -2) .. string.char(saved:byte(-1) ~ 1),
-        saved:sub(1, 12) .. binary.word(0xffffffff) .. saved:sub(17),
-        saved:sub(1, 8) .. binary.word(1) .. saved:sub(13)
+        saved:sub(1, 12) .. packedfields.word(0xffffffff) .. saved:sub(17),
+        saved:sub(1, 8) .. packedfields.word(1) .. saved:sub(13)
     }) do
         local clean = store.restore(bad)
         assert(#session.compile(PROGRAM, "arm64", clean, nil, true).checked == 3)
@@ -596,7 +627,7 @@ function M.relaxLocalBranchesAndPreserveTailOffsets(): nil
     local f = assert(checked(text).f)
     local code = native.encode("x86_64", decisions.reduce(f, false, false, 0), 1024, {leaf = 0}).code
     assert(code:sub(5, 6) == string.char(0x0f, 0x8c))
-    assert(code:sub(7, 10) == binary.word(#code - 15))
+    assert(code:sub(7, 10) == packedfields.word(#code - 15))
     assert(code:sub(-5) == native.jump("x86_64", -1024 - (#code - 5), false))
 end
 
@@ -699,22 +730,39 @@ end
 
 function M.equalitySaturationRebuildsParentClasses(): nil
     local g = egraph.new({left = 8192}, true)
-    local x, y = egraph.input(g, 0), egraph.input(g, 1)
-    local twice = egraph.apply(g, arithmetic.MUL, x, egraph.literal(g, 2))
-    local sum = egraph.apply(g, arithmetic.ADD, x, x)
-    local left = egraph.apply(g, arithmetic.ADD, twice, y)
-    local right = egraph.apply(g, arithmetic.ADD, sum, y)
-    local reverse = egraph.apply(g, arithmetic.ADD, y, sum)
-    local other = egraph.apply(g, arithmetic.SUB, x, y)
-    local opposite = egraph.apply(g, arithmetic.SUB, y, x)
+    local x, y = assert(egraph.input(g, 0)), assert(egraph.input(g, 1))
+    local twice = assert(egraph.apply(g, arithmetic.MUL, x, assert(egraph.literal(g, 2))))
+    local sum = assert(egraph.apply(g, arithmetic.ADD, x, x))
+    local left = assert(egraph.apply(g, arithmetic.ADD, twice, y))
+    local right = assert(egraph.apply(g, arithmetic.ADD, sum, y))
+    local reverse = assert(egraph.apply(g, arithmetic.ADD, y, sum))
+    local other = assert(egraph.apply(g, arithmetic.SUB, x, y))
+    local opposite = assert(egraph.apply(g, arithmetic.SUB, y, x))
     assert(egraph.root(g, twice) ~= egraph.root(g, sum))
     assert(left ~= right and right ~= reverse)
-    egraph.saturate(g)
+    assert(egraph.saturate(g))
     assert(egraph.root(g, twice) == egraph.root(g, sum))
     assert(egraph.root(g, left) == egraph.root(g, right))
     assert(egraph.root(g, left) == egraph.root(g, reverse))
     assert(egraph.root(g, other) ~= egraph.root(g, opposite))
     assert(g.nodes[twice].kind == arithmetic.MUL and g.nodes[sum].kind == arithmetic.ADD)
+end
+
+function M.expressionExhaustionDiscardsPartialChoices(): nil
+    local g = egraph.new({left = 8192}, false)
+    for i = 1, 256 do
+        assert(egraph.input(g, i) == i)
+    end
+    assert(egraph.input(g, 1) == 1)
+    assert(egraph.literal(g, 0) == nil and g.literals[0] == nil and #g.nodes == 256)
+
+    -- Two inputs and a difference cost three insertions, one rewrite,
+    -- three rebuild insertions and three extraction visits.
+    local b = assert(checked("local function f(x: i64, y: i64): i64 return x - y end").f)
+    for limit = 0, 9 do
+        assert(expressions.reduce(b, false, limit) == b)
+    end
+    assert(expressions.reduce(b, false, 10) ~= b)
 end
 
 local function equivalent(b: rows.Body, reduced: rows.Body, x: integer, y: integer, cancel: boolean): integer
@@ -901,8 +949,8 @@ function M.fourBitRewriteDomains(): nil
         for x = -8, 7 do
             for y = -8, 7 do
                 local g = egraph.new({left = 8192}, false)
-                local id = egraph.apply(g, kind, egraph.literal(g, x), egraph.literal(g, y))
-                egraph.saturate(g, 4)
+                local id = assert(egraph.apply(g, kind, assert(egraph.literal(g, x)), assert(egraph.literal(g, y))))
+                assert(egraph.saturate(g, 4))
                 assert(g.values[egraph.root(g, id)] == four(kind, x, y))
             end
         end
@@ -1006,14 +1054,14 @@ function M.suspendedLocationsAndSchema(): nil
     assert(layout.revision == other.revision and layout.points[1].slots[1] ~= other.points[1].slots[1])
     local words: {string} = {}
     for i = 1, 2 * recovery.WORDS do
-        words[i] = binary.wide(0)
+        words[i] = packedfields.wide(0)
     end
-    words[1] = binary.wide(task.WAITING)
-    words[recovery.POINT + 1] = binary.wide(11)
-    words[recovery.COMMITS + 1] = binary.wide(1)
-    words[recovery.FIRST + 1] = binary.wide(math.mininteger)
+    words[1] = packedfields.wide(task.WAITING)
+    words[recovery.POINT + 1] = packedfields.wide(11)
+    words[recovery.COMMITS + 1] = packedfields.wide(1)
+    words[recovery.FIRST + 1] = packedfields.wide(math.mininteger)
     assert(not pcall(recovery.save, layout, inner, table.concat(words)))
-    words[recovery.MASK + 1] = binary.wide(1)
+    words[recovery.MASK + 1] = packedfields.wide(1)
     local data = recovery.save(layout, inner, table.concat(words))
     local ticket: recovery.Ticket = {bytes = data:sub(1, -2), consumed = false}
     assert(not pcall(recovery.restore, other, inner, ticket) and not ticket.consumed)
@@ -1153,6 +1201,9 @@ M.borrowedBytes = byteparameters.borrowedBytes
 M.packedByteViews = byteviews.packedViews
 M.byteViewTypes = byteviews.viewTypes
 M.decoderBuffers = decoderbuffers.adoption
+M.decoderClients = decoderclients.adoption
+M.escapedLiteralResults = escapedcases.adoption
+M.spanPadding = paddingcases.adoption
 M.byteWidthEdits = bytearrays.widthEdits
 M.byteLengthAcrossCall = bytearrays.lengthAcrossCall
 M.hexadecimalSource = literalcases.moduleResolution
@@ -1202,15 +1253,59 @@ end
 
 M.mixedRecordArguments = mixedrecords.adoption
 M.recordReferences = recordlinks.adoption
+M.recordFlags = recordflags.adoption
+M.borrowedRecordCalls = recordcalls.adoption
+M.ownedRecordResults = recordresults.adoption
+M.ownedRecordClients = recordclients.adoption
+M.borrowedRecordArrays = recordarrays.adoption
+M.borrowedRecordMaps = recordmaps.adoption
+M.fiveInputs = fiveinputs.adoption
+M.managedIndex = indexclients.adoption
+M.binaryDigest = digestcases.adoption
+M.sharingResults = sharingresults.adoption
+M.packedInterning = interncases.adoption
 M.arrayResults = arrayresults.adoption
 M.arrayCalls = arraycallers.adoption
 M.arrayProducers = arrayproducers.adoption
+M.wordClients = wordclients.adoption
+M.bucketCalls = bucketcalls.adoption
+M.orderedWordMaps = wordmapcases.adoption
+M.localMaps = maplocals.adoption
+M.borrowedMaps = mapinputs.adoption
 M.wordPredicates = wordpredicates.adoption
+M.wordGuards = wordguards.adoption
+M.setSharing = setsharing.adoption
 M.fieldInputOutput = fieldio.adoption
+M.packedFields = packedcases.adoption
 M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run
+M.wideCalls = widecalls.adoption
 M.wideSpills = widespills.spills
+M.keywordDecisions = keywordcases.adoption
 M.lexemeBoundaries = lexemes.boundaries
+M.typedScanners = scannercases.adoption
+M.spanGuards = guardcases.adoption
+
+function M.identifierComponents(): nil
+    for _, bad in ipairs({"", "4t", ".", "é", "#", "#1", "\0", " "}) do
+        assert(not nameguards.start(bad) and not nameguards.identifier(bad))
+        assert(not nameguards.qualified(bad) and not nametext.prefix(bad) and not nametext.root(bad))
+    end
+    for _, key in ipairs({"_A1", "q", "_", "name_1"}) do
+        local field = key .. ".items"
+        assert(nameguards.start(key) and nameguards.identifier(key) and nameguards.qualified(key))
+        assert(nameguards.qualified(field) and not nameguards.identifier(field))
+        assert(nametext.prefix(field) == key and nametext.root("#" .. field) == key)
+        assert(not nametext.prefix("#" .. key) and nametext.prefix(key .. "[0]") == key)
+        assert(nametext.head(field) == key and nametext.head(key) == key)
+        assert(not nameguards.nested(field) and nameguards.nested(field .. ".count"))
+        assert(nameguards.nested(field .. ".count[0]") and not nameguards.nested(field .. "[0]"))
+        assert(not nameguards.qualified(field .. "!") and not nameguards.nested(key .. "..items"))
+    end
+end
+
+M.signatureCommand = commandcases.adoption
+M.sourceLocations = locationcases.adoption
 M.spanRangeCalls = rangecalls.run
 M.fragmentLayout = fragments.layout
 

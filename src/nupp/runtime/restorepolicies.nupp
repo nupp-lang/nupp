@@ -11,6 +11,7 @@ record by its declaration.
 import nupp.internal.metatable
 import nupp.runtime.operations
 import nupp.runtime.provider.corereflection
+import nupp.internal.loading
 
 --- What a restore makes. `"resume"` continues the captured program, so every
 --- identity is the one captured. `"fork"` makes another from the same image, so
@@ -222,7 +223,7 @@ local loadingModules: integer = 0
 
 --- Whether a module is loading only for a type or policy it declares, which a restore
 --- needs.
-export function loading(): boolean
+export function isLoading(): boolean
     return loadingModules > 0
 end
 
@@ -280,7 +281,7 @@ export function named(name: string): Bound
     end
     local moduleName = name:match("^([%w_%.]+)" .. SEPARATOR .. "[%w_%.]+$")
     if moduleName ~= nil then
-        local load: any = require
+        local load: any = loading.program
         loadFor(load, moduleName)
         known = registry().byName[name]
     end

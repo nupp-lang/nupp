@@ -1,0 +1,158 @@
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.nodekey
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "widecalls"
+export const PROVIDER = "compiler.edit.nodekey"
+export const TRIPLE = PROVIDER .. ".triple"
+export const BUCKET = PROVIDER .. ".bucket"
+export const KEY = ROOT .. ".key"
+export const PERMUTE = ROOT .. ".permute"
+const IMPORT = "import compiler.edit.nodekey\n"
+const DUO = ROOT .. ".duo"
+const QUAD = ROOT .. ".quad"
+export const CLIENT = IMPORT
+    .. [[
+local function duo(a: i64, b: i64): i64
+    assert(b >= 0)
+    return a * 10 + b
+end
+
+local function quad(a: i64, b: i64, c: i64, d: i64): i64
+    assert(d >= 0)
+    return a * 1000 + b * 100 + c * 10 + d
+end
+
+export function permute(a: i64, b: i64, c: i64, d: i64): i64
+    local first = duo(d, a)
+    local second = quad(c, a, d, b)
+    local third = duo(b, c)
+    return first * 100000 + second * 100 + third + d
+end
+
+export function key(tag: i64, x: i64, y: i64, collide: boolean): i64
+    local key = nodekey.triple(tag, x, y)
+    local hash = nodekey.bucket(tag, x, y, collide)
+    return key | hash
+end]]
+
+export function sources(): modules.Sources
+    local files = realmodules.capture(PROVIDER)
+    files[ROOT] = CLIENT
+    return files
+end
+
+export function key(tag: integer, x: integer, y: integer, collide: boolean): integer
+    return nodekey.triple(tag, x, y) | nodekey.bucket(tag, x, y, collide)
+end
+
+export function permute(a: integer, b: integer, c: integer, d: integer, scale: integer): integer
+    local first = d * 10 + a
+    local second = c * scale + a * 100 + d * 10 + b
+    local third = b * 10 + c
+    return first * 100000 + second * 100 + third + d
+end
+
+export function failureSite(program: string): integer
+    local start = assert(program:find("export function triple", 1, true))
+    return assert(program:find("assert(y < 1048576)", start, true)) - start + 1
+end
+
+export function edited(): string
+    local updated, count = CLIENT:gsub("a %* 1000 %+", "a * 2000 +")
+    assert(count == 1)
+    return updated
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local files = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local original = assert(workspace.refresh(work, files))
+
+    local leaves: ir.Signatures = {[TRIPLE] = 3, [BUCKET] = 4, [DUO] = 2, [QUAD] = 4}
+    local masks: {[string]: integer} = {[BUCKET] = 8 << 8}
+    local graphs: {[string]: control.Graph} = {}
+    for slot, declaration in ipairs(modules.resolve(ROOT, files)) do
+        local graph = sourcegraph.lower(declaration, leaves, nil, masks)
+        assert(graph.slot == slot)
+        control.verify(graph, leaves)
+        graphs[declaration.name] = graph
+    end
+    local caller = assert(graphs[KEY])
+    local tripled = assert(graphs[TRIPLE])
+    local permutation = assert(graphs[PERMUTE])
+    for _, flag in ipairs({0, 1}) do
+        for _, tag in ipairs({0, 17, 1048575}) do
+            local value, site = evaluator.evaluate(caller, tag, 12, unreachable, nil, graphs, 47, flag)
+            assert(site == 0 and value == key(tag, 12, 47, flag == 1))
+        end
+    end
+    assert(not pcall(evaluator.evaluate, caller, 17, 12, unreachable, nil, graphs, 47, 2))
+    assert(not pcall(evaluator.evaluate, caller, 17, 12, unreachable, nil, graphs, 47))
+    for _, d in ipairs({-7, 2, 9}) do
+        local value, site = evaluator.evaluate(permutation, 3, 5, unreachable, nil, graphs, 7, d)
+        assert(value == permute(3, 5, 7, d, 1000) and site == 0)
+    end
+    local _, failed = evaluator.evaluate(caller, 17, 12, unreachable, nil, graphs, 1048576, 1)
+    local direct = failureSite(assert(files[PROVIDER]))
+    assert(failed == direct + (assert(caller.slot) - assert(tripled.slot)) * control.BORROW_SITE)
+
+    local calls: integer = 0
+    for i, operation in ipairs(caller.body.operations) do
+        if operation.kind == flow.SCALAR_CALL then
+            local arity = caller.body.numbers[i]
+            local last = caller.body.operations[i - 1]
+            assert(last.kind == flow.CALL_INPUT and last.y == arity)
+            if arity == 4 then
+                local third = caller.body.operations[i - 2]
+                assert(third.kind == flow.CALL_INPUT and third.y == 3)
+                third.y, last.y = last.y, third.y
+                assert(not pcall(control.verify, caller, leaves), "accepted permuted call inputs")
+                third.y, last.y = last.y, third.y
+            end
+            local stagedName, stagedNumber = caller.body.names[i - 1], caller.body.numbers[i - 1]
+            caller.body.operations[i - 1] = operation
+            caller.body.names[i - 1], caller.body.numbers[i - 1] = caller.body.names[i], arity
+            assert(not pcall(control.verify, caller, leaves), "accepted missing call input")
+            caller.body.operations[i - 1] = last
+            caller.body.names[i - 1], caller.body.numbers[i - 1] = stagedName, stagedNumber
+            calls += 1
+        end
+    end
+    assert(calls == 2)
+    control.verify(caller, leaves)
+
+    local changed = assert(workspace.edit(work, ROOT, edited()))
+    assert(#changed.selected == 1 and changed.selected[1] == QUAD)
+    local restored = assert(workspace.edit(work, ROOT, CLIENT))
+    for i, entry in ipairs(restored.entries) do
+        assert(entry.key == original.entries[i].key)
+    end
+    for _, call in ipairs({
+        "nodekey.triple(tag, x)",
+        "nodekey.triple(tag, x, y, collide)",
+        "nodekey.triple(tag, x, collide)",
+        "nodekey.bucket(tag, x, y, tag)",
+        "nodekey.bucket(tag, x, y)",
+        "nodekey.bucket(tag, x, collide, y)"
+    }) do
+        local bad = IMPORT
+            .. "export function bad(tag: i64, x: i64, y: i64, collide: boolean): i64 "
+            .. "local value = "
+            .. call
+            .. " return value end"
+        assert(not pcall(workspace.edit, work, ROOT, bad), call)
+        assert(work.current == restored)
+    end
+    workspace.close(work)
+end

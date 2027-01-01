@@ -1,0 +1,80 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.nodekey
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.recordflags
+
+local function run(target: native.Target): nil
+    local root = recordflags.ROOT
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, recordflags.sources()))
+    local path = ".nupp/recordflags_" .. target
+    local indexChild, rowChild = recordflags.INDEX_CHILD, recordflags.ROW_CHILD
+
+    local function check(group: string, probes: {macho.Probe}, values: {integer}): nil
+        local expected = ""
+        for i, probe in ipairs(probes) do
+            probe.name = root .. "." .. probe.name
+            probe.mode, probe.report = "finish", true
+            expected ..= arrayprobes.record(values[i], task.DONE, 0)
+        end
+        local exe = link.update(path .. group, revision, probes, nil)
+        link.verify(exe)
+        arrayprobes.launch(exe.path, expected)
+    end
+
+    check(
+        "_hash",
+        {
+            {name = "hash", x = 0, y = 0, recordX = {0, -42, 0, 0}, childrenX = {[indexChild] = {0}}},
+            {name = "hash", x = 0, y = 0, recordX = {0, -42, 1, 0}, childrenX = {[indexChild] = {0}}}
+        },
+        {nodekey.bucket(17, 12, 47, false), 0}
+    )
+    check(
+        "_direct",
+        {
+            {name = "direct", x = 0, y = 1, recordX = {0, -42, 0, 0}, childrenX = {[indexChild] = {0}}},
+            {name = "direct", x = 0, y = 0, recordX = {0, -42, 1, 0}, childrenX = {[indexChild] = {0}}}
+        },
+        {-42, 0}
+    )
+    check(
+        "_inline",
+        {
+            {name = "inline", x = 1, y = 0, recordY = {0, -19, 0}, childrenY = {[rowChild] = {0, math.maxinteger}}},
+            {name = "inline", x = 0, y = 0, recordY = {1, -19, 0}, childrenY = {[rowChild] = {1, math.maxinteger}}}
+        },
+        {-19, 0}
+    )
+    check(
+        "_child",
+        {
+            {name = "child", x = 0, y = 1, recordX = {0, -19, 0}, childrenX = {[rowChild] = {0, math.maxinteger}}},
+            {name = "child", x = 0, y = 0, recordX = {1, -19, 0}, childrenX = {[rowChild] = {1, math.maxinteger}}}
+        },
+        {math.maxinteger, 0}
+    )
+
+    local invalid: {
+        macho.Probe
+    } = {
+        {name = "hash", x = 0, y = 0, recordX = {0, 9, 2, 0}, childrenX = {[indexChild] = {0}}},
+        {name = "hash", x = 0, y = 0, recordX = {1, 9, 1, 0}, childrenX = {[indexChild] = {0}}},
+        {name = "direct", x = 0, y = 2, recordX = {0, 9, 0, 0}, childrenX = {[indexChild] = {0}}},
+        {name = "inline", x = 1, y = 0, recordY = {-1, 9, 0}, childrenY = {[rowChild] = {0, 7}}},
+        {name = "inline", x = -1, y = 0, recordY = {0, 9, 0}, childrenY = {[rowChild] = {0, 7}}},
+        {name = "child", x = 0, y = 1, recordX = {0, 9, 0}, childrenX = {[rowChild] = {-1, 7}}}
+    }
+    for _, probe in ipairs(invalid) do
+        probe.name, probe.mode = root .. "." .. probe.name, "finish"
+        assert(not pcall(link.update, path .. "_invalid", revision, {probe}, nil))
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

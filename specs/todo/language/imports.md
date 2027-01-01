@@ -39,8 +39,10 @@ end
 - R5. `require` is deleted. Code loaded by a name chosen at run time goes
   through `compiler.load<T>`, which checks it against a declared signature.
 - R6. Modules may import each other in a cycle. A module's top-level code
-  may not read or call an export of a module in its own cycle, which is
-  reported at check time with the cycle and the reference.
+  may copy a function that a module in its own cycle declares with
+  `export function`. It may not call one, or read any other export of such
+  a module, which is reported at check time with the cycle and the
+  reference.
 - R7. A migration tool rewrites every `require` the checker can resolve
   into an import, renaming the local bindings it replaces, and reports each
   one it cannot rewrite with its reason.
@@ -173,6 +175,27 @@ error: top-level code in `a` reads `b.base`, and `a` and `b` import each other
 help: compute it inside a function, or move `base` out of the cycle
 ```
 
+One read is safe in either load order and is accepted: a copy of a function
+the other module declares with `export function`. A module in a cycle
+publishes those as it starts, before it loads anything, so the copy holds the
+function whichever module was entered first.
+
+```nupp:fragment
+-- statements.nupp
+import expressions
+
+const expr = expressions.expression  -- accepted: a function statement in `expressions`
+```
+
+A call through the copy at top level is still a call and is refused. A
+constant that names a function (`export const f = compute`) is stored when
+its statement runs, so copying it is refused like any value. A call that
+reaches a copy at run time before its module has started raises
+"m.f was called before m finished starting: they import each other, and
+top-level code ran first".
+Start-up is not reordered: two modules where one reads the other's constant
+at top level stay an error in both directions.
+
 Inside a function body every reference is allowed, because no function
 runs until the cycle has loaded. Types are always allowed, since naming a
 type evaluates nothing. Constructing another cycle member's record at top
@@ -245,6 +268,37 @@ graph TD
 ```
 <!-- /task-graph -->
 
+### Loading by a name known at run time
+
+A name the source does not spell cannot be an import. Those loads go through
+`nupp.internal.loading`, an internal module with two functions: `image(name)`
+answers a module of the program's own image, and `program(name)` answers what
+the program's loader would, `package.loaded` and a file included. A file that
+calls either says which modules it may load in its `@requires-dynamically`
+line, and a build carries those.
+
+Three places cannot import that module either, and keep a direct call until the
+loader they call is itself replaced. This is the whole list; a direct call
+anywhere else is a defect.
+
+- **`runtime/provider/corerecord.nupp`.** Its text is copied into the opening of
+  every loaded module, where only function statements are accepted and no
+  import can stand.
+- **The compiler's by-name loaders.** The files that load
+  `"nupp.compiler." .. name` (`project/env.nupp`, `project/incremental.nupp`,
+  `cinterop/cheader.nupp`, `diagnosticsource.nupp`, `hash.nupp`,
+  `project/fingerprint.nupp`, `project/store.nupp` and the others with that
+  line) build the name so that the dependency scan does not follow it: the
+  module may be absent from the image, and the load is tried under `pcall`.
+- **`compiler/runtime/reflect.nupp`.** It loads the module a type descriptor
+  names, before the runtime that `nupp.internal.loading` itself needs is up.
+
+The compiler also writes `require(...)` into code it generates, at about thirty
+places in seventeen files (`check/resolve.nupp`, `constructors.nupp`,
+`stdlib.nupp`, `targetbindings.nupp`, the three generators in `src/nupp/core`
+and others). Generated code is not source, and each of those is rewritten to
+the loader's own entry when `require` is deleted.
+
 ### What the flip left on `require`
 
 The flip converted every file the tool could convert and the pinned compiler could
@@ -263,9 +317,6 @@ new pinned compiler.
   `compiler.types.generics` keeps `compiler.types.narrowing` from copying `isA`
   early. Break each by moving the shared declarations into a module of their own, or
   by reading through the module where the value is used.
-- **A module named by a keyword.** `compiler/check/init.nupp` loads
-  `nupp.compiler.check.cdef`, and `import` refuses a path segment that is a keyword
-  (NUPP1003). Rename the module, or decide that a path segment may be a keyword.
 - **Loads made for their effect, or only when wanted.** `runtime/provider/corereflection.nupp`
   loads three compiler modules inside functions because a runtime image may not carry
   them. `luaio`, `luaos`, `luacoroutine`, `objecthash` and `guestscope` are loaded

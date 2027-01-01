@@ -75,6 +75,7 @@ import nupp.runtime.timeprovider
 import io.internal.files.messages
 import io.internal.files.contracts
 import bytes.span.{Span}
+import nupp.internal.loading
 
 -- Named by its whole path: the folder's own module is not loaded for it.
 const filesPath = require("io.internal.files.path")
@@ -84,7 +85,7 @@ const filesPath = require("io.internal.files.path")
 local function hostos(): any
     local found = rawget(_G, "os")
     if found == nil then
-        local load: function(string): any = require
+        local load: function(string): any = loading.program
         pcall(load, "nupp.runtime.luaos")
         found = rawget(_G, "os")
     end
@@ -143,7 +144,7 @@ local function filename(value: any, position: integer, operation: string): any
 end
 
 local function implementation(name: string): any
-    local ok, value = pcall(require, name)
+    local ok, value = pcall(loading.program, name)
     if not ok then
         error(value, 0)
     end

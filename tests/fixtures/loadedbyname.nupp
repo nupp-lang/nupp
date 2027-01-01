@@ -1,0 +1,2 @@
+-- A module no image holds, which `loadingtest` loads by its name.
+export const answer = "from its source"

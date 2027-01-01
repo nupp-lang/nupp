@@ -1,0 +1,79 @@
+-- Dispatch independent selection jobs in deterministic batches.
+import compiler.edit.selection
+
+export type Work = {
+    index: integer,
+    job: selection.Job
+}
+
+-- The bootstrap host starts a separate interpreter for each task.
+-- Bound the time between cancellation checks and avoid starting a new
+-- set of workers for a short remainder.
+const MIN_PARALLEL = 256
+const MAX_BATCH = 128
+
+-- Handles borrow their scope. Keep at most three on the call stack and
+-- let the caller handle the last range. Await order cannot affect slots.
+local function dispatch(work: {Work}, results: {selection.Result}, first: integer, last: integer, workers: integer): nil
+    if workers == 1 then
+        for i = first, last do
+            results[i] = selection.selectBody(work[i].job)
+        end
+        return
+    end
+    local count = (last - first + 1) // workers
+    local batch: {selection.Job} = {}
+    for i = 1, count do
+        batch[i] = work[first + i - 1].job
+    end
+    local scope = coroutine.scope()
+    local task = scope:work(batch, selection.selectBatch)
+    dispatch(work, results, first + count, last, workers - 1)
+    local selected = task:await()
+    assert(#selected == count)
+    for i, result in ipairs(selected) do
+        results[first + i - 1] = result
+    end
+end
+
+-- A single unframed block can only return a value or tail-call.
+-- Even hundreds of those cost less than one round of worker startup.
+local function worthDispatch(work: {Work}, first: integer, last: integer): boolean
+    local count: integer = 0
+    for i = first, last do
+        local body = work[i].job.body
+        if not body or body.framed or #body.blocks > 1 then
+            count += 1
+            if count == MIN_PARALLEL then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+export function schedule(work: {Work}, workers: integer, checkpoint: (function(): nil)?): ({selection.Result}, integer)
+    local results: {selection.Result} = {}
+    local tasks: integer = 0
+    local window = workers * MAX_BATCH
+    for first = 1, #work, window do
+        local last = math.min(#work, first + window - 1)
+        if workers > 1 and last - first + 1 >= MIN_PARALLEL and worthDispatch(work, first, last) then
+            dispatch(work, results, first, last, workers)
+            tasks += workers - 1
+            if checkpoint then
+                checkpoint()
+            end
+        else
+            for i = first, last do
+                results[i] = selection.selectBody(work[i].job)
+                if checkpoint then
+                    checkpoint()
+                end
+            end
+        end
+    end
+
+    return results, tasks
+end

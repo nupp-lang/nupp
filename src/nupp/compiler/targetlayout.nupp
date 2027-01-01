@@ -7,6 +7,7 @@ layout nupp's reified type vocabulary can express, keyed by an explicit target t
 That makes a folded size a property of the build target rather than the compiler host.
 ]]
 import nupp.compiler.apiidentity
+import nupp.internal.loading
 
 --- The storage a `Fixed<N>` vector field would occupy: its payload bytes, the
 --- alignment the target gives it, the padding that makes up the difference,
@@ -180,7 +181,7 @@ local function describedKey(): string?
     local systems: {
         [string]: string
     } = {macos = "apple-darwin", linux = "unknown-linux-gnu", windows = "pc-windows-msvc"}
-    local load: function(string): any = require
+    local load: function(string): any = loading.program
     local found, system = pcall(load, "nupp.runtime.system")
     if not found or type(system) ~= "table" then
         return nil

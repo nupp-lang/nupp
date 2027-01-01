@@ -36,6 +36,7 @@ import nupp.compiler.process
 import nupp.runtime.standardos
 import nupp.compiler.bundledlist
 import nupp.compiler.shellsyntax
+import nupp.compiler.syntax.lexer
 
 local join, normalize = fs.join, fs.normalize
 local basename = fs.basename
@@ -690,6 +691,25 @@ local function componentsAreSafe(path: string): boolean, string?
     return true
 end
 
+--- Why no import can name a module called `module`, or nil when one can.
+local function unimportable(name: string, module: string): string?
+    local why: string? = nil
+    if not module:match("^%a") then
+        why = "a module's name starts with a letter"
+    elseif not module:match("^%w+$") then
+        why = "a module's name holds only letters and digits"
+    elseif lexer.KEYWORDS[module] or lexer.RESERVED[module] then
+        why = "'" .. module .. "' is a reserved word"
+    end
+    if why == nil then
+        return nil
+    end
+
+    return (
+        "%s would name a module no import can reach: %s"
+    ):format(name, why) .. "\nName the project with --name, or by naming the directory."
+end
+
 --- Whether a destination is free enough to write into.
 ---
 --- A directory holding nothing but `.git` counts, because
@@ -756,6 +776,15 @@ export function plan(source: Source, destination: string, opts: {
         end
     end
     table.sort(sources)
+    -- Only a template that names a file for the module needs a name to import.
+    for _, relative in ipairs(sources) do
+        if relative:find("${moduleName}", 1, true) then
+            local nameErr = unimportable(name, values.moduleName as string)
+            if nameErr then
+                return nil, nameErr
+            end
+        end
+    end
     local claimed: {[string]: string} = {}
     for _, relative in ipairs(sources) do
         local verbatim = false

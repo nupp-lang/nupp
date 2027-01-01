@@ -1,5 +1,6 @@
 -- Keep the postfix expression in the parsed module. A dependency edit
 -- can then supply new constant values without reparsing its callers.
+import compiler.edit.digitspan
 import compiler.edit.exact
 import compiler.edit.tokens
 
@@ -12,7 +13,7 @@ local function expression(c: tokens.Cursor, code: {tokens.Token}, minimum: integ
         code[#code + 1] = {text = "0", at = sign.at}
         expression(c, code, 3, depth + 1)
         code[#code + 1] = sign
-    elseif c.token.text:match("^0[xX]") then
+    elseif digitspan.hexPrefix(c.token.text, 0) >= 0 then
         local value = tokens.advance(c)
         code[#code + 1] = {text = exact.hex(c.source, value), at = value.at}
     elseif tokens.take(c, "(") then

@@ -1,3 +1,5 @@
+import nupp.internal.loading
+
 const assert2 = require("assert")
 
 --- Runs the benchmark set and merges what each case reported.
@@ -462,7 +464,7 @@ end
 --- neighbour and the names it declares may come from there. Both are cheap beside one
 --- listing child, which is seconds.
 local function compilerFingerprint(): any?
-    local ok, loaded = pcall(require, "nupp.compiler.project.fingerprint")
+    local ok, loaded = pcall(loading.program, "nupp.compiler.project.fingerprint")
     if not ok or not loaded then
         return nil
     end

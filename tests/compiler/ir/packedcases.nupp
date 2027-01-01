@@ -1,0 +1,113 @@
+import bench.realmodules
+import compiler.edit.packedfields
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.storage
+import compiler.edit.workspace
+
+export const ROOT = "compiler.edit.packedfields"
+export const WORD = ROOT .. ".word"
+export const WIDE = ROOT .. ".wide"
+export const WORDS = ROOT .. ".words"
+const CLIENT = "packedfieldsclient"
+const IMPORT = "import compiler.edit.packedfields\n"
+const PROGRAM = IMPORT
+    .. [[
+export function afterWord(n: i64): i64
+    local data: bytes = packedfields.word(n)
+    return #data * 256 + i64(data[3])
+end
+
+export function afterWords(values: Array<i64>): i64
+    local data: bytes = packedfields.words(values)
+    if #values == 0 then
+        return #data
+    end
+    values[0] = 0
+    return #data * 256 + i64(data[0])
+end]]
+
+local function little(n: integer, width: integer): string
+    local octets: {string} = {}
+    for i = 1, width do
+        octets[i] = string.char(n & 255)
+        n = n >> 8
+    end
+
+    return table.concat(octets)
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local files = realmodules.capture(ROOT)
+    files[CLIENT] = PROGRAM
+    local work = workspace.open(CLIENT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local leaves: ir.Signatures = {
+        ["compiler.edit.fieldwriter.append"] = control.BYTE_CALL,
+        ["compiler.edit.fieldwriter.words"] = control.BUFFER_CALL,
+        [WORD] = control.SCALAR_BYTES,
+        [WORDS] = control.WORD_BYTES
+    }
+    local graphs: {[string]: control.Graph} = {}
+    for slot, declaration in ipairs(modules.resolve(CLIENT, files)) do
+        local graph = sourcegraph.lower(declaration, leaves)
+        assert(graph.slot == slot and revision.entries[slot].name == declaration.name)
+        control.verify(graph, leaves)
+        graphs[declaration.name] = graph
+    end
+
+    local word, wide, words = assert(graphs[WORD]), assert(graphs[WIDE]), assert(graphs[WORDS])
+    assert(word.arrayResult == "bytes" and wide.arrayResult == "bytes" and words.arrayResult == "bytes")
+    local afterWord, afterWords = assert(graphs[CLIENT .. ".afterWord"]), assert(graphs[CLIENT .. ".afterWords"])
+    local values: {integer} = {0, -1, math.mininteger, math.maxinteger, 0x80000000, 0x100000000, 0x1234567890abcdef}
+    for _, n in ipairs(values) do
+        local written, site = evaluator.evaluateArray(word, n, 0, unexpected, nil, graphs)
+        local expected = little(n, 4)
+        assert(site == 0 and #written == 4 and storage.pack(written) == expected and packedfields.word(n) == expected)
+        written, site = evaluator.evaluateArray(wide, n, 0, unexpected, nil, graphs)
+        expected = little(n, 8)
+        assert(site == 0 and #written == 8 and storage.pack(written) == expected and packedfields.wide(n) == expected)
+        local value, after = evaluator.evaluate(afterWord, n, 0, unexpected, nil, graphs)
+        assert(after == 0 and value == 1024 + ((n >> 24) & 255))
+    end
+
+    local long: {integer} = {}
+    for i = 1, 129 do
+        long[i] = i * 0x1000001
+    end
+    for _, input in ipairs({{}, {-1}, {0, 0x100000000}, values, long}) do
+        local fragments: {string} = {}
+        for i, n in ipairs(input) do
+            fragments[i] = little(n, 4)
+        end
+        local expected = table.concat(fragments)
+        local written, site = evaluator.evaluateArray(words, 0, 0, unexpected, {input}, graphs)
+        assert(site == 0 and #written == #input * 4 and storage.pack(written) == expected)
+        assert(packedfields.words(input) == expected)
+        local initial = expected:byte(1) or 0
+        local result, failure = evaluator.evaluate(afterWords, 0, 0, unexpected, {input}, graphs)
+        assert(failure == 0 and result == #expected * 256 + initial)
+        assert(storage.pack(written) == expected)
+    end
+
+    for _, declaration in ipairs({
+        "n: i64): i64 local data: Array<u8> = packedfields.word(n) return #data",
+        "n: i64): i64 local data: bytes = packedfields.words(n) return #data",
+        "n: Array<u8>): i64 local data: bytes = packedfields.words(n) return #data",
+        "n: Span<u8>): i64 local data: bytes = packedfields.words(n) return #data",
+        "n: i64): i64 local data: bytes = packedfields.word(n) data:push(1) return #data",
+        "n: i64): bytes local data: bytes = packedfields.word(n) return data"
+    }) do
+        local bad = IMPORT .. "export function invalid(" .. declaration .. " end"
+        assert(not pcall(workspace.edit, work, CLIENT, bad), declaration)
+        assert(work.current == revision)
+    end
+    workspace.close(work)
+end

@@ -1,5 +1,6 @@
 @!internal
 
+import nupp.internal.loading
 local immutable = require("bytes.internal.bytestypes")
 local physical = require("nupp.runtime.storage")
 local span = require("bytes.span")
@@ -28,14 +29,14 @@ local scalarModule: any = nil
 
 local function scalarImplementation(name: string): any
     if scalarModule == nil then
-        scalarModule = require(name)
+        scalarModule = loading.image(name)
     end
     return scalarModule
 end
 
 -- The file views need native storage, so they load only when a file is adapted.
 local function fileImplementation(name: string): any
-    return require(name)
+    return loading.image(name)
 end
 
 --- Copies a string into the beginning of a caller's span.

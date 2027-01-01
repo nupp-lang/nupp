@@ -1,0 +1,65 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.fiveinputs
+import tests.compiler.ir.recordcalls
+
+local function run(target: native.Target): nil
+    local edition = fiveinputs.sources()
+    local work = workspace.open(fiveinputs.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, edition))
+    local path = ".nupp/fiveinputs_" .. target
+    local probes: {macho.Probe} = {}
+    local expected = ""
+    for _, case in ipairs(fiveinputs.cases()) do
+        probes[
+            #probes + 1
+        ] = {
+            name = fiveinputs.INTERN,
+            x = 0,
+            y = case.tag,
+            z = case.x,
+            w = case.y,
+            fifth = case.id,
+            recordX = {0, case.count, 0, 0},
+            childrenX = {[fiveinputs.CHILD] = {case.budget}},
+            mode = "finish",
+            report = true
+        }
+        expected ..= arrayprobes.record(fiveinputs.expected(case), task.DONE, 0)
+    end
+    local image = link.update(path, revision, probes, nil)
+    link.verify(image)
+    arrayprobes.launch(image.path, expected)
+
+    local site = arrayprobes.routedSite(
+        revision,
+        fiveinputs.INTERN,
+        recordcalls.CONSUME,
+        recordcalls.failureSite(assert(edition[recordcalls.PROVIDER]))
+    )
+    local overflow: macho.Probe = {
+        name = fiveinputs.INTERN,
+        x = 0,
+        y = 12,
+        z = 47,
+        w = 8,
+        fifth = 71,
+        recordX = {0, 19, 0, 0},
+        childrenX = {[fiveinputs.CHILD] = {math.mininteger}},
+        mode = "finish",
+        report = true
+    }
+    local failure = link.update(path .. "_overflow", revision, {overflow}, nil)
+    link.verify(failure)
+    arrayprobes.launch(failure.path, arrayprobes.record(0, task.OVERFLOW, site))
+    overflow.fifth = nil
+    assert(not pcall(link.update, path .. "_invalid", revision, {overflow}, nil))
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

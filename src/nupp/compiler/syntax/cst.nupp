@@ -3363,6 +3363,50 @@ export function declVisibility(declaration: Declaration, moduleLocal: string?): 
     return written or "local"
 end
 
+--- The `export` statement a module-level statement is, inside any annotations written
+--- before it, or nil for any other statement.
+export function exportedStatement(stat: any): any
+    while stat and stat.kind == "pragmaStmt" do
+        stat = stat.stat
+    end
+    if stat == nil or stat.kind ~= "exportStmt" or not stat.stat then
+        return nil
+    end
+
+    return stat
+end
+
+--- The name a module-level statement exports a function under, or nil for any other
+--- statement. Such a function is hoisted to the top of its module, and a module in an
+--- import cycle publishes it before its own top-level code runs, so a partner may
+--- copy it while both are still starting. This is the one test of that for the checker,
+--- the project's headers and the loader. It reads only what the parser writes.
+export function forwardedFunctionName(stat: any): any
+    stat = exportedStatement(stat)
+    if stat == nil then
+        return nil
+    end
+    local declared = stat.stat
+    while declared and declared.kind == "pragmaStmt" do
+        declared = declared.stat
+    end
+    -- A compile-time function erases: nothing is hoisted for it.
+    if declared == nil or declared.comptimeFunction ~= nil or declared.comptimeTok ~= nil then
+        return nil
+    end
+    if declared.kind == "localFuncStmt" then
+        return declared.name
+    elseif declared.kind == "funcStmt"
+        and declared.name
+        and declared.name.base
+        and #(declared.name.parts or {}) <= 1
+    then
+        return declared.name.base
+    end
+
+    return nil
+end
+
 --- The dotted name of the module this file declares. A file that exports, or that ends
 --- by returning its value, is the module its path names. A file that does neither is a
 --- script. The second result is a `module` line, which only a refused file still has.

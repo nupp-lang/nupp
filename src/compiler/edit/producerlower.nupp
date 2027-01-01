@@ -1,0 +1,154 @@
+-- Select the input ABI before allocating the empty destination descriptor.
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.infix
+import compiler.edit.ir
+import compiler.edit.statements
+import compiler.edit.tokens
+
+export type Context = {
+    source: string,
+    span: boolean?,
+    byteSpan: boolean?,
+    byteArrays: {[integer]: boolean},
+    immutable: {[integer]: boolean},
+    borrowed: {[integer]: integer},
+    growing: {[integer]: boolean},
+    leaves: ir.Signatures?
+}
+export type Operands = {
+    kind: integer,
+    x: integer,
+    y: integer,
+    bytes: boolean
+}
+
+local function owner(ctx: Context, names: {[string]: integer}, e: infix.Expression): integer?
+    local name = not e.left.index and not e.left.widenByte and statements.arrayName(e)
+    local input = name and names[name]
+    if input then
+        if ctx.byteSpan and input == 1 or ctx.span then
+            tokens.reject(ctx.source, e.left.at, "expected an Array argument, got a Span")
+        end
+        if ctx.immutable[input] then
+            tokens.reject(ctx.source, e.left.at, "cannot pass immutable bytes as a mutable array")
+        end
+        if not ctx.borrowed[input] then
+            ctx.growing[input] = true
+        end
+    end
+
+    return input or nil
+end
+
+local function wordOperands(
+    ctx: Context,
+    names: {[string]: integer},
+    args: {infix.Expression},
+    evaluate: function(infix.Expression): integer
+): (integer, integer, boolean)
+    local first, second = args[1], args[2]
+    local input = owner(ctx, names, first)
+    if not input or ctx.byteArrays[input] then
+        tokens.reject(ctx.source, first.left.at, "expected an Array<i64> first argument")
+    end
+    local other = owner(ctx, names, second)
+    if other and ctx.byteArrays[other] then
+        tokens.reject(ctx.source, second.left.at, "expected an Array<i64> or i64 second argument")
+    end
+
+    return input, other or evaluate(second), other ~= nil
+end
+
+export function predicate(
+    ctx: Context,
+    names: {[string]: integer},
+    a: statements.Action,
+    evaluate: function(infix.Expression): integer
+): (integer, integer, integer)
+    local x, y, pair = wordOperands(ctx, names, a.args, evaluate)
+    local callee = assert(a.callee)
+    local leaves = ctx.leaves
+    if leaves and leaves[callee.text] ~= (pair and control.SET_TEST or control.WORD_TEST) then
+        tokens.reject(ctx.source, callee.at, "expected a boolean predicate matching the argument types")
+    end
+
+    return pair and flow.SET_TEST or flow.WORD_TEST, x, y
+end
+
+export function forwardWords(
+    ctx: Context,
+    names: {[string]: integer},
+    args: {infix.Expression},
+    callee: tokens.Token,
+    evaluate: function(infix.Expression): integer
+): (integer, integer, integer)
+    local x, y, pair = wordOperands(ctx, names, args, evaluate)
+    local leaves = ctx.leaves
+    if leaves and leaves[callee.text] ~= (pair and control.WORD_PRODUCER or control.WORD_UPDATE) then
+        tokens.reject(ctx.source, callee.at, "expected an owned word producer matching the argument types")
+    end
+
+    return pair and flow.FORWARD_WORDS or flow.FORWARD_UPDATE, x, y
+end
+
+export function operands(
+    ctx: Context,
+    names: {[string]: integer},
+    a: statements.Action,
+    frozen: boolean,
+    pair: boolean,
+    evaluate: function(infix.Expression): integer
+): Operands
+    local callee = assert(a.callee)
+    local leaves = ctx.leaves
+    local actual = leaves and leaves[callee.text]
+    local bytes = a.byteArray == true or frozen
+    if #a.args == 0 then
+        bytes = bytes or a.byteArray == nil and actual == control.U8_EMPTY
+        if leaves and actual ~= control.nullaryProducerSignature(bytes) then
+            tokens.reject(ctx.source, callee.at, "expected a nullary producer of the declared array type")
+        end
+        return {kind = flow.RESULT_CALL, x = -1, y = -1, bytes = bytes}
+    end
+
+    local first = a.args[1]
+    if #a.args == 2 then
+        if bytes then
+            tokens.reject(ctx.source, callee.at, "expected an Array<i64> result for a word producer")
+        end
+        local x, y, pair = wordOperands(ctx, names, a.args, evaluate)
+        local signature = pair and control.WORD_PRODUCER or control.WORD_UPDATE
+        if leaves and actual ~= signature then
+            tokens.reject(ctx.source, a.args[2].left.at, "word producer second argument type mismatch")
+        end
+        return {kind = pair and flow.WORD_PRODUCER or flow.WORD_UPDATE, x = x, y = y, bytes = false}
+    end
+
+    local input = owner(ctx, names, first)
+    local inputBytes: boolean? = nil
+    if input then
+        inputBytes = ctx.byteArrays[input] == true
+    end
+    local signature = control.producerSignature(bytes, inputBytes)
+    if frozen then
+        if pair then
+            if inputBytes ~= true then
+                tokens.reject(ctx.source, first.left.at, "expected an Array<u8> argument for a bytes pair")
+            end
+            signature = control.BYTES_PAIR
+        else
+            signature = control.bytesSignature(inputBytes)
+        end
+    end
+    if leaves and actual ~= signature then
+        tokens.reject(ctx.source, first.left.at, "array producer argument type mismatch")
+    end
+
+    return {
+        kind = input and flow.ARRAY_PRODUCER or flow.RESULT_CALL,
+        x = input or evaluate(first),
+        y = -1,
+        bytes = bytes
+    }
+end

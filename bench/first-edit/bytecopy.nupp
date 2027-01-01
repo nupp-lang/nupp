@@ -1,6 +1,6 @@
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -9,46 +9,113 @@ import compiler.edit.workspace
 
 const ROOT = "compiler.edit.storage"
 
-local function probe(data: {integer}): macho.Probe
+const CLIENT = [[import compiler.edit.literalbytes
+import compiler.edit.storage
+import compiler.edit.utf8scan
+
+export function scan(output: Array<u8>): i64
+    local data: bytes = storage.pack(output)
+    local invalid = utf8scan.invalidOffset(data)
+    return invalid
+end
+
+export function retained(output: Array<u8>): i64
+    local data: bytes = storage.pack(output)
+    output[0] = 42
+    assert(#data > 1)
+    return i64(data[0])
+end
+
+export function snapshots(output: Array<u8>): i64
+    local data, invalid = literalbytes.checked(output)
+    output[0] = 255
+    local after, current = literalbytes.checked(output)
+    assert(invalid > current)
+    return i64(data[0]) | (invalid << 8) | (i64(after[0]) << 16)
+end]]
+
+local function probe(data: {integer}, caller: string?): macho.Probe
     return {
-        name = ROOT .. ".pack",
+        name = caller and "byteclient." .. caller or ROOT .. ".pack",
         x = 0,
         y = 0,
         xs = data,
         byteMask = 1,
-        arrayResult = "bytes",
+        arrayResult = caller == nil and "bytes" or nil,
         mode = "finish",
         report = true,
         countFrees = true
     }
 end
 
+local function report(value: integer, status: integer, frees: integer, site: integer): string
+    return packedfields.wide(
+        value
+    ) .. packedfields.wide(status) .. packedfields.wide(frees) .. packedfields.wide(0) .. packedfields.wide(site)
+end
+
 local function run(target: native.Target): nil
-    local work = workspace.open(ROOT, target, 1)
-    local revision = assert(workspace.refresh(work, realmodules.capture(ROOT)))
+    local sources = realmodules.capture("compiler.edit.literalbytes")
+    sources.byteclient = CLIENT
+    local work = workspace.open("byteclient", target, 1)
+    local revision = assert(workspace.refresh(work, sources))
     local path = ".nupp/bytecopy_" .. target
 
-    local function check(group: string, data: {integer}): nil
-        local image = link.update(path .. group, revision, {probe(data)}, nil)
+    local function check(group: string, inputs: {macho.Probe}, expected: string): nil
+        local image = link.update(path .. group, revision, inputs, nil)
         link.verify(image)
-        local frees = #data > 0 and 1 or 0
-        local expected = binary.wide(
-            #data
-        ) .. binary.wide(
-            task.DONE
-        ) .. binary.wide(frees) .. binary.wide(0) .. binary.wide(0) .. binary.wide(data[1] or 0)
         arrayprobes.launch(image.path, expected)
     end
 
-    check("_empty", {})
-    check("_nul", {0, 255, 128, 0})
-    check("_raw", {255, 128, 0, 254})
+    local function pack(group: string, data: {integer}, invalid: integer?): nil
+        local input = probe(data)
+        local frees = #data > 0 and 1 or 0
+        local expected = report(#data, task.DONE, frees, 0) .. packedfields.wide(data[1] or 0)
+        if invalid ~= nil then
+            input.name = "compiler.edit.literalbytes.checked"
+            input.pairResult = true
+            expected ..= packedfields.wide(invalid)
+        end
+        check(group, {input}, expected)
+    end
+
+    pack("_empty", {})
+    pack("_nul", {0, 255, 128, 0})
+    pack("_raw", {255, 128, 0, 254})
     -- Cross both the seed's 256-byte chunk and several native reallocations.
     local large: {integer} = {}
     for i = 1, 257 do
         large[i] = i % 8 == 1 and 253 or 0
     end
-    check("_growth", large)
+    pack("_growth", large)
+    pack("_checked_empty", {}, 0)
+    pack("_checked_valid", {195, 169, 0, 240, 159, 140, 141}, 7)
+    pack("_checked_invalid", {65, 0, 237, 160, 128}, 2)
+    pack("_checked_growth", large, 0)
+
+    check(
+        "_scan",
+        {probe({0, 195, 169, 240, 159, 140, 141}, "scan"), probe({65, 0, 255}, "scan")},
+        report(7, task.DONE, 1, 0) .. report(2, task.DONE, 1, 0)
+    )
+
+    local function assertionSite(name: string): integer
+        local first = assert(CLIENT:find("export function " .. name, 1, true))
+        return assert(CLIENT:find("assert(", first, true)) - first + 1
+    end
+
+    check(
+        "_retained",
+        {probe({255, 0}, "retained"), probe({255}, "retained")},
+        report(255, task.DONE, 1, 0) .. report(0, task.ASSERTION, 1, assertionSite("retained"))
+    )
+    -- The second call overwrites the shared frame's offset with zero.
+    -- Both snapshots still own their storage on either exit.
+    check(
+        "_snapshots",
+        {probe({65, 0, 255}, "snapshots"), probe({128, 0}, "snapshots")},
+        report(0xff0241, task.DONE, 2, 0) .. report(0, task.ASSERTION, 2, assertionSite("snapshots"))
+    )
 
     local wrong = probe({255})
     wrong.y = 1
@@ -61,6 +128,16 @@ local function run(target: native.Target): nil
         wrong.arrayResult = result
         assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
     end
+    wrong.arrayResult = "bytes"
+    wrong.pairResult = true
+    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    wrong.name = "compiler.edit.literalbytes.checked"
+    wrong.pairResult = false
+    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    wrong.pairResult = true
+    wrong.arrayResult = "u8"
+    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    assert(not pcall(macho.requireArrayResult, wrong, true))
     workspace.close(work)
 end
 

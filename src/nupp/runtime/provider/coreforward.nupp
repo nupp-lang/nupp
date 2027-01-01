@@ -4,31 +4,64 @@
 -- starts and the function itself once its statement has run. A partner in a
 -- require cycle that copies the function before then holds the forwarder: a
 -- call of it calls what the statement later bound, and a call before the
--- statement has run calls nil, as main's does.
+-- statement has run is refused by name.
 --
 -- The core checks a call's result kind against its callee's, so a forwarder
 -- answers the kind its function does: any values, a boolean, a number or nil.
+--
+-- `functions` holds each function under its name once its statement has run,
+-- and the module's own name under "".
+
+-- Refuses a call of `name` made before its statement ran, at the caller.
+local function early(functions: any, name: any): nil
+    local module = tostring(functions[""] or "its module")
+    error(
+        (
+            "%s.%s was called before %s finished starting: they import each other, and top-level code ran first"
+        ):format(module, tostring(name), module),
+        3
+    )
+end
 
 export function create(functions: any, name: any): any
     return function(...: any): ...any
-        return functions[name](...)
+        local found = functions[name]
+        if found == nil then
+            early(functions, name)
+        end
+
+        return found(...)
     end
 end
 
 export function createboolean(functions: any, name: any): any
     return function(...: any): boolean
-        return functions[name](...) as boolean
+        local found = functions[name]
+        if found == nil then
+            early(functions, name)
+        end
+
+        return found(...) as boolean
     end
 end
 
 export function createnumber(functions: any, name: any): any
     return function(...: any): number
-        return functions[name](...) as number
+        local found = functions[name]
+        if found == nil then
+            early(functions, name)
+        end
+
+        return found(...) as number
     end
 end
 
 export function createnil(functions: any, name: any): any
     return function(...: any): nil
-        functions[name](...)
+        local found = functions[name]
+        if found == nil then
+            early(functions, name)
+        end
+        found(...)
     end
 end

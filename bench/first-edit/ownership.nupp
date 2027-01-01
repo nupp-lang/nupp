@@ -1,6 +1,6 @@
 -- Three encodings of the same verified body. The native loop excludes
 -- compilation, linking and signing. Compare every launch with the IR.
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.cleanup
 import compiler.edit.flow
 import compiler.edit.frame
@@ -36,9 +36,11 @@ local function measure(target: native.Target, input: string, label: string, prob
         if t.status == task.WAITING and p.mode ~= "pause" then
             task.step(t, p.mode == "cancel")
         end
-        reference ..= binary.wide(
+        reference ..= packedfields.wide(
             t.result
-        ) .. binary.wide(t.status) .. binary.wide(t.drops) .. binary.wide(t.discarded) .. binary.wide(t.site)
+        ) .. packedfields.wide(
+            t.status
+        ) .. packedfields.wide(t.drops) .. packedfields.wide(t.discarded) .. packedfields.wide(t.site)
         if t.status == task.WAITING then
             task.step(t, true)
         end

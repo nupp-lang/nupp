@@ -1,0 +1,38 @@
+import bench.arrayprobes
+import compiler.edit.packedfields
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.wordclients
+
+local function run(target: native.Target): nil
+    local root = wordclients.ROOT
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, wordclients.sources()))
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function check(p: macho.Probe, size: integer, first: integer): nil
+        p.arrayResult, p.report, p.countFrees, p.mode = "i64", true, true, "finish"
+        probes[#probes + 1] = p
+        expected ..= packedfields.wide(
+            size
+        ) .. packedfields.wide(
+            task.DONE
+        ) .. packedfields.wide(1) .. packedfields.wide(0) .. packedfields.wide(0) .. packedfields.wide(first)
+    end
+
+    check({name = root .. ".add", x = 0, y = 63, xs = {}}, 1, math.mininteger)
+    check({name = root .. ".add", x = 0, y = 130, xs = {5}}, 3, 5)
+    check({name = root .. ".union", x = 0, y = 0, xs = {5}, ys = {10, 6}}, 2, 15)
+    check({name = root .. ".union", x = 0, y = 0, xs = {9}, alias = true}, 1, 9)
+    local image = link.update(".nupp/wordclients_" .. target, revision, probes, nil)
+    link.verify(image)
+    arrayprobes.launch(image.path, expected)
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

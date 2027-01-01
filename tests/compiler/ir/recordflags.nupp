@@ -1,0 +1,172 @@
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.nodekey
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "recordflags"
+export const INDEX_CHILD = 4
+export const ROW_CHILD = 3
+const BUDGET = "compiler.edit.workbudget"
+const NODEKEY = "compiler.edit.nodekey"
+const BUCKET = NODEKEY .. ".bucket"
+
+const MODEL = [[local struct Inline
+    active: boolean
+    value: i64
+end
+local record Child
+    active: boolean
+    value: i64
+end
+export record Row
+    inline: Inline
+    child: Child
+end]]
+
+const IMPORTS = [[import catalog
+import compiler.edit.nodekey
+import model
+]]
+const CLIENT = IMPORTS
+    .. [[
+export function hash(index: catalog.Index): i64
+    local result = nodekey.bucket(17, 12, 47, index.collide)
+    return result
+end
+
+export function direct(index: catalog.Index, flag: boolean): i64
+    index.collide = flag
+    if index.collide then
+        return index.count
+    end
+    return 0
+end
+
+export function inline(flag: boolean, row: model.Row): i64
+    row.inline.active = flag
+    if row.inline.active then
+        return row.inline.value
+    end
+    return 0
+end
+
+export function child(row: model.Row, flag: boolean): i64
+    row.child.active = flag
+    if row.child.active then
+        return row.child.value
+    end
+    return 0
+end]]
+
+export function sources(): modules.Sources
+    local files = realmodules.capture(NODEKEY)
+    -- Keep this four-word ABI fixture independent of the packed
+    -- production index, exercised with both descriptors in interncases.
+    files.catalog = [[import compiler.edit.workbudget
+export record Index
+    buckets: Map<i64, Array<i64>>
+    count: i64
+    collide: boolean
+    budget: workbudget.Budget
+end]]
+    files[BUDGET] = realmodules.read(BUDGET)
+    files.model = MODEL
+    files[ROOT] = CLIENT
+
+    return files
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local baseline = assert(workspace.refresh(work, edition))
+    local leaves: ir.Signatures = {[BUCKET] = 4}
+    local masks: {[string]: integer} = {[BUCKET] = 8 << 8}
+    local graphs: {[string]: control.Graph} = {}
+    for _, declaration in ipairs(modules.resolve(ROOT, edition)) do
+        local graph = sourcegraph.lower(declaration, leaves, nil, masks)
+        control.verify(graph, leaves)
+        graphs[declaration.name] = graph
+    end
+    local hash = assert(graphs[ROOT .. ".hash"])
+    local direct = assert(graphs[ROOT .. ".direct"])
+    local inline = assert(graphs[ROOT .. ".inline"])
+    local child = assert(graphs[ROOT .. ".child"])
+    assert(assert(hash.recordFlags)[1] == 4 and assert(hash.recordScalars)[1] == 2)
+    assert(assert(inline.recordFlags)[2] == 1 and assert(inline.recordScalars)[2] == 2)
+    local childLayout = assert(assert(assert(child.recordLinks)[1])[ROW_CHILD])
+    assert(childLayout.flags == 1)
+    for _, flag in ipairs({0, 1}) do
+        local index = {0, -42, flag, 0}
+        local children: {[integer]: {[integer]: {integer}}} = {[1] = {[INDEX_CHILD] = {math.mininteger}}}
+        local result, site = evaluator.evaluate(hash, 0, 0, unexpected, {index}, graphs, nil, nil, children)
+        assert(site == 0 and result == nodekey.bucket(17, 12, 47, flag == 1))
+        index[3] = 1 - flag
+        result, site = evaluator.evaluate(direct, 0, flag, unexpected, {index}, graphs, nil, nil, children)
+        assert(site == 0 and result == (flag == 1 and -42 or 0) and index[3] == flag)
+        assert(index[1] == 0 and index[2] == -42 and index[4] == 0)
+
+        local row, linked = {1 - flag, -19, 0}, {1 - flag, math.maxinteger}
+        result, site = evaluator.evaluate(inline, flag, 0, unexpected, {{}, row}, graphs, nil, nil, {
+            [2] = {[ROW_CHILD] = linked}
+        })
+        assert(site == 0 and result == (flag == 1 and -19 or 0) and row[1] == flag and linked[1] == 1 - flag)
+        result, site = evaluator.evaluate(child, 0, flag, unexpected, {row}, graphs, nil, nil, {
+            [1] = {[ROW_CHILD] = linked}
+        })
+        assert(site == 0 and result == (flag == 1 and math.maxinteger or 0) and linked[1] == flag)
+        assert(row[1] == flag and row[2] == -19 and row[3] == 0)
+    end
+
+    assert(
+        not pcall(evaluator.evaluate, direct, 0, 2, unexpected, {{0, 9, 0, 0}}, graphs, nil, nil, {
+            [1] = {[INDEX_CHILD] = {0}}
+        })
+    )
+    assert(
+        not pcall(evaluator.evaluate, direct, 0, 0, unexpected, {{0, 9, 2, 0}}, graphs, nil, nil, {
+            [1] = {[INDEX_CHILD] = {0}}
+        })
+    )
+    assert(
+        not pcall(evaluator.evaluate, child, 0, 0, unexpected, {{0, 9, 0}}, graphs, nil, nil, {
+            [1] = {[ROW_CHILD] = {-1, 7}}
+        })
+    )
+
+    local flagMasks = assert(direct.recordFlags)
+    local valid = assert(flagMasks[1])
+    for _, corrupt in ipairs({0, 2 | valid, 16 | valid}) do
+        flagMasks[1] = corrupt
+        assert(not pcall(control.verify, direct, leaves))
+    end
+    flagMasks[1] = valid
+    control.verify(direct, leaves)
+    for _, corrupt in ipairs({0, 3, 5}) do
+        childLayout.flags = corrupt
+        assert(not pcall(control.verify, child, leaves))
+    end
+    childLayout.flags = 1
+    control.verify(child, leaves)
+
+    for _, body in ipairs({
+        "return index.collide",
+        "index.collide = 1 return 0",
+        "index.count = flag return 0",
+        "if index.count then return 1 end return 0",
+        "local result = nodekey.bucket(1, 2, 3, index.count) return result"
+    }) do
+        local bad = IMPORTS .. "export function invalid(index: catalog.Index, flag: boolean): i64 " .. body .. " end"
+        assert(not pcall(workspace.edit, work, ROOT, bad), body)
+        assert(work.current == baseline)
+    end
+    workspace.close(work)
+end

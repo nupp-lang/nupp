@@ -1,0 +1,59 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.wordguards
+
+local function run(target: native.Target): nil
+    local root = wordguards.ROOT
+    local work = workspace.open(root, target, 1)
+    local revision = assert(workspace.refresh(work, wordguards.sources()))
+    local path = ".nupp/wordguards_" .. target
+
+    local function check(group: string, probes: {macho.Probe}, expected: string): nil
+        for _, probe in ipairs(probes) do
+            probe.name = root .. "." .. probe.name
+            probe.mode, probe.report = "finish", true
+        end
+        local image = link.update(path .. group, revision, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    local record = arrayprobes.record
+    check(
+        "_word",
+        {
+            {name = "membership", x = 0, y = 127, xs = {0, math.mininteger}},
+            {name = "membership", x = 0, y = 126, xs = {0, math.mininteger}}
+        },
+        record(11, task.DONE, 0) .. record(22, task.DONE, 0)
+    )
+    check(
+        "_set",
+        {
+            {name = "disjoint", x = 0, y = 0, xs = {1}, ys = {2}},
+            {name = "disjoint", x = 0, y = 0, xs = {1}, alias = true}
+        },
+        record(31, task.DONE, 0) .. record(32, task.DONE, 0)
+    )
+    check(
+        "_length",
+        {
+            {name = "remaining", x = 0, y = 0, xs = {42, 7}, ys = {9}},
+            {name = "remaining", x = 0, y = 0, xs = {42, 7}, alias = true}
+        },
+        record(0, task.DONE, 0) .. record(2, task.DONE, 0)
+    )
+    check(
+        "_bounds",
+        {{name = "read", x = 0, y = 0, xs = {42}, ys = {9}}, {name = "read", x = 0, y = 0, xs = {42}, alias = true}},
+        record(42, task.DONE, 0) .. record(0, task.BOUNDS, wordguards.readSite())
+    )
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

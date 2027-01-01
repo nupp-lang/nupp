@@ -33,6 +33,7 @@ export function sameHeader(a: env.Header?, b: env.Header?): boolean
         or #a.declarations ~= #b.declarations
         or #(a.dependencies or {}) ~= #(b.dependencies or {})
         or table.concat(a.loads or {}, " ") ~= table.concat(b.loads or {}, " ")
+        or table.concat(a.forwards or {}, " ") ~= table.concat(b.forwards or {}, " ")
     then
         return false
     end

@@ -1,0 +1,71 @@
+import bench.arrayprobes
+import bench.decoderprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.commandcases
+
+export function run(target: native.Target): nil
+    local work = workspace.open(commandcases.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, commandcases.sources()))
+    local path = ".nupp/commandcases_" .. target
+    local probes: {macho.Probe} = {}
+    local expected = ""
+    local batch: integer = 0
+
+    local function launch(): nil
+        batch += 1
+        local image = link.update(path .. "_" .. tostring(batch), revision, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+        probes, expected = {}, ""
+    end
+
+    for _, case in ipairs(commandcases.cases()) do
+        probes[
+            #probes + 1
+        ] = {
+            name = commandcases.ENTRY,
+            x = 0,
+            y = 0,
+            z = case.offset,
+            byteSpan = case.data,
+            mode = "finish",
+            report = true,
+            optionalResult = true,
+            pairResult = true
+        }
+        expected ..= decoderprobes.pairRecord(case.start or 0, task.DONE, 0, 0, case.start == nil and 0 or 1, case.size)
+        if #probes == 3 then
+            launch()
+        end
+    end
+    if #probes > 0 then
+        launch()
+    end
+
+    local invalid: {
+        macho.Probe
+    } = {
+        {
+            name = commandcases.ENTRY,
+            x = 0,
+            y = 0,
+            byteSpan = "",
+            mode = "finish",
+            optionalResult = true,
+            pairResult = true
+        },
+        {name = commandcases.ENTRY, x = 0, y = 0, z = 0, byteSpan = "", mode = "finish", pairResult = true},
+        {name = commandcases.ENTRY, x = 0, y = 0, z = 0, byteSpan = "", mode = "finish", optionalResult = true}
+    }
+    for _, probe in ipairs(invalid) do
+        assert(not pcall(link.update, path .. "_invalid", revision, {probe}, nil))
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

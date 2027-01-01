@@ -1,17 +1,18 @@
 import bench.realmodules
 import compiler.edit.allocation
 import compiler.edit.modules
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.cons
+import compiler.edit.indexfactory
 import compiler.edit.encoding
 import compiler.edit.bitwise
 import compiler.edit.locationcheck
 import compiler.edit.machine
 import compiler.edit.native
 import compiler.edit.nodekey
-import compiler.edit.probe
+import bench.probe
 import compiler.edit.bounds
 import tests.compiler.ir.boundscheck
 import compiler.edit.session
@@ -19,6 +20,7 @@ import compiler.edit.source
 import compiler.edit.sourcegraph
 import compiler.edit.store
 import compiler.edit.valuewords
+import compiler.edit.valuepredicates
 import compiler.edit.valueset
 
 local M = {}
@@ -65,7 +67,62 @@ function M.scalarValues(): nil
     assert(r.effects.mix == session.FRAMED and r.origins.mix == nil)
 end
 
+local function setUpdates(): nil
+    local root = "compiler.edit.setupdates"
+    local graphs: {[string]: control.Graph} = {}
+    for _, d in ipairs(modules.resolve(root, realmodules.capture(root))) do
+        local graph = sourcegraph.lower(d)
+        assert(graph.arrayResult == "i64")
+        control.verify(graph, {})
+        graphs[d.name] = graph
+    end
+
+    local empty = valuewords.empty()
+    local sparse = valueset.union(valuewords.singleton(63), valuewords.singleton(4096))
+    local rows: {valuewords.Set} = {empty, valuewords.prefix(65), {1, 0, -1}, sparse}
+
+    local function checked(output: valuewords.Set, expected: valuewords.Set, site: integer): nil
+        assert(site == 0 and valueset.equal(output, expected))
+        assert(#output == 0 or output[#output] ~= 0)
+    end
+
+    for _, a in ipairs(rows) do
+        local before = table.concat(a, ",")
+        for _, v in ipairs({0, 1, 63, 64, 65, 127, 128, 191, 192, 4095, 4096}) do
+            local add, addSite = evaluator.evaluateArray(assert(graphs[root .. ".add"]), 0, v, unexpected, {a})
+            local remove, removeSite = evaluator.evaluateArray(assert(graphs[root .. ".remove"]), 0, v, unexpected, {a})
+            local added, removed = valueset.add(a, v), valueset.remove(a, v)
+            checked(add, added, addSite)
+            checked(remove, removed, removeSite)
+            local had = valuepredicates.has(a, v)
+            assert(valuepredicates.has(add, v) and not valuepredicates.has(remove, v))
+            assert((added == a) == had and (removed == a) == not had)
+        end
+        for _, b in ipairs(rows) do
+            local other = table.concat(b, ",")
+            local union, unionSite = evaluator.evaluateArray(assert(graphs[root .. ".union"]), 0, 0, unexpected, {a, b})
+            local difference, differenceSite = evaluator.evaluateArray(
+                assert(graphs[root .. ".difference"]),
+                0,
+                0,
+                unexpected,
+                {a, b}
+            )
+            checked(union, valueset.union(a, b), unionSite)
+            checked(difference, valueset.difference(a, b), differenceSite)
+            assert(table.concat(b, ",") == other)
+        end
+        assert(valueset.union(a, empty) == a and valueset.difference(a, empty) == a)
+        assert(table.concat(a, ",") == before)
+    end
+    local highest = valuewords.singleton(4096)
+    assert(valueset.equal(valueset.remove(sparse, 4096), {math.mininteger}))
+    assert(valueset.equal(valueset.difference(sparse, highest), {math.mininteger}))
+    assert(#valueset.difference(sparse, sparse) == 0)
+end
+
 function M.valueWords(): nil
+    setUpdates()
     local root = "compiler.edit.valuewords"
     local sources = realmodules.capture(root)
     for _, d in ipairs(modules.resolve(root, sources)) do
@@ -142,7 +199,7 @@ local function checkTarget(target: native.Target): nil
     local sign = expression("x >> 63")
     local selected = machine.select(sign, target, control.verify(sign, {}))
     local code = encoding.encode(selected, allocation.allocate(selected), 0, {}).code
-    local shift = target == "arm64" and binary.word(0xd37ffc00) or string.char(0x48, 0xc1, 0xe8, 63)
+    local shift = target == "arm64" and packedfields.word(0xd37ffc00) or string.char(0x48, 0xc1, 0xe8, 63)
     assert(code:find(shift, 1, true))
 end
 
@@ -218,25 +275,32 @@ local function buckets(d: source.Declaration): nil
     assert(not pcall(control.verify, graph, {}))
     graph.boolMask = mask
     for _, forced in ipairs({false, true}) do
-        local index = cons.new({left = 6}, forced)
+        local zeros = indexfactory.new({left = 3}, forced)
+        assert(cons.intern(zeros, 0, 0, 1, 0) == 0)
+        assert(cons.intern(zeros, 0, 0, 1, 81) == 0)
+        assert(cons.intern(zeros, 0, 0, 1, 82) == nil)
+        assert(zeros.count == 1 and zeros.budget.left == -1)
+        local index = indexfactory.new({left = 6}, forced)
         local b = index.budget
         local other = forced and 2 or 65537
         assert(cons.intern(index, 0, 0, 1, 11) == 11 and b.left == 5)
         assert(cons.intern(index, 0, 0, other, 12) == 12 and b.left == 3)
         assert(cons.intern(index, 0, 0, other, 13) == 12 and b.left == 0)
-        local ids = assert(index.buckets[forced and 0 or 1])
-        assert(#ids == 4 and ids[1] == 1 and ids[2] == 11 and ids[3] == other and ids[4] == 12)
+        assert(index.buckets[forced and 0 or 1] == 1)
+        local ids = index.cells
+        assert(#ids == 6 and ids[1] == 1 and ids[2] == 11 and ids[3] == 2)
+        assert(ids[4] == other and ids[5] == 12 and ids[6] == 0)
         assert(index.count == 2)
         b.left = 2
-        assert(not pcall(cons.intern, index, 0, 0, other, 91))
-        assert(b.left == -1 and index.count == 2 and #ids == 4 and ids[4] == 12)
+        assert(cons.intern(index, 0, 0, other, 91) == nil)
+        assert(b.left == -1 and index.count == 2 and #ids == 6 and ids[5] == 12 and ids[6] == 0)
     end
     checkWide("arm64", graph)
     checkWide("x86_64", graph)
 end
 
 local function probeBounds(): nil
-    local root = "compiler.edit.probe"
+    local root = "bench.probe"
     local declaration = modules.resolve(root, realmodules.capture(root))[1]
     local graph = sourcegraph.lower(declaration)
     local facts = bounds.analyze(graph, 8192)

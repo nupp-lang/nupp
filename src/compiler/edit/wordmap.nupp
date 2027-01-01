@@ -1,0 +1,143 @@
+-- Header: size, seed, capacity. Each following triple holds an ordered
+-- key and value plus a hash slot. A slot is zero or a one-based ordinal
+-- into the insertion log. Resizing rebuilds slots without moving entries.
+
+local function slot(cells: {integer}, key: integer, seed: integer, capacity: integer): (integer, integer)
+    local low = key & 4294967295
+    local high = (key >> 32) & 4294967295
+    local factor = 65599 | ((seed & 65535) << 1)
+    -- The two products and their sum fit below 2^51.
+    local mixed = low * factor + high * 131071
+    mixed = mixed ~ (mixed >> 23) ~ seed
+    local mask = capacity - 1
+    local at = mixed & mask
+    local probes: integer = 0
+    while probes < capacity do
+        local hashAt = 5 + at + (at << 1)
+        local ordinal = cells[hashAt + 1]
+        if ordinal == 0 then
+            return -1, hashAt
+        end
+        local keyAt = ordinal + (ordinal << 1)
+        if cells[keyAt + 1] == key then
+            return keyAt, hashAt
+        end
+        at = (at + 1) & mask
+        probes += 1
+    end
+
+    assert(probes < capacity)
+
+    return -1, 0
+end
+
+local function grow(cells: {integer}, key: integer, seed: integer, capacity: integer): (integer, integer)
+    local finish = 3 + capacity + (capacity << 1)
+    -- Finish all potentially allocating appends before changing old slots.
+    while #cells < finish do
+        cells[#cells + 1] = 0
+    end
+    local capacityAt: integer = 2
+    local old = cells[capacityAt + 1]
+    local i: integer = 0
+    while i < old do
+        local hashAt = 5 + i + (i << 1)
+        cells[hashAt + 1] = 0
+        i += 1
+    end
+    local sizeAt: integer = 0
+    local size = cells[sizeAt + 1]
+    i = 0
+    while i < size do
+        local keyAt = 3 + i + (i << 1)
+        local existing = cells[keyAt + 1]
+        local found, hashAt = slot(cells, existing, seed, capacity)
+        assert(found < 0)
+        cells[hashAt + 1] = i + 1
+        i += 1
+    end
+    local found, hashAt = slot(cells, key, seed, capacity)
+    assert(found < 0)
+    cells[capacityAt + 1] = capacity
+
+    return hashAt, size
+end
+
+export function find(cells: {integer}, key: integer, seed: integer): (integer, integer)
+    if #cells < 3 then
+        return 0, 0
+    end
+    local seedAt: integer = 1
+    assert(cells[seedAt + 1] == seed)
+    local capacityAt: integer = 2
+    local capacity = cells[capacityAt + 1]
+    if capacity == 0 then
+        return 0, 0
+    end
+    local found, _ = slot(cells, key, seed, capacity)
+    if found < 0 then
+        return 0, 0
+    end
+    local valueAt = found + 1
+
+    return cells[valueAt + 1], 1
+end
+
+export function put(cells: {integer}, key: integer, value: integer, seed: integer): (integer, integer)
+    local seedAt: integer = 1
+    if #cells < 3 then
+        while #cells < 3 do
+            cells[#cells + 1] = 0
+        end
+        cells[seedAt + 1] = seed
+    end
+    assert(cells[seedAt + 1] == seed)
+    local capacityAt: integer = 2
+    local capacity = cells[capacityAt + 1]
+    local hashAt: integer = 0
+    if capacity > 0 then
+        local found, position = slot(cells, key, seed, capacity)
+        if found >= 0 then
+            local valueAt = found + 1
+            local previous = cells[valueAt + 1]
+            cells[valueAt + 1] = value
+            return previous, 1
+        end
+        hashAt = position
+    end
+    local sizeAt: integer = 0
+    local size = cells[sizeAt + 1]
+    local half = capacity >> 1
+    if size >= half then
+        -- At most 2^58 triples fit the growable array's word limit.
+        assert(capacity < 288230376151711744)
+        local nextCapacity: integer = 4
+        if capacity > 0 then
+            nextCapacity = capacity << 1
+        end
+        local position, _ = grow(cells, key, seed, nextCapacity)
+        hashAt = position
+    end
+    local keyAt = 3 + size + (size << 1)
+    local valueAt = keyAt + 1
+    local nextSize = size + 1
+    cells[keyAt + 1] = key
+    cells[valueAt + 1] = value
+    cells[hashAt + 1] = nextSize
+    cells[sizeAt + 1] = nextSize
+
+    return 0, 0
+end
+
+export function entry(cells: {integer}, index: integer, seed: integer): (integer, integer)
+    assert(#cells >= 3)
+    local seedAt: integer = 1
+    assert(cells[seedAt + 1] == seed)
+    local sizeAt: integer = 0
+    assert(index >= 0)
+    assert(index < cells[sizeAt + 1])
+    local keyAt = 3 + index + (index << 1)
+    local valueAt = keyAt + 1
+
+    return cells[keyAt + 1], cells[valueAt + 1]
+end

@@ -10,10 +10,11 @@ import serde.json
 import nupp.tools.build.cache
 import nupp.tools.build.manifest
 import nupp.compiler.project.projectconfig
+import nupp.internal.loading
 
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.tools.doc"
-local loadDoc: function(string): {defaultOutDir: function(string): string} = require
+local loadDoc: function(string): {defaultOutDir: function(string): string} = loading.program
 
 local jsonArray = cache.jsonArray
 

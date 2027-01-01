@@ -354,7 +354,7 @@ export function install(c: state.Checker): Ops
                             "@inline function %s is in a module that requires this one, so its body is not known here"
                         ):format(token.text),
                         nil,
-                        {help = "move it to a module both can require"}
+                        {help = "move it to a module both can import"}
                     )
                 elseif target == nil then
                     holder.inlineTarget = definition

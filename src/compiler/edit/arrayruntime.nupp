@@ -2,11 +2,12 @@
 -- elements. The first expansion copies inline cells. Later ones transfer
 -- the existing allocation. Nothing in the descriptor changes on failure.
 import compiler.edit.arrayabi
-import compiler.edit.binary
+import compiler.edit.padding
+import compiler.edit.packedfields
 import compiler.edit.native
 
 const byte = string.char
-const words = binary.words
+const words = packedfields.words
 -- Both push variants call this local tail jump to libSystem. The return
 -- address still points into the correct width-specific copy loop.
 const REALLOC = arrayabi.FREE - 8
@@ -98,9 +99,9 @@ local function x64(packed: boolean): string
     local load = packed and 0x8a or 0x8b
     local store = packed and 0x88 or 0x89
     local wide = packed and 0 or 8
-    local push = byte(0x4c, 0x8b, 7, 0x4c, 0x3b, 0x47, 8, 0x0f, 0x82) .. binary.word(140)
-    push ..= byte(0x49, 0xba) .. binary.wide(0xfffffffffffffff)
-    push ..= byte(0x4d, 0x39, 0xd0, 0x0f, 0x83) .. binary.word(138)
+    local push = byte(0x4c, 0x8b, 7, 0x4c, 0x3b, 0x47, 8, 0x0f, 0x82) .. packedfields.word(140)
+    push ..= byte(0x49, 0xba) .. packedfields.wide(0xfffffffffffffff)
+    push ..= byte(0x4d, 0x39, 0xd0, 0x0f, 0x83) .. packedfields.word(138)
     -- r9 = clamp(2 * length, 4, MAX_LENGTH)
     push ..= byte(0x4f, 0x8d, 0x0c, 0, 0x4d, 0x39, 0xd1, 0x4d, 0x0f, 0x43, 0xca, 0xb8, 4, 0, 0, 0)
     push ..= byte(0x49, 0x39, 0xc1, 0x4c, 0x0f, 0x42, 0xc8, 0x52, 0x57, 0x56, 0x41, 0x51, 0x41, 0x50)
@@ -172,14 +173,14 @@ export function prefix(target: native.Target, countFrees: boolean?): (string, in
     local drop = arm and armRelease or x64Release
     local push, packed = emit(false), emit(true)
     local release, free = drop(countFrees == true)
-    local jump = arm and binary.word(0x14000000) or byte(0xe9) .. binary.word(0)
-    local text = binary.pad(
+    local jump = arm and packedfields.word(0x14000000) or byte(0xe9) .. packedfields.word(0)
+    local text = padding.pad(
         push,
         arrayabi.PUSH_BYTE - arrayabi.PUSH
-    ) .. binary.pad(
+    ) .. padding.pad(
         packed,
         REALLOC - arrayabi.PUSH_BYTE
-    ) .. binary.pad(jump, arrayabi.FREE - REALLOC) .. binary.pad(release, -arrayabi.FREE)
+    ) .. padding.pad(jump, arrayabi.FREE - REALLOC) .. padding.pad(release, -arrayabi.FREE)
     local alloc = REALLOC - arrayabi.PUSH + (arm and 0 or 1)
 
     return text, alloc, arrayabi.FREE - arrayabi.PUSH + free, #push + #packed + #jump + #release

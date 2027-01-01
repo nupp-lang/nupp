@@ -1,11 +1,12 @@
 @!internal
 
+import nupp.internal.loading
 const _IMPLEMENTATION_REQUIRES = "@requires-dynamically io.internal.path"
 local paths: any = nil
 
 local function implementation(name: string): any
     if paths == nil then
-        paths = require(name)
+        paths = loading.image(name)
     end
     return paths
 end

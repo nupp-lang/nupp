@@ -1,0 +1,93 @@
+import bench.arrayprobes
+import compiler.edit.packedfields
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.locationcases
+
+local function run(target: native.Target): nil
+    local files = locationcases.sources()
+    local program = assert(files[locationcases.PROVIDER])
+    local work = workspace.open(locationcases.ROOT, target, 1)
+    local original = assert(workspace.refresh(work, files))
+    local path = ".nupp/locations_" .. target
+
+    local function check(revision: session.Revision, suffix: string, inputs: {macho.Probe}, expected: string): nil
+        for _, probe in ipairs(inputs) do
+            probe.mode, probe.report = "finish", true
+        end
+        local image = link.update(path .. suffix, revision, inputs, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    local selected = locationcases.cases()
+
+    local function sample(revision: session.Revision, suffix: string, case: locationcases.Case, swapped: boolean): nil
+        local a: integer, b: integer = case.line, case.column
+        if swapped then
+            a, b = b, a
+        end
+        check(
+            revision,
+            suffix,
+            {
+                {name = locationcases.LOCATE, x = 0, y = 0, z = case.offset, byteSpan = case.text, pairResult = true},
+                {name = locationcases.READ, x = 0, y = 0, z = case.offset, byteSpan = case.text}
+            },
+            arrayprobes.record(
+                a,
+                task.DONE,
+                0
+            ) .. packedfields.wide(b) .. arrayprobes.record(case.line * 100 + case.column, task.DONE, 0)
+        )
+    end
+
+    sample(original, "_empty", selected[1], false)
+    sample(original, "_unicode", selected[6], false)
+    sample(original, "_nul", selected[7], false)
+
+    local literal = locationcases.reorderedLiteral(program)
+    local literalEdit = assert(workspace.edit(work, locationcases.PROVIDER, literal))
+    sample(literalEdit, "_literal", selected[6], false)
+    local layout = locationcases.reorderedLayout(literal)
+    local layoutEdit = assert(workspace.edit(work, locationcases.PROVIDER, layout))
+    sample(layoutEdit, "_layout", selected[6], true)
+    local restored = assert(workspace.edit(work, locationcases.PROVIDER, program))
+    sample(restored, "_restored", selected[6], false)
+
+    for i, offset in ipairs({-1, 3}) do
+        local direct = locationcases.failureSite(program, offset)
+        local routed = arrayprobes.routedSite(restored, locationcases.READ, locationcases.LOCATE, direct)
+        check(
+            restored,
+            "_bad" .. tostring(i),
+            {
+                {name = locationcases.LOCATE, x = 0, y = 0, z = offset, byteSpan = "a\n", pairResult = true},
+                {name = locationcases.READ, x = 0, y = 0, z = offset, byteSpan = "a\n"}
+            },
+            arrayprobes.record(
+                0,
+                task.ASSERTION,
+                direct
+            ) .. packedfields.wide(0) .. arrayprobes.record(0, task.ASSERTION, routed)
+        )
+    end
+    local invalid: macho.Probe = {
+        name = locationcases.LOCATE,
+        x = 0,
+        y = 0,
+        z = 0,
+        byteSpan = "",
+        mode = "finish",
+        report = true
+    }
+    assert(not pcall(link.update, path .. "_invalid", restored, {invalid}, nil))
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

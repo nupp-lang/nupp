@@ -1,5 +1,5 @@
 -- Outside both alphabets, return a value invalid in either radix.
-local function digit(byte: integer): integer
+export function digit(byte: integer): integer
     local result: integer = 16
     if byte >= 48 then
         if byte <= 57 then
@@ -126,17 +126,17 @@ export function decimalByte(text: string, at: integer): (integer?, integer)
             return value, at
         end
         local byte = assert(text:byte(at + 1))
-        local digit = byte - 48
-        if digit < 0 then
-            digit = 10
+        local part = byte - 48
+        if part < 0 then
+            part = 10
         end
-        if digit > 9 then
+        if part > 9 then
             if remaining == 3 then
                 return nil, at
             end
             return value, at
         end
-        value = value * 10 + digit
+        value = value * 10 + part
         if value > 255 then
             return nil, at
         end

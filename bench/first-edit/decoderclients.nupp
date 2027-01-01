@@ -1,0 +1,54 @@
+import bench.arrayprobes
+import bench.decoderprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.decoderclients
+
+local function run(target: native.Target): nil
+    local work = workspace.open(decoderclients.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, decoderclients.sources()))
+    local path = ".nupp/decoderclients_" .. target
+
+    local function check(
+        name: string,
+        text: string,
+        output: {integer},
+        start: integer,
+        value: integer?,
+        after: integer,
+        frees: integer
+    ): nil
+        local probe: macho.Probe = {
+            name = name,
+            w = start,
+            x = 0,
+            y = 0,
+            byteSpan = text,
+            ys = output,
+            byteMask = 2,
+            mode = "finish",
+            report = true,
+            pairResult = true,
+            optionalResult = true,
+            countFrees = true
+        }
+        local image = link.update(path, revision, {probe}, nil)
+        link.verify(image)
+        local expected = decoderprobes.pairRecord(value or 0, task.DONE, frees, 0, value == nil and 0 or 1, after)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    check(decoderclients.FORWARD, [[skip "ab" tail]], {9}, 5, 3, 9, 1)
+    check(decoderclients.FORWARD, [[""]], {}, 0, 0, 2, 0)
+    check(decoderclients.INSPECT, [["\x00"]], {9}, 0, 0, 6, 1)
+    check(decoderclients.INSPECT, [["é"]], {9}, 0, 195, 4, 1)
+    check(decoderclients.INSPECT, [["a\xG0"]], {9}, 0, nil, 4, 1)
+    check(decoderclients.FORWARD, [["ok"]], {}, -1, nil, -1, 0)
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

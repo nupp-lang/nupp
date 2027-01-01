@@ -1,7 +1,7 @@
 --[[
 The modules a Nupp source names, read from its text alone: what each `import`,
-each `export` that publishes another module's declarations and each `require` of a
-literal name reaches. It is for a build step that needs a source's dependencies
+each `export` that publishes another module's declarations and each `require` or
+`loading.image` (nupp.internal.loading) of a literal name reaches. It is for a build step that needs a source's dependencies
 without checking it, or before anything can.
 ]]
 
@@ -43,6 +43,9 @@ export function inText(text: string): {string}
         add(path)
     end
     for name in text:gmatch("require%s*%(?%s*[\"']([%w_%.]+)[\"']") do
+        add(name)
+    end
+    for name in text:gmatch("loading%.image%(%s*[\"']([%w_%.]+)[\"']") do
         add(name)
     end
 

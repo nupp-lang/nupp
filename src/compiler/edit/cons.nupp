@@ -1,42 +1,24 @@
 -- Function-local hash-consing of ordered triples. A bucket only narrows
 -- the search. The packed key contains all three IDs, including polarity.
-import compiler.edit.nodekey
-import compiler.edit.probe
+import compiler.edit.interning
 import compiler.edit.workbudget
 
-export type Index = {
-    buckets: {[integer]: {integer}},
-    count: integer,
-    collide: boolean,
-    budget: workbudget.Budget
-}
-
-export function new(budget: workbudget.Budget, collide: boolean): Index
-    return {buckets = {}, count = 0, collide = collide, budget = budget}
-end
-
-export function charge(b: workbudget.Budget): nil
-    if workbudget.consume(b) < 0 then
-        error("sharing budget", 0)
+export function charge(b: workbudget.Budget): boolean
+    local left = workbudget.consume(b)
+    if left < 0 then
+        return false
     end
+
+    return true
 end
 
 -- The caller owns the nodes. Return the first ID for this exact key or
--- register the proposed ID. IDs may be sparse.
-export function intern(index: Index, tag: integer, x: integer, y: integer, id: integer): integer
-    charge(index.budget)
-    local key = nodekey.triple(tag, x, y)
-    local hash = nodekey.bucket(tag, x, y, index.collide)
-    local bucket: {integer} = index.buckets[hash] or {}
-    local prior = #bucket
-    local result, left = probe.intern(bucket, key, id, index.budget.left)
-    index.budget.left = left
-    if left < 0 then
-        error("sharing budget", 0)
-    end
-    if #bucket ~= prior then
-        index.buckets[hash] = bucket
-        index.count += 1
+-- register the proposed ID. Zero and sparse IDs are valid. A missing
+-- result tells the caller to discard the partial optimization.
+export function intern(index: interning.Index, tag: integer, x: integer, y: integer, id: integer): integer?
+    local result = interning.intern(index, tag, x, y, id)
+    if index.budget.left < 0 then
+        return nil
     end
 
     return result

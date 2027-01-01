@@ -34,8 +34,9 @@ import nupp.compiler.vm.piececontracts
 import nupp.compiler.vm.coretarget
 import nupp.compiler.vm.coregraphexecutable
 import nupp.compiler.project.nativeplaincodec
+import nupp.internal.loading
 
-local persisted, persist = pcall(require, "nupp.vm.persist")
+local persisted, persist = pcall(loading.program, "nupp.vm.persist")
 
 -- Entries are the VM's durable data encoding where it has one, and otherwise
 -- the plain codec both runtimes read (`nupp.compiler.project.plaincodec`).

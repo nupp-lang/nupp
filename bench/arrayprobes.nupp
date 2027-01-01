@@ -1,6 +1,6 @@
 -- The framed probe writes five signed 64-bit words per call. Measure
 -- launch through exit, checking the saved output outside the interval.
-import compiler.edit.binary
+import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.control
 import compiler.edit.session
@@ -24,8 +24,10 @@ export function routedSite(revision: session.Revision, caller: string, callee: s
     return routed
 end
 
-export function record(result: integer, status: integer, site: integer): string
-    return binary.wide(result) .. binary.wide(status) .. binary.wide(0) .. binary.wide(0) .. binary.wide(site)
+export function record(result: integer, status: integer, site: integer, frees: integer?): string
+    return packedfields.wide(
+        result
+    ) .. packedfields.wide(status) .. packedfields.wide(frees or 0) .. packedfields.wide(0) .. packedfields.wide(site)
 end
 
 export function launch(path: string, expected: string): number

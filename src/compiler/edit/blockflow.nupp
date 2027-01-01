@@ -1,0 +1,96 @@
+-- Reachability and backward liveness over typed block edges.
+import compiler.edit.ir
+import compiler.edit.rows
+import compiler.edit.valuewords
+import compiler.edit.valueset
+
+export const JUMP: integer = 126
+export type Wait = {
+    point: integer,
+    callee: string,
+    pending: integer,
+    owner: integer,
+    field: integer
+}
+
+export type Edges = {
+    body: rows.Body,
+    arguments: {{integer}},
+    waits: {[integer]: Wait}?
+}
+
+export function successors(op: rows.Operation): integer
+    return op.kind == ir.BRANCH and 2 or (op.kind == JUMP and 1 or 0)
+end
+
+local function requireReachable(b: rows.Body): nil
+    local queue: {integer} = {1}
+    local seen: {[integer]: boolean} = {[1] = true}
+    local nextBlock: integer = 1
+    while nextBlock <= #queue do
+        local block = b.blocks[queue[nextBlock]]
+        nextBlock += 1
+        local last = b.operations[block.first + block.count]
+        for k = 1, successors(last) do
+            local dest = b.edges[last.y + k] + 1
+            if not seen[dest] then
+                seen[dest] = true
+                queue[#queue + 1] = dest
+            end
+        end
+    end
+    assert(#queue == #b.blocks, "unreachable block")
+end
+
+-- Edge arguments and saved wait fields are already local uses. Propagate
+-- the remaining live values backward, stopping at a definition or parameter.
+export function propagate(
+    g: Edges,
+    incoming: {valuewords.Set},
+    killed: {valuewords.Set},
+    params: {valuewords.Set}
+): {valuewords.Set}
+    local b = g.body
+    requireReachable(b)
+    local outgoing: {valuewords.Set}, predecessors: {{integer}} = {}, {}
+    local pending: {integer}, queued: {boolean} = {}, {}
+    for i = 1, #b.blocks do
+        predecessors[i], pending[i], queued[i] = {}, i, true
+    end
+    for i, block in ipairs(b.blocks) do
+        local last = b.operations[block.first + block.count]
+        local live = valuewords.empty()
+        for j = 1, successors(last) do
+            local edge = last.y + j
+            local pred = predecessors[b.edges[edge] + 1]
+            pred[#pred + 1] = i
+            for _, v in ipairs(g.arguments[edge]) do
+                live = valueset.add(live, v)
+            end
+        end
+        local w = g.waits and g.waits[i]
+        if w and w.owner >= 0 then
+            live = valueset.add(valueset.add(live, w.owner), w.field)
+        end
+        outgoing[i] = live
+    end
+    while #pending > 0 do
+        local dest = pending[#pending]
+        table.remove(pending)
+        queued[dest] = false
+        local live = valueset.difference(incoming[dest], params[dest])
+        for _, i in ipairs(predecessors[dest]) do
+            outgoing[i] = valueset.union(outgoing[i], live)
+            local before = valueset.union(incoming[i], valueset.difference(live, killed[i]))
+            if not valueset.equal(before, incoming[i]) then
+                incoming[i] = before
+                if not queued[i] then
+                    pending[#pending + 1], queued[i] = i, true
+                end
+            end
+        end
+    end
+    assert(valueset.isEmpty(valueset.difference(incoming[1], params[1])), "definition does not dominate use")
+
+    return outgoing
+end

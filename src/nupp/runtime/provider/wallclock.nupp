@@ -1,9 +1,11 @@
 @!internal
 
+import nupp.internal.loading
+
 -- Wall time includes waits on other processes and the disk. LuaJIT's fallback
 -- is CPU time when its FFI cannot provide a wall clock.
 local function makeClock(): function(): number
-    local available, host = pcall(require, "nupp.vm.clock")
+    local available, host = pcall(loading.program, "nupp.vm.clock")
     if available then
         return host.wallTime
     end
@@ -12,7 +14,7 @@ local function makeClock(): function(): number
         return os.clock() * 1000
     end
 
-    local loaded, ffi = pcall(require, "ffi")
+    local loaded, ffi = pcall(loading.program, "ffi")
     if not loaded then
         return coarse
     end

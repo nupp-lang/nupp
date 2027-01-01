@@ -1,0 +1,253 @@
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.interning
+import compiler.edit.modules
+import compiler.edit.wordmap
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+
+export const ROOT = "compiler.edit.interning"
+export const INTERN = ROOT .. ".intern"
+export const CLIENT = "internclient"
+export const CALLER = CLIENT .. ".twice"
+const IMPORT = "import compiler.edit.interning\n"
+const CALLER_BODY = IMPORT
+    .. [[
+export function twice(index: interning.Index, tag: i64, x: i64, y: i64, id: i64): i64
+    local first = interning.intern(index, tag, x, y, id)
+    local second = interning.intern(index, tag, x, y, 241)
+    local result = index.count * 1000 + index.budget.left
+    if first ~= second then
+        return result - 100
+    end
+    return result
+end]]
+export const BUCKETS = 1
+export const CELLS = 2
+export const BUDGET = 5
+const TRIPLE = "compiler.edit.nodekey.triple"
+const BUCKET = "compiler.edit.nodekey.bucket"
+
+export type Input = {
+    tag: integer,
+    x: integer,
+    y: integer,
+    id: integer
+}
+export type Case = {
+    before: {Input},
+    query: Input,
+    collide: boolean,
+    budget: integer,
+    result: integer,
+    left: integer,
+    count: integer,
+    releases: integer
+}
+const A: Input = {tag = 17, x = 12, y = 47, id = 100001}
+const B: Input = {tag = 1, x = 2, y = 3, id = math.maxinteger}
+const C: Input = {tag = 5, x = 6, y = 7, id = 61}
+const Zero: Input = {tag = 11, x = 0, y = 0, id = 0}
+const AgainA: Input = {tag = 17, x = 12, y = 47, id = 7}
+const AgainB: Input = {tag = 1, x = 2, y = 3, id = 8}
+
+export function cases(): {Case}
+    return {
+        {before = {}, query = A, collide = false, budget = 1, result = A.id, left = 0, count = 1, releases = 2},
+        {before = {}, query = A, collide = false, budget = 0, result = 0, left = -1, count = 0, releases = 0},
+        {before = {}, query = Zero, collide = false, budget = 1, result = 0, left = 0, count = 1, releases = 2},
+        {before = {A}, query = AgainA, collide = false, budget = 2, result = A.id, left = 0, count = 1, releases = 0},
+        {before = {A}, query = B, collide = false, budget = 1, result = B.id, left = 0, count = 2, releases = 1},
+        {before = {A, B}, query = AgainA, collide = true, budget = 2, result = A.id, left = 0, count = 2, releases = 0},
+        {before = {A, B}, query = AgainB, collide = true, budget = 3, result = B.id, left = 0, count = 2, releases = 0},
+        {before = {A, B}, query = AgainB, collide = true, budget = 2, result = 0, left = -1, count = 2, releases = 0},
+        {before = {A, B}, query = C, collide = true, budget = 3, result = C.id, left = 0, count = 3, releases = 1},
+        {before = {A, B}, query = C, collide = true, budget = 2, result = 0, left = -1, count = 2, releases = 0}
+    }
+end
+
+export function sources(): modules.Sources
+    local files = realmodules.capture(ROOT)
+    for name, text in pairs(realmodules.capture("compiler.edit.wordmap")) do
+        files[name] = text
+    end
+
+    files[CLIENT] = CALLER_BODY
+
+    return files
+end
+
+export function callerCases(): {Case}
+    return {
+        {before = {}, query = A, collide = false, budget = 3, result = 1000, left = 0, count = 1, releases = 2},
+        {before = {A, B}, query = AgainB, collide = true, budget = 6, result = 2000, left = 0, count = 2, releases = 0},
+        {before = {A, B}, query = C, collide = true, budget = 3, result = 2899, left = -1, count = 3, releases = 1}
+    }
+end
+
+export function seed(case: Case): interning.Index
+    local index: interning.Index = {buckets = {}, cells = {}, count = 0, collide = case.collide, budget = {left = 100}}
+    for _, item in ipairs(case.before) do
+        assert(interning.intern(index, item.tag, item.x, item.y, item.id) == item.id)
+    end
+    index.budget.left = case.budget
+
+    return index
+end
+
+export function packed(index: interning.Index): {integer}
+    local buckets: {integer} = {}
+    for hash, ordinal in pairs(index.buckets) do
+        wordmap.put(buckets, hash, ordinal, 0)
+    end
+
+    return buckets
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function checkCaller(edition: modules.Sources): nil
+    local work = workspace.open(CLIENT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, edition))
+    local graphs, leaves = mapgraphs.resolve(CLIENT, edition, revision)
+    assert(leaves[INTERN] == control.WIDE_RECORD_CALL)
+    local caller = assert(graphs[CALLER])
+    local calls: integer = 0
+    for i, op in ipairs(caller.body.operations) do
+        if op.kind == flow.SCALAR_CALL then
+            assert(caller.body.names[i] == INTERN and caller.body.numbers[i] == 5)
+            local old = op.x
+            op.x = op.y
+            assert(not pcall(control.verify, caller, leaves), "accepted a scalar in the record slot")
+            op.x = old
+            local input = caller.body.operations[i - 1]
+            assert(input.kind == flow.CALL_INPUT and input.y == 5)
+            input.y = 4
+            assert(not pcall(control.verify, caller, leaves), "accepted a missing fifth call input")
+            input.y = 5
+            calls += 1
+        end
+    end
+    assert(calls == 2)
+    local recordInputs = assert(caller.recordInputs)
+    local key = assert(recordInputs[INTERN])
+    recordInputs[INTERN] = "forged"
+    assert(not pcall(control.verify, caller, leaves), "accepted a forged callee layout")
+    recordInputs[INTERN] = key
+    control.verify(caller, leaves)
+
+    for _, case in ipairs(callerCases()) do
+        local host = seed(case)
+        local buckets, cells = packed(host), table.clone(host.cells)
+        local row, budget = {0, 0, host.count, host.collide and 1 or 0, 0}, {host.budget.left}
+        local query = case.query
+        local first = interning.intern(host, query.tag, query.x, query.y, query.id)
+        local second = interning.intern(host, query.tag, query.x, query.y, 241)
+        local expected = host.count * 1000 + host.budget.left - (first == second and 0 or 100)
+        assert(expected == case.result)
+        local actual, site = evaluator.evaluate(
+            caller,
+            0,
+            query.tag,
+            unreachable,
+            {row},
+            graphs,
+            query.x,
+            query.y,
+            {[1] = {[BUDGET] = budget}},
+            query.id,
+            {[1] = {[BUCKETS] = buckets, [CELLS] = cells}}
+        )
+        assert(site == 0 and actual == expected and row[3] == case.count and budget[1] == case.left)
+        assert(table.concat(cells, ",") == table.concat(host.cells, ","))
+    end
+
+    local head = "export function bad(index: interning.Index, tag: i64, x: i64, y: i64, id: i64): i64 "
+    for _, body in ipairs({
+        "local value = interning.intern(tag, tag, x, y, id) return value",
+        "local value = interning.intern(index, tag, x, y) return value",
+        "local value = interning.intern(index, tag, x, y, id, 0) return value",
+        "local cells = index.cells local value = interning.intern(index, tag, x, y, id) return value + #cells"
+    }) do
+        assert(not pcall(workspace.edit, work, CLIENT, IMPORT .. head .. body .. " end"), body)
+        assert(work.current == revision)
+    end
+    local wrong = IMPORT
+        .. [[import compiler.edit.workbudget
+local record Other
+    buckets: HashMap<i64, i64>
+    cells: Array<i64>
+    count: i64
+    collide: boolean
+    budget: workbudget.Budget
+end
+export function bad(index: Other, tag: i64, x: i64, y: i64, id: i64): i64
+    local value = interning.intern(index, tag, x, y, id)
+    return value
+end]]
+    assert(not pcall(workspace.edit, work, CLIENT, wrong))
+    assert(work.current == revision)
+    workspace.close(work)
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, edition))
+    local graphs, leaves = mapgraphs.resolve(ROOT, edition, revision)
+    local intern = assert(graphs[INTERN])
+    assert(intern.body.arity == 5)
+    assert(graphs[TRIPLE] ~= nil and graphs[BUCKET] ~= nil)
+
+    local mapFlags = assert(intern.recordMaps)
+    assert(mapFlags[1] == 1)
+    intern.recordMaps = nil
+    assert(not pcall(control.verify, intern, leaves), "accepted map field without record metadata")
+    intern.recordMaps = mapFlags
+    mapFlags[1] = 2
+    assert(not pcall(control.verify, intern, leaves), "accepted a raw array as a map field")
+    mapFlags[1] = 1
+    local calls = assert(intern.mapCalls)
+    intern.mapCalls = nil
+    assert(not pcall(control.verify, intern, leaves), "accepted implicit map call without metadata")
+    intern.mapCalls = calls
+    control.verify(intern, leaves)
+
+    for _, case in ipairs(cases()) do
+        local host = seed(case)
+        local buckets, cells = packed(host), table.clone(host.cells)
+        local row, budget = {0, 0, host.count, host.collide and 1 or 0, 0}, {host.budget.left}
+        local query = case.query
+        local expected = interning.intern(host, query.tag, query.x, query.y, query.id)
+        assert(expected == case.result and host.budget.left == case.left and host.count == case.count)
+        local actual, site = evaluator.evaluate(
+            intern,
+            0,
+            query.tag,
+            unreachable,
+            {row},
+            graphs,
+            query.x,
+            query.y,
+            {[1] = {[BUDGET] = budget}},
+            query.id,
+            {[1] = {[BUCKETS] = buckets, [CELLS] = cells}}
+        )
+        assert(site == 0 and actual == expected)
+        assert(budget[1] == case.left and row[3] == case.count and #cells == case.count * 3)
+        assert(table.concat(cells, ",") == table.concat(host.cells, ","))
+        local checked: integer = 0
+        for hash, ordinal in pairs(host.buckets) do
+            local head, present = wordmap.find(buckets, hash, 0)
+            assert(present == 1 and head == ordinal)
+            checked += 1
+        end
+        assert((buckets[1] or 0) == checked)
+    end
+    workspace.close(work)
+    checkCaller(edition)
+end
