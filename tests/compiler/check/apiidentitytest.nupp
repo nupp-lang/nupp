@@ -329,10 +329,10 @@ function M.aProgramsOwnTableOfFunctionsIsNotTheLibrarys(): nil
         files[
             "src/main.nupp"
         ] = [[
-import own
+import own local handles = own
 export function twice(count: integer): nil
-    own.drop(count)
-    own.drop(count)
+    handles.drop(count)
+    handles.drop(count)
 end
 ]]
         inProject(files, function(errors, env)
@@ -714,7 +714,7 @@ return api.answer
         )
         assert.eq(errors, "", errors)
         local stats = parsed.root.blocks[1].stats
-        assert.eq(stats[6].exprs[1].ownershipIntrinsic, "manage")
+        assert.eq(stats[7].exprs[1].ownershipIntrinsic, "manage")
     end)
 end
 
@@ -898,7 +898,7 @@ return comptime do return types.kind(List(types.string)) end
             env
         )
         assert.eq(errors, "", errors)
-        local evaluated = parsed.root.blocks[1].stats[3].exprs[1]
+        local evaluated = parsed.root.blocks[1].stats[4].exprs[1]
         assert.eq(loader("nupp.core.bytecode.frozen").decode(evaluated.comptimeValue), "array")
     end)
 end
