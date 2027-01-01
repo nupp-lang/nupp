@@ -14,6 +14,7 @@ import nupp.compiler.targetlayout
 import nupp.compiler.vm.nativeunit
 import nupp.compiler.vm.nativeframeverify
 import nupp.serde.internal.json.values
+import nupp.internal.loading
 
 local owners: any = metatable.weak("k")
 local graphs: any = metatable.weak("k")
@@ -167,7 +168,7 @@ end
 
 local function guestExecutable(): any
     local name = "coregraphexecutable"
-    return require("nupp.compiler.vm." .. name)
+    return loading.image("nupp.compiler.vm." .. name)
 end
 
 local function validateSource(state: any): nil
@@ -376,7 +377,7 @@ export function requireEntry(g: any, owner: any): nil
     if held.state.serviceCatalog then
         need(held.state.executable and held.state.executable[owner], "service owner is internal-only")
         local moduleName = "nativecellcontract"
-        local cell: any = require("nupp.compiler.vm." .. moduleName)
+        local cell: any = loading.image("nupp.compiler.vm." .. moduleName)
         cell.requireEntry(g, held.state.resolved)
     end
 end
@@ -520,8 +521,8 @@ local function assemble(returns: boolean): any
     -- this closed build entry runs. The dedicated producer statically includes
     -- both modules; graph verification alone must not enter this import cycle.
     local unitsName, profileName = "units", "nativegraph"
-    local units: any = require("nupp.compiler.pe." .. unitsName)
-    local profile: any = require("nupp.compiler.vm." .. profileName)
+    local units: any = loading.image("nupp.compiler.pe." .. unitsName)
+    local profile: any = loading.image("nupp.compiler.vm." .. profileName)
     local resolved, refusals = {}, {}
     for _, item in ipairs(all) do
         item.owner.nativeABI = state.finalOwners[item.owner] and "handler" or "leaf"
@@ -577,8 +578,8 @@ local function buildX64(entry: any, callee: any): any
         need(entryOptions.nativeUnit == calleeOptions.nativeUnit, "x64 call unit differs")
     end
     local unitsName, profileName = "units", "nativegraph"
-    local units: any = require("nupp.compiler.pe." .. unitsName)
-    local profile: any = require("nupp.compiler.vm." .. profileName)
+    local units: any = loading.image("nupp.compiler.pe." .. unitsName)
+    local profile: any = loading.image("nupp.compiler.vm." .. profileName)
     local state: any = {
         x64Unit = entryOptions.nativeUnit,
         context = context,
@@ -652,9 +653,9 @@ local function buildX64Startup(systemV: boolean): any
         owners[owner], owner.nativeABI = state, "leaf"
     end
     local unitsName, profileName, cleanupName = "units", "nativegraph", "nativecleanup"
-    local units: any = require("nupp.compiler.pe." .. unitsName)
-    local base: any = require("nupp.compiler.vm." .. profileName)
-    local cleanup: any = require("nupp.compiler.vm." .. cleanupName)
+    local units: any = loading.image("nupp.compiler.pe." .. unitsName)
+    local base: any = loading.image("nupp.compiler.vm." .. profileName)
+    local cleanup: any = loading.image("nupp.compiler.vm." .. cleanupName)
     local scoped = cleanup.profile(base)
     local resolved = {}
     local name: string = ""
@@ -729,9 +730,9 @@ export function buildHeapServices(): any
         owners[owner], owner.nativeABI = state, "leaf"
     end
     local unitsName, profileName, cleanupName = "units", "nativegraph", "nativecleanup"
-    local units: any = require("nupp.compiler.pe." .. unitsName)
-    local base: any = require("nupp.compiler.vm." .. profileName)
-    local cleanup: any = require("nupp.compiler.vm." .. cleanupName)
+    local units: any = loading.image("nupp.compiler.pe." .. unitsName)
+    local base: any = loading.image("nupp.compiler.vm." .. profileName)
+    local cleanup: any = loading.image("nupp.compiler.vm." .. cleanupName)
     local scopedProfile = cleanup.profile(base)
     local resolved = {}
     local building = ""

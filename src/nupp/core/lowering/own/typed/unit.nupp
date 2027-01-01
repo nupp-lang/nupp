@@ -10,8 +10,9 @@ import nupp.core.lowering.own.typed
 import nupp.core.ir.module
 import nupp.core.lowering.own.typed.state.{Layout}
 import nupp.core.lowering.own.typed.shapes.{Table}
+import nupp.core.ir.layout
 
-const layouts = require("nupp.core.ir.layout")
+const layouts = layout
 
 --- One of the module's constants, by its kind and what names it (`Layout.constantAt`).
 export type Constant = {
@@ -200,7 +201,7 @@ export function begin(
         made.captures[name] = shapes.closureTable(m.types, types)
     end
     local known: {[string]: integer} = {}
-    local layout: Layout = {
+    local layoutValue: Layout = {
         results = results,
         scope = scope,
         constants = constants,
@@ -231,7 +232,7 @@ export function begin(
         end
     }
 
-    return {views = views, layout = layout, lowered = made}
+    return {views = views, layout = layoutValue, lowered = made}
 end
 
 --- Lowers function `id` of `begun`, from 1, and puts its code there.

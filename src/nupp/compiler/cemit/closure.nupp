@@ -9,9 +9,10 @@ import nupp.core.guestlayout
 import nupp.compiler.pe.handlers
 import nupp.compiler.cemit.types
 import nupp.compiler.vm.nativeservice
+import nupp.compiler.cemit.names
 
 -- Named by its whole path: the folder's own module is not loaded for it.
-const cemitNames = require("nupp.compiler.cemit.names")
+const cemitNames = names
 
 const HANDLER_PARAMETERS = 6
 
@@ -72,10 +73,10 @@ export const dispatchTable = guestlayout.dispatchNames
 -- The dispatched handlers, each derived from the step function it is an
 -- arm of (nupp.compiler.pe.handlers) and emitted from its graph as a
 -- function of that step module's C, in name order.
-local function derivedHandlers(state: any, units: any, names: {string}): {any}
+local function derivedHandlers(state: any, units: any, namesValue: {string}): {any}
     local runtime = {catalog = units.catalog, session = units.session}
     local derived: {any} = {}
-    for _, name in ipairs(names) do
+    for _, name in ipairs(namesValue) do
         local module = handlers.moduleOf(name, runtime)
         derived[
             #derived + 1

@@ -8,28 +8,35 @@ in the build cache, not by timestamps.
 ]]
 import compiler.filepath
 import nupp.internal.loading
+import nupp.compiler.comptime.materialize.observe
+import nupp.core.builtinclosure
+import nupp.compiler.targetlayout
+import nupp.tools.build.testbuild
+import nupp.compiler.packagemanifest
+import nupp.compiler.process
+import nupp.compiler.fs
+import nupp.tools.build.cache
+import nupp.compiler.project.fingerprint
+import nupp.tools.build.manifest
+import nupp.tools.build.projectgraph
+import nupp.tools.build.deps
+import nupp.tools.build.generators
+import nupp.tools.build.checkstate
+import nupp.tools.build.workspaceinterfaces
+import nupp.compiler.stable
+import nupp.compiler.project.libraries
+import nupp.compiler.diagnostics
 
 const {type Stats} = require("nupp.tools.build.modules")
 const {type Inc} = require("nupp.compiler.project.incremental")
 
-local packagemanifest = require("nupp.compiler.packagemanifest")
-local process = require("nupp.compiler.process")
-local fs = require("nupp.compiler.fs")
-local cache = require("nupp.tools.build.cache")
-local fingerprint = require("nupp.compiler.project.fingerprint")
-local manifest = require("nupp.tools.build.manifest")
 const {type Failure as ProjectFailure, type Graph as ProjectGraph} = require("nupp.tools.build.projectgraph")
-const projectgraph = require("nupp.tools.build.projectgraph")
 local tasks = require("nupp.tools.build.tasks")
-local deps = require("nupp.tools.build.deps")
-local generators = require("nupp.tools.build.generators")
 local modules = require("nupp.tools.build.modules")
 local buildPlatform = require("nupp.tools.build.platform")
-local checkstate = require("nupp.tools.build.checkstate")
-local libraryConfig = require("nupp.compiler.project.libraries")
-local materializeObserve = require("nupp.compiler.comptime.materialize.observe")
+local libraryConfig = libraries
+local materializeObserve = observe
 local progressMod = require("nupp.tools.build.progress")
-local workspaceinterfaces = require("nupp.tools.build.workspaceinterfaces")
 
 --- What a build was asked for, over and above what the manifest says.
 ---
@@ -141,7 +148,6 @@ local normalize, join = filepath.normalize, filepath.join
 local readFile, writeFile = fs.readFile, fs.writeFile
 local listFiles = fs.listFiles
 
-local stable = require("nupp.compiler.stable")
 local loadState, saveState = cache.loadState, cache.saveState
 local toolFingerprint = fingerprint.toolFingerprint
 local targetConfig = tasks.targetConfig
@@ -207,9 +213,9 @@ local function say(opts: {diagnostics: {any}?}?, code: string, text: string): ni
         return
     end
     local message = text:gsub("\n$", "")
-    local diagnostics = (opts as {diagnostics: {any}?}).diagnostics as {any}
-    diagnostics[
-        #diagnostics + 1
+    local diagnosticsValue = (opts as {diagnostics: {any}?}).diagnostics as {any}
+    diagnosticsValue[
+        #diagnosticsValue + 1
     ] = require(
         "nupp.tools.cli.report"
     ).runDiagnostic(code, message, nil, code == "NUPP0002" and packagemanifest.named(".") or nil)
@@ -235,9 +241,9 @@ export function retireOutputs(previous: {string}, outputs: {[string]: boolean}, 
 end
 
 local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem: ProjectFailure?): nil
-    local diagnostics = opts.diagnostics
-    if problem ~= nil and diagnostics ~= nil then
-        diagnostics[#diagnostics + 1] = problem
+    local diagnosticsValue = opts.diagnostics
+    if problem ~= nil and diagnosticsValue ~= nil then
+        diagnosticsValue[#diagnosticsValue + 1] = problem
     else
         say(opts, "NUPP0002", tostring(reason) .. "\n")
     end
@@ -297,7 +303,7 @@ local function buildOne(
             end
         end
         table.sort(without)
-        local problems = require("nupp.core.builtinclosure").unknown(without)
+        local problems = builtinclosure.unknown(without)
         if #problems > 0 then
             say(opts, "NUPP0003", "nupp: " .. problems[1] .. "\n")
             return 1
@@ -368,7 +374,7 @@ local function buildOne(
         and target.platforms == nil
         and target.layoutTarget == nil
     then
-        target.layoutTarget = require("nupp.compiler.targetlayout").hostKey()
+        target.layoutTarget = targetlayout.hostKey()
     end
     config._target = target
     config._platform = selectedPlatform
@@ -505,10 +511,10 @@ local function buildOne(
     -- this build's leftovers. Only its test build is written to travel.
     newState.root = fs.absolute(root)
     if oldState.root ~= nil and oldState.root ~= newState.root then
-        local carried, libraries = oldState.testBuild, oldState.nativeLibraries
+        local carried, librariesValue = oldState.testBuild, oldState.nativeLibraries
         oldState = cache.emptyState()
         -- The libraries are names, and the test build's key reads them.
-        oldState.testBuild, oldState.nativeLibraries = carried, libraries
+        oldState.testBuild, oldState.nativeLibraries = carried, librariesValue
     end
     -- Every other target's record is carried through untouched, so building one does
     -- not make the others look like they produced nothing.
@@ -546,7 +552,7 @@ local function buildOne(
         return 1
     end
     newState.generators = generated
-    local testBuild = require("nupp.tools.build.testbuild")
+    local testBuild = testbuild
     local testInput: string? = nil
     if opts.testBuild and not checkOnly and workspace == nil and not selectedPlatform and opts.paths == nil then
         report:at("test-build:lookup")
@@ -570,7 +576,7 @@ local function buildOne(
                     if opts.diagnostics then
                         opts.diagnostics[#opts.diagnostics + 1] = diagnostic
                     else
-                        require("nupp.compiler.diagnostics").report({diagnostic})
+                        diagnostics.report({diagnostic})
                     end
                 end
                 if package.config:sub(1, 1) ~= "\\" then
@@ -693,8 +699,8 @@ local function buildOne(
             -- each, with the chain of requires that reached it.
             for _, refusal in ipairs((outputs as any).builtinRefusals as {any}) do
                 if opts.diagnostics ~= nil then
-                    local diagnostics = opts.diagnostics as {any}
-                    diagnostics[#diagnostics + 1] = refusal
+                    local diagnosticsValue = opts.diagnostics as {any}
+                    diagnosticsValue[#diagnosticsValue + 1] = refusal
                 else
                     io.stderr:write("nupp: " .. refusal.message .. "\n")
                 end
@@ -779,11 +785,11 @@ local function buildOne(
         local after = testBuild.input(root, outDir, config, target, newState, contentDigest)
         local outputs = testBuild.outputs(mine, contentDigest)
         if after == testInput and outputs ~= nil then
-            local diagnostics, count, effects = {}, 0, {}
+            local diagnosticsValue, count, effects = {}, 0, {}
             for _, record in pairs(newState.modules) do
                 count = count + 1
                 for _, diagnostic in ipairs(record.diags or {}) do
-                    diagnostics[#diagnostics + 1] = diagnostic
+                    diagnosticsValue[#diagnosticsValue + 1] = diagnostic
                 end
             end
             for name in pairs(result.effects or {}) do
@@ -803,7 +809,7 @@ local function buildOne(
                     host = testHost,
                     hostHash = testHostHash,
                     modules = count,
-                    diagnostics = diagnostics,
+                    diagnostics = diagnosticsValue,
                     produced = opts.produced or {},
                 },
                 root

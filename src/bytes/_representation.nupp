@@ -1,12 +1,13 @@
 @!internal
 import nupp.runtime.contracts
 import nupp.vm.storagebinding
+import nupp.runtime.provider.tablestruct
 
 local storage: contracts.CstorageProvider? = storagebinding
 if storage ~= nil then
     assert(storage.representation == "native", "nupp.runtime.storage: target requires native pointer storage")
 end
-local tableStructs: contracts.StructvalueProvider = require("nupp.runtime.provider.tablestruct")
+local tableStructs: contracts.StructvalueProvider = tablestruct
 local structs: contracts.StructvalueProvider = storage and storage.structs or tableStructs
 
 return {storage = storage, structs = structs}

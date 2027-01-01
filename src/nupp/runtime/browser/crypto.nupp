@@ -18,8 +18,9 @@ provider instance is copied into a child Lua state.
 ]]
 import nupp.runtime.contracts
 import nupp.runtime.browser.response
+import bytes
 
-local byteapi = require("bytes")
+local byteapi = bytes
 
 local function invalid(kind: string): never
     error("nupp: browser crypto returned invalid " .. kind, 3)
@@ -29,12 +30,12 @@ local function decoded(value: any, field: string, count: integer): string
     if type(value) ~= "table" or type(value[field]) ~= "string" then
         invalid(field)
     end
-    local bytes = byteapi.base64decode(value[field])
-    if bytes == nil or #bytes ~= count then
+    local bytesValue = byteapi.base64decode(value[field])
+    if bytesValue == nil or #bytesValue ~= count then
         invalid(field)
     end
 
-    return bytes
+    return bytesValue
 end
 
 local function random(count: integer, wallTime: boolean?): any
@@ -45,7 +46,7 @@ local function random(count: integer, wallTime: boolean?): any
     end
 
     local value = response.await("random", {count = count, wallTime = wallTime == true,})
-    local bytes = decoded(value, "bytesBase64", count)
+    local bytesValue = decoded(value, "bytesBase64", count)
     local timestamp: number? = nil
     if wallTime then
         local given = value.wallTimeMs
@@ -55,7 +56,7 @@ local function random(count: integer, wallTime: boolean?): any
         timestamp = given
     end
 
-    return {bytes = bytes, wallTimeMs = timestamp,}
+    return {bytes = bytesValue, wallTimeMs = timestamp,}
 end
 
 export function randombytes(count: integer): string
@@ -81,16 +82,16 @@ export function digest(key: string, message: string): string
 end
 
 local function digestHex(key: string, message: string): string
-    local bytes = digest(key, message)
-    return (bytes:gsub(".", function(byte: string): string
+    local bytesValue = digest(key, message)
+    return (bytesValue:gsub(".", function(byte: string): string
         return ("%02x"):format(byte:byte())
     end))
 end
 
-local function canonical(bytes: {integer}): string
+local function canonical(bytesValue: {integer}): string
     local hex: {string} = {}
     for index = 1, 16 do
-        hex[index] = ("%02x"):format(bytes[index])
+        hex[index] = ("%02x"):format(bytesValue[index])
     end
 
     return table.concat(
@@ -112,37 +113,37 @@ local function canonical(bytes: {integer}): string
 end
 
 local function byteTable(raw: string): {integer}
-    local bytes: {integer} = {}
+    local bytesValue: {integer} = {}
     for index = 1, #raw do
-        bytes[index] = raw:byte(index)
+        bytesValue[index] = raw:byte(index)
     end
 
-    return bytes
+    return bytesValue
 end
 
 export function uuid4(): string
-    local bytes = byteTable(randombytes(16))
-    bytes[7] = bytes[7] % 16 + 64
-    bytes[9] = bytes[9] % 64 + 128
-    return canonical(bytes)
+    local bytesValue = byteTable(randombytes(16))
+    bytesValue[7] = bytesValue[7] % 16 + 64
+    bytesValue[9] = bytesValue[9] % 64 + 128
+    return canonical(bytesValue)
 end
 
 export function uuid7(): string
     local generated = random(10, true)
     local timestamp = generated.wallTimeMs as integer
-    local bytes: {integer} = {}
+    local bytesValue: {integer} = {}
     for index = 6, 1, -1 do
-        bytes[index] = timestamp % 256
+        bytesValue[index] = timestamp % 256
         timestamp = math.floor(timestamp / 256)
     end
     local tail = generated.bytes as string
     for index = 1, 10 do
-        bytes[index + 6] = tail:byte(index)
+        bytesValue[index + 6] = tail:byte(index)
     end
-    bytes[7] = bytes[7] % 16 + 112
-    bytes[9] = bytes[9] % 64 + 128
+    bytesValue[7] = bytesValue[7] % 16 + 112
+    bytesValue[9] = bytesValue[9] % 64 + 128
 
-    return canonical(bytes)
+    return canonical(bytesValue)
 end
 
 @allow("unused-binding")

@@ -2,11 +2,12 @@
 import nupp.runtime.contracts
 import nupp.runtime.target
 import nupp.internal.loading
+import nupp.vm.cryptobinding
 
 const _LOADED_REQUIRES = "@requires-dynamically nupp.runtime.browser.crypto"
 
 -- Native is the VM's adapter, required by name so every image carries it.
-local native: contracts.EntropyProvider = require("nupp.vm.cryptobinding")
+local native: contracts.EntropyProvider = cryptobinding
 local implementation: contracts.EntropyProvider = do
     if target.host == "native" then
         yield native

@@ -12,8 +12,9 @@ So selection lives here, with the conformance it insists on, and both views read
 it. Requiring either reaches the same provider, and the same refusal.
 ]]
 import nupp.suspension.contracts
+import nupp.runtime.bindings.suspension
 
-local chosenProvider: contracts.Provider = require("nupp.runtime.bindings.suspension")
+local chosenProvider: contracts.Provider = suspension
 
 -- The driver seam. A driver cannot tell a host barrier from permission to park
 -- without these, and a task scope is a driver, so an implementation missing one is

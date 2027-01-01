@@ -8,7 +8,7 @@ axes, and the events. `nupp.gamepad.table` holds the slot table every provider
 fills.
 ]]
 
-local events = require("events")
+import events
 
 --- SDL3's standard gamepad buttons, by position.
 export type Button = "south"

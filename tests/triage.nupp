@@ -297,6 +297,7 @@ lexertest                     | keep        | -                     | the parser
 libcurlpintest                | keep        | -                     | the C library provisioning contracts (tests/tools/toolchain/clibraries.test.mjs), a Node test the suite starts as its subject
 librarytextstest              | retire-with | native-code           | holds the current core's generated library texts, which native-code deletes
 libraryimagestest             | keep        | -                     | the project model: a saved library module reads back as its check left it, and one from another compiler or a changed source is not used
+loadingtest                   | keep        | -                     | the standard library: a module loaded by a name known only as the program runs comes from the image, and never from a file
 logtest                       | keep        | -                     | the standard library: severity contains only emitted levels; writer sink carries the writer ownership
 lspclitest                    | keep        | -                     | the tools: Command-line semantic operations, driven through the real launcher; keeps the process starts that test stdout and stderr
 lsptest                       | keep        | -                     | the tools: Exercises framed JSON-RPC against LSP sessions and the stdio server; keeps the process starts that test stdout and stderr
@@ -311,7 +312,6 @@ methodsoutsidetest            | keep        | -                     | the checke
 methodtest                    | keep        | -                     | the checker: record methods type at call sites; self is bound inside methods
 modulecachetest               | retire-with | native-code           | keeps the current core's module chunks across processes, which native-code deletes
 moduleexportstest             | keep        | -                     | the tools: module name and explicit constants convert; functions types and constants keep their names and comments
-movemethodstest               | keep        | -                     | the tools: `nupp migrate --methods` moves functions out of blocks and reports what it cannot move; a second run changes nothing
 namedmodulestest              | keep        | -                     | the parser: the modules a source names in its imports, exports and literal requires, read from its text alone
 narrowingtest                 | keep        | -                     | the type system: a whole single type survives subtraction; the else of an exhaustive is chain keeps the last member
 narrowtest                    | keep        | -                     | the type system: narrowing retains explicit opaque ownership; nil check narrowing

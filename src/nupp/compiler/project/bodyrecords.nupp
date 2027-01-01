@@ -8,12 +8,14 @@ modules it reads, which answers about the project it asked for, and whether thos
 still stand.
 ]]
 
-local bodies = require("nupp.compiler.check.bodies")
-local metatable = require("nupp.internal.metatable")
-local query = require("nupp.compiler.project.query")
-local storeMod = require("nupp.compiler.project.store")
-local stable = require("nupp.compiler.stable")
-local views = require("nupp.compiler.project.views")
+import nupp.compiler.check.bodies
+import nupp.internal.metatable
+import nupp.compiler.project.query
+import nupp.compiler.stable
+import nupp.compiler.project.views
+import nupp.compiler.project.store
+
+local storeMod = store
 
 -- One file's records, with what the end of its check read, which no one function did.
 local type File = {
@@ -291,7 +293,7 @@ export function new(
         -- What a module looks like to a reader of all of it, by module.
         local wholes: {[string]: string} = {}
 
-        local store: bodies.Store = {
+        local storeValue: bodies.Store = {
             previous = previous.units,
             forced = forced,
             settings = stable(settings),
@@ -378,7 +380,7 @@ export function new(
         local function finish(rest: function(): any): any
             local moved: {[string]: boolean} = {}
             reading = {}
-            if #store.restored > 0 then
+            if #storeValue.restored > 0 then
                 -- These reads are the last end's, and none of a statement's.
                 noted = {}
                 for _, each in ipairs(previous.finish) do
@@ -403,7 +405,7 @@ export function new(
                 end
                 noted = nil
             end
-            store.moved = moved
+            storeValue.moved = moved
             local value, mine = observed(rest)
             for _, each in ipairs(mine) do
                 if not loads(each.name, each.key) then
@@ -416,7 +418,7 @@ export function new(
         end
 
         return {
-            store = store,
+            store = storeValue,
             read = function(kind: string, name: string, from: string?): any
                 local value = read(kind, name, from)
                 local mine = noted
@@ -440,12 +442,12 @@ export function new(
                 counts[
                     path
                 ] = {
-                    functions = #store.walked + #store.restored,
-                    body = #store.walked,
-                    signature = store.signatures,
-                    facts = store.facts
+                    functions = #storeValue.walked + #storeValue.restored,
+                    body = #storeValue.walked,
+                    signature = storeValue.signatures,
+                    facts = storeValue.facts
                 }
-                local records = store.records
+                local records = storeValue.records
                 if not settled or records == nil then
                     files[path] = nil
                     return
@@ -456,7 +458,7 @@ export function new(
                 ] = {
                     units = records,
                     finish = unique(reading),
-                    library = #store.restored > 0 and previous.library or nil
+                    library = #storeValue.restored > 0 and previous.library or nil
                 }
             end
         }

@@ -203,20 +203,15 @@ export function nativeLeafDeclaration(fn: any, context: any?, call: any?, caller
     return graphnative.nativeLeafDeclaration(fn, context, call, caller, serviceSignature)
 end
 
-export const MAX_RESULTS = graphcalls.MAX_RESULTS
-export const validatesignature = graphcalls.validatesignature
 export const omits = graphcalls.omits
 export const checking = graphcalls.checking
 export const libraryValue = graphcalls.libraryValue
 export const libraryModule = graphcalls.libraryModule
-export const WARN_MODULE = graphcalls.WARN_MODULE
-export const LOAD_MODULE = graphcalls.LOAD_MODULE
 export const mayUseIo = graphcalls.mayUseIo
 export const mayUseScheduler = graphcalls.mayUseScheduler
 export const mayTakeLibraryValue = graphcalls.mayTakeLibraryValue
 export const corecallmodule = graphcalls.corecallmodule
 export const erased = graphcalls.erased
-export const hoistedFunctionName = graphcalls.hoistedFunctionName
 export const coremodule = graphcalls.coremodule
 export const coremodulenames = graphcalls.coremodulenames
 export const dynamicRequire = graphcalls.dynamicRequire

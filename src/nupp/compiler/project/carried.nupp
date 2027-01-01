@@ -258,6 +258,7 @@ export const implementations: {
     ["utf8"] = "/utf8.nupp",
     ["compiler"] = "/compiler/init.nupp",
     ["compiler.internal.units"] = "/compiler/internal/units.nupp",
+    ["nupp.compiler"] = "/nupp/compiler/init.nupp",
     ["nupp.compiler.diagnostic"] = "/nupp/compiler/diagnostic.nupp",
     ["nupp.compiler.diagnosticpolicy"] = "/nupp/compiler/diagnosticpolicy.nupp",
     ["nupp.compiler.diagnosticreport"] = "/nupp/compiler/diagnosticreport.nupp",
