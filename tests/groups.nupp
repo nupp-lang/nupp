@@ -85,7 +85,7 @@ local groups = {
         "templatevariabletest",
     },
 
-    ["gpu"] = {"gputest", "gpudevicetest", "gpusnapshottest", "gpuspirvtest"},
+    ["gpu"] = {"gputest", "gpudevicetest", "gpukerneltest", "gpusnapshottest", "gpuspirvtest"},
     -- The SDL3 device bindings and runtime module, which a live SDL3 library
     -- turns from skips into conformance.
     ["device"] = {"gamepadtest", "sdlbindingstest", "sdlgamepadtest", "sdlpumptest", "sdlruntimetest", "sdlwindowtest"},
@@ -243,7 +243,7 @@ rusttoolchaintest toolchaintest
 end
 
 for name in (
-    "compressiontest digestboundarytest eventstest gpudevicetest gpusnapshottest gpuspirvtest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
+    "compressiontest digestboundarytest eventstest gpudevicetest gpukerneltest gpusnapshottest gpuspirvtest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
@@ -900,6 +900,7 @@ requires(
     "the GPU providers, which bind their libraries only on the core",
     [[
 gpudevicetest
+gpukerneltest
 gpusnapshottest
 gpuspirvtest
 ]]
