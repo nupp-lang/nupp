@@ -1908,6 +1908,16 @@ and reads the current data pointer after growth. An alias of the record
 sees the same update. Clearing the array through that alias invalidates
 a prior length guard and leaves the bounds check at the indexed read.
 
+A [direct array field](../../../../tests/compiler/ir/fieldindexes.nupp)
+and its local aliases use one descriptor per parameter and field slot.
+The binder marks the fields a function uses. Lowering assigns them
+slots in parameter and field order, independent of the order of uses.
+Length, reads, writes, push and clear use the existing array operations.
+Every subscript still starts with a bounds check at the bracket. The
+proof pass can remove it after a guard on the same field. A clear
+through a local alias invalidates that proof. A map's private backing
+array is never accessible as a word array.
+
 ### Integer map storage
 
 A [local keyed literal](../../../../tests/compiler/ir/maplocals.nupp)

@@ -1,6 +1,7 @@
 -- Adopted precedence, lowest first. All supported binary operators associate left.
 import compiler.edit.nameguards
 import compiler.edit.nametext
+import compiler.edit.postorder
 import compiler.edit.tokens
 import compiler.edit.predicates
 
@@ -10,43 +11,56 @@ const PRECEDENCE: {
 const MAX_DEPTH = 32
 const MAX_PARTS = 127
 
-local function append(c: tokens.Cursor, parts: {tokens.Term}, t: tokens.Token): nil
-    if #parts >= MAX_PARTS then
-        tokens.reject(c.source, t.at, "scalar expression exceeds 127 terms and operators")
+local function append(c: tokens.Cursor, first: integer, ordinal: integer, children: integer, at: integer): integer
+    local nodes = c.syntax.nodes
+    if #nodes.tokens - first + 1 >= MAX_PARTS then
+        tokens.reject(c.source, at, "scalar expression exceeds 127 terms and operators")
     end
-    parts[#parts + 1] = t
+
+    return postorder.append(nodes, ordinal, children)
 end
 
-local function descend(c: tokens.Cursor, parts: {tokens.Term}, minimum: integer, depth: integer): nil
+local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth: integer): tokens.Token
     if depth > MAX_DEPTH then
         tokens.reject(c.source, c.token.at, "scalar expression nesting exceeds 32")
     end
+    local value: tokens.Token
     if tokens.take(c, "(") then
-        descend(c, parts, 1, depth + 1)
+        value = descend(c, first, 1, depth + 1)
         tokens.expect(c, ")")
     else
-        append(c, parts, tokens.operand(c))
+        local ordinal, raw = c.ordinal, c.token.text
+        value = tokens.operand(c)
+        local row = append(c, first, ordinal, 0, value.at)
+        if c.ordinal ~= ordinal + 1 or raw ~= value.text then
+            c.syntax.operands[row] = value
+        end
     end
     while true do
         local precedence = PRECEDENCE[c.token.text]
         if not precedence or precedence < minimum then
-            return
+            return value
         end
+        local ordinal = c.ordinal
         local op = tokens.advance(c)
-        descend(c, parts, precedence + 1, depth + 1)
-        append(c, parts, op)
+        descend(c, first, precedence + 1, depth + 1)
+        append(c, first, ordinal, 2, op.at)
     end
 end
 
 export function parse(c: tokens.Cursor): tokens.Token
     local at = c.token.at
-    local parts: {tokens.Term} = {}
-    descend(c, parts, 1, 0)
-    if #parts == 1 then
-        return tokens.fromTerm(parts[1])
+    local nodes = c.syntax.nodes
+    local first = #nodes.tokens + 1
+    local value = descend(c, first, 1, 0)
+    local last = #nodes.tokens
+    assert(nodes.first[last] == first)
+    if first == last then
+        return value
     end
+    local range: tokens.Range = {syntax = c.syntax, first = first, last = last}
 
-    return {text = "@infix", at = at, infix = parts}
+    return {text = "@infix", at = at, infix = range}
 end
 
 local type Cursor = tokens.Cursor
@@ -83,9 +97,14 @@ export const ORDERS: {
 export function expression(c: Cursor): Expression
     local value = parse(c)
     local parts = value.infix
-    if parts and #parts == 3 then
-        local op = parts[3]
-        return {left = tokens.fromTerm(parts[1]), right = tokens.fromTerm(parts[2]), op = op.text, operatorAt = op.at}
+    if parts and parts.last - parts.first == 2 then
+        local op = tokens.term(parts, parts.last)
+        return {
+            left = tokens.term(parts, parts.first),
+            right = tokens.term(parts, parts.first + 1),
+            op = op.text,
+            operatorAt = op.at
+        }
     end
 
     return {left = value, right = value, op = ""}
@@ -194,6 +213,10 @@ export function takeBooleanGuard(c: Cursor): tokens.Token?
     return nil
 end
 
+export function guardJoin(text: string): boolean
+    return text == "and" or text == "or"
+end
+
 export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
     local boolean = takeBooleanGuard(c)
     if boolean then
@@ -230,7 +253,9 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
                     operatorAt = target.at
                 }, target, {first, second}
             end
-            if target ~= left and (look.token.text == "then" or look.token.text == "do") then
+            if target ~= left
+                and (look.token.text == "then" or look.token.text == "do" or guardJoin(look.token.text))
+            then
                 tokens.accept(c, look)
                 return {left = target, right = target, op = "boolean", operatorAt = target.at}, nil, nil
             end
@@ -240,20 +265,61 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
     return comparison(c), nil, nil
 end
 
+-- A chain in any arm needs the graph, including arms after the first return.
+local function hasGuardChain(c: Cursor): boolean
+    local peek = tokens.lookahead(c)
+    local depth = 0
+    local guardHeader = false
+    repeat
+        local text = advance(peek).text
+        if text == "if" or text == "while" then
+            depth += 1
+            guardHeader = true
+        elseif text == "elseif" then
+            guardHeader = true
+        elseif text == "then" or text == "do" then
+            guardHeader = false
+        elseif text == "end" then
+            depth -= 1
+        elseif text == "" then
+            return false
+        elseif guardHeader and guardJoin(text) then
+            return true
+        end
+    until depth == 0 and peek.token.text ~= "if"
+
+    return false
+end
+
 -- A leading tree of returns can keep the decision representation. If any
 -- operand needs evaluation, the same tree is lowered through the graph.
-export function startsDecision(c: Cursor): boolean
+local function decisionPrefix(c: Cursor): boolean
     local peek = tokens.lookahead(c)
     peek.booleans = c.booleans
+    peek.localMaps = c.localMaps
     while take(peek, "if") do
         local test, callee = guard(peek)
-        if callee or test.op == "boolean" and test.left.text:find(".", 1, true) then
+        if callee
+            or test.op == "nil"
+            or test.op == "boolean" and test.left.text:find(".", 1, true)
+            or guardJoin(peek.token.text)
+        then
             return false
         end
         expect(peek, "then")
     end
 
-    return peek.token.text == "return"
+    return peek.token.text == "return" and not hasGuardChain(c)
+end
+
+-- Lookahead may scan tokens that the parser will use later. Discard its
+-- temporary expression nodes so each accepted expression appears once.
+export function startsDecision(c: Cursor): boolean
+    local count = #c.syntax.nodes.tokens
+    local decision = decisionPrefix(c)
+    tokens.rewind(c.syntax, count)
+
+    return decision
 end
 
 -- Only a whole return from a string leaf may index a constant map.

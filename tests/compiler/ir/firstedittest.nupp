@@ -22,6 +22,7 @@ import tests.compiler.ir.recordcalls
 import tests.compiler.ir.recordresults
 import tests.compiler.ir.recordclients
 import tests.compiler.ir.recordarrays
+import tests.compiler.ir.fieldindexes
 import tests.compiler.ir.recordmaps
 import tests.compiler.ir.fiveinputs
 import tests.compiler.ir.digestcases
@@ -58,6 +59,9 @@ import tests.compiler.ir.spanbinding
 import tests.compiler.ir.fieldcases
 import tests.compiler.ir.bitops
 import tests.compiler.ir.infixcases
+import tests.compiler.ir.postordercases
+import tests.compiler.ir.logicalguards
+import tests.compiler.ir.assertionchains
 import tests.compiler.ir.moduleedits
 import tests.compiler.ir.sourceloops
 import tests.compiler.ir.unpackcases
@@ -1231,6 +1235,9 @@ M.layoutDiagnostics = layoutcases.diagnostics
 M.registerPairs = fieldcases.registerPairs
 M.scalarBits = bitops.scalarValues
 M.infixPrecedence = infixcases.precedence
+M.postorderExpressions = postordercases.adoption
+M.logicalGuards = logicalguards.adoption
+M.assertionChains = assertionchains.adoption
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
 M.valueWords = bitops.valueWords
@@ -1261,6 +1268,7 @@ M.borrowedRecordCalls = recordcalls.adoption
 M.ownedRecordResults = recordresults.adoption
 M.ownedRecordClients = recordclients.adoption
 M.borrowedRecordArrays = recordarrays.adoption
+M.fieldIndexes = fieldindexes.adoption
 M.borrowedRecordMaps = recordmaps.adoption
 M.fiveInputs = fiveinputs.adoption
 M.managedIndex = indexclients.adoption

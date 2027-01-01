@@ -455,6 +455,9 @@ Use the typed graph for source loops and variable indexing. Follow
 | Acceptance case | Required result |
 | --- | --- |
 | Iterate from zero while `i < #xs` with stable length | No bounds check in the loop body |
+| Read `xs[i]` after `assert(i >= 0 and i < #xs)` | Use both successful comparisons to discharge the check. Report a failed comparison at the assertion |
+| Test `i >= 0 and i < #xs and xs[i] > 0` | Use the first two branch edges to discharge the check on the third term |
+| Change the second `and` to `or` | Keep the check on the path that reaches the read without both bounds |
 | Read or write at an unknown index | Keep the runtime check |
 | Shrink the array between the guard and access, directly or through a possible call | Keep the check against the new length |
 | Access outside the valid range | Trap at the original access after the same prior effects, with the same cleanup |
@@ -582,11 +585,11 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 107
-modules. Forty-eight compile as roots after capture migrates the
-supported seed declarations and storage operations. Seven emit no
-functions. Neither top-level root
-compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
+as a prerequisite to milestone 17. The editor and linker reach 113
+modules. One compiles unchanged as a root. After capture translates
+supported seed declarations and storage operations, 50 compile as
+roots on both targets. Seven emit no functions. Neither top-level
+root compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
 The [arithmetic classifier](unified-backend.md#borrowed-string-input)
 also runs natively with a borrowed UTF-8 string and an
@@ -614,6 +617,23 @@ now unpacks that pair and appends the bytes to a
   caller's packed byte array. The escape decoder consumes paired
   optional codes and offsets from both hex and Unicode readers.
   Nested integer expressions preserve checked evaluation order.
+  The [guard tests](../../../../tests/compiler/ir/logicalguards.nupp)
+  exercise short-circuit `and` and `or` in `if`, `elseif` and `while`.
+  Each comparison runs on its own branch. A false term skips the rest
+  of its `and` group. A successful group skips all later alternatives.
+  The ordinary bounds pass reads those edges. The current limit is 32
+  terms. Grouped logical expressions, calls and optional narrowing in
+  compound guards remain open.
+  [Assertions](../../../../tests/compiler/ir/assertionchains.nupp)
+  accept chains of signed comparisons. For `assert(a or b and c)`,
+  success of `a` skips both remaining comparisons. Otherwise `b` and
+  `c` must pass in that order. A false assertion reports the call site.
+  A trapping operand keeps its own source location. A literal
+  [assertion message](../../../todo/language/error-handling.md)
+  lives in the revision's diagnostic data, keyed by the call's byte
+  offset within its function. Relocating the function changes the
+  source coordinates without rewriting its machine code. Computed
+  messages and assertions on correlated result pairs remain open.
   The UTF-8 validator can read a packed array as a borrowed span.
   A [decoder](unified-backend.md#decoding-into-a-byte-array) can
   grow a separate destination without invalidating input bounds.
@@ -649,8 +669,9 @@ now unpacks that pair and appends the bytes to a
   helpers. A budget captured by a managed record still uses the heap.
   [Borrowed records](unified-backend.md#larger-graphs-and-borrowed-records)
   support integer and boolean fields through inline structs and one
-  nonoptional record reference. A local can borrow a direct word-array
-  field. The binary writer can pass two array
+  nonoptional record reference. A [word-array field](../../../../tests/compiler/ir/fieldindexes.nupp)
+  supports length, indexing, assignment, push and clear. A local can
+  borrow the same descriptor. The binary writer can pass two array
   descriptors to a helper. Its [field encoders](unified-backend.md#publishing-binary-fields)
   now return bytes directly from local buffers. The writer still needs
   the digest boundary. [Padding](unified-backend.md#padding-binary-output)
@@ -684,9 +705,10 @@ now unpacks that pair and appends the bytes to a
   borrow UTF-8 input and return owned text. Empty text and a missing
   name remain distinct. The parser shares a [token arena](incremental-compiler.md#revision-owned-tokens)
   across speculative reads. Unchanged modules retain their token ranges
-  and name IDs. Move expression and declaration nodes to postorder
-  storage. Add support for consuming owned text results inside the
-  compiler and for returning token records that include strings.
+  and name IDs. Scalar infix expressions now use postorder rows and
+  sparse bindings for resolved operands. Move statement and declaration
+  nodes to the same storage. Consume owned text results inside the
+  compiler and return token records that include strings.
   Move remaining one-based storage and substring operations to the
   adopted collection and text APIs. Finish file access, hash calls on
   byte ranges and signing in the replacement runtime.

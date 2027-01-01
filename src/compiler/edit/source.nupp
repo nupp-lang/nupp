@@ -37,6 +37,7 @@ export type RecordArgument = {
     link: integer?
 }
 export type RecordField = {
+    borrowed: boolean?,
     array: boolean?,
     map: boolean?,
     flag: boolean?,
@@ -105,6 +106,7 @@ export type Constant = {
     value: tokens.Token
 }
 export type Module = {
+    expressions: tokens.Syntax,
     arena: tokenarena.Arena,
     layouts: {typesyntax.Layout},
     imports: {tokens.Import},
@@ -188,8 +190,10 @@ local function checkSpan(text: string, param: string, actions: {Action}, body: {
     local function scalar(t: tokens.Token): nil
         local parts = t.infix
         if parts then
-            for _, part in ipairs(parts) do
-                scalar(tokens.fromTerm(part))
+            for i = parts.first, parts.last do
+                if parts.syntax.nodes.children[i] == 0 then
+                    scalar(tokens.term(parts, i))
+                end
             end
         end
         if t.index or nametext.prefix(t.text) == param or t.text:sub(1, 1) == "#" and t.text ~= "#" .. param then
@@ -563,6 +567,7 @@ export function parseModule(text: string): Module
         end
         local arrayPredicateLiteral: tokens.Token? = nil
         local digest = false
+        local complete = false
         if booleanResult and not arrayPredicate then
             if namedPredicate and c.token.text == "return" then
                 local look = tokens.lookahead(c)
@@ -581,12 +586,12 @@ export function parseModule(text: string): Module
             end
         else
             if not textInput then
-                structured = statements.sequence(c, layouts, inputs, actions, 0, arrayPredicate)
+                structured, complete = statements.sequence(c, layouts, inputs, actions, 0, arrayPredicate)
             end
             if slice then
                 body[1] = textslice.result(c, params[1])
                 c.textSlice = nil
-            elseif not (c.forwardBytes or c.forwardWords) or c.token.text ~= "end" then
+            elseif not complete and (not (c.forwardBytes or c.forwardWords) or c.token.text ~= "end") then
                 local hash = byteSpan
                     and #params == 1
                     and arrayResult == "bytes"
@@ -701,7 +706,7 @@ export function parseModule(text: string): Module
                 end
             end
         end
-        if #actions > 0 and #body ~= 1 and not ((optionalBytes or wordBody) and #body == 0) then
+        if #actions > 0 and #body ~= 1 and not ((complete or optionalBytes or wordBody) and #body == 0) then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
         end
         local last = c.token.at + 2
@@ -753,7 +758,14 @@ export function parseModule(text: string): Module
         end
     end
 
-    return {arena = c.arena, imports = imports, constants = constants, functions = result, layouts = ordered}
+    return {
+        arena = c.arena,
+        expressions = c.syntax,
+        imports = imports,
+        constants = constants,
+        functions = result,
+        layouts = ordered
+    }
 end
 
 export function parse(text: string): {Declaration}

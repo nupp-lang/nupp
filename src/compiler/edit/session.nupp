@@ -48,6 +48,7 @@ export type Entry = {
     code: string
 }
 local type Origin = {
+    messages: {[integer]: string}?,
     digestAt: integer?,
     forward: string?,
     name: string,
@@ -123,7 +124,10 @@ export function failure(r: Revision, entry: string, site: integer): string
         return tokens.diagnostic(d.source, at, "array index out of bounds in " .. d.name)
     end
     if site > 0 and d.source:sub(at, at + 5) == "assert" then
-        return tokens.diagnostic(d.source, at, "assertion failed in " .. d.name)
+        local messages = d.messages
+        local message = messages and messages[site]
+        local context = message and message .. ": " or ""
+        return tokens.diagnostic(d.source, at, context .. "assertion failed in " .. d.name)
     end
     if site > 0 and d.source:sub(at, at + 1) == "u8" then
         return tokens.diagnostic(d.source, at, "integer out of range for u8 in " .. d.name)
@@ -137,6 +141,23 @@ export function failure(r: Revision, entry: string, site: integer): string
     assert(site > 0 and arithmetic.classify(op) ~= nil)
 
     return tokens.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
+end
+
+-- Failure sites are relative to the function. A relocation can keep
+-- this table and the native code while a previous revision remains live.
+local function assertionMessages(d: source.Declaration): {[integer]: string}?
+    local messages: {[integer]: string}? = nil
+    for _, action in ipairs(d.actions) do
+        local message = action.assertionMessage
+        if message ~= nil then
+            if not messages then
+                messages = {}
+            end
+            messages[action.key.at - d.first + 1] = message
+        end
+    end
+
+    return messages
 end
 
 local function identity(
@@ -638,6 +659,7 @@ local function compileBodies(
                 source = d.source,
                 first = d.first,
                 digestAt = d.digest and first.left.at or nil,
+                messages = assertionMessages(d),
                 forward = first and first.op == "call" and first.left.text or nil
             }
         end

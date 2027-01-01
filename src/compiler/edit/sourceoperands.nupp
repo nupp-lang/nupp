@@ -1,7 +1,6 @@
 -- Lower scalar expressions and checked accesses without changing source
 -- evaluation order. Statement lowering shares the same constant pool.
 import compiler.edit.digitspan
-import compiler.edit.nametext
 import compiler.edit.arithmetic
 import compiler.edit.bitwise
 import compiler.edit.control
@@ -144,8 +143,8 @@ export function readScalar(ctx: Context, origin: integer, s: Scope, t: tokens.To
 end
 
 export function subscript(ctx: Context, origin: integer, s: Scope, t: tokens.Token): (integer, integer)
-    local owner = array(ctx, s, assert(nametext.prefix(t.text)), t.at)
     local sub = assert(t.index)
+    local owner = array(ctx, s, sub.path, t.at)
     local index = readScalar(ctx, origin, s, {text = sub.left.text, at = sub.left.at})
     local right = sub.right
     if right then
@@ -210,18 +209,19 @@ export function read(ctx: Context, origin: integer, s: Scope, t: tokens.Token): 
     -- its own site, even when an enclosing operation discards its value.
     local stack: {integer} = {}
     local depth: integer = 0
-    for i, term in ipairs(terms) do
-        local kind = arithmetic.classify(term.text) or bitwise.classify(term.text)
-        if kind then
+    local previous = t
+    for id = terms.first, terms.last do
+        local term = tokens.term(terms, id)
+        if terms.syntax.nodes.children[id] == 2 then
+            local kind = assert(arithmetic.classify(term.text) or bitwise.classify(term.text))
             assert(depth >= 2)
             depth -= 1
-            stack[
-                depth
-            ] = binary(ctx, kind, stack[depth], stack[depth + 1], term.text, term.at, tokens.fromTerm(terms[i - 1]))
+            stack[depth] = binary(ctx, kind, stack[depth], stack[depth + 1], term.text, term.at, previous)
         else
             depth += 1
-            stack[depth] = operand(ctx, origin, s, tokens.fromTerm(term))
+            stack[depth] = operand(ctx, origin, s, term)
         end
+        previous = term
     end
     assert(depth == 1)
 

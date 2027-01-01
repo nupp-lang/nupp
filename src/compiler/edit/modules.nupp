@@ -2,8 +2,6 @@
 -- are package qualified. Only referenced constant values enter body keys.
 import compiler.edit.arguments
 import compiler.edit.constantbindings
-import compiler.edit.arithmetic
-import compiler.edit.bitwise
 import compiler.edit.digitspan
 import compiler.edit.layouts
 import compiler.edit.localmaps
@@ -138,6 +136,12 @@ local function bind(
     local ownedKeys: {[string]: string} = {}
 
     local function arrayParameter(name: string): boolean
+        local field = recordFields and recordFields[name]
+        if field and field.array and not field.map then
+            field.borrowed = true
+            return true
+        end
+
         return (parameters[name] or 0) & mask ~= 0
     end
 
@@ -180,8 +184,12 @@ local function bind(
             return t.text
         end
         if records[root] then
-            if not recordFields or not recordFields[t.text] then
+            local field = recordFields and recordFields[t.text]
+            if not field then
                 tokens.reject(d.source, t.at, "expected a declared record field, got " .. t.text)
+            end
+            if field.array then
+                field.borrowed = true
             end
             return t.text
         end
@@ -227,17 +235,22 @@ local function bind(
         end
         local index = t.index
         if index then
-            local root = assert(nametext.prefix(t.text))
+            local root = index.path
             if locals[root] == "ownedRecord" or not locals[root] and not arrayParameter(root) then
                 tokens.reject(d.source, t.at, "unknown array " .. root)
+            end
+            local left = resolveScalar(index.left)
+            local right = index.right
+            local value = right and resolveScalar(right)
+            if left == index.left.text and (not right or value == right.text) then
+                return t
             end
             local copy: tokens.Token = table.clone(t)
             local subscript: tokens.Index = table.clone(index)
             copy.index = subscript
-            subscript.left = {text = resolveScalar(index.left), at = index.left.at}
-            local right = index.right
+            subscript.left = {text = left, at = index.left.at}
             if right then
-                subscript.right = {text = resolveScalar(right), at = right.at}
+                subscript.right = {text = assert(value), at = right.at}
             end
 
             return copy
@@ -255,18 +268,29 @@ local function bind(
         if not terms then
             return resolveOperand(t)
         end
-        -- Never mutate a term retained by the parsed revision. The same
-        -- syntax can resolve to a different imported constant after an edit.
-        local bound: {tokens.Term} = {}
-        for i, term in ipairs(terms) do
-            if arithmetic.classify(term.text) or bitwise.classify(term.text) then
-                bound[i] = term
-            else
-                bound[i] = resolveOperand(tokens.fromTerm(term))
+        -- Bind only changed operands. A different revision can resolve
+        -- the same syntax against different imported constants.
+        local overrides: {[integer]: tokens.Term}? = nil
+        for id = terms.first, terms.last do
+            if terms.syntax.nodes.children[id] == 0 then
+                local operand = tokens.term(terms, id)
+                local bound = resolveOperand(operand)
+                if bound ~= operand then
+                    if not overrides then
+                        local prior = terms.overrides
+                        overrides = prior and table.clone(prior) or {}
+                    end
+                    overrides[id] = bound
+                end
             end
         end
+        if not overrides then
+            return t
+        end
+        local copy: tokens.Token = table.clone(t)
+        copy.infix = {syntax = terms.syntax, first = terms.first, last = terms.last, overrides = overrides}
 
-        return {text = t.text, at = t.at, infix = bound}
+        return copy
     end
 
     local function bindStructItems(items: {tokens.StructItem}, at: integer): {tokens.StructItem}
@@ -438,7 +462,7 @@ local function bind(
                         tokens.reject(d.source, test.left.at, "expected a pending decoder result for a nil test")
                     end
                 end
-                action.region = {test = test, alternate = region.alternate, finish = region.finish}
+                action.region = statements.bindRegion(region, test, resolve)
                 bindRange(i + 1, region.alternate)
                 bindRange(region.alternate, region.finish)
                 i = region.finish
@@ -483,7 +507,11 @@ local function bind(
                     action.callee = call(callee, action)
                 end
                 local target = nametext.prefix(action.key.text) or ""
-                if action.key.index
+                if (action.kind == "push" or action.kind == "clear") and target ~= action.key.text then
+                    if not arrayParameter(action.key.text) then
+                        tokens.reject(d.source, action.key.at, "expected an array field")
+                    end
+                elseif action.key.index
                     or action.kind == "write" and (records[target] or locals[target] == "ownedRecord")
                 then
                     action.key = resolve(action.key)

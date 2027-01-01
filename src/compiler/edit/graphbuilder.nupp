@@ -6,6 +6,8 @@ import compiler.edit.lexicalscope
 import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.ir
+import compiler.edit.infix
+import compiler.edit.statements
 import compiler.edit.rows
 import compiler.edit.source
 import compiler.edit.tokens
@@ -83,6 +85,53 @@ export function open(g: control.Graph, text: string, at: integer, params: {integ
     end
     b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
     g.parameters[#b.blocks] = params
+end
+
+-- Unresolved exits form a chain through their own edge slots. Patching
+-- the chain installs a real block index at every predecessor.
+export function target(b: rows.Body, head: integer): nil
+    local edge = head
+    while edge > 0 do
+        local pending = b.edges[edge]
+        b.edges[edge] = #b.blocks
+        edge = pending
+    end
+end
+
+-- An and-group fails at its first false term. Only a complete
+-- group can succeed, and a failed group starts the next or-arm.
+export function guard(
+    g: control.Graph,
+    text: string,
+    at: integer,
+    s: lexicalscope.Scope,
+    region: statements.Region,
+    action: statements.Action,
+    branch: function(lexicalscope.Scope, infix.Expression, statements.Action?): (integer, integer)
+): (integer, integer)
+    local b = g.body
+    local yes, no = branch(s, region.test, action)
+    local tail = region.tail
+    if tail then
+        local done: integer = -1
+        for _, term in ipairs(tail) do
+            if term.join == "and" then
+                b.edges[yes] = #b.blocks
+                open(g, text, at, {})
+                local prior = no
+                yes, no = branch(s, term.test, nil)
+                b.edges[no] = prior
+            else
+                b.edges[yes], done = done, yes
+                target(b, no)
+                open(g, text, at, {})
+                yes, no = branch(s, term.test, nil)
+            end
+        end
+        b.edges[yes] = done
+    end
+
+    return yes, no
 end
 
 export function emit(
