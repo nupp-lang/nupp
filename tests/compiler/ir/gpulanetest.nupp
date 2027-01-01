@@ -1,7 +1,7 @@
 --[[
 GPU kernel lanes built by hand: what the verifier refuses, the WGSL the
-emitter prints for straight-line code, branches and loops, and that the
-CPU evaluator gives the values the source means.
+emitter prints for straight-line code, branches, loops and vertex and
+fragment functions, and that the CPU evaluator gives the values the source means.
 ]]
 
 import assert
@@ -22,6 +22,9 @@ end
 local function start(name: string, parameters: {lane.Parameter}, gather: boolean): lane.Lane
     local k: lane.Lane = {
         name = name,
+        stage = lane.COMPUTE,
+        inputs = {},
+        outputs = {},
         gather = gather,
         parameters = parameters,
         types = {lane.U32},
@@ -536,6 +539,187 @@ function M.aFloatBecomesAnIntegerTowardZero(): nil
     assert.eq(out[4], -2147483648)
     assert.eq(out[5], 0)
     assert.eq(out[6], 2147483520)
+end
+
+local function field(name: string, t: integer, builtin: string): lane.Field
+    return {name = name, type = t, builtin = builtin}
+end
+
+local function stage(
+    name: string,
+    kind: integer,
+    inputs: {lane.Field},
+    parameters: {lane.Parameter},
+    outputs: {lane.Field}
+): lane.Lane
+    local k = start(name, parameters, false)
+    k.stage = kind
+    k.inputs = inputs
+    k.outputs = outputs
+    k.types = {}
+    for _, f in ipairs(inputs) do
+        k.types[#k.types + 1] = f.type
+    end
+    for _, p in ipairs(parameters) do
+        if lane.scalar(p) then
+            k.types[#k.types + 1] = p.type
+        end
+    end
+
+    return k
+end
+
+-- An operation over a list of values: a vector, a call or a return.
+local function over(k: lane.Lane, kind: integer, t: integer, name: string, operands: {integer}): integer
+    local result = kind == lane.RETURN and leave(k, kind, 0) or emit(k, kind, t, 0, 0)
+    k.operands[#k.operations] = operands
+    k.names[#k.operations] = name
+
+    return result
+end
+
+-- position = transform * f32x4(position, 1), and uv passes through
+local function project(): lane.Lane
+    local k = stage(
+        "project",
+        lane.VERTEX,
+        {field("position", lane.F32X3, ""), field("uv", lane.F32X2, "")},
+        {scalar("transform", lane.F32X4X4)},
+        {field("position", lane.F32X4, "position"), field("uv", lane.F32X2, "")}
+    )
+    open(k, {})
+    local x = emit(k, lane.EXTRACT, lane.F32, 0, 0)
+    local y = emit(k, lane.EXTRACT, lane.F32, 0, 1)
+    local z = emit(k, lane.EXTRACT, lane.F32, 0, 2)
+    local one = constant(k, lane.F32, 1)
+    local point = over(k, lane.VECTOR, lane.F32X4, "", {x, y, z, one})
+    local placed = emit(k, lane.MUL, lane.F32X4, 2, point)
+    over(k, lane.RETURN, 0, "", {placed, 1})
+
+    return k
+end
+
+function M.aVertexFunctionPlacesAPoint(): nil
+    local module = wgsl.emit(project())
+    local text = module.text
+    has(text, "struct Uniforms {\n  param_1: mat4x4<f32>,\n}\n@group(0) @binding(0) var<uniform> uniforms: Uniforms;\n")
+    has(text, "struct Inputs {\n  @location(0) position: vec3<f32>,\n  @location(1) uv: vec2<f32>,\n}\n")
+    has(text, "struct Outputs {\n  @builtin(position) position: vec4<f32>,\n  @location(0) uv: vec2<f32>,\n}\n")
+    has(text, "@vertex\nfn project(input: Inputs) -> Outputs {\n  let v0 = input.position;\n  let v1 = input.uv;\n")
+    has(text, "  let v2 = uniforms.param_1;\n")
+    has(text, "  v7 = vec4<f32>(v3, v4, v5, v6);\n  v8 = v2 * v7;\n  return Outputs(v8, v1);\n}\n")
+    assert.eq(module.uniformWords, 16)
+    -- Columns: a scale by two, then a move by (1, 2, 3).
+    local transform: {number} = {2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 1, 2, 3, 1}
+    local outputs = evaluate.shade(project(), {{1, 1, 1}, {0.25, 0.75}}, {
+        integers = {},
+        floats = {[1] = transform},
+        scalars = {},
+        reals = {}
+    })
+    assert.eq(table.concat(outputs[1], " "), table.concat({3.0, 4.0, 5.0, 1.0}, " "))
+    assert.eq(table.concat(outputs[2], " "), table.concat({0.25, 0.75}, " "))
+end
+
+-- color = mix(image at uv * tint, tint, uv.x)
+local function paint(): lane.Lane
+    local k = stage(
+        "paint",
+        lane.FRAGMENT,
+        {field("uv", lane.F32X2, "")},
+        {scalar("tint", lane.F32X4), scalar("image", lane.TEXTURE), scalar("filter", lane.SAMPLER)},
+        {field("color", lane.F32X4, "")}
+    )
+    open(k, {})
+    local texel = access(k, lane.SAMPLE, 2, lane.F32X4, 0, 3)
+    local tinted = emit(k, lane.MUL, lane.F32X4, texel, 1)
+    local across = emit(k, lane.EXTRACT, lane.F32, 0, 0)
+    local weight = emit(k, lane.SPLAT, lane.F32X4, across, 0)
+    local color = over(k, lane.CALL, lane.F32X4, "mix", {tinted, 1, weight})
+    over(k, lane.RETURN, 0, "", {color})
+
+    return k
+end
+
+function M.aFragmentFunctionSamplesAndBlends(): nil
+    local module = wgsl.emit(paint())
+    local text = module.text
+    has(text, "struct Uniforms {\n  param_1: vec4<f32>,\n}\n@group(1) @binding(0) var<uniform> uniforms: Uniforms;\n")
+    has(text, "@group(1) @binding(1) var texture_2: texture_2d<f32>;\n@group(1) @binding(2) var sampler_3: sampler;\n")
+    has(text, "struct Outputs {\n  @location(0) color: vec4<f32>,\n}\n")
+    has(text, "@fragment\nfn paint(input: Inputs) -> Outputs {\n  let v0 = input.uv;\n  let v1 = uniforms.param_1;\n")
+    has(text, "  v2 = textureSampleLevel(texture_2, sampler_3, v0, 0.0f);\n  v3 = v2 * v1;\n")
+    has(text, "  v6 = mix(v3, v1, v5);\n  return Outputs(v6);\n}\n")
+    assert.eq(module.group, 1)
+    -- Two texels by two. The uv lands in the second one of the first row.
+    local image: {number} = {0, 0, 0, 1, 0.5, 0.25, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1}
+    local outputs = evaluate.shade(paint(), {{0.75, 0.25}}, {
+        integers = {},
+        floats = {[1] = {0.5, 1, 1, 1}, [2] = image},
+        scalars = {[2] = 2},
+        reals = {}
+    })
+    assert.eq(table.concat(outputs[1], " "), table.concat({0.4375, 0.8125, 1.0, 1.0}, " "))
+end
+
+-- out[i] = dot(points[i], axis) * f32(scale)
+local function along(): lane.Lane
+    local k = start(
+        "along",
+        {
+            span("out", lane.F32, true),
+            span("points", lane.F32X3, false),
+            scalar("scale", lane.U32),
+            scalar("axis", lane.F32X3)
+        },
+        false
+    )
+    open(k, {})
+    local point = access(k, lane.LOAD, 2, lane.F32X3, 0, 0)
+    local length = over(k, lane.CALL, lane.F32, "dot", {point, 2})
+    local scale = emit(k, lane.CONVERT, lane.F32, 1, 0)
+    local scaled = emit(k, lane.MUL, lane.F32, length, scale)
+    access(k, lane.STORE, 1, lane.F32, 0, scaled)
+    leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+function M.aVectorParameterIsAlignedInTheUniformBlock(): nil
+    local module = wgsl.emit(along())
+    has(module.text, "  param_3: u32,\n  param_4: vec3<f32>,\n}\n")
+    has(module.text, "  v3 = storage_2[uniforms.offset_2 + v0];\n  v4 = dot(v3, v2);\n")
+    -- count, two counts and two offsets fill five words. The u32 is the
+    -- sixth, and the vector starts at the next multiple of sixteen bytes.
+    assert.eq(module.slots[3].word, 5)
+    assert.eq(module.slots[4].word, 8)
+    assert.eq(module.uniformWords, 12)
+    local out: {number} = {0, 0}
+    evaluate.run(along(), {
+        integers = {},
+        floats = {[1] = out, [2] = {1, 2, 3, 0.5, 0, -1}, [4] = {1, 0, 2}},
+        scalars = {[3] = 2},
+        reals = {}
+    })
+    assert.eq(table.concat(out, " "), table.concat({14.0, -3.0}, " "))
+end
+
+function M.theVerifierRefusesAStageItCannotPrint(): nil
+    local flat = project()
+    flat.outputs[1].builtin = ""
+    assert.eq((lane.verify(flat)), "a vertex function returns an f32x4 position")
+
+    local short = project()
+    short.operands[#short.operations] = {8}
+    assert.eq((lane.verify(short)), "a shader function returns one value for each output")
+
+    local spanned = paint()
+    spanned.parameters[1] = span("tint", lane.F32X4, false)
+    assert.eq((lane.verify(spanned)), "parameter tint has a type this stage cannot bind")
+
+    local unknown = along()
+    unknown.names[2] = "tan"
+    assert.eq((lane.verify(unknown)), "function tan is outside the GPU subset")
 end
 
 function M.theVerifierRefusesWhatAShaderCannotDo(): nil

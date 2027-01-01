@@ -5,13 +5,16 @@
 --
 -- An integer or a boolean is held as an integer, a boolean as 0 or 1. An
 -- f32 or a vector is held as its lanes, each rounded to binary32 after
--- every operation. An operation that traps in the language fails here,
+-- every operation, and a matrix as its four columns end to end. An
+-- operation that traps in the language fails here,
 -- which is how a test finds a lane that claims a proof it does not have.
 import compiler.gpu.lane
 
 -- What a kernel is bound to, each by parameter position. Element i of an
 -- integer span is at index i + 1. A span of f32 or of vectors is flat:
--- lane j of element i is at index i * lanes + j + 1.
+-- lane j of element i is at index i * lanes + j + 1. A vector or matrix
+-- that is not a span is its lanes in `floats`. A texture is its texels in
+-- `floats`, four lanes each and row by row, with its width in `scalars`.
 export type Data = {
     integers: {[integer]: {integer}},
     floats: {[integer]: {number}},
@@ -140,15 +143,129 @@ local function convert(kind: integer, t: integer, x: integer): integer
     return x > 2147483647 and 2147483647 or x
 end
 
-local function element(k: lane.Lane, index: integer, data: Data): nil
-    local values: Values = {integers = {index}, floats = {}}
+local function narrowed(list: {number}): {number}
+    local result: {number} = {}
+    for j, n in ipairs(list) do
+        result[j] = math.f32.narrow(n)
+    end
+
+    return result
+end
+
+local function dot(x: {number}, y: {number}): number
+    local sum: number = 0.0
+    for j = 1, #x do
+        sum = math.f32.narrow(sum + math.f32.narrow(x[j] * y[j]))
+    end
+
+    return sum
+end
+
+-- A matrix times a column, or times each column of another matrix.
+local function multiply(m: {number}, y: {number}): {number}
+    local result: {number} = {}
+    for column = 0, #y // 4 - 1 do
+        for row = 1, 4 do
+            local sum: number = 0.0
+            for j = 0, 3 do
+                sum = math.f32.narrow(sum + math.f32.narrow(m[j * 4 + row] * y[column * 4 + j + 1]))
+            end
+            result[column * 4 + row] = sum
+        end
+    end
+
+    return result
+end
+
+local function minimum(x: number, y: number): number
+    return y < x and y or x
+end
+
+local function maximum(x: number, y: number): number
+    return x < y and y or x
+end
+
+local function lanewise(name: string, x: number, y: number, z: number): number
+    if name == "abs" then
+        return x < 0 and -x or x
+    elseif name == "floor" then
+        return math.floor(x) + 0.0
+    elseif name == "ceil" then
+        return math.ceil(x) + 0.0
+    elseif name == "fract" then
+        return math.f32.narrow(x - math.floor(x))
+    elseif name == "sqrt" then
+        return math.f32.narrow(math.sqrt(x))
+    elseif name == "min" then
+        return minimum(x, y)
+    elseif name == "max" then
+        return maximum(x, y)
+    elseif name == "clamp" then
+        return minimum(maximum(x, y), z)
+    end
+    assert(name == "mix")
+    local rest = math.f32.narrow(1.0 - z)
+
+    return math.f32.narrow(math.f32.narrow(x * rest) + math.f32.narrow(y * z))
+end
+
+local function call(name: string, arguments: {{number}}): {number}
+    local x = arguments[1]
+    local y = arguments[2] or x
+    local z = arguments[3] or x
+    if name == "dot" then
+        return {dot(x, y)}
+    elseif name == "length" then
+        return {math.f32.narrow(math.sqrt(dot(x, x)))}
+    elseif name == "normalize" then
+        local size = math.f32.narrow(math.sqrt(dot(x, x)))
+        local result: {number} = {}
+        for j, n in ipairs(x) do
+            result[j] = math.f32.narrow(n / size)
+        end
+
+        return result
+    elseif name == "cross" then
+        local result: {number} = {}
+        for j = 0, 2 do
+            local a, b = (j + 1) % 3 + 1, (j + 2) % 3 + 1
+            result[j + 1] = math.f32.narrow(math.f32.narrow(x[a] * y[b]) - math.f32.narrow(x[b] * y[a]))
+        end
+
+        return result
+    end
+    local result: {number} = {}
+    for j = 1, #x do
+        result[j] = lanewise(name, x[j], y[j], z[j])
+    end
+
+    return result
+end
+
+-- The nearest texel, with a coordinate outside the texture held to its edge.
+local function sample(texels: {number}, width: integer, at: {number}): {number}
+    local height = #texels // 4 // width
+    local column = assert(math.tointeger(minimum(maximum(math.floor(at[1] * width) + 0.0, 0.0), width - 1.0)))
+    local row = assert(math.tointeger(minimum(maximum(math.floor(at[2] * height) + 0.0, 0.0), height - 1.0)))
+    local result: {number} = {}
+    for j = 1, 4 do
+        result[j] = math.f32.narrow(texels[(row * width + column) * 4 + j])
+    end
+
+    return result
+end
+
+-- Runs the body from its first block and gives the RETURN it stops at.
+local function body(k: lane.Lane, values: Values, data: Data): integer
     local ints, floats = values.integers, values.floats
-    local slot: integer = 1
+    local slot: integer = lane.entryValues(k)
     for i, p in ipairs(k.parameters) do
-        if not p.span then
+        if lane.scalar(p) then
             slot += 1
             if p.type == lane.F32 then
                 floats[slot] = {math.f32.narrow(assert(data.reals[i]))}
+            elseif lane.float(p.type) then
+                floats[slot] = narrowed(assert(data.floats[i]))
             else
                 ints[slot] = assert(data.scalars[i])
             end
@@ -171,6 +288,19 @@ local function element(k: lane.Lane, index: integer, data: Data): nil
                 else
                     ints[to] = assert(math.tointeger(n))
                 end
+            elseif kind == lane.MUL and from == lane.F32X4X4 then
+                floats[to] = multiply(assert(floats[op.x + 1]), assert(floats[op.y + 1]))
+            elseif kind == lane.CALL then
+                local arguments: {{number}} = {}
+                for j, v in ipairs(assert(k.operands[i])) do
+                    arguments[j] = assert(floats[v + 1])
+                end
+                floats[to] = call(assert(k.names[i]), arguments)
+            elseif kind == lane.SAMPLE then
+                local position = assert(math.tointeger(k.numbers[i]))
+                floats[
+                    to
+                ] = sample(assert(data.floats[position]), assert(data.scalars[position]), assert(floats[op.x + 1]))
             elseif lane.binary(kind) and lane.float(t) then
                 local x, y = assert(floats[op.x + 1]), assert(floats[op.y + 1])
                 local result: {number} = {}
@@ -218,8 +348,10 @@ local function element(k: lane.Lane, index: integer, data: Data): nil
                 ints[to] = compare(assert(k.names[i]), ints[op.x + 1], ints[op.y + 1]) and 1 or 0
             elseif kind == lane.VECTOR then
                 local result: {number} = {}
-                for j, v in ipairs(assert(k.operands[i])) do
-                    result[j] = assert(floats[v + 1])[1]
+                for _, v in ipairs(assert(k.operands[i])) do
+                    for _, n in ipairs(assert(floats[v + 1])) do
+                        result[#result + 1] = n
+                    end
                 end
                 floats[to] = result
             elseif kind == lane.EXTRACT then
@@ -270,7 +402,7 @@ local function element(k: lane.Lane, index: integer, data: Data): nil
         end
         local exit = k.operations[last]
         if exit.kind == lane.RETURN then
-            return
+            return last
         end
         local edge = exit.y + 1
         if exit.kind == lane.BRANCH and ints[exit.x + 1] == 0 then
@@ -299,10 +431,37 @@ local function element(k: lane.Lane, index: integer, data: Data): nil
     end
 end
 
+-- Runs a vertex or fragment lane once. Each input and each output is
+-- its lanes, an integer as one whole number.
+export function shade(k: lane.Lane, inputs: {{number}}, data: Data): {{number}}
+    local problem = lane.verify(k)
+    assert(problem == nil, problem)
+    assert(k.stage ~= lane.COMPUTE and #inputs == #k.inputs, "one value for each input")
+    local values: Values = {integers = {}, floats = {}}
+    for j, f in ipairs(k.inputs) do
+        if lane.float(f.type) then
+            values.floats[j] = narrowed(inputs[j])
+        else
+            values.integers[j] = assert(math.tointeger(inputs[j][1]))
+        end
+    end
+    local outputs: {{number}} = {}
+    for j, v in ipairs(assert(k.operands[body(k, values, data)])) do
+        if lane.float(k.types[v + 1]) then
+            outputs[j] = assert(values.floats[v + 1])
+        else
+            outputs[j] = {values.integers[v + 1] + 0.0}
+        end
+    end
+
+    return outputs
+end
+
 -- Runs the lane once for each element of its output, in index order.
 export function run(k: lane.Lane, data: Data): nil
     local problem = lane.verify(k)
     assert(problem == nil, problem)
+    assert(k.stage == lane.COMPUTE, "a shader function runs through shade")
     local position = assert(lane.output(k))
     local p = k.parameters[position]
     local count: integer = 0
@@ -312,6 +471,6 @@ export function run(k: lane.Lane, data: Data): nil
         count = #assert(data.integers[position])
     end
     for index = 0, count - 1 do
-        element(k, index, data)
+        body(k, {integers = {index}, floats = {}}, data)
     end
 end
