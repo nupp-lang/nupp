@@ -1,5 +1,6 @@
 -- Leaf arguments use x0 through x3 or rdi, rsi, rdx, rcx. Results use
 -- x0 or rax. Literals use x9/x10 or rax/r8 to preserve incoming arguments.
+import compiler.edit.branchlayout
 import compiler.edit.seedpad
 import compiler.edit.immediates
 import compiler.edit.packedfields
@@ -190,9 +191,24 @@ local function shortBranch(p: Patch, distance: integer): string
     return branchbytes.x64Short(distance, op)
 end
 
--- Start local x64 edges short. Widening one can move another out of
--- range. Bound the layout work by using long forms after four retries.
--- Slot transfers always use their final PC and a fixed-width instruction.
+-- Only x64 branches between local labels can widen. Slot transfers and
+-- the digest stub reserve their full width from the start.
+local function relax(parts: {string}, labels: {[integer]: integer}, patches: {Patch}): ({integer}, {integer})
+    local widths: {integer}, edges: {integer} = {}, {}
+    for i, part in ipairs(parts) do
+        widths[i] = #part
+    end
+    for _, p in ipairs(patches) do
+        if p.callee == "" and widths[p.index] == 2 then
+            edges[#edges + 1] = p.index - 1
+            edges[#edges + 1] = assert(labels[p.to]) - 1
+            edges[#edges + 1] = p.order == "" and 5 or 6
+        end
+    end
+
+    return branchlayout.positions(widths, edges), widths
+end
+
 export function resolve(
     target: Target,
     parts: {string},
@@ -201,35 +217,46 @@ export function resolve(
     base: integer,
     slots: Slots
 ): string
+    if #patches == 0 then
+        return table.concat(parts)
+    end
     local positions: {integer} = {}
-    for round = 1, 6 do
-        local size: integer = 0
-        for i, part in ipairs(parts) do
-            positions[i] = size
-            size += #part
-        end
-        local changed = false
+    local size: integer = 0
+    for i, part in ipairs(parts) do
+        positions[i] = size
+        size += #part
+    end
+    local widths: {integer}? = nil
+    -- Every local edge in a body of at most 126 bytes fits either way.
+    if target == "x86_64" and size > 126 then
         for _, p in ipairs(patches) do
-            local at = positions[p.index]
-            if p.callee ~= "" then
-                parts[p.index] = jump(target, assert(slots[p.callee]) - base - at, p.call == true)
-            else
-                local distance = positions[assert(labels[p.to])] - at
-                local short = #parts[p.index] == 2
-                if short and round < 5 and distance - 2 >= -128 and distance - 2 <= 127 then
-                    parts[p.index] = shortBranch(p, distance)
-                else
-                    changed = changed or short
-                    parts[p.index] = p.order == "" and jump(target, distance, false)
-                        or branch(target, distance, p.order, p.invert)
+            if p.callee == "" and #parts[p.index] == 2 then
+                local distance = positions[assert(labels[p.to])] - positions[p.index]
+                if distance < -126 or distance > 129 then
+                    positions, widths = relax(parts, labels, patches)
+                    break
                 end
             end
         end
-        if not changed then
-            return table.concat(parts)
+    end
+
+    for _, p in ipairs(patches) do
+        local at = positions[p.index]
+        if p.callee ~= "" then
+            parts[p.index] = jump(target, assert(slots[p.callee]) - base - at, p.call == true)
+        else
+            local distance = positions[assert(labels[p.to])] - at
+            local width = widths and widths[p.index] or #parts[p.index]
+            if width == 2 then
+                parts[p.index] = shortBranch(p, distance)
+            else
+                parts[p.index] = p.order == "" and jump(target, distance, false)
+                    or branch(target, distance, p.order, p.invert)
+            end
         end
     end
-    error("branch layout did not converge")
+
+    return table.concat(parts)
 end
 
 -- Emit reachable nodes once. Visit the false edge first and invert when

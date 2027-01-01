@@ -585,9 +585,9 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 114
+as a prerequisite to milestone 17. The editor and linker reach 115
 modules. One compiles unchanged as a root. After capture translates
-supported seed declarations and storage operations, 52 compile as
+supported seed declarations and storage operations, 53 compile as
 roots on both targets. Seven emit no functions. Neither top-level
 root compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
@@ -685,8 +685,9 @@ now unpacks that pair and appends the bytes to a
   now publish a register load from two integer inputs. A second signed
   image executes that instruction sequence. The five [branch writers](unified-backend.md#milestone-16-compile-the-branch-encoders)
   publish complete instructions. The next executable uses their bytes
-  to transfer control to the displacement encoder. The seed still links
-  both images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
+  to transfer control to the displacement encoder. The [x64 layout
+  pass](unified-backend.md#choosing-short-x64-branches) settles local
+  branch widths before emission. The seed still links both images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
   reuse a borrowed input or transfer a new array. Keep the distinction
   when adding internal callers that retain a possibly borrowed result.
   [Byte publication](unified-backend.md#publishing-immutable-bytes)
@@ -712,7 +713,7 @@ now unpacks that pair and appends the bytes to a
   and name IDs. Scalar infix expressions now use postorder rows and
   sparse bindings for resolved operands. The three [postorder storage](unified-backend.md#postorder-syntax-storage)
   functions compile together on both targets after the seed migration.
-  The workspace and linker closure accepts 52 of 114 modules after
+  The workspace and linker closure accepts 53 of 115 modules after
   translation, including seven with no emitted functions. Only one
   module compiles unchanged. Both entry points still need work.
   Move statement and declaration nodes to the same storage.

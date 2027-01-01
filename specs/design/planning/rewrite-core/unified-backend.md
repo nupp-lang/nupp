@@ -1088,6 +1088,45 @@ the pinned seed a median 26.51 ms. The prior assembly took 25.78 ms.
 Six paired runs alternated which implementation ran first and used
 2,000 instructions of each kind. The measurement excludes linking.
 
+### Choosing short x64 branches
+
+A short x64 branch measures its displacement from the end of the
+two-byte instruction. It reaches a target from 126 bytes before the
+instruction to 129 bytes after its start. The
+[resolver](../../../../src/compiler/edit/native.nupp) uses its first
+layout if every edge fits. ARM64 branches, transfers to fixed slots
+and the digest stub already reserve their final widths.
+
+When a local branch needs more space, the resolver passes part widths
+and triples of source index, target index and long width to the
+[layout pass](../../../../src/compiler/edit/branchlayout.nupp).
+Each round compares all edges against the same offsets. Widening a
+jump to five bytes or a conditional branch to six can move another
+target out of range. If four rounds all change the layout, the fifth
+widens every remaining short branch. The pass returns one offset per
+part and updates widths in place. The resolver emits each instruction
+once, including calls whose final position moved during layout.
+
+The [direct tests](../../../../tests/compiler/ir/branchlayoutcases.nupp)
+check both range limits, a chain of four dependent changes and the
+final displacement of a call to a fixed slot. The
+[signed caller](../../../../bench/first-edit/branchlayout.nupp)
+checks the offsets against the updated widths and releases the result.
+The layout function occupies 760 bytes on ARM64 and 944 bytes on x64.
+
+The MBP comparison used the pinned seed and the instruction writers
+at `ee0002f84`. Each run resolved 200 copies of an x64 body. Every
+fifth part was a two-byte branch to the matching part counted from
+the end. Other parts occupied four bytes. The outputs matched before
+timing. The table gives medians of six paired runs in alternating
+order.
+
+| Parts | Repeated emission | Emit after layout |
+| ---: | ---: | ---: |
+| 8 | 0.354 ms | 0.360 ms |
+| 32 | 1.632 ms | 1.641 ms |
+| 160 | 31.686 ms | 26.649 ms |
+
 ### Compiler constant bindings
 
 At the next step the [resolver](../../../../src/compiler/edit/modules.nupp)
@@ -2403,11 +2442,11 @@ emits the same load. The seed still selects the other functions, links
 both images and signs them. An independent bootstrap must do all of
 those jobs itself.
 
-The two encoders and their four dependencies total 2,344 bytes on
-ARM64 and 2,618 bytes on x64. These totals include the standalone
+The two encoders and their four dependencies total 2,328 bytes on
+ARM64 and 2,608 bytes on x64. These totals include the standalone
 `storage.pack` body, 236 and 244 bytes respectively. Each encoder
 transfers its local buffer without calling that body. Adding the
-executable leaf brings the totals to 2,364 and 2,629 bytes.
+executable leaf brings the totals to 2,348 and 2,619 bytes.
 
 | Time to encode a load | ARM64 | x64 under Rosetta |
 | --- | ---: | ---: |
@@ -2422,11 +2461,11 @@ The timing measures the encoder. Executing the load itself is a
 different operation.
 
 The [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 52 of 114 module roots after capture, including seven roots
+accepts 53 of 115 module roots after capture, including seven roots
 with no machine code. Only the keyword root compiles unchanged.
-The census counts 130 distinct function variants across the accepted
-roots. They occupy 40,912 bytes on ARM64 and 42,134 bytes on x64.
-The original source contains 716 named functions. Neither the editor
+The census counts 131 distinct function variants across the accepted
+roots. They occupy 41,184 bytes on ARM64 and 42,762 bytes on x64.
+The original source contains 720 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop

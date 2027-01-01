@@ -38,6 +38,7 @@ import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
 import tests.compiler.ir.arrayproducers
 import tests.compiler.ir.wordclients
+import tests.compiler.ir.branchlayoutcases
 import tests.compiler.ir.bucketcalls
 import tests.compiler.ir.wordmapcases
 import tests.compiler.ir.maplocals
@@ -1294,6 +1295,7 @@ M.arrayResults = arrayresults.adoption
 M.arrayCalls = arraycallers.adoption
 M.arrayProducers = arrayproducers.adoption
 M.wordClients = wordclients.adoption
+M.branchLayout = branchlayoutcases.adoption
 M.bucketCalls = bucketcalls.adoption
 M.orderedWordMaps = wordmapcases.adoption
 M.localMaps = maplocals.adoption
