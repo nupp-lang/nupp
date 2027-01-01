@@ -178,8 +178,7 @@ export const ArtifactSet = api.ArtifactSet
 --- the shader body use exactly the same authored indices.
 --- @export
 export record Shared<T> is api.Shared<T>
-    --- @internal
-    values: {T}
+    _values: {T}
 
     @readonly count: integer
 

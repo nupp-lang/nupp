@@ -80,7 +80,7 @@ function Shared.get<T>(borrows self: Shared<T>, index: integer): T
         error("nupp: GPU shared-scratch index out of bounds", 2)
     end
 
-    return self.values[at + 1]
+    return self._values[at + 1]
 end
 
 function Shared.set<T>(exclusive self: Shared<T>, index: integer, value: T): nil
@@ -88,7 +88,7 @@ function Shared.set<T>(exclusive self: Shared<T>, index: integer, value: T): nil
     if at == nil or at < 0 or at >= self.count then
         error("nupp: GPU shared-scratch index out of bounds", 2)
     end
-    self.values[at + 1] = value
+    self._values[at + 1] = value
 end
 
 local sharedType: any = types.Shared
@@ -120,7 +120,7 @@ function Phases.scratch<T>(borrows self: Phases, initial: T, count: integer): Sh
         values[index] = initial
     end
 
-    return types.Shared(values = values, count = size)
+    return types.Shared(_values = values, count = size)
 end
 
 function Phases.run(borrows self: Phases, scoped stage: function(uint32): nil): nil

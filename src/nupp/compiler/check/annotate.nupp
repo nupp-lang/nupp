@@ -413,7 +413,7 @@ export function install(c: state.Checker): Ops
                     ("unknown annotation @%s"):format(unknown),
                     nil,
                     unknown == "private"
-                    and {help = "name the member with a leading underscore: `_count` is private to its file"}
+                    and {help = "name the member with a leading underscore: `_count` is private to its folder"}
                     or nil
                 )
             end

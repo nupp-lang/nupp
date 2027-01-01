@@ -15,12 +15,12 @@ export interface Consumer<T, S, R>
 end
 
 export interface Binding<T>
-    @readonly valueType: (function(value: T?): T?)?
+    @readonly _valueType: (function(value: T?): T?)?
     accept: function<S, R>(self, consumer: Consumer<T, S, R>, borrows state: S): R
 end
 
 export record Bound<T, M is Member> is Binding<T>
-    @readonly valueType: (function(value: T?): T?)?
+    @readonly _valueType: (function(value: T?): T?)?
     @readonly adapter: Adapter<T, M>
 end
 

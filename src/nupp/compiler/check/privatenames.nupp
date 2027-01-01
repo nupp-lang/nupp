@@ -1,5 +1,7 @@
 -- Private members: a field or method of a record whose name starts with one
--- underscore belongs to the file that declares it.
+-- underscore belongs to the folder of the file that declares it: the files beside
+-- it read and write the member, and no other folder does, one above or below
+-- included.
 --
 -- `__index` and the other names that start with two are the language's own
 -- protocol, read from everywhere, and `_` alone is the name of a value nobody
@@ -7,7 +9,7 @@
 -- rule is a record's alone.
 import nupp.compiler.types
 
---- Whether a member called `name` is private to the file declaring it.
+--- Whether a member called `name` is private to the folder declaring it.
 export function is(name: string): boolean
     return #name > 1 and name:byte(1) == 95 and name:byte(2) ~= 95
 end
@@ -28,6 +30,24 @@ local function recordOf(t: any): any
     return declaration.declKind == "record" and declaration or nil
 end
 
+-- The folder a source file sits in.
+local function folderOf(filename: string): string
+    return filename:gsub("\\", "/"):match("^(.*)/[^/]*$") or ""
+end
+
+-- Whether two modules, known by name alone, sit in one folder. A name does not
+-- say whether its module is a file or a folder's `init`, so both readings count.
+local function sameModuleFolder(a: string?, b: string?): boolean
+    if a == nil or b == nil then
+        return a == b
+    end
+    local above = function(name: string): string
+        return name:match("^(.*)%.[^.]*$") or ""
+    end
+
+    return a == b or above(a as string) == above(b as string) or above(a as string) == b or above(b as string) == a
+end
+
 --- Whether member `name` of a value of type `t`, declared at `definition` where
 --- that is known, is out of reach of the file being checked. Code the compiler
 --- wrote for a declaration (`ofCompiler`) reads what the declaration's file may.
@@ -43,13 +63,13 @@ export function hidden(c: any, t: any, name: string, definition: any, node: any)
         return false, nil
     end
     if type(definition) == "table" and definition.filename ~= nil and c.filename ~= nil then
-        return definition.filename ~= c.filename, declaration
+        return folderOf(definition.filename) ~= folderOf(c.filename), declaration
     end
 
-    return declaration.moduleName ~= c.result.moduleName, declaration
+    return not sameModuleFolder(declaration.moduleName, c.result.moduleName), declaration
 end
 
---- Reports a read, write or call of a private member from outside its file, and
+--- Reports a read, write or call of a private member from outside its folder, and
 --- answers whether it did.
 export function refuse(c: any, t: any, name: string, definition: any, at: any, node: any): boolean
     local out, declaration = hidden(c, t, name, definition, node)
@@ -61,7 +81,7 @@ export function refuse(c: any, t: any, name: string, definition: any, at: any, n
         "NUPP2209",
         at,
         (
-            "%s.%s is private to %s"
+            "%s.%s is private to the folder of %s"
         ):format(
             declaration.name or "?",
             name,
@@ -69,7 +89,7 @@ export function refuse(c: any, t: any, name: string, definition: any, at: any, n
             or ("module %q"):format(declaration.moduleName or "?")
         ),
         nil,
-        {help = "a member whose name starts with `_` is used only in the file that declares it"}
+        {help = "a member whose name starts with `_` is used only by the files in the folder that declares it"}
     )
 
     return true

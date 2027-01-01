@@ -1,0 +1,98 @@
+-- A record member whose name starts with one underscore belongs to the folder
+-- of the file that declares it.
+import assert
+
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local projects: any = loader("tests.helpers.tempproject")
+
+local BOX = [[
+export record Box
+    _value: integer
+    label: string
+end
+
+export function make(value: integer): Box
+    return Box(_value = value, label = "box")
+end
+]]
+
+-- The error codes a check of `main` reports in a project holding `files`.
+local function codesOf(files: {[string]: string}, main: string): string
+    files["package.nupp"] = "return Manifest(name = \"game\", include = {\"src\"})\n"
+    local dir = projects.create(files)
+    local inc = incremental.new(dir, {cache = false})
+    local found: {string} = {}
+    for _, diag in ipairs(inc.checkFile(dir .. "/" .. main).diags) do
+        if diag.severity == "error" then
+            found[#found + 1] = diag.code .. ": " .. diag.message
+        end
+    end
+    os.remove(dir, true)
+
+    return table.concat(found, "\n")
+end
+
+local M = {}
+
+function M.aFileBesideTheDeclarationUsesTheMember(): nil
+    assert.eq(
+        codesOf(
+            {
+                ["src/shapes/box.nupp"] = BOX,
+                ["src/shapes/reader.nupp"] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n\nexport function build(): box.Box\n    return box.Box(_value = 1, label = \"made\")\nend\n",
+            },
+            "src/shapes/reader.nupp"
+        ),
+        ""
+    )
+end
+
+function M.aFoldersInitIsOneOfItsFiles(): nil
+    assert.eq(
+        codesOf(
+            {
+                ["src/shapes/box.nupp"] = BOX,
+                ["src/shapes/init.nupp"] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n",
+            },
+            "src/shapes/init.nupp"
+        ),
+        ""
+    )
+end
+
+function M.theFolderAboveIsRefused(): nil
+    local errors = codesOf(
+        {
+            ["src/shapes/box.nupp"] = BOX,
+            ["src/main.nupp"] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n",
+        },
+        "src/main.nupp"
+    )
+    assert.contains(errors, "NUPP2209: Box._value is private to the folder of")
+    assert.contains(errors, "box.nupp")
+end
+
+function M.theFolderBelowIsRefused(): nil
+    local errors = codesOf(
+        {
+            ["src/shapes/box.nupp"] = BOX,
+            ["src/shapes/inner/deep.nupp"] = "import shapes.box\n\nexport function build(): box.Box\n    return box.Box(_value = 1, label = \"made\")\nend\n",
+        },
+        "src/shapes/inner/deep.nupp"
+    )
+    assert.contains(errors, "NUPP2209")
+end
+
+function M.aModuleBesideAFolderOfItsNameIsAnotherFolder(): nil
+    local errors = codesOf(
+        {
+            ["src/shapes/box.nupp"] = BOX,
+            ["src/shapes.nupp"] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n",
+        },
+        "src/shapes.nupp"
+    )
+    assert.contains(errors, "NUPP2209")
+end
+
+return M

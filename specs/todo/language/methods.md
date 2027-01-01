@@ -83,7 +83,7 @@ refused if one repeats a parameter of the type.
 
 A function has the visibility of its type, so it takes no `export` or
 `local`. Annotations such as `@nosuspend` and `@inline` go above it, as on
-any function. A function whose name starts with `_` is private to its file,
+any function. A function whose name starts with `_` is private to its folder,
 as a field is. A helper no type needs is a
 `local function`.
 

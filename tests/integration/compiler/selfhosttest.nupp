@@ -8,7 +8,7 @@ import tests.helpers.selfhostcheck
 
 local M = {}
 
-function M.underscoredRecordFieldsBelongToTheirFile(): nil
+function M.underscoredRecordFieldsBelongToTheirFolder(): nil
     local source = table.concat(
         {
             "local m = {}",

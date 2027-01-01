@@ -184,8 +184,8 @@ declare field defaults.
 
 ### Private fields
 
-A record member whose name starts with one underscore is private to the file
-that declares the record:
+A record member whose name starts with one underscore is private to the folder
+of the file that declares the record:
 
 ```nupp
 record model.Box<T>
@@ -197,15 +197,17 @@ function model.Box.get(self): T
 end
 ```
 
-Code in that file may construct the record, and read, write and call the
-member. Any other file sees the type and its public operations, and the checker
+Code in that file, and in the files beside it in the same folder, may
+construct the record, and read, write and call the member. A folder's
+`init.nupp` is one of its files. A file in any other folder, one above or
+below included, sees the type and its public operations, and the checker
 refuses a use of the member by name:
 
 ```text
-error: NUPP2209: `Box._value` is private to src/model.nupp (module "model")
+error: NUPP2209: `Box._value` is private to the folder of src/model.nupp (module "model")
 ```
 
-A record with a private field can only be constructed in its own file, so
+A record with a private field can only be constructed in its own folder, so
 give it a function that builds it. Privacy holds through generic instantiation
 and module summaries, and private fields are left out of reflection, derived
 members and generated documentation. It is a checked-language boundary, not a
@@ -224,8 +226,8 @@ A data format whose keys start with an underscore needs no private field. Name
 the field without it and give the key in the binding's
 [](serde.Options), so `id` reads and writes `_id`.
 
-State that several files of one package share does not fit a private field.
-Keep it in a record with ordinary names in an `internal` module.
+State that files in several folders share does not fit a private field. Keep
+it in a record with ordinary names in an `internal` module.
 
 ### Inline methods and static functions
 
