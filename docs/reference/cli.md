@@ -306,7 +306,9 @@ reuse. Nothing in it is called or computed, so reading a template runs none of
 it.
 
 `name`, `moduleName` (the name with its hyphens and underscores removed)
-and `directory` are always defined. A template may declare `name` to constrain
+and `directory` are always defined. A template with `${moduleName}` in a file's path
+refuses a project name that no `import` can spell: one that starts with a digit, or a
+reserved word. A template may declare `name` to constrain
 it, but its value comes from `--name` or the directory. Anything else is
 declared here or it cannot be used, and is supplied with `--set KEY=VALUE`.
 
