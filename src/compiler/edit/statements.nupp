@@ -739,6 +739,9 @@ export function sequence(
             end
             return true, true
         end
+        if kind == "goto" or kind == "::" or kind == ":" then
+            reject(c.source, token.at, "goto and labels do not exist in Nupp: use a loop, continue or return")
+        end
         if kind == "for" then
             if depth >= 16 then
                 reject(c.source, token.at, "control nesting exceeds 16")

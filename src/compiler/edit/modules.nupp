@@ -6,6 +6,7 @@ import compiler.edit.layouts
 import compiler.edit.mapruntime
 import compiler.edit.source
 import compiler.edit.tokens
+import compiler.edit.emptiness
 
 export type Sources = {[string]: string}
 local type Scope = constantbindings.Scope
@@ -74,7 +75,7 @@ local function bindModule(
 
     -- Only the single-buffer edit path has checked the entire outline
     -- against unchanged imports. Generic requests are collected by binding.
-    local reuse = sameScope == true and old ~= nil and next(old.requests) == nil
+    local reuse = sameScope == true and old ~= nil and emptiness.none(old.requests)
     for i, raw in ipairs(syntax.functions) do
         constantsBefore(raw.first)
         local d: source.Declaration
@@ -240,7 +241,7 @@ export function prepareEdit(path: string, text: string, previous: Cache): Edit
         mapruntime.check(text, helpers, assert(previous[mapruntime.PATH]).declarations)
     end
     edit.unit = unit
-    if old.public ~= unit.public or next(old.requests) or next(unit.requests) then
+    if old.public ~= unit.public or not emptiness.none(old.requests) or not emptiness.none(unit.requests) then
         return edit
     end
     local changes: {source.Declaration} = {}

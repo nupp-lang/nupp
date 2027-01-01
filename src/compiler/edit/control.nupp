@@ -13,6 +13,7 @@ import compiler.edit.tokens
 import compiler.edit.valuewords
 import compiler.edit.valuepredicates
 import compiler.edit.valueset
+import compiler.edit.emptiness
 
 export const VALUES: integer = 256
 export const BLOCKS: integer = 256
@@ -203,8 +204,7 @@ export function arrayPair(g: Graph): boolean
         and arrays[1] == 0
         and params ~= nil
         and params[1] == 1
-        and next(params) == 1
-        and next(params, 1) == nil
+        and emptiness.single(params, 1)
 end
 
 export function bytesPair(g: Graph): boolean

@@ -12,6 +12,7 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.refinement
 import compiler.edit.rows
+import compiler.edit.emptiness
 
 local type Values = {[integer]: integer}
 export type State = {
@@ -482,7 +483,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
 end
 
 export function reduce(g: control.Graph, facts: Facts): control.Graph
-    if g.waits or facts.exhausted or (next(facts.removed) == nil and next(facts.safe) == nil) then
+    if g.waits or facts.exhausted or (emptiness.none(facts.removed) and emptiness.none(facts.safe)) then
         return g
     end
     local b = g.body

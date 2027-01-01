@@ -16,6 +16,8 @@ import compiler.edit.tokens
 import compiler.edit.typesyntax
 import compiler.edit.predicates
 import compiler.edit.localmaps
+import compiler.edit.nameguards
+import compiler.edit.removed
 
 local type Cursor = tokens.Cursor
 const take = tokens.take
@@ -333,6 +335,44 @@ local function reuse(c: Cursor, old: Module, rows: declarationrows.Columns, star
     return d
 end
 
+-- Privacy is the absence of export. No attribute spells it.
+local function attribute(c: Cursor): nil
+    if c.token.text == "private" then
+        reject(c.source, c.token.at, "@private does not exist in Nupp: a declaration without export is private")
+    end
+    expect(c, "noraise")
+end
+
+-- Reject a removed name at the cursor, whether bare or `module.name`.
+local function removedName(c: Cursor, kind: string): nil
+    local first = c.token
+    local text = first.text
+    if not removed.name(text) then
+        local look = tokens.lookahead(c)
+        advance(look)
+        if not take(look, ".") then
+            return
+        end
+        text = text .. "." .. look.token.text
+        if not removed.name(text) then
+            return
+        end
+    end
+    reject(c.source, first.at, removed.unknown(kind, text))
+end
+
+-- `local m = require("m")` would otherwise ask for a function keyword.
+local function removedBinding(c: Cursor): nil
+    local look = tokens.lookahead(c)
+    if look.token.text == "function" or not nameguards.start(look.token.text) then
+        return
+    end
+    advance(look)
+    if take(look, "=") then
+        removedName(look, "function")
+    end
+end
+
 local function parseCursor(c: Cursor, previous: Module?): Module
     local text = c.source
     local rows = declarationrows.new()
@@ -344,13 +384,14 @@ local function parseCursor(c: Cursor, previous: Module?): Module
     local imports = tokens.readImports(c, known)
     while c.token.text ~= "" do
         local first, start = c.token.at, c.ordinal
+        removedName(c, "declaration")
         local noraise = take(c, "@")
         if noraise then
-            expect(c, "noraise")
+            attribute(c)
         end
         local public = take(c, "export")
         if not noraise and take(c, "@") then
-            expect(c, "noraise")
+            attribute(c)
             noraise = true
         end
         if take(c, "const") then
@@ -399,6 +440,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         end
         if not public then
             expect(c, "local")
+            removedBinding(c)
         end
         if c.token.text == "struct" or c.token.text == "record" or c.token.text == "type" then
             if noraise then

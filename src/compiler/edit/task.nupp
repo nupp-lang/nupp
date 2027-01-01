@@ -4,6 +4,7 @@ import compiler.edit.rows
 import compiler.edit.taskabi
 import compiler.edit.arithmetic
 import compiler.edit.flow
+import compiler.edit.emptiness
 
 export const INITIAL: integer = taskabi.INITIAL
 export const WAITING: integer = taskabi.WAITING
@@ -144,7 +145,7 @@ export function destroy(t: Task): nil
     elseif t.status == INITIAL then
         t.status = CANCELLED
     end
-    assert(next(t.objects) == nil)
+    assert(emptiness.none(t.objects))
     t.lifetime.closed = true
     t.values = {}
 end

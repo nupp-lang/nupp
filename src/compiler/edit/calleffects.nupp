@@ -4,6 +4,7 @@ import compiler.edit.arithmetic
 import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.ir
+import compiler.edit.removed
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.tokens
@@ -245,6 +246,9 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 and not (d.structured and (not wide or d.byteSpan) and effects[callee.text] == FRAMED)
             )
         then
+            if known[callee.text] == nil and removed.name(callee.text) then
+                tokens.reject(d.source, callee.at, removed.unknown("function", callee.text))
+            end
             tokens.reject(d.source, callee.at, "expected a non-failing unary leaf " .. callee.text)
         end
         if a.kind == "push" then

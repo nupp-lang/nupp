@@ -15,6 +15,7 @@ import compiler.edit.rows
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.tokens
+import compiler.edit.removed
 
 local type Scope = lexicalscope.Scope
 
@@ -158,7 +159,7 @@ export function readScalar(ctx: Context, origin: integer, s: Scope, t: tokens.To
         return id
     end
     if digitspan.decimal(t.text, 0) < 0 then
-        tokens.reject(ctx.text, t.at, "unknown integer " .. t.text)
+        tokens.reject(ctx.text, t.at, removed.unknown("integer", t.text))
     end
     local n = source.integerValue(ctx.text, t)
     local prior = ctx.literals[n]
