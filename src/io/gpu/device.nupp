@@ -3,7 +3,6 @@
 
 ```nupp:fragment
 import io.gpu.device
-import nupp.runtime.bindings.gpu
 
 if device.available() then
     local context = device.open()
@@ -17,6 +16,7 @@ provider.
 ]]
 import nupp.gpu.api
 import nupp.gpu.contracts.{Provider}
+import nupp.runtime.bindings.gpu
 
 local provider: Provider = gpu
 
