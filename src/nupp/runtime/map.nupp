@@ -126,7 +126,7 @@ end
 --- hold the key. `make` is called with the key, once, and only then: a key the
 --- map holds costs one lookup. A `make` that raises stores nothing.
 function HashMap.getorinsert(self, key: K, make: function(K): V): V
-    local slots = self.slots
+    local slots = self._slots
     local at = hashentries.place(slots, key)
     if at ~= nil then
         return slots.values[at] as V
