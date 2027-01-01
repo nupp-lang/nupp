@@ -1,6 +1,7 @@
 -- Intraprocedural interval and current-length facts for typed block SSA.
 -- A negative key denotes an owner's mutable length. A positive bit in
 -- below[v] relates an immutable value to that owner's *current* length.
+-- A margin records v <= current length(owner) - distance for a positive distance.
 import compiler.edit.budgetfactory
 import compiler.edit.capacity
 import compiler.edit.cons
@@ -18,7 +19,11 @@ export type State = {
     lo: Values,
     hi: Values,
     length: Values,
-    below: Values
+    below: Values,
+    margins: {[integer]: {
+        owner: integer,
+        distance: integer
+    }}
 }
 export type Facts = {
     entries: {State},
@@ -32,7 +37,7 @@ const MIN = math.mininteger
 const MAX = math.maxinteger
 
 local function state(): State
-    return {lo = {}, hi = {}, length = {}, below = {}}
+    return {lo = {}, hi = {}, length = {}, below = {}, margins = {}}
 end
 
 local function move(to: State, dst: integer, from: State, src: integer): nil
@@ -44,6 +49,12 @@ local function move(to: State, dst: integer, from: State, src: integer): nil
         to.length[dst] = nil
     end
     to.below[dst] = from.below[src] or 0
+    local margin = from.margins[src]
+    if margin then
+        to.margins[dst] = margin
+    else
+        to.margins[dst] = nil
+    end
 end
 
 local function copy(s: State, g: control.Graph): State
@@ -79,6 +90,22 @@ local function merge(g: control.Graph, old: State, nextState: State, back: boole
             old.below[v] = after
             changed = true
         end
+        local margin = old.margins[v]
+        if margin then
+            local incoming = nextState.margins[v]
+            if not incoming or incoming.owner ~= margin.owner then
+                old.margins[v] = nil
+                changed = true
+            elseif incoming.distance < margin.distance then
+                -- Avoid weakening a distance one iteration at a time.
+                if back then
+                    old.margins[v] = nil
+                else
+                    old.margins[v] = incoming
+                end
+                changed = true
+            end
+        end
     end
 
     return changed
@@ -93,6 +120,11 @@ local function resize(s: State, owner: integer, low: integer, high: integer, mon
             if grows then
                 s.below[v] = (s.below[v] or 0) | bit
             end
+        end
+    end
+    for v, margin in pairs(s.margins) do
+        if margin.owner == owner then
+            s.margins[v] = nil
         end
     end
     if not monotone then
@@ -155,6 +187,10 @@ local function refine(s: State, op: string, x: integer, y: integer): nil
         end
     elseif op == "ge" then
         s.lo[x], s.hi[y] = math.max(xl, yl), math.min(yh, xh)
+        local margin, previous = s.margins[x], s.margins[y]
+        if margin and (not previous or margin.distance > previous.distance) then
+            s.margins[y] = margin
+        end
     elseif op == "eq" then
         local low, high = math.max(xl, yl), math.min(xh, yh)
         s.lo[x], s.lo[y], s.hi[x], s.hi[y] = low, low, high, high
@@ -192,6 +228,7 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     end
     if v >= 0 then
         s.lo[v], s.hi[v], s.length[v], s.below[v] = nil, nil, nil, nil
+        s.margins[v] = nil
     end
     local owner = b.numbers[i]
     if k == ir.CONSTANT then
@@ -253,17 +290,25 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         if arithmeticFact(s, op) and facts then
             facts.safe[i] = true
         end
-        if k == arithmetic.SUB and (s.lo[y] or MIN) > 0 then
+        local distance = s.lo[y] or MIN
+        if k == arithmetic.SUB and distance > 0 then
             local current = s.length[x]
             if current then
                 s.below[v] = 1 << (current - 1)
+                s.margins[v] = {owner = current, distance = distance}
+            end
+        elseif k == arithmetic.ADD then
+            local margin, offset = s.margins[x], s.hi[y] or MAX
+            if margin and offset >= 0 and offset < margin.distance then
+                s.margins[v] = {owner = margin.owner, distance = margin.distance - offset}
             end
         end
     elseif k == flow.ASSERT then
         refine(s, b.names[i], x, y)
     elseif k == flow.BOUNDS then
         local low, high = s.lo[x] or MIN, s.hi[x] or MAX
-        local relation = (s.below[x] or 0) & (1 << (owner - 1)) ~= 0
+        local margin = s.margins[x]
+        local relation = (s.below[x] or 0) & (1 << (owner - 1)) ~= 0 or (margin ~= nil and margin.owner == owner)
         if facts and s.length[y] == owner and refinement.inRange(low, high, s.lo[y] or MIN, relation) then
             facts.removed[
                 i
