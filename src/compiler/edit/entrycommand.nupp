@@ -1,0 +1,32 @@
+-- Darwin links the development entry as _main. In the thin executable
+-- LC_MAIN holds its file offset, relative to the start of the image.
+import compiler.edit.fieldreader
+import compiler.edit.loadcommand
+
+export function locate(data: string, offset: integer): integer
+    local command = loadcommand.find(data, offset, 0x80000028)
+    if command < 0 then
+        return -1
+    end
+    local typeAt = offset + 12
+    local fileType = fieldreader.little(data, typeAt)
+    if fileType ~= 2 then
+        return -1
+    end
+    local sizeAt = command + 4
+    local size = fieldreader.little(data, sizeAt)
+    if size ~= 24 then
+        return -1
+    end
+    local lowAt = command + 8
+    local highAt = command + 12
+    local low = fieldreader.little(data, lowAt)
+    local high = fieldreader.little(data, highAt)
+    if high > 0x7fffffff then
+        return -1
+    end
+    local relative = (high << 32) | low
+    local start = loadcommand.resolve(data, offset, relative)
+
+    return start
+end

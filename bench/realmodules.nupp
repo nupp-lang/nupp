@@ -666,6 +666,8 @@ export function read(path: string): string
         or path == "compiler.edit.digitspan"
         or path == "compiler.edit.fieldreader"
         or path == "compiler.edit.signaturecommand"
+        or path == "compiler.edit.entrycommand"
+        or path == "compiler.edit.loadcommand"
     then
         return buffers(text, true, nil)
     elseif path == "compiler.edit.postorder"

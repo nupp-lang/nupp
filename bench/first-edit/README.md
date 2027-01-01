@@ -214,7 +214,7 @@ substituting the driver name for `NAME`.
 | [recordprocedures](recordprocedures.nupp) | Append and truncate parser rows, reuse terminal tokens, trap on a stale index and release all storage |
 | [arrayrecords](arrayrecords.nupp) | Empty array fields, growth through a borrow and cleanup after overflow |
 | [recordresults](recordresults.nupp) | Record construction, nominal type and field order |
-| [commandcases](commandcases.nupp) | Mach-O load commands, absolute signature ranges and malformed input |
+| [commandcases](commandcases.nupp) | Mach-O entry offsets, absolute signature ranges and malformed load commands |
 | [guardcases](guardcases.nupp) | Boolean byte-span readers, identifier segments and linker paths |
 | [scannercases](scannercases.nupp) | Name ranges, allowed path bytes and exact decimal and hexadecimal scans |
 | [keywordcases](keywordcases.nupp) | String predicates, keyword boundaries, edits and undo |
