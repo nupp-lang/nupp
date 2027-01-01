@@ -9,6 +9,7 @@ import nupp.compiler.syntax.syntaxtree
 import nupp.tools.lsp.tree
 import nupp.tools.lsp.text
 import nupp.tools.lsp.wire
+import compiler.edit.keywords
 import nupp.compiler.syntax.lexer
 import nupp.compiler.types
 
@@ -458,7 +459,7 @@ export function install(s: Session): Api
                 or tok.kind == "istringClose"
             then
                 kind = not embedded[tok] and "string" or nil
-            elseif lexer.KEYWORDS[tok.kind] or lexer.RESERVED[tok.kind] then
+            elseif keywords.reserved(tok.kind) then
                 kind = keywordType
             elseif tok.kind == "name" then
                 kind = syntaxKind

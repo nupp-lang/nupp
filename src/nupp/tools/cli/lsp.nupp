@@ -19,7 +19,6 @@ import serde.json
 import nupp.compiler.fs
 import nupp.tools.lsp
 import nupp.tools.search.report
-import nupp.compiler.syntax.lexer
 import nupp.tools.cli.error
 import nupp.tools.build.manifest
 
@@ -945,7 +944,7 @@ local function runRename(client, opts)
     local newName = opts.positional[4]
     -- Decidable from the argument alone, so a usage error rather than a refusal from
     -- the server.
-    if not newName:match("^[A-Za-z_][A-Za-z0-9_]*$") or lexer.KEYWORDS[newName] then
+    if not lsp.text.validRename(newName) then
         return nil, usage(("NEW_NAME must be an identifier that is not a keyword, not %q"):format(newName))
     end
     local targetOpts = {positional = {opts.positional[1], opts.positional[2], opts.positional[3]}, root = opts.root}
