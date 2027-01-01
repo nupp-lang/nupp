@@ -5,7 +5,7 @@ import assert
 
 local suite = {}
 
-local function close(actual: number, expected: number): nil
+local function close(actual: f64, expected: f64): nil
     assert(
         math.abs(actual - expected) <= 1e-12 * math.abs(expected),
         tostring(actual) .. " is not " .. tostring(expected)
@@ -47,6 +47,14 @@ function suite.aSeedGivesTheSameIntervalTwice(): nil
     assert.eq(first.low, second.low)
     assert.eq(first.upper, second.upper)
     assert(first.low < first.point and first.point < first.upper)
+end
+
+function suite.quantilesInterpolateBetweenBothEndpoints(): nil
+    local sorted: Array<f64> = {2.0, 6.0, 8.0}
+    close(bootstrap.quantile(sorted, 0.0), 2.0)
+    close(bootstrap.quantile(sorted, 0.25), 4.0)
+    close(bootstrap.quantile(sorted, 0.75), 7.0)
+    close(bootstrap.quantile(sorted, 1.0), 8.0)
 end
 
 return suite
