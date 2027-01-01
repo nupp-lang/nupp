@@ -1,0 +1,31 @@
+-- Constructors for the words of dense SSA sets.
+export function singleton(v: integer): {integer}
+    assert(v >= 0)
+    local out: {integer} = {}
+    local words = v >> 6
+    local i = 0
+    while i < words do
+        out[#out + 1] = 0
+        i += 1
+    end
+    out[#out + 1] = 1 << (v & 63)
+
+    return out
+end
+
+export function prefix(count: integer): {integer}
+    assert(count >= 0)
+    local out: {integer} = {}
+    local words = count >> 6
+    local i = 0
+    while i < words do
+        out[#out + 1] = -1
+        i += 1
+    end
+    local tail = count & 63
+    if tail ~= 0 then
+        out[#out + 1] = -1 ~ (-1 << tail)
+    end
+
+    return out
+end

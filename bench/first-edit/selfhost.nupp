@@ -4,6 +4,7 @@ import bench.arrayprobes
 import bench.realmodules
 import compiler.edit.binary
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.modules
@@ -35,7 +36,7 @@ local function boundaries(path: string, r: session.Revision, files: modules.Sour
 
     local function check(fn: string, distance: integer, field: integer, instruction: integer?): nil
         local name = (fn == "scaled" or fn == "indexed") and "compiler.edit.armfields." .. fn or ROOT .. "." .. fn
-        local value, site = control.evaluate(assert(graphs[name]), distance, field, noCall)
+        local value, site = evaluator.evaluate(assert(graphs[name]), distance, field, noCall)
         if instruction ~= nil then
             assert(site == 0 and value == instruction, name)
         else

@@ -1,6 +1,7 @@
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.evaluator
 import tests.compiler.ir.boundscheck
 import compiler.edit.flow
 import compiler.edit.ir
@@ -38,13 +39,13 @@ local function quoted(graphs: Graphs, leaf: function(string, integer): integer):
     assert(graph.body.arity == 4 and graph.byteMask == 2)
     local prefixed = bytes([=[prefix "a\z   b" rest]=])
     local destination: {integer} = {}
-    local n, after, failure = control.evaluatePairInto(graph, prefixed, destination, leaf, graphs, 7)
+    local n, after, failure = evaluator.evaluatePairInto(graph, prefixed, destination, leaf, graphs, 7)
     assert(n == 2 and after == 16 and failure == 0 and table.concat(destination, ",") == "97,98")
     for _, start in ipairs({math.mininteger, -1, 0, #prefixed, math.maxinteger}) do
-        local value, cursor, site = control.evaluatePairInto(graph, prefixed, destination, leaf, graphs, start)
+        local value, cursor, site = evaluator.evaluatePairInto(graph, prefixed, destination, leaf, graphs, start)
         assert(value == nil and cursor == start and site == 0 and #destination == 2)
     end
-    assert(not pcall(control.evaluatePairInto, graph, prefixed, destination, leaf, graphs))
+    assert(not pcall(evaluator.evaluatePairInto, graph, prefixed, destination, leaf, graphs))
     local validator = assert(graphs[INVALID])
     local valid: {
         string
@@ -62,7 +63,7 @@ local function quoted(graphs: Graphs, leaf: function(string, integer): integer):
         local decoded, nextAt = textliteral.scan(source, 1)
         assert(decoded ~= nil, source)
         local input, output = bytes(source), {0, 65}
-        local size, cursor, site = control.evaluatePairInto(graph, input, output, leaf, graphs, 0)
+        local size, cursor, site = evaluator.evaluatePairInto(graph, input, output, leaf, graphs, 0)
         assert(site == 0 and size == #decoded + 2 and cursor == nextAt - 1, source)
         assert(table.concat(output, ",") == table.concat(bytes("\0A" .. decoded), ","), source)
         assert(table.concat(input, ",") == table.concat(bytes(source), ","), "input changed")
@@ -86,7 +87,7 @@ local function quoted(graphs: Graphs, leaf: function(string, integer): integer):
         local decoded, nextAt = textliteral.scan(source, 1)
         assert(decoded == nil, source)
         local output: {integer} = {}
-        local size, cursor, site = control.evaluatePairInto(graph, bytes(source), output, leaf, graphs, 0)
+        local size, cursor, site = evaluator.evaluatePairInto(graph, bytes(source), output, leaf, graphs, 0)
         assert(site == 0 and size == nil and cursor == nextAt - 1, source .. " at " .. tostring(cursor))
     end
 
@@ -103,10 +104,10 @@ local function quoted(graphs: Graphs, leaf: function(string, integer): integer):
         local decoded, nextAt = textliteral.scan(source, 1)
         assert(decoded == nil and nextAt == 3, source)
         local output: {integer} = {}
-        local size, cursor, site = control.evaluatePairInto(graph, bytes(source), output, leaf, graphs, 0)
+        local size, cursor, site = evaluator.evaluatePairInto(graph, bytes(source), output, leaf, graphs, 0)
         assert(site == 0 and size == #raw and cursor == #source, source)
         assert(table.concat(output, ",") == table.concat(bytes(raw), ","), source)
-        local bad, failure = control.evaluate(validator, 0, 0, leaf, {output}, graphs)
+        local bad, failure = evaluator.evaluate(validator, 0, 0, leaf, {output}, graphs)
         assert(failure == 0 and bad == 1, source)
     end
 end
@@ -155,14 +156,14 @@ export function adoption(): nil
 
     local function leaf(name: string, value: integer): integer
         assert(name == DIGIT or name == SIMPLE, name)
-        local parsed, site = control.evaluate(name == DIGIT and digit or simple, value, 0, noLeaf)
+        local parsed, site = evaluator.evaluate(name == DIGIT and digit or simple, value, 0, noLeaf)
         assert(site == 0)
         return parsed
     end
 
     local function check(source: string, start: string, expected: string, offset: integer): nil
         local input, output = bytes(source), bytes(start)
-        local result, site = control.evaluate(decode, 0, 0, leaf, {input, output}, graphs)
+        local result, site = evaluator.evaluate(decode, 0, 0, leaf, {input, output}, graphs)
         assert(site == 0 and result == offset, source .. " returned " .. tostring(result))
         assert(table.concat(input, ",") == table.concat(bytes(source), ","), "input changed")
         assert(table.concat(output, ",") == table.concat(bytes(expected), ","), "wrong decoded bytes")
@@ -180,7 +181,7 @@ export function adoption(): nil
     check("\\", "", "", -2)
     check(string.rep([[\x41]], 140), "B", "B" .. string.rep("A", 140), 141)
     local shared = bytes([[\x41]])
-    assert(not pcall(control.evaluate, decode, 0, 0, leaf, {shared, shared}, graphs))
+    assert(not pcall(evaluator.evaluate, decode, 0, 0, leaf, {shared, shared}, graphs))
     assert(table.concat(shared, ",") == table.concat(bytes([[\x41]]), ","))
     local copy = assert(graphs[ROOT .. ".copy"])
     local facts = bounds.analyze(copy, 8192)
@@ -189,12 +190,12 @@ export function adoption(): nil
     control.verify(reduced, {})
     for _, g in ipairs({copy, reduced}) do
         local input: {integer}, output: {integer} = {0, 255, 42}, {7}
-        local count, consumed, site = control.evaluatePairInto(g, input, output, noLeaf, graphs)
+        local count, consumed, site = evaluator.evaluatePairInto(g, input, output, noLeaf, graphs)
         assert(site == 0 and count == 4 and consumed == 3 and table.concat(output, ",") == "7,0,255,42")
-        assert(not pcall(control.evaluatePairInto, g, input, input, noLeaf, graphs))
-        count, consumed, site = control.evaluatePairInto(g, {}, output, noLeaf, graphs)
+        assert(not pcall(evaluator.evaluatePairInto, g, input, input, noLeaf, graphs))
+        count, consumed, site = evaluator.evaluatePairInto(g, {}, output, noLeaf, graphs)
         assert(site == 0 and count == nil and consumed == 4)
-        count, consumed, site = control.evaluatePairInto(g, {65}, output, noLeaf, graphs)
+        count, consumed, site = evaluator.evaluatePairInto(g, {65}, output, noLeaf, graphs)
         assert(site > 0 and count == nil and consumed == 0 and #output == 5)
     end
     quoted(graphs, leaf)

@@ -39,6 +39,7 @@ import tests.compiler.ir.literalbounds
 import compiler.edit.allocation
 import compiler.edit.coloring
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.loopexamples
 import compiler.edit.locationcheck
 import compiler.edit.machine
@@ -924,13 +925,13 @@ function M.loopDominanceAndSimultaneousBindings(): nil
         local count = math.max(0, n)
         local sum = count * (count - 1) // 2
         for k = -1, 9 do
-            assert(control.evaluate(total, n, k, weight) == sum + (n > 7 and k == 7 and 7 or 0))
-            assert(control.evaluate(swap, n, k, weight) == (count % 2 == 0 and k or -7))
-            assert(control.evaluate(frequent, n, k, weight) == sum + count * k + (n > 7 and 7 or 0))
+            assert(evaluator.evaluate(total, n, k, weight) == sum + (n > 7 and k == 7 and 7 or 0))
+            assert(evaluator.evaluate(swap, n, k, weight) == (count % 2 == 0 and k or -7))
+            assert(evaluator.evaluate(frequent, n, k, weight) == sum + count * k + (n > 7 and 7 or 0))
         end
     end
-    local _, first = control.evaluate(frequent, 2, math.maxinteger, weight)
-    local _, second = control.evaluate(frequent, 3, math.maxinteger // 3, weight)
+    local _, first = evaluator.evaluate(frequent, 2, math.maxinteger, weight)
+    local _, second = evaluator.evaluate(frequent, 3, math.maxinteger // 3, weight)
     assert(first == 1 and second == 2)
     total.arguments[8][1] = 8
     assert(not pcall(control.verify, total, {weight = 1}))
@@ -1175,6 +1176,7 @@ M.scalarBits = bitops.scalarValues
 M.infixPrecedence = infixcases.precedence
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
+M.valueWords = bitops.valueWords
 M.shiftChecks = bitops.invalidShiftsAndMetadata
 M.bitSelection = bitops.nativeSelection
 M.wideScalarInputs = bitops.wideInputs

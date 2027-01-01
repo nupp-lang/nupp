@@ -3,6 +3,7 @@
 -- edge, including back edges, without following runtime loop iterations.
 import compiler.edit.arithmetic
 import compiler.edit.arrayabi
+import compiler.edit.bitwise
 import compiler.edit.coloring
 import compiler.edit.control
 import compiler.edit.allocation
@@ -160,7 +161,11 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     assert(ins.result == -1 and ins.y >= 0 and g.body.types[ins.y + 1] == ir.I64)
                 end
             end
-            if ins.kind == arithmetic.MUL then
+            if ins.kind == bitwise.SHL or ins.kind == bitwise.SHR then
+                assert(ins.x >= 0 and ins.y >= 0 and ins.result >= 0)
+                local count = f.facts.literals[ins.y]
+                assert(ins.immediate == count and (count == nil or count >= 0 and count < 64))
+            elseif ins.kind == arithmetic.MUL then
                 assert(ins.x >= 0 and ins.y >= 0 and ins.result >= 0 and ins.site > 0)
                 local n = ins.immediate
                 assert(n == nil or f.target == "x86_64" and n >= -128 and n <= 127, "illegal multiply immediate")

@@ -1,6 +1,7 @@
 import compiler.edit.allocation
 import compiler.edit.coloring
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.encoding
 import compiler.edit.locationcheck
 import compiler.edit.macho
@@ -97,7 +98,7 @@ export function fixture(target: native.Target): (string, string)
     end
     assert(preserved and whole.saved > 0)
     for _, x in ipairs({7, -3}) do
-        local n, site = control.evaluate(g, x, 0, function(name: string, arg: integer): integer
+        local n, site = evaluator.evaluate(g, x, 0, function(name: string, arg: integer): integer
             assert(name == "helper.weight")
             return weight(arg)
         end)

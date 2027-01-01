@@ -1,0 +1,60 @@
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+
+const ROOT = "wordclient"
+const CLIENT = [[import compiler.edit.valuewords
+export function bit(n: i64): i64
+    local words: Array<i64> = valuewords.singleton(n)
+    local last = #words - 1
+    return words[last]
+end
+
+export function prefix(n: i64): i64
+    local words: Array<i64> = valuewords.prefix(n)
+    if #words == 0 then
+        return 0
+    end
+    local last = #words - 1
+    return words[last]
+end
+
+export function shift(x: i64, y: i64): i64
+    local count = y & 63
+    local result = x >> count
+    return result ~ count
+end]]
+
+local function run(target: native.Target): nil
+    local sources = realmodules.capture("compiler.edit.valuewords")
+    sources[ROOT] = CLIENT
+    local work = workspace.open(ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, sources))
+    for _, n in ipairs({0, 1, 63, 64, 65, 127, 128, 255, 256}) do
+        local probes: {
+            macho.Probe
+        } = {
+            {name = ROOT .. ".bit", x = n, y = 0, mode = "finish", report = true},
+            {name = ROOT .. ".prefix", x = n, y = 0, mode = "finish", report = true},
+            {name = ROOT .. ".shift", x = -1, y = n, mode = "finish", report = true}
+        }
+        local tail = n & 63
+        local mask = n == 0 and 0 or tail == 0 and -1 or ~(-1 << tail)
+        local expected = arrayprobes.record(
+            1 << tail,
+            task.DONE,
+            0
+        ) .. arrayprobes.record(mask, task.DONE, 0) .. arrayprobes.record((-1 >> tail) ~ tail, task.DONE, 0)
+        local image = link.update(".nupp/valuewords_" .. target, revision, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")

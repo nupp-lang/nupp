@@ -1,4 +1,5 @@
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.modules
@@ -344,25 +345,25 @@ export function recordArguments(): nil
     local body = graph.body
     assert(body.types[1] == ir.RECORD and body.types[2] == ir.RECORD)
     local a, b = {91, 3}, {92, 10}
-    local value, site = control.evaluate(graph, 0, 0, noCall, {a, b})
+    local value, site = evaluator.evaluate(graph, 0, 0, noCall, {a, b})
     assert(value == 14 and site == 0)
     assert(a[1] == 91 and a[2] == 7 and b[1] == 92 and b[2] == 11)
 
     -- The value copied before the write stays 3. The second parameter
     -- reads 7 through the alias and increments it to 8.
     a[2] = 3
-    value, site = control.evaluate(graph, 0, 0, noCall, {a, a})
+    value, site = evaluator.evaluate(graph, 0, 0, noCall, {a, a})
     assert(value == 11 and site == 0 and a[1] == 91 and a[2] == 8)
 
     a[2], b[2] = 3, math.maxinteger
-    value, site = control.evaluate(graph, 0, 0, noCall, {a, b})
+    value, site = evaluator.evaluate(graph, 0, 0, noCall, {a, b})
     assert(value == 0 and site == assert(BORROW:find("+=", 1, true)) - declarations[1].first + 1)
     assert(a[2] == 7 and b[2] == math.maxinteger)
-    assert(not pcall(control.evaluate, graph, 0, 0, noCall, {a, {1}}))
+    assert(not pcall(evaluator.evaluate, graph, 0, 0, noCall, {a, {1}}))
 
     local mixed = sourcegraph.lower(declarations[2])
     control.verify(mixed, {})
-    value, site = control.evaluate(mixed, -9, 0, noCall, {{}, a})
+    value, site = evaluator.evaluate(mixed, -9, 0, noCall, {{}, a})
     assert(value == -2 and site == 0 and a[2] == -2)
 
     local returned = body.operations[#body.operations]
@@ -399,7 +400,7 @@ export function recordArgumentEdits(): nil
     assert(changed.entries[3].key == cold.entries[3].key)
     local row = {3, 91}
     local graph = sourcegraph.lower(assert(w.units.app).declarations[1])
-    assert(control.evaluate(graph, 0, 0, noCall, {row, row}) == 11)
+    assert(evaluator.evaluate(graph, 0, 0, noCall, {row, row}) == 11)
     assert(row[1] == 8 and row[2] == 91)
     assert(not pcall(workspace.edit, w, "model", (MODEL:gsub("value: i64", "value: string"))))
     assert(w.current == changed)

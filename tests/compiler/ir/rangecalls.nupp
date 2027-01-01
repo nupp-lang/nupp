@@ -3,6 +3,7 @@ import compiler.edit.allocation
 import compiler.edit.bounds
 import compiler.edit.capacity
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.encoding
 import compiler.edit.flow
 import compiler.edit.literaloffset
@@ -74,7 +75,7 @@ local function replay(graphs: Graphs, assertion: integer): nil
     local chunk = assert(graphs[CHUNK])
 
     local function leaf(name: string, x: integer): integer
-        local value, site = control.evaluate(assert(graphs[name]), x, 0, leaf)
+        local value, site = evaluator.evaluate(assert(graphs[name]), x, 0, leaf)
         assert(site == 0)
         return value
     end
@@ -85,9 +86,9 @@ local function replay(graphs: Graphs, assertion: integer): nil
             data[i] = assert(text:byte(i))
         end
         assert(literaloffset.invalidSource(text, start, bad) == expected)
-        local at, site = control.evaluate(find, 0, 0, leaf, {data}, graphs, start, bad)
+        local at, site = evaluator.evaluate(find, 0, 0, leaf, {data}, graphs, start, bad)
         assert(site == 0 and at == expected, text)
-        local result, failure = control.evaluate(caller, 0, 0, leaf, {data}, graphs, start, bad)
+        local result, failure = evaluator.evaluate(caller, 0, 0, leaf, {data}, graphs, start, bad)
         assert(failure == 0 and result == expected + 4 * start + 2 * bad + #text, text)
     end
 
@@ -98,12 +99,12 @@ local function replay(graphs: Graphs, assertion: integer): nil
     check([[x\u{1f30d}a\255]], 1, 5, 11)
     check([[\n\x00\u{e9}\255]], 0, 4, 12)
     check([[xx\q]], 2, 0, -1)
-    local _, failure = control.evaluate(caller, 0, 0, leaf, {{65}}, graphs, -1, 0)
+    local _, failure = evaluator.evaluate(caller, 0, 0, leaf, {{65}}, graphs, -1, 0)
     local distance = assert(caller.slot) - assert(chunk.slot)
     assert(distance >= 2 and failure == distance * control.BORROW_SITE + assertion)
-    assert(not pcall(control.evaluate, caller, 0, 0, leaf, {{65}}, graphs, 0))
+    assert(not pcall(evaluator.evaluate, caller, 0, 0, leaf, {{65}}, graphs, 0))
     graphs[FIND] = chunk
-    assert(not pcall(control.evaluate, caller, 0, 0, leaf, {{65}}, graphs, 0, 0))
+    assert(not pcall(evaluator.evaluate, caller, 0, 0, leaf, {{65}}, graphs, 0, 0))
     graphs[FIND] = find
 end
 

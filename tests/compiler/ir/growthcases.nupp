@@ -2,6 +2,7 @@
 -- caller's array fixtures separate so both runs observe the same inputs.
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.modules
 import compiler.edit.session
@@ -40,7 +41,7 @@ local function expect(
     site: integer
 ): nil
     for _, g in ipairs({graph, bounds.reduce(graph, facts)}) do
-        local value, failure = control.evaluate(g, x, y, noCall)
+        local value, failure = evaluator.evaluate(g, x, y, noCall)
         assert(value == expected and failure == site)
     end
 end
@@ -85,7 +86,7 @@ function M.borrowed(): nil
     assert(#checks == 1 and facts.removed[checks[1]])
     for _, g in ipairs({graph, bounds.reduce(graph, facts)}) do
         local arrays: {{integer}} = {{}, {}}
-        local value, failure = control.evaluate(g, math.maxinteger, 0, noCall, arrays)
+        local value, failure = evaluator.evaluate(g, math.maxinteger, 0, noCall, arrays)
         assert(value == math.maxinteger and failure == 0)
         assert(#arrays[2] == 1 and arrays[2][1] == math.maxinteger)
     end
@@ -105,12 +106,12 @@ function M.borrowed(): nil
     local site = assert(shrink:find("[0]", 1, true))
     for _, g in ipairs({graph, bounds.reduce(graph, facts)}) do
         local shared = {23}
-        local value, failure = control.evaluate(g, 0, 0, noCall, {shared, shared})
+        local value, failure = evaluator.evaluate(g, 0, 0, noCall, {shared, shared})
         assert(value == 0 and failure == site and #shared == 0)
         local left, right = {23}, {17}
-        value, failure = control.evaluate(g, 0, 0, noCall, {left, right})
+        value, failure = evaluator.evaluate(g, 0, 0, noCall, {left, right})
         assert(value == 23 and failure == 0 and #left == 1 and #right == 0)
-        value, failure = control.evaluate(g, 0, 0, noCall, {{}, {17}})
+        value, failure = evaluator.evaluate(g, 0, 0, noCall, {{}, {17}})
         assert(value == 7 and failure == 0)
     end
 
@@ -126,9 +127,9 @@ function M.borrowed(): nil
     graph, facts, checks = compile(indexed)
     assert(#checks == 1 and facts.removed[checks[1]])
     for _, g in ipairs({graph, bounds.reduce(graph, facts)}) do
-        local good, goodSite = control.evaluate(g, 0, 1, noCall, {{6, 8}})
-        local low, lowSite = control.evaluate(g, 0, math.mininteger, noCall, {{6, 8}})
-        local high, highSite = control.evaluate(g, 0, math.maxinteger, noCall, {{6, 8}})
+        local good, goodSite = evaluator.evaluate(g, 0, 1, noCall, {{6, 8}})
+        local low, lowSite = evaluator.evaluate(g, 0, math.mininteger, noCall, {{6, 8}})
+        local high, highSite = evaluator.evaluate(g, 0, math.maxinteger, noCall, {{6, 8}})
         assert(good == 8 and goodSite == 0)
         assert(low == -1 and lowSite == 0 and high == -1 and highSite == 0)
     end

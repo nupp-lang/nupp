@@ -1,4 +1,5 @@
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.modules
 import compiler.edit.sourcegraph
 import compiler.edit.workspace
@@ -57,7 +58,7 @@ export function adoption(): nil
             local bytes = d.name == ROOT .. ".bytes"
             local first: integer = bytes and 255 or -4294967297
             for _, count in ipairs({0, 1, 300}) do
-                local output, site = control.evaluateArray(graph, count, 0, unreachable)
+                local output, site = evaluator.evaluateArray(graph, count, 0, unreachable)
                 assert(site == 0 and #output == count)
                 if count > 0 then
                     assert(output[1] == first)
@@ -66,9 +67,9 @@ export function adoption(): nil
                     end
                 end
             end
-            local output, site = control.evaluateArray(graph, 300, -1, unreachable)
+            local output, site = evaluator.evaluateArray(graph, 300, -1, unreachable)
             assert(#output == 0 and site == assertionSite(bytes and "bytes" or "words"))
-            assert(not pcall(control.evaluate, graph, 1, 0, unreachable))
+            assert(not pcall(evaluator.evaluate, graph, 1, 0, unreachable))
         end
     end
 

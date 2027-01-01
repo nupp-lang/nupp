@@ -99,8 +99,9 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                 elseif bitwise.contains(k) then
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
                     if k == bitwise.SHL or k == bitwise.SHR then
-                        local count = assert(facts.literals[op.y])
-                        assert(count >= 0 and count < 64)
+                        -- Dynamic counts have already passed the graph's range check.
+                        local count = facts.literals[op.y]
+                        assert(count == nil or count >= 0 and count < 64)
                         ins.immediate = count
                     end
                 elseif k == arithmetic.ADD or k == arithmetic.SUB or k == arithmetic.MUL then

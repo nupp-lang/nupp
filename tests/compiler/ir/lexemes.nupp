@@ -1,5 +1,6 @@
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.ir
 import compiler.edit.lexeme
 import compiler.edit.modules
@@ -31,7 +32,7 @@ export function boundaries(): nil
         end
         local direct = kind == "tokenEnd" and lexeme.tokenEnd(text, start) or lexeme.triviaEnd(text, start)
         assert(direct == expected, text)
-        local result, site = control.evaluate(assert(graphs[ROOT .. "." .. kind]), 0, 0, leaf, {input}, graphs, start)
+        local result, site = evaluator.evaluate(assert(graphs[ROOT .. "." .. kind]), 0, 0, leaf, {input}, graphs, start)
         assert(site == 0 and result == expected, text)
     end
 

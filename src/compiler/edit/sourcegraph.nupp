@@ -77,6 +77,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     local growing: {[integer]: boolean} = {}
     local cells = 0
     local literals: {[integer]: integer} = {}
+    local counts: {[integer]: boolean} = {}
     local constants: {integer}, offsets: {integer} = {}, {}
     local at = d.first
 
@@ -181,10 +182,12 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         if #b.blocks == 1 then
             local first = emit(ir.CONSTANT, 0, 0, "", t.at)
             b.numbers[#b.operations], literals[n] = n, first
+            control.countFact(counts, first, ir.CONSTANT, n, 0)
             return first
         end
         local v = value(ir.I64)
         literals[n] = v
+        control.countFact(counts, v, ir.CONSTANT, n, 0)
         constants[#constants + 1], offsets[#offsets + 1] = n, t.at
 
         return v
@@ -231,13 +234,13 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     end
 
     local function binary(kind: integer, x: integer, y: integer, op: string, at: integer, right: tokens.Token): integer
-        if kind == bitwise.SHL or kind == bitwise.SHR then
-            if not right.text:match("^%d+$") or source.integerValue(d.source, right) >= 64 then
-                tokens.reject(d.source, right.at, "expected a constant shift count from 0 to 63")
-            end
+        if (kind == bitwise.SHL or kind == bitwise.SHR) and not counts[y] then
+            tokens.reject(d.source, right.at, "expected a shift count known to be between 0 and 63")
         end
+        local v = emit(kind, x, y, op, at)
+        control.countFact(counts, v, kind, x, y)
 
-        return emit(kind, x, y, op, at)
+        return v
     end
 
     local function read(s: Scope, t: tokens.Token): integer

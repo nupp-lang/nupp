@@ -3,6 +3,7 @@ import compiler.edit.allocation
 import compiler.edit.modules
 import compiler.edit.binary
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.cons
 import compiler.edit.encoding
 import compiler.edit.bitwise
@@ -17,6 +18,7 @@ import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.sourcegraph
 import compiler.edit.store
+import compiler.edit.valueset
 
 local M = {}
 
@@ -41,7 +43,7 @@ local function unexpected(name: string, _: integer): integer
 end
 
 local function expect(expr: string, x: integer, y: integer, expected: integer): nil
-    local value, site = control.evaluate(expression(expr), x, y, unexpected)
+    local value, site = evaluator.evaluate(expression(expr), x, y, unexpected)
     assert(value == expected and site == 0, expr)
 end
 
@@ -56,10 +58,39 @@ function M.scalarValues(): nil
     expect("x >> 1", -1, 0, math.maxinteger)
     local g = sourcegraph.lower(source.parse(MIX)[1])
     control.verify(g, {})
-    local value, site = control.evaluate(g, 13, 1, unexpected)
+    local value, site = evaluator.evaluate(g, 13, 1, unexpected)
     assert(value == 0x4000000000000004 and site == 0)
     local r = session.compile(MIX, "arm64", store.new(), nil, true)
     assert(r.effects.mix == session.FRAMED and r.origins.mix == nil)
+end
+
+function M.valueWords(): nil
+    local root = "compiler.edit.valuewords"
+    local sources = realmodules.capture(root)
+    for _, d in ipairs(modules.resolve(root, sources)) do
+        local g = sourcegraph.lower(d)
+        control.verify(g, {})
+        for i = 0, 256 do
+            local words, site = evaluator.evaluateArray(g, i, 0, unexpected)
+            local expected = d.name == root .. ".singleton" and valueset.singleton(i) or valueset.prefix(i)
+            assert(site == 0 and valueset.equal(words, expected))
+        end
+        local failed, at = evaluator.evaluateArray(g, -1, 0, unexpected)
+        assert(#failed == 0 and at > 0)
+    end
+    for n = 0, 63 do
+        expect("x << (y & 63)", 1, n + 64, 1 << n)
+        expect("x >> (63 & y)", -1, n - 64, -1 >> n)
+    end
+    local graph = expression("x << (y & 63)")
+    for i, op in ipairs(graph.body.operations) do
+        if op.kind == bitwise.BAND then
+            op.kind, graph.body.names[i] = bitwise.BOR, "|"
+            assert(not pcall(control.verify, graph, {}), "unmasked shift count")
+            return
+        end
+    end
+    error("expected masking operation")
 end
 
 function M.invalidShiftsAndMetadata(): nil
@@ -134,16 +165,16 @@ local function buckets(d: source.Declaration): nil
         for _, x in ipairs({0, -123, 1048575}) do
             local y = -tag
             local expected = (tag * 65599 + x * 257 + y) & 65535
-            local value, site = control.evaluate(graph, tag, x, unexpected, nil, nil, y, 0)
+            local value, site = evaluator.evaluate(graph, tag, x, unexpected, nil, nil, y, 0)
             assert(value == expected and site == 0 and nodekey.bucket(tag, x, y, false) == expected)
-            value, site = control.evaluate(graph, tag, x, unexpected, nil, nil, y, 1)
+            value, site = evaluator.evaluate(graph, tag, x, unexpected, nil, nil, y, 1)
             assert(value == 0 and site == 0 and nodekey.bucket(tag, x, y, true) == 0)
         end
     end
-    local hit, site = control.evaluate(graph, math.maxinteger, math.maxinteger, unexpected, nil, nil, 3, 1)
+    local hit, site = evaluator.evaluate(graph, math.maxinteger, math.maxinteger, unexpected, nil, nil, 3, 1)
     assert(hit == 0 and site == 0)
     for _, invalid in ipairs({-1, 2}) do
-        assert(not pcall(control.evaluate, graph, 1, 2, unexpected, nil, nil, 3, invalid))
+        assert(not pcall(evaluator.evaluate, graph, 1, 2, unexpected, nil, nil, 3, invalid))
     end
     for _, body in ipairs({
         "if collide == 1 then return a end return b + c",
@@ -156,8 +187,8 @@ local function buckets(d: source.Declaration): nil
     local head = "local function flag(ok: boolean): i64 if ok then return 1 end return 0 end\n"
     local single = sourcegraph.lower(source.parse(head)[1])
     control.verify(single, {})
-    assert(control.evaluate(single, 0, 0, unexpected) == 0)
-    assert(control.evaluate(single, 1, 0, unexpected) == 1)
+    assert(evaluator.evaluate(single, 0, 0, unexpected) == 0)
+    assert(evaluator.evaluate(single, 1, 0, unexpected) == 1)
     for _, misuse in ipairs({"local v = flag(n) return v", "return flag(n)"}) do
         local client = "export function client(n: i64): i64 " .. misuse .. " end"
         assert(not pcall(session.compile, head .. client, "arm64", store.new(), nil, true), misuse)
@@ -173,8 +204,8 @@ local function buckets(d: source.Declaration): nil
         )[1]
     )
     control.verify(loop, {})
-    assert(control.evaluate(loop, 0, 4, unexpected) == 4)
-    assert(control.evaluate(loop, 1, 4, unexpected) == 0)
+    assert(evaluator.evaluate(loop, 0, 4, unexpected) == 4)
+    assert(evaluator.evaluate(loop, 1, 4, unexpected) == 0)
     local mask = graph.boolMask
     graph.boolMask = 1
     assert(not pcall(control.verify, graph, {}))
@@ -212,11 +243,11 @@ local function probeBounds(): nil
                 local slot = key == 99 and 3 or key // 4 - 1
                 local cost = slot == 3 and 3 or slot + 1
                 local expected = budget < cost and -1 or slot * 2
-                local result, site = control.evaluate(plan, 0, key, unexpected, {cells}, nil, budget)
+                local result, site = evaluator.evaluate(plan, 0, key, unexpected, {cells}, nil, budget)
                 assert(site == 0 and result == expected and result == probe.find(cells, key, budget))
             end
         end
-        assert(control.evaluate(plan, 0, 4, unexpected, {{}}, nil, 0) == 0)
+        assert(evaluator.evaluate(plan, 0, 4, unexpected, {{}}, nil, 0) == 0)
         assert(table.concat(cells, ",") == "4,99,8,17,12,23")
     end
     checkWide("arm64", graph)
@@ -233,7 +264,7 @@ function M.wideInputs(): nil
     for _, tag in ipairs({0, 1, 1048575}) do
         for _, x in ipairs({0, 9, 1048575}) do
             for _, y in ipairs({0, 17, 1048575}) do
-                local value, site = control.evaluate(g, tag, x, unexpected, nil, nil, y)
+                local value, site = evaluator.evaluate(g, tag, x, unexpected, nil, nil, y)
                 assert(site == 0 and value == (tag * 1048576 + x) * 1048576 + y)
             end
         end
@@ -242,13 +273,13 @@ function M.wideInputs(): nil
         for i = 1, 3 do
             local args: {integer} = {1, 2, 3}
             args[i] = limit
-            local value, site = control.evaluate(g, args[1], args[2], unexpected, nil, nil, args[3])
+            local value, site = evaluator.evaluate(g, args[1], args[2], unexpected, nil, nil, args[3])
             local name = ({"tag", "x", "y"})[i]
             local condition = name .. (limit < 0 and " >= 0" or " < 1048576")
             assert(value == 0 and site == assert(d.text:find("assert(" .. condition .. ")", 1, true)))
         end
     end
-    assert(not pcall(control.evaluate, g, 1, 2, unexpected))
+    assert(not pcall(evaluator.evaluate, g, 1, 2, unexpected))
     local four = sourcegraph.lower(
         source.parse(
             [[export function four(a: i64, b: i64, c: i64, d: i64): i64
@@ -258,10 +289,10 @@ function M.wideInputs(): nil
     end]]
         )[1]
     )
-    assert(control.evaluate(four, 7, -1, unexpected, nil, nil, 10, 4) == -2)
-    assert(not pcall(control.evaluate, four, 1, 2, unexpected, nil, nil, 3))
+    assert(evaluator.evaluate(four, 7, -1, unexpected, nil, nil, 10, 4) == -2)
+    assert(not pcall(evaluator.evaluate, four, 1, 2, unexpected, nil, nil, 3))
     local unused = sourcegraph.lower(source.parse("export function f(a: i64, b: i64, c: i64): i64 return a + b end")[1])
-    assert(control.evaluate(unused, 2, 7, unexpected, nil, nil, 53) == 9)
+    assert(evaluator.evaluate(unused, 2, 7, unexpected, nil, nil, 53) == 9)
     checkWide("arm64", unused)
     checkWide("x86_64", unused)
     local caller = [[export function relay(a: i64, b: i64, c: i64): i64

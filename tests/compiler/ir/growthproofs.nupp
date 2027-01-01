@@ -1,5 +1,6 @@
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.source
 import compiler.edit.sourcegraph
@@ -41,10 +42,10 @@ function M.appendIndex(): nil
     assert(g.body.operations[failure].kind == flow.PUSH)
     for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
         local empty: {integer} = {}
-        local result, site = control.evaluate(graph, 0, 37, identity, {empty})
+        local result, site = evaluator.evaluate(graph, 0, 37, identity, {empty})
         assert(result == 37 and site == 0 and #empty == 1 and empty[1] == 37)
         local filled = {13, 21}
-        result, site = control.evaluate(graph, 0, 37, identity, {filled})
+        result, site = evaluator.evaluate(graph, 0, 37, identity, {filled})
         assert(result == 37 and site == 0 and #filled == 3 and filled[3] == 37)
     end
 end
@@ -60,9 +61,9 @@ function M.nonemptyTail(): nil
     local g, facts, guard = analyze(text)
     assert(assert(facts.removed[guard]).relational and bounds.failure(g, facts) == nil)
     for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
-        local result, site = control.evaluate(graph, 0, 0, identity, {{9, 27}})
+        local result, site = evaluator.evaluate(graph, 0, 0, identity, {{9, 27}})
         assert(result == 27 and site == 0)
-        result, site = control.evaluate(graph, 0, 0, identity, {{}})
+        result, site = evaluator.evaluate(graph, 0, 0, identity, {{}})
         assert(result == 0 and site == 0)
     end
 end
@@ -81,7 +82,7 @@ function M.aliasGrowthAndClear(): nil
     assert(facts.removed[guard])
     for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
         local cells = {11, 23}
-        local result, site = control.evaluate(graph, 0, 0, identity, {cells, cells})
+        local result, site = evaluator.evaluate(graph, 0, 0, identity, {cells, cells})
         assert(result == 23 and site == 0 and #cells == 3)
     end
     local shrinking = text:gsub("CHANGE", "ys:clear()")
@@ -89,9 +90,9 @@ function M.aliasGrowthAndClear(): nil
     assert(not facts.removed[guard])
     for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
         local cells = {11, 23}
-        local _, site = control.evaluate(graph, 0, 0, identity, {cells, cells})
+        local _, site = evaluator.evaluate(graph, 0, 0, identity, {cells, cells})
         assert(site == shrinking:find("[1]", 1, true) and #cells == 0)
-        local result, distinctSite = control.evaluate(graph, 0, 0, identity, {{11, 23}, {}})
+        local result, distinctSite = evaluator.evaluate(graph, 0, 0, identity, {{11, 23}, {}})
         assert(result == 23 and distinctSite == 0)
     end
     local op = g.body.operations[guard]
@@ -125,9 +126,9 @@ function M.growthPreservesAnIndex(): nil
     assert(assert(facts.removed[guard]).relational)
     for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
         local cells = {11, 23}
-        local result, site = control.evaluate(graph, 0, 1, identity, {cells})
+        local result, site = evaluator.evaluate(graph, 0, 1, identity, {cells})
         assert(result == 23 and site == 0 and #cells == 3)
-        result, site = control.evaluate(graph, 0, 4, identity, {cells})
+        result, site = evaluator.evaluate(graph, 0, 4, identity, {cells})
         assert(result == 0 and site == 0 and #cells == 3)
     end
 end
@@ -148,7 +149,7 @@ function M.unknownCall(): nil
     assert(not facts.removed[guard])
     for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
         local cells = {19}
-        local _, site = control.evaluate(
+        local _, site = evaluator.evaluate(
             graph,
             0,
             0,
@@ -184,7 +185,7 @@ function M.changedBufferLengths(): nil
         assert(not facts.removed[guard])
         for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
             local a, b = {65}, {999}
-            local _, site = control.evaluate(graph, 0, 0, identity, {a, b}, {reset = child})
+            local _, site = evaluator.evaluate(graph, 0, 0, identity, {a, b}, {reset = child})
             assert(#a == 0 and #b == 0 and site == flow.site(g.body, guard))
         end
     end

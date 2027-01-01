@@ -1,5 +1,6 @@
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.native
 import compiler.edit.session
@@ -91,7 +92,7 @@ local function evaluate(bias: integer): nil
     for _, variant in ipairs({g, bounds.reduce(g, proof)}) do
         control.verify(variant, {})
         for _, at in ipairs({0, 7, -1, #INPUT}) do
-            local result, failure = control.evaluate(variant, 0, 0, noLeaf, {data}, nil, at)
+            local result, failure = evaluator.evaluate(variant, 0, 0, noLeaf, {data}, nil, at)
             if at < 0 or at >= #INPUT then
                 assert(result == 0 and failure == site(text))
             else

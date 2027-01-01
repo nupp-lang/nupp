@@ -167,7 +167,22 @@ local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocati
     local dst = register(arm, step.dst)
     local k = ins.kind
     if k == bitwise.SHL or k == bitwise.SHR then
-        local n = assert(ins.immediate)
+        local n = ins.immediate
+        if n == nil then
+            local count = register(arm, step.right)
+            if arm then
+                local op = k == bitwise.SHL and 0x9ac02000 or 0x9ac02400
+                return word(op | (count << 16) | (left << 5) | dst)
+            end
+            -- CL is reserved. Copy the count after the allocator has
+            -- established the destination tie, preserving the count's home.
+            assert(dst == left and dst ~= 1 and count ~= 1)
+            return moveRegister(
+                false,
+                count,
+                1
+            ) .. byte(rex(0, dst), 0xd3, 0xc0 | modrm(k == bitwise.SHL and 4 or 5, dst))
+        end
         if arm then
             -- LSL and LSR are aliases of UBFM with different source bit ranges.
             local rotate = k == bitwise.SHL and ((64 - n) & 63) or n
@@ -305,8 +320,8 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
             if ins.kind == control.JUMP then
                 size += transferFloor(p.edges[ins.edge], arm)
             elseif ins.kind == bitwise.SHL or ins.kind == bitwise.SHR then
-                -- x64 includes an immediate byte even for a zero shift.
-                size += 4
+                -- The register form on x64 also copies the count into rcx.
+                size += (arm or ins.immediate ~= nil) and 4 or 6
             elseif ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
                 size += arm and 4 or 3
             elseif ins.kind >= bitwise.BAND and ins.kind <= bitwise.BXOR then

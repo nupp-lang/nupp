@@ -1,5 +1,6 @@
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.modules
@@ -54,23 +55,23 @@ export function importedPair(): nil
     checkOps(sum, 1)
     checkOps(twice, 2)
 
-    local value, site = control.evaluate(sum, 0, 0, noLeaf, nil, helpers)
+    local value, site = evaluator.evaluate(sum, 0, 0, noLeaf, nil, helpers)
     assert(value == 1 and site == 0)
-    value, site = control.evaluate(sum, 0xe9, 0, noLeaf, nil, helpers)
+    value, site = evaluator.evaluate(sum, 0xe9, 0, noLeaf, nil, helpers)
     assert(value == 0xa9c5 and site == 0)
-    value, site = control.evaluate(twice, 0xe9, 0x41, noLeaf, nil, helpers)
+    value, site = evaluator.evaluate(twice, 0xe9, 0x41, noLeaf, nil, helpers)
     assert(value == 0xaa07 and site == 0)
-    value, site = control.evaluate(twice, 0, 0x1f30d, noLeaf, nil, helpers)
+    value, site = evaluator.evaluate(twice, 0, 0x1f30d, noLeaf, nil, helpers)
     assert(value == 0x8d8c9ff5 and site == 0)
 
     local work = workspace.open("app", "arm64", 1)
     local base = assert(workspace.refresh(work, files))
     local failAt = assert(ds[1].text:find("assert(code >= 0)", 1, true))
     local surrogateAt = assert(ds[1].text:find("assert(code > 57343)", 1, true))
-    value, site = control.evaluate(sum, -1, 0, noLeaf, nil, helpers)
+    value, site = evaluator.evaluate(sum, -1, 0, noLeaf, nil, helpers)
     assert(value == 0 and site == control.BORROW_SITE + failAt)
     assert(session.failure(base, "app.sum", site) == session.failure(base, PACK, failAt))
-    value, site = control.evaluate(twice, 0x41, 0xd800, noLeaf, nil, helpers)
+    value, site = evaluator.evaluate(twice, 0x41, 0xd800, noLeaf, nil, helpers)
     assert(value == 0 and site == 2 * control.BORROW_SITE + surrogateAt)
     assert(session.failure(base, "app.twice", site) == session.failure(base, PACK, surrogateAt))
 
@@ -80,9 +81,9 @@ export function importedPair(): nil
     leaves["app.relay"] = control.PAIR
     control.verify(relay, leaves)
     control.verify(width, leaves)
-    value, site = control.evaluate(width, 0x1f30d, 0, noLeaf, nil, helpers)
+    value, site = evaluator.evaluate(width, 0x1f30d, 0, noLeaf, nil, helpers)
     assert(value == 4 and site == 0)
-    value, site = control.evaluate(width, -1, 0, noLeaf, nil, helpers)
+    value, site = evaluator.evaluate(width, -1, 0, noLeaf, nil, helpers)
     assert(value == 0 and site == 5 * control.BORROW_SITE + failAt)
     assert(session.failure(base, "app.width", site) == session.failure(base, PACK, failAt))
 
@@ -90,13 +91,13 @@ export function importedPair(): nil
     helpers["app.checked"], leaves["app.checked"] = checked, control.PAIR
     control.verify(checked, {})
     control.verify(both, leaves)
-    value, site = control.evaluate(both, 0x1f30d, 10, noLeaf, nil, helpers)
+    value, site = evaluator.evaluate(both, 0x1f30d, 10, noLeaf, nil, helpers)
     assert(value == 14 and site == 0)
-    value, site = control.evaluate(both, -1, 11, noLeaf, nil, helpers)
+    value, site = evaluator.evaluate(both, -1, 11, noLeaf, nil, helpers)
     assert(value == 0 and site == 7 * control.BORROW_SITE + failAt)
     assert(session.failure(base, "app.both", site) == session.failure(base, PACK, failAt))
     local checkAt = assert(ds[7].text:find("assert(code <= 10)", 1, true))
-    value, site = control.evaluate(both, 0x41, 11, noLeaf, nil, helpers)
+    value, site = evaluator.evaluate(both, 0x41, 11, noLeaf, nil, helpers)
     assert(value == 0 and site == control.BORROW_SITE + checkAt)
     assert(session.failure(base, "app.both", site) == session.failure(base, "app.checked", checkAt))
 

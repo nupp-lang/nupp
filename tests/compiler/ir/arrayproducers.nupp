@@ -1,6 +1,7 @@
 import bench.realmodules
 import compiler.edit.binary
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.fieldwriter
 import compiler.edit.flow
 import compiler.edit.ir
@@ -87,17 +88,17 @@ export function adoption(): nil
     end
     for _, name in ipairs({ENCODE, RELAY}) do
         local graph = assert(graphs[name])
-        local output, site = control.evaluateArray(graph, 0, 0, unreachable, {input}, graphs)
+        local output, site = evaluator.evaluateArray(graph, 0, 0, unreachable, {input}, graphs)
         assert(site == 0 and table.concat(output, ",") == table.concat(expected, ","))
-        output, site = control.evaluateArray(graph, 0, 0, unreachable, {{}}, graphs)
+        output, site = evaluator.evaluateArray(graph, 0, 0, unreachable, {{}}, graphs)
         assert(site == 0 and #output == 0)
     end
     local readback = assert(graphs[READBACK])
-    local value, site = control.evaluate(readback, 0, 0, unreachable, {input}, graphs)
+    local value, site = evaluator.evaluate(readback, 0, 0, unreachable, {input}, graphs)
     assert(value == 255 and site == 0)
-    value, site = control.evaluate(readback, 0, 0, unreachable, {{}}, graphs)
+    value, site = evaluator.evaluate(readback, 0, 0, unreachable, {{}}, graphs)
     assert(value == 0 and site == failureSite("readback", "[0]"))
-    local output, failed = control.evaluateArray(assert(graphs[RELAY]), 0, 0, unreachable, {fields(49)}, graphs)
+    local output, failed = evaluator.evaluateArray(assert(graphs[RELAY]), 0, 0, unreachable, {fields(49)}, graphs)
     assert(#output == 0 and failed == failureSite("relay", "assert("))
 
     for _, declaration in ipairs({

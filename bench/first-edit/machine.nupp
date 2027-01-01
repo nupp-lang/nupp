@@ -2,6 +2,7 @@
 -- already selected weight leaf occupies the second slot in both revisions.
 import compiler.edit.binary
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.frame
 import compiler.edit.link
@@ -110,7 +111,7 @@ local function validate(c: Case, r: session.Revision, path: string): nil
     local reference = ""
 
     local function check(x: integer, y: integer, value: integer, site: integer): nil
-        local v, at = control.evaluate(c.graph, x, y, weight)
+        local v, at = evaluator.evaluate(c.graph, x, y, weight)
         assert(v == value and at == site, c.name)
         reference ..= record(value, site)
         probes[#probes + 1] = {name = "run", x = x, y = y, report = true, mode = "finish"}

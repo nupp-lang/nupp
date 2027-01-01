@@ -519,19 +519,23 @@ local function buffers(text: string, packed: boolean, wordArray: string?): strin
             assert(identifier(input) and identifier(index))
             assert(matches({"assert", "(", input, ":", "byte", "(", index, "+", "1", ")", ")"}))
             replace(i + 10, "i64(" .. input .. "[" .. index .. "])")
-        elseif (not packed or name == wordArray) and tokenText(items, i + 1) == "[" and identifier(name) then
-            local index = tokenText(items, i + 2)
-            assert(identifier(index) and matches({name, "[", index, "+", "1", "]"}))
-            replace(i + 5, name .. "[" .. index .. "]")
-        elseif tokenText(items, i + 1) == "[" and identifier(name) then
-            assert(matches({name, "[", "#", name, "+", "1", "]", "="}))
+        elseif identifier(name) and matches({name, "[", "#", name, "+", "1", "]", "="}) then
             local first = i + 8
             local last = first
             while last < #items and not endsDeclaration(text, items, last) do
                 last += 1
             end
             local value = text:sub(items[first].first, items[last].last)
-            replace(last, name .. ":push(u8(" .. value .. "))")
+            if packed and name ~= wordArray then
+                value = "u8(" .. value .. ")"
+            end
+            replace(last, name .. ":push(" .. value .. ")")
+        elseif (not packed or name == wordArray) and tokenText(items, i + 1) == "[" and identifier(name) then
+            local index = tokenText(items, i + 2)
+            assert(identifier(index) and matches({name, "[", index, "+", "1", "]"}))
+            replace(i + 5, name .. "[" .. index .. "]")
+        elseif tokenText(items, i + 1) == "[" and identifier(name) then
+            error("unsupported packed buffer access: " .. name)
         else
             i += 1
         end
@@ -553,7 +557,7 @@ export function read(path: string): string
         return buffers(text, true, nil)
     elseif path == "compiler.edit.fieldwriter" then
         return buffers(text, true, "fields")
-    elseif path == "compiler.edit.probe" then
+    elseif path == "compiler.edit.probe" or path == "compiler.edit.valuewords" then
         return buffers(text, false, nil)
     end
 

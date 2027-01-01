@@ -1,6 +1,7 @@
 import compiler.edit.arithmetic
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.link
 import compiler.edit.modules
@@ -37,13 +38,13 @@ export function values(): nil
         local count = math.max(0, n)
         local sum = count * (count - 1) // 2
         for k = -1, 8 do
-            assert(control.evaluate(total, n, k, weight) == sum + (n > 7 and k == 7 and 7 or 0))
-            assert(control.evaluate(frequent, n, k, weight) == sum + count * k + (n > 7 and 7 or 0))
+            assert(evaluator.evaluate(total, n, k, weight) == sum + (n > 7 and k == 7 and 7 or 0))
+            assert(evaluator.evaluate(frequent, n, k, weight) == sum + count * k + (n > 7 and 7 or 0))
         end
     end
-    local max, ok = control.evaluate(fib, 92, 0, weight)
+    local max, ok = evaluator.evaluate(fib, 92, 0, weight)
     assert(max == 7540113804746346429 and ok == 0)
-    local _, site = control.evaluate(fib, 93, 0, weight)
+    local _, site = evaluator.evaluate(fib, 93, 0, weight)
     assert(site == ds[4].text:find("+", 1, true))
 end
 
@@ -73,13 +74,13 @@ end]]
     assert(not facts.safe[op] and not facts.removed[op])
     local reduced = bounds.reduce(g, facts)
     for _, lowered in ipairs({g, reduced}) do
-        local value, site = control.evaluate(lowered, -7, -3, weight)
+        local value, site = evaluator.evaluate(lowered, -7, -3, weight)
         assert(value == -63 and site == 0)
-        value, site = control.evaluate(lowered, math.mininteger, 0, weight)
+        value, site = evaluator.evaluate(lowered, math.mininteger, 0, weight)
         assert(value == 0 and site == 0)
-        value, site = control.evaluate(lowered, math.mininteger, -1, weight)
+        value, site = evaluator.evaluate(lowered, math.mininteger, -1, weight)
         assert(site == at)
-        value, site = control.evaluate(lowered, math.maxinteger, 2, weight)
+        value, site = evaluator.evaluate(lowered, math.maxinteger, 2, weight)
         assert(site == at)
     end
     facts.safe[op] = true
@@ -128,24 +129,24 @@ end]]
         assert(op.kind ~= flow.BOUNDS)
     end
     for _, lowered in ipairs({original, reduced}) do
-        local value, site = control.evaluate(lowered, 0, 0, weight, {{0, 255, 128, 1}})
+        local value, site = evaluator.evaluate(lowered, 0, 0, weight, {{0, 255, 128, 1}})
         assert(value == 384 and site == 0)
-        value, site = control.evaluate(lowered, 0, 0, weight, {{}})
+        value, site = evaluator.evaluate(lowered, 0, 0, weight, {{}})
         assert(value == 0 and site == 0)
     end
 
     local length = graph([[export function size(xs: Span<u8>): i64 return #xs end]])
-    assert(control.evaluate(length, 0, 0, weight, {{0, 255}}) == 2)
+    assert(evaluator.evaluate(length, 0, 0, weight, {{0, 255}}) == 2)
     local first = [[export function first(xs: Span<u8>): i64
     local head = i64(xs[0])
     return head + i64(xs[1])
 end]]
     local access = graph(first)
-    local _, emptySite = control.evaluate(access, 0, 0, weight, {{}})
+    local _, emptySite = evaluator.evaluate(access, 0, 0, weight, {{}})
     assert(emptySite == first:find("[0]", 1, true))
-    local _, shortSite = control.evaluate(access, 0, 0, weight, {{255}})
+    local _, shortSite = evaluator.evaluate(access, 0, 0, weight, {{255}})
     assert(shortSite == first:find("[1]", 1, true))
-    local byte, site = control.evaluate(access, 0, 0, weight, {{255, 0}})
+    local byte, site = evaluator.evaluate(access, 0, 0, weight, {{255, 0}})
     assert(byte == 255 and site == 0)
 
     for _, name in ipairs({"arm64", "x86_64"}) do
@@ -183,14 +184,14 @@ export function joins(): nil
     end]]
     )
     assert(#g.parameters[4] == 1)
-    assert(control.evaluate(g, 2, 3, weight) == 6 and control.evaluate(g, 7, 6, weight) == 14)
+    assert(evaluator.evaluate(g, 2, 3, weight) == 6 and evaluator.evaluate(g, 7, 6, weight) == 14)
     local leading = graph(
         [[export function f(x: i64, y: i64): i64
         if x <= y then x = y end
         return x
     end]]
     )
-    assert(control.evaluate(leading, -2, -3, weight) == -2 and control.evaluate(leading, -3, -2, weight) == -2)
+    assert(evaluator.evaluate(leading, -2, -3, weight) == -2 and evaluator.evaluate(leading, -3, -2, weight) == -2)
     local nested = [[export function count(n: i64, m: i64): i64
         local total = 0
         while n > 0 do
@@ -204,7 +205,7 @@ export function joins(): nil
         return total
     end]]
     g = graph(nested)
-    assert(control.evaluate(g, 3, 5, weight) == 12 and control.evaluate(g, 0, 5, weight) == 0)
+    assert(evaluator.evaluate(g, 3, 5, weight) == 12 and evaluator.evaluate(g, 0, 5, weight) == 0)
     local cache = store.new()
     local wrong = [[local struct Pair x: i64 end
         export function f(x: i64): i64
