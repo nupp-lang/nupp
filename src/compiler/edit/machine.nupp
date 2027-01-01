@@ -258,16 +258,23 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     assert(k == control.JUMP)
                     ins.edge = op.y + 1
                 end
+                if (k == ir.BRANCH or k == flow.ASSERT) and (ins.name == "eq" or ins.name == "lt") then
+                    local left = facts.literals[ins.x]
+                    if left ~= nil and facts.literals[ins.y] == nil and native.compareImmediate(target, left) then
+                        ins.x, ins.y = ins.y, ins.x
+                        if ins.name == "lt" then
+                            ins.name = "gt"
+                        end
+                    end
+                end
                 local n = facts.literals[ins.y]
                 if ins.owner == 0
                     and ins.field == nil
                     and k ~= flow.SCALAR_CALL
                     and not bitwise.contains(k)
                     and n ~= nil
-                    and (
-                        (target == "arm64" and k ~= arithmetic.MUL and n >= 0 and n < 4096)
-                        or (target == "x86_64" and n >= -128 and n <= 127)
-                    )
+                    and (target ~= "arm64" or k ~= arithmetic.MUL)
+                    and native.compareImmediate(target, n)
                 then
                     ins.immediate = n
                 end

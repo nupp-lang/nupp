@@ -169,13 +169,18 @@ function M.portableImageAndSignedBoundaries(): nil
     assert(ir.evaluate(extremes, "f", 0, 0) == math.maxinteger)
 end
 
-local function compare(target: native.Target, b: rows.Body, tests: integer, nodes: integer): nil
+local function compare(target: native.Target, b: rows.Body, tests: integer, nodes: integer, tied: boolean?): nil
     local function emit(share: boolean, collide: boolean, budget: integer): native.Fragment
         return native.encode(target, decisions.reduce(b, share, collide, budget), 0, {})
     end
 
     local raw, shared = emit(false, false, 0), emit(true, false, 8192)
-    assert(shared.tests == tests and shared.nodes == nodes and #shared.code < #raw.code)
+    assert(shared.tests == tests and shared.nodes == nodes)
+    if tied then
+        assert(#shared.code == #raw.code)
+    else
+        assert(#shared.code < #raw.code)
+    end
     assert(shared.code == emit(true, true, 8192).code)
     local fallback = emit(true, true, 0)
     assert(fallback.exhausted and fallback.code == raw.code)
@@ -190,8 +195,9 @@ function M.canonicalTestsAndSharedTails(): nil
     assert(native.encode("x86_64", plan, 0, {}).comparisons == 1)
     compare("arm64", sign, 2, 5)
     compare("x86_64", sign, 2, 5)
-    compare("arm64", same, 2, 4)
-    compare("x86_64", same, 2, 4)
+    -- Native exits now share the repeated literal even in source order.
+    compare("arm64", same, 2, 4, true)
+    compare("x86_64", same, 2, 4, true)
     local folded = checked([[local function f(x: i64): i64
         if x < 0 then return 8 else return 8 end end]])
     compare("arm64", assert(folded.f), 0, 1)

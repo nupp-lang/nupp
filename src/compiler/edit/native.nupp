@@ -43,25 +43,38 @@ local function input(target: Target, v: decisions.Input, temp: integer): (string
     return load(target, reg, v.literal), reg
 end
 
-local function compare(target: Target, n: decisions.Node): string
-    if n.order == "eq" and n.left.parameter < 0 and n.right.parameter >= 0 then
-        n = {order = n.order, left = n.right, right = n.left, target = "", yes = n.yes, no = n.no}
+export function compareImmediate(target: Target, value: integer): boolean
+    if target == "arm64" then
+        return value >= 0 and value < 4096
     end
-    local a, left = input(target, n.left, 0)
-    if n.right.parameter < 0 then
-        local k = n.right.literal
-        if target == "arm64" and k >= 0 and k < 4096 then
-            return a .. word(0xf100001f | (k << 10) | (left << 5))
-        elseif target == "x86_64" and k >= -128 and k < 128 then
-            return a .. byte(0x48, 0x83, 0xf8 + left, k & 255)
+
+    return value >= -128 and value < 128
+end
+
+local function compare(target: Target, n: decisions.Node): (string, string)
+    local order, l, r = n.order, n.left, n.right
+    if l.parameter < 0 and r.parameter >= 0 and compareImmediate(target, l.literal) then
+        assert(order == "eq" or order == "lt")
+        l, r = r, l
+        if order == "lt" then
+            order = "gt"
         end
     end
-    local b, right = input(target, n.right, 1)
-    if target == "arm64" then
-        return a .. b .. word(0xeb00001f | (right << 16) | (left << 5))
-    else
-        return a .. b .. byte(x64fields.rex(right, left), 0x39, 0xc0 | x64fields.modrm(right, left))
+    local a, left = input(target, l, 0)
+    if r.parameter < 0 and compareImmediate(target, r.literal) then
+        local k = r.literal
+        if target == "arm64" then
+            return a .. word(0xf100001f | (k << 10) | (left << 5)), order
+        end
+
+        return a .. byte(0x48, 0x83, 0xf8 + left, k & 255), order
     end
+    local b, right = input(target, r, 1)
+    if target == "arm64" then
+        return a .. b .. word(0xeb00001f | (right << 16) | (left << 5)), order
+    end
+
+    return a .. b .. byte(x64fields.rex(right, left), 0x39, 0xc0 | x64fields.modrm(right, left)), order
 end
 
 local function textByte(target: Target, offset: integer, value: integer): string
@@ -143,6 +156,8 @@ local function condition(arm: boolean, order: string): integer
         return arm and 10 or 13
     elseif order == "lt" then
         return arm and 11 or 12
+    elseif order == "gt" then
+        return arm and 12 or 15
     elseif order == "uge" then
         return arm and 2 or 3
     end
@@ -248,16 +263,27 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
         flags[id] = (current == nil or current == instruction) and instruction or ""
     end
 
-    local instructions: {string} = {}
+    local instructions: {string}, orders: {string} = {}, {}
+    local literalExits: {[string]: integer}, exits: {[integer]: integer} = {}, {}
     for id, node in ipairs(plan.nodes) do
         if node.yes ~= 0 then
             local instruction = ""
             if node.order ~= "text" then
-                instruction = compare(target, node)
+                instruction, orders[id] = compare(target, node)
                 instructions[id] = instruction
             end
             arrive(node.yes, instruction)
             arrive(node.no, instruction)
+        elseif node.order == "return" and node.left.parameter < 0 and node.left.text == nil then
+            -- A literal tail is wider than a local transfer. Match the
+            -- emitted bytes so optional results retain their tags.
+            local code = give(target, node.left, node.target)
+            local prior = literalExits[code]
+            if prior then
+                exits[id] = prior
+            else
+                literalExits[code], instructions[id] = id, code
+            end
         end
     end
 
@@ -270,7 +296,7 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
         count += 1
         local n = plan.nodes[id]
         if n.order == "return" then
-            parts[#parts + 1] = give(target, n.left, n.target)
+            parts[#parts + 1] = instructions[id] or give(target, n.left, n.target)
         elseif n.order == "call" then
             patch(0, "", false, n.target)
         elseif n.order == "text" then
@@ -287,14 +313,15 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
                 yes = n.yes,
                 no = n.no
             })
-            patch(n.no, "ne", false, "")
+            local yes, no = exits[n.yes] or n.yes, exits[n.no] or n.no
+            patch(no, "ne", false, "")
             for offset = 0, length - 1 do
                 parts[#parts + 1] = textByte(target, offset, assert(n.target:byte(offset + 1)))
-                patch(n.no, "ne", false, "")
+                patch(no, "ne", false, "")
             end
-            place(n.yes)
-            if labels[n.no] == nil then
-                place(n.no)
+            place(yes)
+            if labels[no] == nil then
+                place(no)
             end
         else
             tests += 1
@@ -302,9 +329,10 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
                 parts[#parts + 1] = instructions[id]
                 comparisons += 1
             end
-            local invert = labels[n.no] ~= nil and labels[n.yes] == nil
-            local taken, fall = invert and n.no or n.yes, invert and n.yes or n.no
-            patch(taken, n.order, invert, "")
+            local yes, no = exits[n.yes] or n.yes, exits[n.no] or n.no
+            local invert = labels[no] ~= nil and labels[yes] == nil
+            local taken, fall = invert and no or yes, invert and yes or no
+            patch(taken, orders[id], invert, "")
             place(fall)
             if labels[taken] == nil then
                 place(taken)

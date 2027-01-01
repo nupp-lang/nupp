@@ -177,7 +177,7 @@ local function identity(
     local parts: {
         string
     } = {
-        d.structured and "edition2-loop-v10" or "edition2-i64-frame-v9",
+        d.structured and "edition2-loop-v11" or "edition2-i64-frame-v10",
         target,
         tostring(share),
         tostring(flags),

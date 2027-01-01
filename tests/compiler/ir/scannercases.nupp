@@ -78,6 +78,10 @@ export function cases(root: string): {Case}
         {name = PATH_END, data = "", at = 0, value = 0},
         {name = PATH_END, data = "./a_9/B", at = 0, value = 7},
         {name = PATH_END, data = "x:./A_1/B c", at = 2, value = 9},
+        {name = PATH_END, data = "/09AZ_az!", at = 0, value = 8},
+        {name = PATH_END, data = "/:", at = 0, value = 1},
+        {name = PATH_END, data = "/[", at = 0, value = 1},
+        {name = PATH_END, data = "/{", at = 0, value = 1},
         {name = PATH_END, data = "/a-é", at = 0, value = 2},
         {name = PATH_END, data = "x\0y", at = 0, value = 1},
         {name = PATH_END, data = "é/a", at = 0, value = 0}
