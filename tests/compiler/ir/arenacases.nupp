@@ -193,6 +193,15 @@ local function edits(): nil
         return edited
     end
 
+    -- These words share the first byte and length. The same slot
+    -- can alternate between two IDs and edits can reverse their order.
+    local original = compare(tokenarena.new(""), "alpha alpha apple apple alpha")
+    local swapped = compare(original, "apple alpha apple apple alpha")
+    assert(table.concat(original.rows.nameIds, ",") == "1,1,2,2,1,0")
+    assert(table.concat(swapped.rows.nameIds, ",") == "1,2,1,1,2,0")
+    assert(swapped.values[1] == "apple" and original.values[1] == "alpha")
+    assert(next(original.recent) == nil and next(swapped.recent) == nil)
+
     local text = [[a + b - 1 + "é" + b + a]]
     local first = compare(tokenarena.new(""), text)
     local numeric = compare(first, [[a + b - 100 + "é" + b + a]])

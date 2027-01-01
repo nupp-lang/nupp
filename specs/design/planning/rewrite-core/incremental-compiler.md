@@ -452,6 +452,57 @@ undo, reopen and clean build. Preserve diagnostics and machine code quality.
    a miss. Measure bodies parsed and proved, bytes copied and time to first
    output before keeping a CLI workspace resident.
 
+### Reusing a live front end
+
+A native fragment cache alone leaves much of the work on the next open.
+In the bootstrap host, a new workspace with restored fragments spent
+814 ms of 1,372 ms parsing for ARM64 and 823 ms of 1,341 ms for x64.
+Both builds reused every fragment. This single run on `b1e3fa353`
+included the short-key change. A synthetic importer collected 223
+functions from 78 compiler modules after capture.
+
+[Workspace forks](../../../../src/compiler/edit/workspace.nupp) let a
+second target start from published source units in the same process.
+Each workspace owns its maps. Refresh compares source bytes and checks
+the imported scopes again. A changed export can require rebinding a
+caller whose syntax still matches. A fork starts without a target
+revision. A restored fragment supplies no proof that an index is safe.
+
+After adding the packed literal decoder, the same importer built 224
+functions. In six alternating pairs per row on the same M5 Pro, the
+other target already had a live workspace. The workspace change ran
+on `82510474f`. These medians include setup and refresh with one worker,
+excluding the first build, cache decoding, linking and launch.
+
+| Target | Native fragments | Fresh workspace | Fork |
+| --- | --- | ---: | ---: |
+| ARM64 | Empty | 1,620 ms | 853 ms |
+| x64 | Empty | 1,646 ms | 879 ms |
+| ARM64 | Restored | 1,087 ms | 281 ms |
+| x64 | Restored | 1,129 ms | 342 ms |
+
+All 79 modules including the importer skipped parsing and binding in
+each fork. Keys, effects and emitted bytes matched the corresponding
+clean build. A fresh process still has to parse. Measure it separately.
+
+### Cold name lookup
+
+The [token arena](../../../../src/compiler/edit/tokenarena.nupp) keeps
+up to 256 recent name IDs during scanning. The first byte and length
+choose a slot. Only a full word match can reuse its ID. On a miss the
+same packed dictionary assigns IDs in first-use order. Drop the hints
+at the end of the scan. An edit that changes first use must still
+renumber the suffix.
+
+On eight compiler source files with 42,521 rows including end markers,
+the bootstrap scanner median fell from 975 to 872 ms in eight alternating
+pairs. This times the token arena through the last row of each file.
+Five parses of eight captured modules took a median 422 ms before
+and 380 ms after. The cached version won ten of fourteen alternating
+pairs. The paired differences ranged from a 22 ms loss to an 85 ms
+saving. The scan result was more consistent. Both experiments used
+the bootstrap interpreter and exclude startup.
+
 ### First workload
 
 The compiler is the first program that needs the language's data features:
