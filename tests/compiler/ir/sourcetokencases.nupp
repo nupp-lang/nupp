@@ -4,6 +4,7 @@ import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.modules
+import compiler.edit.source
 import compiler.edit.sourcegraph
 import compiler.edit.sourcetokens
 import compiler.edit.tokenarena
@@ -17,15 +18,19 @@ local function compare(text: string): nil
     local rows: {integer} = {99}
     local result = sourcetokens.scan(text, rows)
     assert(rows[1] == 99)
+    local imported = result >= 0 and tokenarena.fromScan(text, rows, 1, result) or nil
+    local refs: {[string]: integer} = {}
+    local nextRef: integer = 1
     local i: integer = 1
     while true do
         tokenarena.read(arena, i)
         local kind = arena.rows.kinds[i]
         if kind >= tokenrows.EOF then
-            assert(#rows == 1 + (i - 1) * 4)
             if kind == tokenrows.EOF then
-                assert(result == i - 1)
+                assert(result == i - 1 and #rows == result * 4 + nextRef)
+                assert(imported and imported.rows.kinds[i] == tokenrows.EOF)
             else
+                assert(#rows == 1 + (i - 1) * 4)
                 assert(result == -1 - arena.rows.starts[i])
             end
             return
@@ -34,12 +39,45 @@ local function compare(text: string): nil
         assert(rows[base + 1] == kind)
         assert(rows[base + 2] == arena.rows.starts[i])
         assert(rows[base + 3] == arena.rows.stops[i])
-        assert(rows[base + 4] == arena.rows.nameIds[i])
+        if kind == tokenrows.QUOTED then
+            local value = assert(arena.literals[i])
+            if not refs[value] then
+                refs[value] = nextRef
+                nextRef += 1 + ((#value + 7) >> 3)
+            end
+            assert(rows[base + 4] == refs[value])
+        else
+            assert(rows[base + 4] == arena.rows.nameIds[i])
+        end
+        if imported then
+            local token, at, literal, stop = tokenarena.read(imported, i)
+            local expected, first, decoded, last = tokenarena.read(arena, i)
+            assert(token == expected and at == first and stop == last and literal == decoded)
+        end
         i += 1
     end
 end
 
+local function parse(): nil
+    local text = [[export const A: string = "a\0b"
+export const B: string = "\x61\0b"
+export function value(x: i64): i64
+    return x + 1
+end]]
+    local rows: {integer} = {99}
+    local count = sourcetokens.scan(text, rows)
+    local parsed = source.parseScanned(text, rows, 1, count)
+    assert(parsed.constants[1].value.literal == "a\0b")
+    assert(parsed.constants[2].value.literal == parsed.constants[1].value.literal)
+    assert(parsed.functions[1].name == "value")
+    local edited = text:gsub("x %+ 1", "x + 2")
+    local updated = source.parseModule(edited, parsed)
+    assert(updated.arena.reused > 0 and updated.constants[2].value.literal == "a\0b")
+    assert(updated.functions[1].text:find("x + 2", 1, true))
+end
+
 export function adoption(): nil
+    parse()
     for _, text in ipairs({
         "",
         "   ",
@@ -51,6 +89,9 @@ export function adoption(): nil
         [["\u{d800}"]],
         [["abc\]],
         "a \"line\nb\"",
+        [["" "a" "\x61" "é" "\xC3\xA9" "12345678" "123456789" "\0" "c" "d" "e" "f" "g" "a" "" -- end]],
+        [["éééé" "\u{1F600}word!" "a\0b" "a\0b" "éééé"]],
+        [["valid" "valid" --[[unfinished]],
         [[alpha "alpha" beta alpha + beta a alphabeta alpha]],
         "x = 0xff << 1 -- end"
     }) do

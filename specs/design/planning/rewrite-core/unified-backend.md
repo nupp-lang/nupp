@@ -2551,13 +2551,24 @@ the workspace's module map.
 The [source scanner](../../../../src/compiler/edit/sourcetokens.nupp)
 borrows a file snapshot until it has scanned the entire file. It
 appends four words per token to the caller's array. They hold the
-kind, zero-based byte start, exclusive byte end and name ID. IDs
-start at one in first-use order within this scan. Other tokens use
-zero. The name remains available through the original source range.
-Whitespace, comments and EOF add no rows. A successful scan returns
-the number of tokens appended. A lexical failure returns
-`-1 - offset` and leaves only the completed ranges in the array.
-This is an internal result for the scanner.
+kind, zero-based byte start, exclusive byte end and a reference.
+Words use a name ID starting at one in first-use order. The name
+remains available through the original source range. Quotes use an
+offset into the literal data. Other tokens use zero. Whitespace,
+comments and EOF add no rows.
+
+On success the scanner returns the token count. The literal data
+starts after the last row. Each offset counts words from one and
+points to a byte length followed by packed words. The first byte
+of a word is its most significant used byte. A final short word
+uses the low bytes. The [literal pool](../../../../src/compiler/edit/literalpool.nupp)
+uses the same dictionary implementation as names with its own
+storage. Only the lengths and payloads survive the scan.
+`"a"` and `"a"` share a payload even across a table resize.
+
+On failure the scanner returns `-1 - offset` and leaves the completed
+ranges for diagnostics. There is no literal data on this path.
+The parser accepts only successful scans.
 
 The scanner reuses the parser's lexer, escape decoder and UTF-8
 validator. One scratch buffer holds the bytes of the current name
@@ -2571,13 +2582,15 @@ The name table compares all the bytes of a key before reusing its ID.
 For invalid literal bytes, the scanner maps the first bad
 byte back to the source, even if a later escape also failed.
 The [arena comparison](../../../../tests/compiler/ir/sourcetokencases.nupp)
-checks each kind, boundary, name ID and diagnostic position. The
-[signed driver](../../../../bench/first-edit/sourcetokens.nupp)
-reads the lexer module from disk, counts its tokens, verifies a
-repeated name across several escaped literals and checks the release
-count for each success and failure on ARM64 and x64. The next step
-is to retain the decoded literals and connect the rows to the parser
-cursor. The driver still runs on the seed.
+checks each kind, boundary, name ID, decoded value and diagnostic
+position. The [signed driver](../../../../bench/first-edit/sourcetokens.nupp)
+reads the lexer module from disk, counts its tokens, checks literal
+sharing and verifies releases on ARM64 and x64.
+
+`source.parseScanned` builds the same cursor as a fresh parse.
+It reads each distinct literal once, recovers names from the snapshot
+and adds a single EOF row. The next edit can reuse this arena.
+The parser and development driver still run on the seed.
 
 ### Locating the signing directory
 
