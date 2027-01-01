@@ -47,15 +47,17 @@ local function compute(kind: integer, t: integer, x: integer, y: integer): integ
     elseif kind == lane.BXOR then
         return wrap(t, x ~ y)
     elseif lane.shift(kind) then
-        if y >= 32 then
+        if kind == lane.ASHR and t == lane.I32 then
+            -- Floor division copies the sign, and past the width every
+            -- bit is the sign: 0, or -1 for a negative value.
+            return x // (1 << (y < 31 and y or 31))
+        elseif y >= 32 then
             return 0
         elseif kind == lane.SHL then
             return wrap(t, x << y)
-        elseif kind == lane.SHR then
-            return wrap(t, (x & 0xffffffff) >> y)
         end
-        -- Floor division copies the sign of the value as i32.
-        return wrap(t, wrap(lane.I32, x) // (1 << y))
+        -- A u32 has no sign, so both of its right shifts are logical.
+        return wrap(t, (x & 0xffffffff) >> y)
     elseif kind == lane.DIV then
         assert(y ~= 0, "division by zero")
 

@@ -335,7 +335,8 @@ function M.shiftsMeanWhatTheLanguageSays(): nil
         wgsl.emit(divide(lane.SHR, lane.I32)).text,
         "  v3 = select(0i, bitcast<i32>(bitcast<u32>(v2) >> (v1 & 31u)), v1 < 32u);\n"
     )
-    has(wgsl.emit(divide(lane.ASHR, lane.I32)).text, "  v3 = select(0i, v2 >> (v1 & 31u), v1 < 32u);\n")
+    has(wgsl.emit(divide(lane.ASHR, lane.I32)).text, "  v3 = v2 >> min(v1, 31u);\n")
+    has(wgsl.emit(divide(lane.ASHR, lane.U32)).text, "  v3 = select(0u, v2 >> (v1 & 31u), v1 < 32u);\n")
     has(wgsl.emit(divide(lane.SHL, lane.U32)).text, "  v3 = select(0u, v2 << (v1 & 31u), v1 < 32u);\n")
     local out: {integer} = {0, 0}
     -- A logical shift of a negative i32 brings zeros in at the top.
@@ -348,10 +349,20 @@ function M.shiftsMeanWhatTheLanguageSays(): nil
     evaluate.run(divide(lane.SHL, lane.I32), {31}, {[1] = out, [2] = {1, 2}})
     assert.eq(out[1], -2147483648)
     assert.eq(out[2], 0)
-    -- A count at or past the width gives 0, not the count modulo 32.
-    evaluate.run(divide(lane.ASHR, lane.I32), {32}, {[1] = out, [2] = {-8, 8}})
+    -- A count at or past the width is not the count modulo 32. A logical
+    -- shift gives 0 and an arithmetic one the sign in every bit.
+    evaluate.run(divide(lane.SHR, lane.I32), {32}, {[1] = out, [2] = {-8, 8}})
     assert.eq(out[1], 0)
     assert.eq(out[2], 0)
+    evaluate.run(divide(lane.ASHR, lane.I32), {32}, {[1] = out, [2] = {-8, 8}})
+    assert.eq(out[1], -1)
+    assert.eq(out[2], 0)
+    evaluate.run(divide(lane.ASHR, lane.I32), {40}, {[1] = out, [2] = {-2147483648, 2147483647}})
+    assert.eq(out[1], -1)
+    assert.eq(out[2], 0)
+    evaluate.run(divide(lane.ASHR, lane.U32), {1}, {[1] = out, [2] = {4294967288, 8}})
+    assert.eq(out[1], 2147483644)
+    assert.eq(out[2], 4)
 end
 
 function M.theVerifierRefusesWhatAShaderCannotDo(): nil

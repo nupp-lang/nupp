@@ -190,18 +190,25 @@ export function emit(k: lane.Lane): Module
         if kind == lane.CONSTANT then
             line(target .. literal(t, assert(k.numbers[i])) .. ";")
         elseif lane.shift(kind) then
-            -- WGSL's >> copies an i32's sign and is logical on a u32, so
-            -- the other shift of each goes through a bitcast. The count
-            -- is masked because a count of 32 or more is an error in
-            -- WGSL, and the select gives the 0 the language defines.
-            local other = t == lane.I32 and "u32" or "i32"
-            local cast = kind ~= lane.SHL and (kind == lane.ASHR) ~= (t == lane.I32)
-            local operand = cast and ("bitcast<%s>(%s)"):format(other, value(op.x)) or value(op.x)
-            local shifted = ("%s %s (%s & 31u)"):format(operand, kind == lane.SHL and "<<" or ">>", value(op.y))
-            if cast then
-                shifted = ("bitcast<%s>(%s)"):format(typeName(t), shifted)
+            -- A count of 32 or more is an error in WGSL, so it never
+            -- reaches the operator.
+            if kind == lane.ASHR and t == lane.I32 then
+                -- Past the width every bit is the sign, which a shift
+                -- by 31 already gives.
+                line(target .. ("%s >> min(%s, 31u);"):format(value(op.x), value(op.y)))
+            else
+                -- WGSL's >> copies an i32's sign, so its logical shift
+                -- goes through a bitcast. A u32 has no sign, so both of
+                -- its right shifts are the logical one. The select gives
+                -- the 0 the language defines past the width.
+                local cast = kind == lane.SHR and t == lane.I32
+                local operand = cast and ("bitcast<u32>(%s)"):format(value(op.x)) or value(op.x)
+                local shifted = ("%s %s (%s & 31u)"):format(operand, kind == lane.SHL and "<<" or ">>", value(op.y))
+                if cast then
+                    shifted = ("bitcast<i32>(%s)"):format(shifted)
+                end
+                line(target .. ("select(%s, %s, %s < 32u);"):format(literal(t, 0), shifted, value(op.y)))
             end
-            line(target .. ("select(%s, %s, %s < 32u);"):format(literal(t, 0), shifted, value(op.y)))
         elseif (kind == lane.DIV or kind == lane.MOD) and t == lane.I32 then
             line(
                 target .. (

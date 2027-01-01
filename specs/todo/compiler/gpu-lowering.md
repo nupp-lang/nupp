@@ -238,9 +238,11 @@ The two routes agree bit for bit on integers and booleans. To hold that:
 - An operation that traps on the CPU is in a kernel only with a proof
   that it does not, so it has one result on both.
 - The wrapping operations keep the low 32 bits on both.
-- A shift is emitted with the count test that gives 0 at or past 32, and
-  with the cast that makes `>>` logical on `i32` and `~>>` arithmetic on
-  `u32`, since WGSL's `>>` follows the operand's sign.
+- `<<` and `>>` are emitted with the count test that gives 0 at or past
+  32, and `>>` on `i32` with the cast that makes it logical, since WGSL's
+  `>>` copies an `i32`'s sign. `~>>` on `i32` is emitted with its count
+  held to 31, which gives the sign in every bit at or past 32. A `u32`
+  has no sign, so `~>>` on it is `>>`.
 - `//` and `%` are emitted as WGSL's truncating forms plus the correction
   that makes them floor.
 - Evaluation order of reads is fixed by the source and kept by the
