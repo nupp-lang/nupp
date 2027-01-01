@@ -1,8 +1,15 @@
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local byteapi: any = loader("bytes")
 
 local M = {}
+
+-- `text` as a pattern that matches only itself.
+local function plain(text: string): string
+    return (text:gsub("%p", "%%%0"))
+end
 
 function M.luaConsumersSeeUnreadLengthAndText(): nil
     local buffer = loader("bytes").Buffer.create()
@@ -362,6 +369,88 @@ function M.leaseReadsCommitOrDropExactlyOnce(): nil
         reader:close()
         destination:close()
     end
+end
+
+-- The appending fixed-width writes, each against its bytes written out by hand.
+function M.fixedWidthPutsAppendInEachByteOrder(): nil
+    local buffer = byteapi.Buffer.create("<")
+    buffer:putu8(0xab)
+    buffer:putu16le(0x1234)
+    buffer:putu16be(0x1234)
+    buffer:putu32le(0x89abcdef)
+    buffer:putu32be(0x89abcdef)
+    buffer:putu64le(0x0123456789abcdefULL)
+    buffer:putu64be(0x0123456789abcdefULL)
+    assert.eq(
+        buffer:tostring(),
+        "<\xab"
+        .. "\x34\x12"
+        .. "\x12\x34"
+        .. "\xef\xcd\xab\x89"
+        .. "\x89\xab\xcd\xef"
+        .. "\xef\xcd\xab\x89\x67\x45\x23\x01"
+        .. "\x01\x23\x45\x67\x89\xab\xcd\xef"
+    )
+    assert.eq(#buffer, 30)
+    buffer:close()
+end
+
+function M.fixedWidthPutsTakeTheEndsOfEachWidth(): nil
+    local buffer = byteapi.Buffer.create()
+    buffer:putu8(0)
+    buffer:putu8(0xff)
+    buffer:putu16le(0)
+    buffer:putu16be(0xffff)
+    buffer:putu32le(0xffffffff)
+    buffer:putu64be(0xffffffffffffffffULL)
+    assert.eq(buffer:tostring(), "\0\xff\0\0" .. ("\xff"):rep(14))
+    buffer:close()
+end
+
+function M.fixedWidthPutsGrowPastTheCapacity(): nil
+    local buffer = byteapi.Buffer.create(4)
+    assert.eq(buffer:capacity(), 4)
+    local expected: {string} = {}
+    for index = 0, 40 do
+        buffer:putu16be(index * 1000)
+        expected[#expected + 1] = string.char(index * 1000 // 256, index * 1000 % 256)
+    end
+    assert.eq(#buffer, 82)
+    assert.truthy(buffer:capacity() >= 82)
+    assert.eq(buffer:tostring(), table.concat(expected))
+    buffer:close()
+end
+
+function M.fixedWidthPutsRefuseAValueOutsideTheWidth(): nil
+    local buffer = byteapi.Buffer.create("keep")
+    local names: {string} = {"putu8", "putu8", "putu16le", "putu16be", "putu16be"}
+    local values: {integer} = {0x100, -1, 0x10000, 0x10000, -1}
+    for index, name in ipairs(names) do
+        local value = values[index]
+        assert.raises(
+            function(): nil
+                byteapi.Buffer[name](buffer, value)
+            end,
+            plain("bytes.Buffer " .. name .. " value " .. tostring(value) .. " is out of range")
+        )
+    end
+    assert.eq(buffer:tostring(), "keep", "a refused value appends nothing")
+    buffer:close()
+end
+
+function M.fixedWidthPutsMixWithPutAndOffsetWrites(): nil
+    local buffer = byteapi.Buffer.create()
+    buffer:put("ab")
+    buffer:putu16be(0x6364)
+    buffer:put("e", 7)
+    buffer:putu8(0x21)
+    assert.eq(buffer:tostring(), "abcde7!")
+    byteapi.Buffer.writeu16be(buffer, 2, 0x4344)
+    assert.eq(buffer:tostring(), "abCDe7!")
+    assert.eq(buffer:get(2), "ab")
+    buffer:putu8(0x3f)
+    assert.eq(buffer:tostring(), "CDe7!?", "a put appends after the last byte, not after the last read")
+    buffer:close()
 end
 
 return M

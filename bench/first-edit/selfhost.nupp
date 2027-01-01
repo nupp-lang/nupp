@@ -2,7 +2,11 @@
 -- the executable transfer into the encoder in the next image.
 import bench.arrayprobes
 import bench.realmodules
-import compiler.edit.seedpad
+import compiler.edit.padding
+import compiler.edit.arrayabi
+import compiler.edit.arraycode
+import compiler.edit.arrayruntime
+import compiler.edit.frame
 import compiler.edit.packedfields
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -14,7 +18,18 @@ import compiler.edit.session
 import compiler.edit.sourcegraph
 import compiler.edit.task
 import compiler.edit.workspace
+import tests.compiler.ir.branchcases
+import tests.compiler.ir.splicecases
+import tests.compiler.ir.registercases
+import tests.compiler.ir.releasecases
+import tests.compiler.ir.prefixcases
+import tests.compiler.ir.digeststubs
+import tests.compiler.ir.filewriters
+import tests.compiler.ir.objectcases
 
+const PAYLOAD = 6 * 8
+-- Two full windows share the entry slot with setup and teardown.
+const WINDOW: integer = 64
 const ROOT = "compiler.edit.branches"
 const ENTRY = "driver.transfer"
 
@@ -22,20 +37,203 @@ local function noCall(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
+local function result(name: string, distance: integer, field: integer, size: integer?): macho.Probe
+    return {
+        name = name,
+        x = distance,
+        y = field,
+        mode = "finish",
+        report = true,
+        arrayResult = "bytes",
+        countFrees = true,
+        reportSize = size
+    }
+end
+
+local function report(bytes_: string, frees: integer?): string
+    local first = assert(bytes_:byte(1))
+    return arrayprobes.record(
+        #bytes_,
+        task.DONE,
+        0,
+        frees or 1
+    ) .. packedfields.wide(first) .. padding.pad(bytes_, (#bytes_ + 7) // 8 * 8)
+end
+
+-- The linker patches only the allocation and release calls in the prefix.
+local function installedPrefix(exe: link.Executable, arm: boolean, count: integer, raw: string): nil
+    local alloc = arm and arrayruntime.ARM_ALLOCATION or arrayruntime.X64_ALLOCATION
+    local free = arm and arrayruntime.armRelease(count) or arrayruntime.x64Release(count)
+    arrayprobes.installed(exe, arrayabi.PUSH, raw, alloc, free)
+end
+
+local function window(name: string, parameters: string, call: string, first: string, width: integer): string
+    return (
+        [[export function %s(%s): bytes
+    local output: Array<u8> = {}
+    local code: bytes = %s
+    local i: i64 = %s
+    while i < %s + %d do
+        local octet = i64(code[i])
+        output:push(u8(octet))
+        i += 1
+    end
+    return bytes(output)
+end]]
+    ):format(name, parameters, call, first, first, width)
+end
+
+-- Each wrapper selects one report window from the unchanged writer.
+local function object(path: string, target: native.Target, root: string): nil
+    local header = root == objectcases.HEADER
+    local whole = root == objectcases.OBJECT
+    local values = whole and objectcases.metadata(target) or header and objectcases.header(target) or objectcases.rows()
+    local raw = whole and objectcases.expectedObject(target)
+        or header and objectcases.expectedHeader(target)
+        or objectcases.expectedRows()
+    local call = whole and "machobject.write(text, values)"
+        or header and "objectheader.encode(values)"
+        or "objectrows.encode(values)"
+    local parameters = whole and "text: Span<u8>, values: Array<i64>" or "values: Array<i64>"
+    local files = realmodules.capture(root)
+    local body = {"import " .. root}
+    local probes: {macho.Probe} = {}
+    local expected: {string} = {}
+    local width = WINDOW
+    for first = 0, #raw - 1, width do
+        local bytes_ = raw:sub(first + 1, first + width)
+        local name = "window" .. tostring(first)
+        body[#body + 1] = window(name, parameters, call, tostring(first), #bytes_)
+        local probe = result("driver." .. name, 0, 0, #bytes_)
+        if whole then
+            probe.byteSpan = objectcases.TEXT
+            probe.ys = values
+        else
+            probe.xs = values
+        end
+        probes[#probes + 1] = probe
+        expected[#expected + 1] = report(bytes_, whole and 5 or 2)
+    end
+    files.driver = table.concat(body, "\n")
+    local work = workspace.open("driver", target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    local batch = whole and 1 or 2
+    for i = 1, #probes, batch do
+        local pair = {probes[i]}
+        local output = expected[i]
+        if batch == 2 and i < #probes then
+            pair[2] = probes[i + 1]
+            output ..= expected[i + 1]
+        end
+        local exe = link.update(
+            path .. (whole and "_object_" or header and "_header_" or "_rows_") .. tostring(i),
+            revision,
+            pair,
+            nil
+        )
+        link.verify(exe)
+        arrayprobes.launch(exe.path, output)
+    end
+    workspace.close(work)
+end
+
+-- The prefix spans several reports. Release its temporary buffer in
+-- the caller and the returned window in the entry probe.
+local function runtime(
+    path: string,
+    target: native.Target,
+    root: string,
+    value: integer,
+    bytes_: string,
+    count: integer
+): nil
+    local files = realmodules.capture(root)
+    local arm = target == "arm64"
+    local width = WINDOW
+    local module = root:sub(#"compiler.edit." + 1)
+    local call = module .. (arm and ".arm(value)" or ".x64(value)")
+    files.driver = "import " .. root .. "\n" .. window("window", "value: i64, first: i64", call, "first", width)
+    local work = workspace.open("driver", target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    assert(#bytes_ >= 2 * width)
+    for offset = 0, #bytes_ - 1, 2 * width do
+        -- Slide the final pair back when the last window is partial.
+        local first = math.min(offset, #bytes_ - 2 * width)
+        local left = result("driver.window", value, first, width)
+        local right = result("driver.window", value, first + width, width)
+        left.countFrees, right.countFrees = count == 1, count == 1
+        local output = path .. "_" .. module .. "_" .. tostring(count) .. "_" .. tostring(first)
+        local exe = link.update(output, revision, {left, right}, nil)
+        link.verify(exe)
+        if root == prefixcases.ROOT then
+            installedPrefix(exe, arm, count, bytes_)
+        end
+        local a = bytes_:sub(first + 1, first + width)
+        local b = bytes_:sub(first + width + 1, first + 2 * width)
+        arrayprobes.launch(exe.path, report(a, 2 * count) .. report(b, 2 * count))
+    end
+    workspace.close(work)
+end
+
+local function releases(path: string, target: native.Target): nil
+    local files = realmodules.capture(releasecases.ROOT)
+    files.driver = [[import compiler.edit.releasebytes
+export function fill(n: i64): bytes
+    local output: Array<u8> = {}
+    while #output < n do
+        output:push(u8(7))
+    end
+    return bytes(output)
+end]]
+    local work = workspace.open("driver", target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    for i, case in ipairs(releasecases.cases()) do
+        local probe = result(case.name, case.count, 0, #case.bytes_)
+        probe.countFrees = case.count == 1
+        local exe = link.update(path .. "_release_" .. tostring(i), revision, {probe}, nil)
+        link.verify(exe)
+        arrayprobes.launch(exe.path, report(case.bytes_, case.count))
+        if case.target == target then
+            -- The stub just executed to release its own returned bytes.
+            -- Only the linker-patched call field can differ.
+            local offset = exe.start + arrayabi.FREE
+            local linked = exe.contents:sub(offset + 1, offset + #case.bytes_)
+            local emitted = link.read(exe.path .. ".out"):sub(PAYLOAD + 1, PAYLOAD + #case.bytes_)
+            local field = case.relocation
+            assert(linked:sub(1, field) == emitted:sub(1, field))
+            assert(linked:sub(field + 5) == emitted:sub(field + 5) and linked ~= emitted)
+        end
+    end
+    -- A partial last word makes the x64 copy longer than a short branch.
+    for _, width in ipairs({WINDOW - 1, WINDOW, arraycode.CAPTURE_LIMIT - 1, arraycode.CAPTURE_LIMIT}) do
+        local exact = result("driver.fill", width, 0, width)
+        local mismatch = result("driver.fill", width - 1, 0, width)
+        local exe = link.update(path .. "_capture_" .. tostring(width), revision, {exact, mismatch}, nil)
+        link.verify(exe)
+        local skipped = arrayprobes.record(
+            width - 1,
+            task.DONE,
+            0,
+            1
+        ) .. packedfields.wide(7) .. string.rep("\0", (width + 7) // 8 * 8)
+        arrayprobes.launch(exe.path, report(string.rep("\7", width)) .. skipped)
+    end
+    workspace.close(work)
+end
+
 local function boundaries(path: string, r: session.Revision, files: modules.Sources): nil
     local graphs: {[string]: control.Graph} = {}
-    for _, d in ipairs(modules.resolve("driver", files)) do
-        if d.name == ENTRY then
-            continue
+    for _, root in ipairs({ROOT, "compiler.edit.armfields"}) do
+        for _, d in ipairs(modules.resolve(root, files)) do
+            local graph = sourcegraph.lower(d)
+            control.verify(graph, {})
+            graphs[d.name] = graph
         end
-        local graph = sourcegraph.lower(d)
-        control.verify(graph, {})
-        graphs[d.name] = graph
     end
     local probes: {macho.Probe} = {}
     local expected = ""
 
-    local function check(fn: string, distance: integer, field: integer, instruction: integer?): nil
+    local function check(fn: string, distance: integer, field: integer, instruction: integer?): integer
         local name = (fn == "scaled" or fn == "indexed") and "compiler.edit.armfields." .. fn or ROOT .. "." .. fn
         local value, site = evaluator.evaluate(assert(graphs[name]), distance, field, noCall)
         if instruction ~= nil then
@@ -45,7 +243,9 @@ local function boundaries(path: string, r: session.Revision, files: modules.Sour
             assert(session.failure(r, name, site):find("assertion failed", 1, true))
         end
         expected ..= arrayprobes.record(value, site == 0 and task.DONE or task.ASSERTION, site)
-        probes[#probes + 1] = {name = name, x = distance, y = field, mode = "finish", report = true}
+        probes[#probes + 1] = {name = name, x = distance, y = field, mode = "finish", report = true, countFrees = true}
+
+        return site
     end
 
     local function run(group: string): nil
@@ -65,62 +265,91 @@ local function boundaries(path: string, r: session.Revision, files: modules.Sour
     check("indexed", 0, -1)
     run("_offsets")
 
-    check("armTransfer", -134217728, 0, 0x16000000)
-    check("armTransfer", 134217724, 1, 0x95ffffff)
-    check("armTransfer", -134217732, 0)
-    check("armTransfer", 134217728, 1)
-    check("armTransfer", -2, 0)
-    run("_b")
-    check("armConditional", -1048576, 1, 0x54800001)
-    check("armConditional", 1048572, 0, 0x547fffe0)
-    check("armConditional", -1048580, 0)
-    check("armConditional", 1048576, 1)
-    check("armConditional", 3, 0)
-    run("_cond")
+    for i, case in ipairs(registercases.cases()) do
+        local name = registercases.ROOT .. "." .. case.name
+        probes[#probes + 1] = result(name, case.x, case.y, #case.bytes_)
+        expected ..= report(case.bytes_)
+        if #probes == 2 then
+            run("_register_" .. tostring(i))
+        end
+    end
+    if #probes > 0 then
+        run("_register_last")
+    end
 
-    -- x64 displacements start at the end of each instruction.
-    check("x64Transfer", -2147483643, 0, 0x80000000e9)
-    check("x64Transfer", 2147483652, 1, 0x7fffffffe8)
-    check("x64Transfer", -2147483644, 1)
-    check("x64Transfer", 2147483653, 0)
-    check("x64Conditional", -2147483642, 5, 0x80000000850f)
-    check("x64Conditional", 2147483653, 4, 0x7fffffff840f)
-    check("x64Conditional", -2147483643, 5)
-    check("x64Conditional", 2147483654, 4)
-    run("_near")
-    check("x64Short", -126, 0xeb, 0x80eb)
-    check("x64Short", 129, 0x75, 0x7f75)
-    check("x64Short", -127, 0xeb)
-    check("x64Short", 130, 0x75)
-    run("_short")
+    local values, batch = branchcases.batch()
+    local patch = result(branchcases.PATCH .. ".encode", 0, 0, #batch)
+    patch.xs = values
+    probes, expected = {patch}, report(batch)
+    run("_placement")
+
+    for i, case in ipairs(branchcases.cases()) do
+        local name = branchcases.ROOT .. "." .. case.name
+        local site = check(case.name, case.distance, case.field, case.instruction)
+        local width: integer? = nil
+        local row = ""
+        if case.instruction then
+            local bytes_ = branchcases.expected(case)
+            width, row = #bytes_, report(bytes_)
+        else
+            local routed = arrayprobes.routedSite(r, name, ROOT .. "." .. case.name, site)
+            row = arrayprobes.record(0, task.ASSERTION, routed) .. packedfields.wide(0)
+        end
+        probes = {result(name, case.distance, case.field, width), probes[1]}
+        expected = row .. expected
+        run("_instruction_" .. tostring(i))
+    end
 end
 
 local function build(target: native.Target): nil
     local path = ".nupp/selfhost_" .. target
-    local files = realmodules.capture(ROOT)
+    for count = 0, 1 do
+        runtime(path, target, prefixcases.ROOT, count, prefixcases.expected(target, count), count)
+    end
+    runtime(path, target, digeststubs.ROOT, frame.ARRAY_RESULT, digeststubs.expected(target), 1)
+    runtime(path, target, filewriters.READER, frame.ARRAY_RESULT, filewriters.reader(target), 1)
+    runtime(path, target, filewriters.PUBLISHER, filewriters.MODE, filewriters.publisher(target), 1)
+    object(path, target, objectcases.HEADER)
+    object(path, target, objectcases.ROWS)
+    object(path, target, objectcases.OBJECT)
+    releases(path, target)
     local encoder = target == "arm64" and "armTransfer" or "x64Transfer"
-    files["compiler.edit.armfields"] = realmodules.read("compiler.edit.armfields")
-    files.driver = "import compiler.edit.armfields\nimport compiler.edit.branches\nconst encode = branches."
+    local files = realmodules.captureAll({branchcases.ROOT, branchcases.PATCH, splicecases.ROOT, registercases.ROOT})
+    files.driver = "import compiler.edit.registerbytes\nimport compiler.edit.armfields\nimport compiler.edit.branchbytes\nimport compiler.edit.branchpatch\nimport compiler.edit.branchsplice\nimport compiler.edit.branches\nconst encode = branches."
         .. encoder
         .. "\nexport function transfer(d: i64, link: i64): i64 return encode(d, link) end"
     local w = workspace.open("driver", target, 1)
     local first = assert(workspace.refresh(w, files))
     boundaries(path, first, files)
 
+    local template, rows, placed = splicecases.sample(target, 2048)
+    local sample = result(splicecases.ENTRY, 0, 0, #placed)
+    sample.byteSpan, sample.ys = template, rows
+    local image = link.update(path .. "_splice", first, {sample}, nil)
+    link.verify(image)
+    arrayprobes.launch(image.path, report(placed))
+
     local index = assert(first.index)
     local slot = assert(index.byName[ENTRY])
-    local distance = assert(index.slots[ROOT .. "." .. encoder]) - assert(index.slots[ENTRY])
+    local source = assert(index.slots[ENTRY])
+    local destination = assert(index.slots[ROOT .. "." .. encoder])
+    local distance = destination - source
     assert(distance < 0)
     local jump = first.entries[slot].code
     assert(jump == native.jump(target, distance, false))
-    local probes: {macho.Probe} = {{name = ENTRY, x = distance, y = 0, mode = "finish", report = true}}
-    local expected = seedpad.pad(jump, 8) .. packedfields.wide(task.DONE) .. string.rep("\0", 24)
+    local placement = result(splicecases.ENTRY, 0, 0, #jump)
+    placement.byteSpan = native.branchSpace(target == "arm64", true)
+    placement.ys = {source, #jump, 0, destination, 0}
+    local probes: {
+        macho.Probe
+    } = {placement, {name = ENTRY, x = distance, y = 0, mode = "finish", report = true, countFrees = true}}
+    local expected = report(jump) .. padding.pad(jump, 8) .. packedfields.wide(task.DONE) .. string.rep("\0", 24)
 
     local function emit(revision: session.Revision, suffix: string): string
         local exe = link.update(path .. suffix, revision, probes, nil)
         link.verify(exe)
         arrayprobes.launch(exe.path, expected)
-        return link.read(exe.path .. ".out"):sub(1, #jump)
+        return link.read(exe.path .. ".out"):sub(PAYLOAD + 1, PAYLOAD + #jump)
     end
 
     -- Relink from the emitted bytes, preserving the first snapshot.
@@ -129,6 +358,7 @@ local function build(target: native.Target): nil
     second.entries[slot] = table.clone(first.entries[slot])
     second.entries[slot].code = emit(first, "_first")
     assert(emit(second, "_second") == jump)
+    workspace.close(w)
     print("branch_encoder", target, #first.checked - 1, distance, #jump)
 end
 

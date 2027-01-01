@@ -351,6 +351,17 @@ local record Libraries
         --- @return one code per selected character
         byte: @nosuspend function(s: string, i: number?, j: number?): ...integer,
 
+        --- Returns the byte of `s` at the zero-based offset `at`.
+        ---
+        --- The result is never nil, and the offset counts from zero in every
+        --- edition.
+        ---
+        --- @param s the string to read
+        --- @param at the zero-based offset of the byte
+        --- @return the byte, 0 to 255
+        --- @raises string when `at` is negative or past the last byte
+        byteat: @nosuspend function(s: string, at: integer): integer,
+
         --- Builds a string from the given character codes.
         ---
         --- @param ... the character codes, each 0 through 255
@@ -685,13 +696,13 @@ local record Libraries
         --- @return the time, in the system's own epoch-based encoding
         time: function(spec: table?): number,
 
-        --- Returns a filename for a temporary file.
+        --- Creates an empty temporary file and returns its name.
         ---
-        --- On POSIX systems, this also creates an empty file to reserve the name.
-        --- Open the file separately and remove it with `os.remove` when finished.
-        --- Use `io.tmpfile` when only a file handle is needed.
+        --- The name is never handed out twice, because the file exists when this
+        --- returns. Remove it with `os.remove` when finished. Use `io.tmpfile`
+        --- when only a file handle is needed.
         ---
-        --- @return the temporary file name
+        --- @return the new file's name
         tmpname: function(): string
     }
 end

@@ -2,13 +2,11 @@
 -- enter the ordered decision diagram. A call is an opaque terminal.
 import compiler.edit.budgetfactory
 import compiler.edit.rows
-import compiler.edit.cons
+import compiler.edit.bdd
 import compiler.edit.indexfactory
-import compiler.edit.interning
-import compiler.edit.nodekey
 import compiler.edit.ir
-import compiler.edit.capacity
 import compiler.edit.limits
+import compiler.edit.nodekey
 
 export type Input = {
     parameter: integer,
@@ -28,16 +26,11 @@ export type Plan = {
     root: integer,
     exhausted: boolean
 }
-local type Owner = {
-    plan: Plan,
-    unique: interning.Index,
+local type Atoms = {
     atoms: {Node},
     atomIds: {[string]: integer},
     ranks: {string},
-    variables: {integer},
-    computed: {[integer]: integer},
-
-    share: boolean
+    diagram: bdd.Diagram
 }
 
 local function identity(value: Input): string
@@ -52,7 +45,7 @@ end
 
 -- Intern each typed test or terminal once. IDs are local to construction.
 -- Variable order depends only on the predicate, never on discovery order.
-local function atom(o: Owner, n: Node, operand: integer): integer
+local function atom(o: Atoms, n: Node, operand: integer): integer
     local kind = operand == ir.TEXT and "text:" or operand == ir.BOOL and "boolean:" or "i64:"
     local key = kind .. n.order .. ":" .. identity(n.left) .. ":" .. identity(n.right) .. ":" .. n.target
     local prior = o.atomIds[key]
@@ -69,120 +62,19 @@ local function atom(o: Owner, n: Node, operand: integer): integer
     return id
 end
 
-local function intern(o: Owner, variable: integer, yes: integer, no: integer): integer?
-    local nodes = o.plan.nodes
-    local id = #nodes + 1
-    if o.share then
-        if yes ~= 0 and yes == no then
-            return yes
-        end
-        local prior = cons.intern(o.unique, variable, yes, no, id)
-        if prior ~= id then
-            return prior
-        end
-        if id > capacity.NODES then
-            return nil
-        end
-    end
-    local n = o.atoms[variable]
-    o.variables[id] = variable
-    nodes[id] = {order = n.order, left = n.left, right = n.right, target = n.target, yes = yes, no = no}
+-- Keep the source-order candidate. If a shared construction runs out
+-- of work it can be returned directly, without decoding the body twice.
+local function decode(b: rows.Body, pool: Atoms?): Plan
+    local nodes: {Node} = {}
 
-    return id
-end
-
-local function restrict(o: Owner, id: integer, first: integer, side: boolean): integer
-    if o.variables[id] ~= first then
-        return id
-    end
-    local n = o.plan.nodes[id]
-
-    return side and n.yes or n.no
-end
-
--- Shannon expansion on the least predicate. Repeated predicates vanish
--- even when their two source occurrences are separated by another test.
-local function selectNode(o: Owner, test: integer, yes: integer, no: integer): integer?
-    if not o.share then
-        return intern(o, test, yes, no)
-    end
-    if not cons.charge(o.unique.budget) then
-        return nil
-    end
-    if yes == no then
-        return yes
-    end
-    -- The unique table shares the result. This separate computed table
-    -- avoids expanding an identical if-then-else subproblem twice.
-    local key = nodekey.triple(test, yes, no)
-    local cached = o.computed[key]
-    if cached then
-        return cached
-    end
-    local a, b = o.variables[yes], o.variables[no]
-    local first = o.ranks[a] < o.ranks[b] and a or b
-    local result: integer?
-    if o.ranks[test] <= o.ranks[first] then
-        result = intern(o, test, restrict(o, yes, test, true), restrict(o, no, test, false))
-    else
-        local positive = selectNode(o, test, restrict(o, yes, first, true), restrict(o, no, first, true))
-        if positive == nil then
-            return nil
-        end
-        local negative = selectNode(o, test, restrict(o, yes, first, false), restrict(o, no, first, false))
-        if negative == nil then
-            return nil
-        end
-        result = intern(o, first, positive, negative)
-    end
-    if result ~= nil then
-        o.computed[key] = result
-    end
-
-    return result
-end
-
--- Reduction can leave dead intermediate cofactors in the unique table.
--- Visit only the final root, numbering children before parents in a fixed
--- order. Dead predecessors must never enter the native flags meet.
-local function reachable(plan: Plan): Plan
-    local ids: {[integer]: integer}, nodes: {Node} = {}, {}
-
-    local function visit(old: integer): integer
-        local known = ids[old]
-        if known then
-            return known
-        end
-        local node = plan.nodes[old]
-        if node.yes ~= 0 then
-            local yes = visit(node.yes)
-            local no = visit(node.no)
-            node.yes, node.no = yes, no
-        end
+    local function append(n: Node, operand: integer): nil
         local id = #nodes + 1
-        nodes[id], ids[old] = node, id
-
-        return id
+        nodes[id] = n
+        if pool then
+            pool.diagram.source[id] = nodekey.triple(atom(pool, n, operand), n.yes, n.no)
+        end
     end
 
-    local root = visit(plan.root)
-
-    return {nodes = nodes, root = root, exhausted = false}
-end
-
-local function build(b: rows.Body, share: boolean, collide: boolean, budget: integer): Plan?
-    local plan: Plan = {nodes = {}, root = 0, exhausted = false}
-    local o: Owner = {
-        computed = {},
-        plan = plan,
-        unique = indexfactory.new(budgetfactory.new(budget), collide),
-        atoms = {},
-        atomIds = {},
-        ranks = {},
-        variables = {},
-        share = share
-    }
-    local roots: {integer} = {}
     local values: {Input} = {}
     for i = 1, b.arity do
         values[i] = {parameter = i - 1, literal = 0}
@@ -206,18 +98,20 @@ local function build(b: rows.Body, share: boolean, collide: boolean, budget: int
                 elseif order == "eq" and identity(y) < identity(x) then
                     x, y = y, x
                 end
-                local test: Node = {order = order, left = x, right = y, target = target, yes = 0, no = 0}
+                -- Blocks have zero-based forward successors. Decode them
+                -- in reverse order so both child indices are already final.
                 local edge = b.operations[i + 1].y
-                local root = selectNode(
-                    o,
-                    atom(o, test, b.types[op.x + 1]),
-                    roots[b.edges[edge + 1] + 1],
-                    roots[b.edges[edge + 2] + 1]
+                append(
+                    {
+                        order = order,
+                        left = x,
+                        right = y,
+                        target = target,
+                        yes = #b.blocks - b.edges[edge + 1],
+                        no = #b.blocks - b.edges[edge + 2]
+                    },
+                    b.types[op.x + 1]
                 )
-                if root == nil then
-                    return nil
-                end
-                roots[id] = root
                 break
             elseif op.kind == ir.CALL or op.kind == ir.RETURN then
                 local call = op.kind == ir.CALL
@@ -227,44 +121,88 @@ local function build(b: rows.Body, share: boolean, collide: boolean, budget: int
                     or op.y == ir.PRESENT and "present"
                     or op.y == ir.ABSENT and "absent"
                     or ""
-                local root = intern(
-                    o,
-                    atom(
-                        o,
-                        {
-                            order = call and "call" or "return",
-                            left = call and zero or values[op.x + 1],
-                            right = zero,
-                            target = target,
-                            yes = 0,
-                            no = 0
-                        },
-                        call and ir.I64 or b.types[op.x + 1]
-                    ),
-                    0,
-                    0
+                append(
+                    {
+                        order = call and "call" or "return",
+                        left = call and zero or values[op.x + 1],
+                        right = zero,
+                        target = target,
+                        yes = 0,
+                        no = 0
+                    },
+                    call and ir.I64 or b.types[op.x + 1]
                 )
-                if root == nil then
-                    return nil
-                end
-                roots[id] = root
                 break
             end
         end
     end
-    plan.root = roots[1]
+    assert(#nodes == #b.blocks)
 
-    return share and reachable(plan) or plan
+    return {nodes = nodes, root = #nodes, exhausted = false}
+end
+
+-- Compare the same typed rank strings once, before Shannon expansion.
+-- Equal strings keep equal ranks. Discovery order never breaks a tie.
+local function rank(d: bdd.Diagram, ranks: {string}): nil
+    local sorted = table.clone(ranks)
+    table.sort(sorted)
+    local positions: {[string]: integer} = {}
+    for i, key in ipairs(sorted) do
+        positions[key] = i
+    end
+    for i, key in ipairs(ranks) do
+        d.ranks[i] = assert(positions[key])
+    end
+end
+
+local function ordered(pool: Atoms, collide: boolean, budget: integer): Plan?
+    local d = pool.diagram
+    rank(d, pool.ranks)
+    local index = indexfactory.new(budgetfactory.new(budget), collide)
+    local root = bdd.build(d, index)
+    if root == 0 then
+        return nil
+    end
+    local nodes: {Node} = {}
+    for i, row in ipairs(d.order) do
+        local n = pool.atoms[row >> 40]
+        nodes[
+            i
+        ] = {
+            order = n.order,
+            left = n.left,
+            right = n.right,
+            target = n.target,
+            yes = (row >> 20) & 1048575,
+            no = row & 1048575
+        }
+    end
+
+    return {nodes = nodes, root = root, exhausted = false}
+end
+
+export function candidates(b: rows.Body, share: boolean, collide: boolean, budget: integer): (Plan, Plan?)
+    assert(not b.framed, "a decision cannot cross an effect")
+    -- Every terminal or test consumes at least one unit, even a hit.
+    -- This also bounds every source ID packed into a node key.
+    local units = limits.budget(budget)
+    if not share or #b.blocks > units then
+        local raw = decode(b, nil)
+        raw.exhausted = share
+        return raw, nil
+    end
+    local pool: Atoms = {atoms = {}, atomIds = {}, ranks = {}, diagram = bdd.new()}
+    local raw = decode(b, pool)
+    local result = ordered(pool, collide, units)
+    if result then
+        return result, result.nodes[result.root].yes ~= 0 and raw or nil
+    end
+    raw.exhausted = true
+
+    return raw, nil
 end
 
 export function reduce(b: rows.Body, share: boolean, collide: boolean, budget: integer): Plan
-    assert(not b.framed, "a decision cannot cross an effect")
-    local result = build(b, share, collide, limits.budget(budget))
-    if result then
-        return result
-    end
-    local original = assert(build(b, false, false, 0))
-    original.exhausted = true
-
-    return original
+    local plan = candidates(b, share, collide, budget)
+    return plan
 end

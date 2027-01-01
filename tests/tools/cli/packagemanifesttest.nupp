@@ -1,5 +1,6 @@
 -- A `package.nupp`: what its one `Manifest` value may hold, where it says a
 -- mistake was written, and which file names a package root.
+import compiler.filepath
 import assert
 
 local loader: any = require
@@ -24,8 +25,8 @@ local function inDirectory(files: {[string]: string}, body: function(directory: 
     local directory = held:tostring()
     local ok, problem = pcall(function(): nil
         for name, content in pairs(files) do
-            assert(fs.mkdir(fs.dirname(fs.join(directory, name))))
-            assert(fs.writeFile(fs.join(directory, name), content))
+            assert(fs.mkdir(filepath.dirname(filepath.join(directory, name))))
+            assert(fs.writeFile(filepath.join(directory, name), content))
         end
         body(directory)
     end)
@@ -137,7 +138,7 @@ function suite.theManifestMarksItsPackageRootAndIsNoModuleOfIt(): nil
     inDirectory(files, function(directory: string): nil
         assert.eq(packagemanifest.named(directory), "package.nupp", "package.nupp is read before nupp.lua")
         assert.eq(assert(manifest.load(directory)).name, "outer")
-        assert.eq(packagemanifest.located(fs.join(directory, "tools")), nil, "a module may be named package")
+        assert.eq(packagemanifest.located(filepath.join(directory, "tools")), nil, "a module may be named package")
         local env = projectenv.new(directory, {cache = false})
         assert.eq((env.config as any).name, "outer")
         local listed: {[string]: boolean} = {}

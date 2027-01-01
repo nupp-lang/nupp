@@ -1,9 +1,27 @@
+import assert
 import compiler.edit.binary
 import compiler.edit.modules
 import compiler.edit.store
 import compiler.edit.workspace
 
 local M = {}
+
+function M.declaredSignature(): nil
+    local head = [[export type Left = i64
+export type Right = i64
+export function size(x: Left): i64 ]]
+    local text = head .. "return x end"
+    local work = workspace.open("reader", "arm64", 1)
+    assert(workspace.refresh(work, {reader = text}))
+    local body = modules.prepareEdit("reader", head .. "-- body only\nreturn 1 end", work.units)
+    assert(#assert(body.changes) == 1)
+    -- Equal machine widths do not make different declared types the same signature.
+    for _, change in ipairs({"x: Right", "x: i64"}) do
+        local source = text:gsub("x: Left", change)
+        assert(not modules.prepareEdit("reader", source, work.units).changes)
+    end
+    workspace.close(work)
+end
 
 function M.reuseAndEviction(): nil
     local files: modules.Sources = {
@@ -28,9 +46,11 @@ export function get(x: i64): i64 return x end]],
     assert(workspace.refresh(w, files))
     assert(table.concat(w.parsed) == "right" and table.concat(w.bound) == "right")
     assert(w.units.app == app and w.units.left == left)
+    local right = assert(w.units.right)
     files.settings = "export const VALUE: i64 = 3"
     local changed = assert(workspace.refresh(w, files))
-    assert(table.concat(w.parsed) == "settings" and table.concat(w.bound, ",") == "settings,left,right")
+    assert(table.concat(w.parsed) == "settings" and table.concat(w.bound, ",") == "settings,left")
+    assert(w.units.right == right)
     assert(w.units.app == app and assert(w.units.left).syntax == left.syntax)
     assert(table.concat(changed.checked) == "left.get")
     assert(left.declarations[1].body[1].left.text == "1")
@@ -45,6 +65,51 @@ export function get(x: i64): i64 return x end]],
     assert(table.concat(w.parsed, ",") == "app,left,settings,right")
     workspace.close(w)
     assert(next(w.units) == nil and #w.parsed == 0 and #w.bound == 0)
+end
+
+-- The dictionary belongs to a source revision. Strings and comments
+-- are not names. A type-only import has no access to constant values.
+function M.changedValues(): nil
+    local first = [[export type Index = i64
+export const LONG_CONSTANT: string = "a"]]
+    local second = first:gsub([["a"]], [["longer"]])
+    local files: modules.Sources = {
+        app = "import read import skipped import typed",
+        data = first,
+        read = [[import data
+export function count(x: i64): i64 return #data.LONG_CONSTANT end]],
+        skipped = [[import data -- LONG_CONSTANT
+const label = "LONG_CONSTANT"
+export function width(x: i64): i64 return #label end]],
+        typed = [[import data.{Index}
+export function id(LONG_CONSTANT: Index): i64 return LONG_CONSTANT end]]
+    }
+    local base = modules.stage("app", files, {})
+    files.data = second
+    local edit = modules.stage("app", files, base.units)
+    assert(table.concat(edit.bound, ",") == "data,read")
+    assert(edit.units.typed == base.units.typed and edit.units.skipped == base.units.skipped)
+    assert(edit.declarations[1].body[1].left.text == "6")
+    assert(base.declarations[1].body[1].left.text == "1")
+    local warm = modules.stage("app", files, edit.units)
+    assert(#warm.bound == 0)
+    files.data = second .. "\nexport const OTHER: i64 = 7"
+    local added = modules.stage("app", files, edit.units)
+    assert(table.concat(added.bound) == "data")
+    files.data = "export type Index = i64"
+    assert.raises(function()
+        modules.stage("app", files, added.units)
+    end)
+    files.data = first
+    local restored = modules.stage("app", files, added.units)
+    assert(table.concat(restored.bound, ",") == "data,read")
+    assert(restored.declarations[1].body[1].left.text == "1")
+    files.skipped = assert(files.read)
+    local other = modules.stage("app", files, restored.units)
+    files.data = second
+    local both = modules.stage("app", files, other.units)
+    assert(table.concat(both.bound, ",") == "data,read,skipped")
+    assert(both.declarations[2].body[1].left.text == "6")
 end
 
 function M.transactionalRebinding(): nil
@@ -62,7 +127,9 @@ end]],
     local app = assert(units.app)
     for _, bad in ipairs({"import app", "import missing", "const INDEX: i64 = 2"}) do
         files.settings = bad
-        assert(not pcall(workspace.refresh, w, files))
+        assert.raises(function()
+            workspace.refresh(w, files)
+        end)
         assert(w.current == first and w.units == units and w.parsed == parsed and w.bound == bound)
     end
     files.settings = "export const INDEX: i64 = 2"
@@ -139,8 +206,10 @@ export function run(x: i64): i64 return mid.run(x) end]]
         "const bad = #limit",
         "const bad: i64 = 9223372036854775808"
     }) do
-        local ok, err = pcall(workspace.edit, w, "mid", base .. "\n" .. invalid)
-        assert(not ok and tostring(err):match("^7:%d+: "), tostring(err))
+        local err = assert.raises(function()
+            workspace.edit(w, "mid", base .. "\n" .. invalid)
+        end)
+        assert(tostring(err):match("^7:%d+: "), tostring(err))
         assert(w.current == rebound and w.units == units and w.files.mid == base)
     end
 end

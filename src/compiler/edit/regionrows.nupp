@@ -1,0 +1,33 @@
+-- IDs count structured headers. Boundaries count actions and are
+-- exclusive, so a loop or an empty else has equal boundaries.
+export type Columns = {
+    headers: {integer},
+    alternates: {integer},
+    finishes: {integer}
+}
+
+export function new(): Columns
+    return {headers = {}, alternates = {}, finishes = {}}
+end
+
+export function open(rows: Columns, header: integer): integer
+    local row = #rows.headers + 1
+    assert(header >= row)
+    local pending: integer = 0
+    rows.headers[row] = header
+    rows.alternates[row] = pending
+    rows.finishes[row] = pending
+
+    return row
+end
+
+export function split(rows: Columns, id: integer, alternate: integer): nil
+    assert(rows.alternates[id] == 0 and rows.headers[id] < alternate)
+    rows.alternates[id] = alternate
+end
+
+export function close(rows: Columns, id: integer, finish: integer): nil
+    assert(rows.alternates[id] > 0 and rows.alternates[id] <= finish)
+    assert(rows.finishes[id] == 0)
+    rows.finishes[id] = finish
+end

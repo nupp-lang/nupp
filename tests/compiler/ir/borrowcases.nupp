@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
@@ -37,7 +38,9 @@ function M.resumeSlots(): nil
     assert(helper.slot == 1 and forward.slot == 2 and reverse.slot == 3)
     for _, g in ipairs({forward, reverse}) do
         assert(control.verify(g, contract).calls)
-        assert(not pcall(control.verify, g, {[POSITION] = 1}))
+        assert.raises(function()
+            control.verify(g, {[POSITION] = 1})
+        end)
     end
     for count = 0, 8 do
         local a, x = evaluator.evaluate(forward, 0, 0, noLeaf, {xs}, helpers)
@@ -60,7 +63,9 @@ function M.resumeSlots(): nil
     assert(read.kind == flow.LENGTH)
     read.kind = flow.CLEAR
     read.result = -1
-    assert(not pcall(control.verify, helper, {}))
+    assert.raises(function()
+        control.verify(helper, {})
+    end)
 end
 
 const LENGTH = "export function size<T>(xs: Span<T>): i64 return #xs end"
@@ -125,8 +130,10 @@ end]]
     local first = assert(workspace.refresh(w, files))
     assert(first.effects["app.run"] == session.FRAMED)
     files.sizes = CHECKED
-    local ok, message = pcall(workspace.refresh, w, files)
-    assert(not ok and tostring(message):find("possible failure in @noraise", 1, true))
+    local message = assert.raises(function()
+        workspace.refresh(w, files)
+    end)
+    assert(tostring(message):find("possible failure in @noraise", 1, true))
     assert(w.current == first)
 end
 

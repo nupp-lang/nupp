@@ -1,11 +1,12 @@
 -- Resolve constants once, keeping exact values through private bindings.
+import compiler.edit.statementrows
 import compiler.edit.digitspan
 import compiler.edit.arithmetic
+import compiler.edit.bitwise
 import compiler.edit.exact
 import compiler.edit.layouts
 import compiler.edit.literals
 import compiler.edit.source
-import compiler.edit.task
 import compiler.edit.tokens
 
 local type ConstantMap = {
@@ -14,6 +15,7 @@ local type ConstantMap = {
     values: {[string]: string}
 }
 export type RecordProducer = {
+    textField: integer?,
     managed: tokens.Managed?,
     key: string,
     width: integer,
@@ -31,6 +33,69 @@ export type Scope = {
     generics: {[string]: string}
 }
 
+export function sameRecordProducers(a: Scope, b: Scope): boolean
+    for name, layout in pairs(a.recordProducers) do
+        local other = b.recordProducers[name]
+        if not other
+            or other.key ~= layout.key
+            or other.width ~= layout.width
+            or other.textField ~= layout.textField
+            or (other.managed == nil) ~= (layout.managed == nil)
+        then
+            return false
+        end
+    end
+    for name in pairs(b.recordProducers) do
+        if not a.recordProducers[name] then
+            return false
+        end
+    end
+
+    return true
+end
+
+export function scope(): Scope
+    return {
+        strings = {},
+        types = {},
+        maps = {},
+        constants = {},
+        functions = {},
+        arrayProducers = {},
+        recordProducers = {},
+        generics = {}
+    }
+end
+
+-- Module aliases qualify source names. Producers have already been
+-- resolved to package identities before another module imports them.
+export function include(names: Scope, api: Scope, prefix: string): nil
+    for name, value in pairs(api.strings) do
+        names.strings[prefix .. name] = value
+    end
+    for name, values in pairs(api.maps) do
+        names.maps[prefix .. name] = values
+    end
+    for name, ref in pairs(api.types) do
+        names.types[prefix .. name] = ref
+    end
+    for name, value in pairs(api.constants) do
+        names.constants[prefix .. name] = value
+    end
+    for name, fn in pairs(api.functions) do
+        names.functions[prefix .. name] = fn
+    end
+    for fn, result in pairs(api.arrayProducers) do
+        names.arrayProducers[fn] = result
+    end
+    for fn, result in pairs(api.recordProducers) do
+        names.recordProducers[fn] = result
+    end
+    for name, fn in pairs(api.generics) do
+        names.generics[prefix .. name] = fn
+    end
+end
+
 local function constantValue(text: string, t: tokens.Token, names: Scope): string?
     if digitspan.decimal(t.text, 0) >= 0 then
         return exact.decimal(text, t)
@@ -44,7 +109,7 @@ local function evaluateConstant(text: string, code: {tokens.Token}, names: Scope
     local values: {string} = {}
     for _, t in ipairs(code) do
         local kind = arithmetic.classify(t.text)
-        if kind == nil then
+        if not kind and not bitwise.classify(t.text) then
             local value = constantValue(text, t, names)
             if not value then
                 tokens.reject(text, t.at, "expected an integer constant, got " .. t.text)
@@ -53,9 +118,13 @@ local function evaluateConstant(text: string, code: {tokens.Token}, names: Scope
         else
             local index = #values - 1
             local x, y = values[index], values[index + 1]
-            local a, b = literals.integer(x), literals.integer(y)
-            local result = a and b and task.compute(kind, a, b)
-            values[index] = result and tostring(result) or exact.compute(text, t, x, y)
+            if kind then
+                local a, b = literals.integer(x), literals.integer(y)
+                local result = a and b and arithmetic.compute(kind, a, b)
+                values[index] = result and tostring(result) or exact.compute(text, t, x, y)
+            else
+                values[index] = exact.bits(text, t, x, y)
+            end
             table.remove(values)
         end
     end
@@ -153,6 +222,7 @@ end
 -- neither a map value nor a writable alias, so every lookup sees that
 -- initializer. Preserve its order for both lowering and edit identity.
 export function lookup(d: source.Declaration, read: tokens.Statement, names: Scope): nil
+    d.edges = statementrows.new()
     local path, at = read.left.text, read.left.at
     local map = names.maps[path]
     if not map or not d.textInput or read.right.text ~= d.parameters[1] then
@@ -181,23 +251,17 @@ export function lookup(d: source.Declaration, read: tokens.Statement, names: Sco
         local encoded = map.stringValues and tostring(#value) .. ":" .. value or value
         parts[#parts + 1] = tostring(#key) .. ":" .. key .. encoded .. ";"
         local first = #d.body + 1
-        d.body[
-            first
-        ] = {
-            op = "==",
-            left = read.right,
-            right = {text = key, literal = key, at = at},
-            yes = first + 1,
-            no = first + 2,
-            arguments = {}
-        }
+        statementrows.append(d.edges, 0, first + 1, first + 2)
+        statementrows.append(d.edges, 0, 0, 0)
+        d.body[first] = {op = "==", left = read.right, right = {text = key, literal = key, at = at}, arguments = {}}
         local hit: tokens.Token = {text = value, at = at}
         if map.stringValues then
             hit.text, hit.literal = path, value
         end
-        d.body[first + 1] = {op = "return", left = hit, right = hit, yes = 0, no = 0, arguments = {}}
+        d.body[first + 1] = {op = "return", left = hit, right = hit, arguments = {}}
     end
+    statementrows.append(d.edges, 0, 0, 0)
     local miss: tokens.Token = {text = "nil", at = at}
-    d.body[#d.body + 1] = {op = "return", left = miss, right = miss, yes = 0, no = 0, arguments = {}}
+    d.body[#d.body + 1] = {op = "return", left = miss, right = miss, arguments = {}}
     d.inputs[#d.inputs + 1] = table.concat(parts)
 end

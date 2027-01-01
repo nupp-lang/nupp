@@ -1,5 +1,6 @@
 -- Search by name (`nupp.tools.search`): what a name declares, its uses told apart by
 -- how each reaches it, and how much has to be parsed or checked to answer.
+import compiler.filepath
 import assert
 
 local loader: any = require
@@ -175,7 +176,7 @@ local shared: any = nil
 local function projectOf(files: {[string]: string}): string
     local dir = scratchdir.make()
     for name, text in pairs(files) do
-        assert(fs.mkdir(fs.dirname(dir .. "/" .. name)))
+        assert(fs.mkdir(filepath.dirname(dir .. "/" .. name)))
         assert(fs.writeFile(dir .. "/" .. name, text))
     end
 
@@ -511,7 +512,7 @@ function M.aMissSuggestsWhatWasMeant(): nil
     assert.eq(document.diagnostics[1].code, "NUPP0003")
     local none, problem = project().find("a b", {})
     assert.isnil(none)
-    assert(tostring(problem):find("is not a name", 1, true), problem)
+    assert.contains(tostring(problem), "is not a name")
 end
 
 function M.theLibraryIsSearchedWhenTheProjectHasNothing(): nil

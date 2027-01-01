@@ -1,0 +1,244 @@
+-- Compile the file writer, check its signed output, and use those bytes
+-- and relocation rows to read all fixtures on each target.
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.fieldreader
+import compiler.edit.fileruntime
+import compiler.edit.link
+import compiler.edit.machinput
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.padding
+import compiler.edit.session
+import compiler.edit.taskabi
+import compiler.edit.workspace
+import tests.compiler.ir.filecases
+
+const word = packedfields.word
+const words = packedfields.words
+const byte = string.char
+const STACK = 4096
+const PATHS = 3072
+
+local type Case = {
+    path: string,
+    limit: integer,
+    result: integer,
+    data: string?
+}
+
+local function main(target: native.Target, cases: {Case}, base: integer): (string, {machinput.Call})
+    local arm = target == "arm64"
+    local code = arm and words({
+        0xa9bf7bfd,
+        0x910003fd,
+        0xd14007ff
+    }) or byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(STACK)
+    local data = ""
+    local calls: {machinput.Call} = {}
+
+    local function output(size: integer, payload: boolean): nil
+        code ..= native.load(target, arm and 0 or 7, 1)
+        if arm then
+            code ..= word(payload and 0x910043e1 or 0x910003e1)
+        else
+            code ..= payload and byte(0x48, 0x8d, 0x74, 0x24, 16) or byte(0x48, 0x89, 0xe6)
+        end
+        code ..= native.load(target, 2, size)
+        calls[#calls + 1] = {at = #code + (arm and 0 or 1), symbol = 5}
+        code ..= arm and word(0x94000000) or byte(0xe8, 0, 0, 0, 0)
+    end
+
+    for _, case in ipairs(cases) do
+        assert(case.limit + 1 <= STACK - 16)
+        local distance = PATHS + #data - #code
+        data ..= case.path .. "\0"
+        if arm then
+            code ..= words({0x10000000 | ((distance & 3) << 29) | (((distance >> 2) & 0x7ffff) << 5), 0x910043e1})
+        else
+            code ..= byte(0x48, 0x8d, 0x3d) .. word(distance - 7) .. byte(0x48, 0x8d, 0x74, 0x24, 16)
+        end
+        code ..= native.load(target, 2, case.limit)
+        code ..= native.jump(target, -base - #code, true)
+        code ..= arm and word(0xf90003e0) or byte(0x48, 0x89, 0x04, 0x24)
+        output(8, false)
+        local payload = case.data
+        if payload and #payload > 0 then
+            output(#payload, true)
+        end
+    end
+    code ..= arm and words({0x52800000, 0x914007ff, 0xa8c17bfd, 0xd65f03c0}) or byte(0x31, 0xc0, 0xc9, 0xc3)
+
+    return padding.pad(code, PATHS) .. data, calls
+end
+
+local function report(path: string, rev: session.Revision, probe: macho.Probe): string
+    local exe = link.update(path, rev, {probe}, nil)
+    link.verify(exe)
+    return arrayprobes.capture({exe.path})
+end
+
+-- Symbol names fit the static string probe's eight-byte payload.
+local function symbols(path: string, rev: session.Revision): {string}
+    local names: {string} = {}
+    for id = 1, fileruntime.PREFIX_CALLS do
+        local row = report(path .. "_symbol", rev, {name = filecases.ROOT .. ".name", x = id, y = 0, textResult = true})
+        local expected = fileruntime.name(id)
+        assert(
+            #expected <= 8 and row == packedfields.wide(1) .. packedfields.wide(#expected) .. padding.pad(expected, 8)
+        )
+        if id <= fileruntime.ENTRY_CALLS then
+            names[id] = row:sub(17, 16 + #expected)
+        end
+    end
+
+    return names
+end
+
+local function callRows(path: string, rev: session.Revision, arm: integer): {machinput.Call}
+    local calls: {machinput.Call} = {}
+    for _, prefix in ipairs({false, true}) do
+        local count = prefix and fileruntime.PREFIX_CALLS or fileruntime.ENTRY_CALLS
+        local read = prefix and fileruntime.prefixCall or fileruntime.entryCall
+        local name = filecases.ROOT .. (prefix and ".prefixCall" or ".entryCall")
+        for i = 0, count - 1 do
+            local row = report(path .. "_call", rev, {
+                name = name,
+                x = arm,
+                y = i,
+                mode = "finish",
+                report = true,
+                pairResult = true
+            })
+            local at, symbol = read(arm, i)
+            assert(row == arrayprobes.record(at, taskabi.DONE, 0) .. packedfields.wide(symbol))
+            if not prefix then
+                calls[i + 1] = {at = fieldreader.little(row, 0), symbol = fieldreader.little(row, 40)}
+            end
+        end
+    end
+
+    return calls
+end
+
+local function emit(target: native.Target, path: string): (string, {machinput.Call}, {string})
+    local files = realmodules.capture(filecases.ROOT)
+    files.driver = [[import compiler.edit.fileruntime
+export function window(arm: i64, first: i64): bytes
+    local output: Array<u8> = {}
+    local code: bytes = fileruntime.entry(arm)
+    local i = first
+    while i < first + 64 do
+        local octet = i64(code[i])
+        output:push(u8(octet))
+        i += 1
+    end
+    return bytes(output)
+end]]
+    local work = workspace.open("driver", target, 1)
+    local rev = assert(workspace.refresh(work, files))
+    local arm: integer = target == "arm64" and 1 or 0
+    local expected = fileruntime.entry(arm)
+    local code = ""
+    for i = 0, #expected - 1, 64 do
+        local first = math.min(i, #expected - 64)
+        local row = report(path .. "_window", rev, {
+            name = "driver.window",
+            x = arm,
+            y = first,
+            mode = "finish",
+            report = true,
+            arrayResult = "bytes",
+            reportSize = 64,
+            countFrees = true
+        })
+        local header = arrayprobes.record(64, taskabi.DONE, 0, 2) .. packedfields.wide(assert(expected:byte(first + 1)))
+        assert(row == header .. expected:sub(first + 1, first + 64))
+        code ..= row:sub(#header + 1 + i - first)
+    end
+    assert(code == expected)
+    local calls = callRows(path, rev, arm)
+    local names = symbols(path, rev)
+    workspace.close(work)
+
+    return code, calls, names
+end
+
+local function run(target: native.Target, output: string, cases: {Case}, expected: string): nil
+    local stub, calls, names = emit(target, output .. "_" .. target)
+    local body, writes = main(target, cases, #stub)
+    local relocations: {machinput.Call} = {}
+    -- The call into the stub is relative to the beginning of the atom.
+    for i = #writes, 1, -1 do
+        local call = writes[i]
+        relocations[#relocations + 1] = {at = #stub + call.at, symbol = call.symbol}
+    end
+    for _, call in ipairs(calls) do
+        relocations[#relocations + 1] = call
+    end
+    names[5] = "_write"
+    local path = output .. "_" .. target
+    link.publish(path .. ".o", machinput.write(target == "arm64", stub .. body, #stub, names, relocations))
+    assert(
+        os.execute(
+            "/usr/bin/ld -arch "
+            .. target
+            .. " -platform_version macos 13.0 13.0 -syslibroot \"$(/usr/bin/xcrun --show-sdk-path)\" -lSystem -o "
+            .. path
+            .. " "
+            .. path
+            .. ".o"
+        ) == 0
+    )
+    local sdk = assert(arrayprobes.capture({"/usr/bin/xcrun", "--show-sdk-path"}):match("([^\r\n]+)"))
+    arrayprobes.capture({
+        "/usr/bin/ld",
+        "-arch",
+        target,
+        "-platform_version",
+        "macos",
+        "13.0",
+        "13.0",
+        "-syslibroot",
+        sdk,
+        "-lSystem",
+        "-o",
+        path,
+        path .. ".o"
+    })
+    arrayprobes.capture({"/usr/bin/codesign", "--force", "--sign", "-", path})
+    assert(arrayprobes.capture({path}) == expected)
+    print(target, #stub, "runtime bytes", #cases, "file reads")
+end
+
+filecases.relocationRows()
+local scratch = assert(os.mktempdir("fileread", nil, ".nupp"))
+local output = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$")) .. "/probe"
+local source = "src/compiler/edit/branchbytes.nupp"
+local bytes_ = link.read(source)
+local empty = output .. "_empty"
+local binary = output .. "_binary"
+local missing = output .. "_missing"
+local binaryData = "a\0\255z"
+link.publish(empty, "")
+link.publish(binary, binaryData)
+local cases: {
+    Case
+} = {
+    {path = source, limit = #bytes_, result = #bytes_, data = bytes_},
+    {path = source, limit = #bytes_ - 1, result = fileruntime.TOO_LARGE},
+    {path = binary, limit = #binaryData + 1, result = #binaryData, data = binaryData},
+    {path = empty, limit = 0, result = 0},
+    {path = missing, limit = 8, result = fileruntime.OPEN_FAILED},
+    {path = "src", limit = 8, result = fileruntime.IO_FAILED},
+    {path = source, limit = -1, result = fileruntime.INVALID_LIMIT},
+    {path = source, limit = 0, result = fileruntime.TOO_LARGE}
+}
+local expected = ""
+for _, case in ipairs(cases) do
+    expected ..= packedfields.wide(case.result) .. (case.data or "")
+end
+run("arm64", output, cases, expected)
+run("x86_64", output, cases, expected)
+scratch:close()

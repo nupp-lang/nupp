@@ -105,11 +105,11 @@ function M.cliWatchCommitsAndKeepsTheLastGoodGeneration(): nil
             local status, output, stderr = runWatch(nupp, dir)
             assert.eq(status, 0, "nupp run --watch exit status: " .. stderr)
             assert.eq(output, "1\n2\n2\n2\n", "watch generation output")
-            assert(stderr:find("committed hot generation 2", 1, true), stderr)
-            assert(stderr:find("NUPP2002", 1, true), stderr)
-            assert(stderr:find("generation 2 remains running", 1, true), stderr)
-            assert(stderr:find("NUPP5001", 1, true), stderr)
-            assert(stderr:find("top-level structure changed in watched", 1, true), stderr)
+            assert.contains(stderr, "committed hot generation 2")
+            assert.contains(stderr, "NUPP2002")
+            assert.contains(stderr, "generation 2 remains running")
+            assert.contains(stderr, "NUPP5001")
+            assert.contains(stderr, "top-level structure changed in watched")
         end
     )
 end
@@ -152,7 +152,7 @@ function M.cliWatchPatchesUnderARunningLoop(): nil
         local status, output, stderr = runWatch(nupp, dir)
         assert.eq(status, 0, "nupp run --watch exit status: " .. stderr)
         assert.eq(output, "version one\nversion two\n", "the edited body runs without a restart")
-        assert(stderr:find("committed hot generation 2", 1, true), stderr)
+        assert.contains(stderr, "committed hot generation 2")
     end)
 end
 
@@ -374,7 +374,7 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement(): nil
             local status, output, stderr = runWatch(nupp, dir)
             assert.eq(status, 0, "native watch exit status: " .. stderr)
             assert.eq(output, "1\nrestart-required\n")
-            assert(stderr:find("native artifact for mini at", 1, true), stderr)
+            assert.contains(stderr, "native artifact for mini at")
         end
     )
 end

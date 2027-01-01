@@ -9,10 +9,10 @@ exact maximum. A percentile is the highest value of its bucket, capped at the
 largest, as `gates.histogram` reports it.
 ]]
 
-local EXACT_LIMIT: integer = 2048
+local EXACT_LIMIT: i64 = 2048
 
-local function width(value: integer): integer
-    local size: integer = 1
+local function width(value: i64): i64
+    local size: i64 = 1
     while value >= EXACT_LIMIT * size do
         size = size * 2
     end
@@ -20,17 +20,17 @@ local function width(value: integer): integer
     return size
 end
 
-local function lowest(value: integer): integer
+local function lowest(value: i64): i64
     return value - value % width(value)
 end
 
 --- Bucketed nanosecond frame times.
 export record Latency
-    total: integer
+    total: i64
 
-    largest: integer
+    largest: i64
 
-    _counts: {[integer]: integer}
+    _counts: Map<i64, i64>
 end
 
 function Latency.constructor(self)
@@ -40,7 +40,7 @@ function Latency.constructor(self)
 end
 
 --- Counts one frame of `value` nanoseconds.
-function Latency.record(self, value: integer): nil
+function Latency.record(self, value: i64): nil
     local bucket = lowest(math.max(value, 0))
     self._counts[bucket] = (self._counts[bucket] or 0) + 1
     self.total = self.total + 1
@@ -50,21 +50,21 @@ function Latency.record(self, value: integer): nil
 end
 
 --- The buckets, lowest first.
-function Latency.buckets(self): {integer}
-    local sorted: {integer} = {}
-    for bucket in pairs(self._counts) do
-        sorted[#sorted + 1] = bucket
+function Latency.buckets(self): Array<i64>
+    local sorted: Array<i64> = {}
+    for bucket in self._counts do
+        sorted:push(bucket)
     end
-    table.sort(sorted)
+    sorted:sort()
 
     return sorted
 end
 
 --- The value at `fraction` of the frames.
-function Latency.percentile(self, fraction: number): integer
-    local wanted = math.max(math.ceil(fraction * self.total) as integer, 1)
-    local seen: integer = 0
-    for _, bucket in ipairs(self:buckets()) do
+function Latency.percentile(self, fraction: f64): i64
+    local wanted = math.max(math.ceil(fraction * f64(self.total)) as i64, 1)
+    local seen: i64 = 0
+    for _, bucket in self:buckets() do
         seen = seen + (self._counts[bucket] or 0)
         if seen >= wanted then
             return math.min(bucket + width(bucket) - 1, self.largest)
@@ -76,20 +76,20 @@ end
 
 --- The rows as JSON: `[[value, count], ...]`.
 function Latency.rows(self): string
-    local parts: {string} = {}
+    local parts: Array<string> = {}
     local top = lowest(self.largest)
-    for _, bucket in ipairs(self:buckets()) do
+    for _, bucket in self:buckets() do
         local count = self._counts[bucket] or 0
         if bucket == top and self.total > 0 then
             count = count - 1
         end
         if count > 0 then
-            parts[#parts + 1] = "[" .. tostring(bucket) .. "," .. tostring(count) .. "]"
+            parts:push("[" .. tostring(bucket) .. "," .. tostring(count) .. "]")
         end
     end
     if self.total > 0 then
-        parts[#parts + 1] = "[" .. tostring(self.largest) .. ",1]"
+        parts:push("[" .. tostring(self.largest) .. ",1]")
     end
 
-    return "[" .. table.concat(parts, ",") .. "]"
+    return "[" .. table.concat(parts:toList(), ",") .. "]"
 end

@@ -1,3 +1,4 @@
+import compiler.filepath
 import assert
 
 local loader: any = require
@@ -429,7 +430,7 @@ end
 -- run` uses, which checks it again by that package's edition.
 local function run(src: any, edition: any): ...any
     local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}, edition = " .. edition .. "}\n"})
-    local path = fs.join(dir, "main.nupp")
+    local path = filepath.join(dir, "main.nupp")
     local result = parser.parse(src, path)
     assert.eq(#result.errors, 0, "syntax errors in test source")
     local env = envMod.new(dir)
@@ -652,7 +653,7 @@ function M.aStringMadeFromBytesIsCheckedInEditionTwo(): nil
     assert.eq(run("return string.char(104, 0xC3, 0xA9)\n", 2), "h\195\169", "valid text passes")
     local problem = raised("return string.char(104, 255)\n", 2)
     assert(problem and problem:find("invalid UTF-8", 1, true), "edition 2 refuses a byte that is not text")
-    assert(problem:find("`bytes`", 1, true), "and names bytes: " .. problem)
+    assert.contains(problem, "`bytes`", "and names bytes: " .. problem)
     assert.eq(run("return string.char(104, 255)\n", 1), "h\255", "edition 1 keeps binary data in a string")
     local buffered = "local buffer = bytes.Buffer.create()\nlocal lease = buffer:reserve(2)\n"
         .. "do\n    local span = lease:span()\n    span[%d], span[%d] = 104, %d\nend\n"
@@ -721,7 +722,7 @@ end
 
 function M.aStringReadFromAFileIsCheckedInEditionTwo(): nil
     local dir = tempProject({["text.txt"] = "caf\195\169\n", ["binary.bin"] = "a\255\n"})
-    local text, binary = fs.join(dir, "text.txt"), fs.join(dir, "binary.bin")
+    local text, binary = filepath.join(dir, "text.txt"), filepath.join(dir, "binary.bin")
 
     local function reading(path: any, how: any): any
         return (
@@ -804,8 +805,8 @@ function M.onlyThePackagesOwnModulesTakeItsEdition(): nil
         ["src/main.nupp"] = "return 1\n"
     })
     local env = envMod.new(dir, {config = {include = {"src"}, edition = 2}})
-    assert.eq(env.editionForPath(env, fs.join(dir, "src/main.nupp")), 2, "the package's module")
-    local outside = fs.join(dir, "../elsewhere/edition.nupp")
+    assert.eq(env.editionForPath(env, filepath.join(dir, "src/main.nupp")), 2, "the package's module")
+    local outside = filepath.join(dir, "../elsewhere/edition.nupp")
     assert.eq(env.editionForPath(env, outside), 1, "a module outside the package")
     remove(dir)
 end

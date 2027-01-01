@@ -1,53 +1,49 @@
-import bytes.span
-
-const f32 = math.f32
-
 export struct Transform
-    x: float32
-    y: float32
-    dx: float32
-    dy: float32
-    visible: uint8
+    x: f32
+    y: f32
+    dx: f32
+    dy: f32
+    visible: u8
 end
 
 export struct Component
-    energy: int32
-    gain: int32
+    energy: i32
+    gain: i32
 end
 
 export type Bounds = {
-    left: number,
-    right: number,
-    bottom: number,
-    top: number
+    left: f64,
+    right: f64,
+    bottom: f64,
+    top: f64
 }
 
 export type Input = {
-    x: number,
-    y: number,
-    dx: number,
-    dy: number,
-    energy: integer,
-    gain: integer
+    x: f64,
+    y: f64,
+    dx: f64,
+    dy: f64,
+    energy: i64,
+    gain: i64
 }
 
 export type Output = {
-    x: number,
-    y: number,
-    visible: integer,
-    energy: integer
+    x: f64,
+    y: f64,
+    visible: i64,
+    energy: i64
 }
 
 -- Reads x, y, dx and dy; writes x, y and visible. The visible count includes
 -- every point on an edge of the bounds.
-export function transform(exclusive rows: span.WriteSpan<Transform, "columnar">, step: float32, bounds: Bounds): integer
-    local visible: integer = 0
-    for index = 1, #rows do
-        const x = f32.add(rows[index].x, f32.mul(rows[index].dx, step))
-        const y = f32.add(rows[index].y, f32.mul(rows[index].dy, step))
+export function transform(exclusive rows: Columns<Transform>, step: f32, bounds: Bounds): i64
+    local visible: i64 = 0
+    for index = 0, #rows - 1 do
+        const x = math.f32.add(rows[index].x, math.f32.mul(rows[index].dx, step))
+        const y = math.f32.add(rows[index].y, math.f32.mul(rows[index].dy, step))
         rows[index].x = x
         rows[index].y = y
-        if x >= bounds.left and x <= bounds.right and y >= bounds.bottom and y <= bounds.top then
+        if f64(x) >= bounds.left and f64(x) <= bounds.right and f64(y) >= bounds.bottom and f64(y) <= bounds.top then
             rows[index].visible = 1
             visible += 1
         else
@@ -60,42 +56,40 @@ end
 
 -- Reads energy and gain; writes energy. This phase uses separate storage
 -- from the transform, and each row can be updated independently.
-export function update(exclusive rows: span.WriteSpan<Component, "columnar">): nil
-    for index = 1, #rows do
+export function update(exclusive rows: Columns<Component>): nil
+    for index = 0, #rows - 1 do
         rows[index].energy += rows[index].gain
     end
 end
 
 -- The caller and the worker use the same kernels. Worker input and output
 -- are plain values copied across the existing separate-state boundary.
-export function run(input: {Input}, step: number, bounds: Bounds): ({Output}, integer)
-    const transforms = table.Array.alloc(ffi.typeof<Transform>(), #input, "columnar")
-    const components = table.Array.alloc(ffi.typeof<Component>(), #input, "columnar")
-    local visible: integer = 0
-    do
-        const positions = transforms:write()
-        const energy = components:write()
-        for index, row in ipairs(input) do
-            positions[index] = Transform(row.x, row.y, row.dx, row.dy, 0)
-            energy[index] = Component(row.energy, row.gain)
-        end
-        visible = transform(positions, f32.round(step), bounds)
-        update(energy)
+export function run(input: Array<Input>, step: f64, bounds: Bounds): (Array<Output>, i64)
+    const transforms = Columns<Transform>(count = #input)
+    const components = Columns<Component>(count = #input)
+    for index, row in input do
+        transforms[index] = Transform(f32(row.x), f32(row.y), f32(row.dx), f32(row.dy), 0)
+        components[index] = Component(i32(row.energy), i32(row.gain))
     end
+    const visible = transform(transforms, f32(step), bounds)
+    update(components)
 
-    const positions = transforms:read()
-    const energy = components:read()
-    local result: {Output} = {}
-    for index = 1, #input do
-        result[
-            index
-        ] = {
-            x = positions[index].x,
-            y = positions[index].y,
-            visible = positions[index].visible,
-            energy = energy[index].energy
-        }
+    local result: Array<Output> = {}
+    for index, position in transforms do
+        result:push({
+            x = f64(position.x),
+            y = f64(position.y),
+            visible = i64(position.visible),
+            energy = i64(components[index].energy)
+        })
     end
 
     return result, visible
+end
+
+-- Only the two input rows, bounds and scalar values cross the worker boundary.
+-- Each partition owns its columns and returns its rows and local visible count.
+export function pair(first: Input, second: Input, step: f64, bounds: Bounds): (Output, Output, i64)
+    const rows, count = run({first, second}, step, bounds)
+    return rows[0], rows[1], count
 end

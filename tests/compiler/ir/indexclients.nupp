@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.allocation
 import compiler.edit.budgetfactory
@@ -31,10 +32,7 @@ export function lookup(limit: i64): i64
 end]]
 
 export function sources(): modules.Sources
-    local edition = realmodules.capture(FACTORY)
-    for name, text in pairs(realmodules.capture("compiler.edit.wordmap")) do
-        edition[name] = text
-    end
+    local edition = realmodules.captureAll({FACTORY, "compiler.edit.wordmap"})
     edition["compiler.edit.budgetfactory"] = realmodules.read("compiler.edit.budgetfactory")
     edition[ROOT] = PROGRAM
 
@@ -79,7 +77,9 @@ export function adoption(): nil
             assert(descriptor.kind == flow.PUSH)
             local zero = descriptor.x
             descriptor.x = op.x
-            assert(not pcall(control.verify, producer, leaves))
+            assert.raises(function()
+                control.verify(producer, leaves)
+            end)
             descriptor.x = zero
             altered = true
         end
@@ -98,10 +98,15 @@ export function adoption(): nil
             caller.localRecords = {[child] = true}
             local selected = machine.select(caller, "arm64", control.verify(caller, leaves))
             local plan = allocation.allocate(selected)
-            assert(not pcall(locationcheck.check, selected, plan, constructors), "accepted a captured stack record")
+            -- Reject a captured stack record.
+            assert.raises(function()
+                locationcheck.check(selected, plan, constructors)
+            end)
             caller.localRecords = nil
             op.x = caller.body.numbers[i]
-            assert(not pcall(control.verify, caller, leaves))
+            assert.raises(function()
+                control.verify(caller, leaves)
+            end)
             op.x = child
             checked = true
         end
@@ -110,7 +115,9 @@ export function adoption(): nil
     control.verify(caller, leaves)
     for _, field in ipairs({"budget", "cells", "collide", "buckets"}) do
         local invalid = PROGRAM:gsub("seen.count", "seen." .. field, 1)
-        assert(not pcall(workspace.edit, work, ROOT, invalid))
+        assert.raises(function()
+            workspace.edit(work, ROOT, invalid)
+        end)
         assert(work.current == revision)
     end
     local original = assert(edition[FACTORY])
@@ -120,7 +127,9 @@ export function adoption(): nil
         (original:gsub("budget = budget", "budget = 0", 1))
     }) do
         assert(invalid ~= original)
-        assert(not pcall(workspace.edit, work, FACTORY, invalid))
+        assert.raises(function()
+            workspace.edit(work, FACTORY, invalid)
+        end)
         assert(work.current == revision)
     end
     workspace.close(work)

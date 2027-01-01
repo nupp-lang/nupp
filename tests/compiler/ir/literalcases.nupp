@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
@@ -190,7 +191,55 @@ end]]
     assert(invalid.status == task.BOUNDS)
 end
 
+local function masks(): nil
+    local program = [[
+const MASK = 1 << 40
+const LARGE = 1 << 128
+const HIGH = LARGE | MASK
+export const FIRST_BYTE_ARRAY: i64 = 1 | (1 << 4)
+export const BUFFER_ARRAYS: i64 = FIRST_BYTE_ARRAY | 2
+export const BIT: i64 = HIGH & MASK
+export const REST: i64 = (HIGH ~ MASK) >> 128
+export const NEG: i64 = (-LARGE | 17) + LARGE
+export const SIGN: i64 = (-1 >> 1)
+export const ORDER: i64 = 1 | 3 ~ 7 & 1 << 1 + 1 * 2
+export const CHAIN: i64 = 24 >> 2 >> 1
+export const FRACTION: i64 = ((1 << 850) - 1) >> 849
+export const FAR: i64 = 1 >> LARGE
+export const EMPTY: i64 = 0 << LARGE
+]]
+    local staged = modules.stage("mask", {mask = program}, {})
+    local values = assert(staged.units.mask).public.constants
+    assert(values.FIRST_BYTE_ARRAY == "17" and values.BUFFER_ARRAYS == "19")
+    assert(values.BIT == "1099511627776" and values.REST == "1")
+    assert(values.NEG == "17" and values.SIGN == tostring(math.maxinteger))
+    assert(values.ORDER == "3" and values.CHAIN == "3" and values.FRACTION == "1")
+    assert(values.FAR == "0" and values.EMPTY == "0")
+    for _, expression in ipairs({"1 << 63", "1 << -1", "1 >> -1", "1 << 851", "1 << (1 << 100)"}) do
+        local text = "const X: i64 = " .. expression
+        local problem = assert.raises(function()
+            modules.resolve("bad", {bad = text})
+        end)
+        assert(tostring(problem):match("^1:18: "), expression)
+    end
+
+    local root = "import flags export function load(x: i64): i64 return flags.MASK end"
+    local w = workspace.open("client", "arm64", 1)
+    local original = "export const MASK: i64 = 1 << 40"
+    local cold = assert(workspace.refresh(w, {client = root, flags = original}))
+    local edited = assert(workspace.edit(w, "flags", "export const MASK: i64 = 1 << 41"))
+    assert(edited.entries[1].key ~= cold.entries[1].key)
+    assert.raises(function()
+        workspace.edit(w, "flags", "export const MASK: i64 = 1 << 63")
+    end)
+    assert(w.current == edited)
+    local undo = assert(workspace.edit(w, "flags", original))
+    assert(#undo.checked == 0 and undo.entries[1].key == cold.entries[1].key)
+    workspace.close(w)
+end
+
 export function arithmetic(): nil
+    masks()
     local files: modules.Sources = {
         flow = "export const MAX_VALUES: i64 = 32 export const MAX_FIELDS: i64 = 24",
         frame = [[import flow
@@ -236,12 +285,16 @@ export const DENIED_WRAP: i64 = 3037000500 * 3037000500 - HALF
         [[const M: Map<string, i64> = {["x"] = HALF}]],
         "export function bad(x: i64): i64 return HALF end"
     }) do
-        assert(not pcall(modules.resolve, "bad", {bad = wide .. use}), use)
+        assert.raises(function()
+            modules.resolve("bad", {bad = wide .. use})
+        end)
     end
     local limit = "const N = " .. string.rep("9", 256)
     assert(modules.resolve("app", {app = limit .. "\nconst ZERO: i64 = N - N"}))
-    local fits, diagnostic = pcall(modules.resolve, "bad", {bad = limit .. "\nconst BIG = N + 1"})
-    assert(not fits and tostring(diagnostic):find("exceeds 256 decimal digits", 1, true))
+    local diagnostic = assert.raises(function()
+        modules.resolve("bad", {bad = limit .. "\nconst BIG = N + 1"})
+    end)
+    assert(tostring(diagnostic):find("exceeds 256 decimal digits", 1, true))
     for _, invalid in ipairs({
         "9223372036854775807 + 1",
         "-9223372036854775808 - 1",
@@ -258,11 +311,15 @@ export const DENIED_WRAP: i64 = 3037000500 * 3037000500 - HALF
         string.rep("1 + ", 150) .. "1"
     }) do
         local text = "local function f(x: i64): i64 return x end\nconst X: i64 = " .. invalid
-        local ok, reason = pcall(modules.resolve, "bad", {bad = text})
-        assert(not ok and tostring(reason):match("^2:%d+: "), invalid)
+        local reason = assert.raises(function()
+            modules.resolve("bad", {bad = text})
+        end)
+        assert(tostring(reason):match("^2:%d+: "), invalid)
     end
-    local ok, reason = pcall(modules.resolve, "bad", {bad = "const X: i64 = 1 + 9223372036854775807"})
-    assert(not ok and tostring(reason):find("1:18: integer outside signed 64-bit range", 1, true), tostring(reason))
+    local reason = assert.raises(function()
+        modules.resolve("bad", {bad = "const X: i64 = 1 + 9223372036854775807"})
+    end)
+    assert(tostring(reason):find("1:18: integer outside signed 64-bit range", 1, true), tostring(reason))
 end
 
 export function byteCapture(): nil
@@ -372,8 +429,12 @@ export function byteOffsets(): nil
             local value, site = evaluator.evaluateOptional(g, {48}, leaf, at)
             assert(value == nil and site == 0)
         end
-        assert(not pcall(evaluator.evaluateOptional, g, {48}, leaf))
-        assert(not pcall(evaluator.evaluateOptional, g, {48}, leaf, 0, 1))
+        assert.raises(function()
+            evaluator.evaluateOptional(g, {48}, leaf)
+        end)
+        assert.raises(function()
+            evaluator.evaluateOptional(g, {48}, leaf, 0, 1)
+        end)
     end
 
     local function scan(plans: {control.Graph}, input: string, at: integer, expected: integer, limit: integer?): nil
@@ -397,7 +458,9 @@ export function byteOffsets(): nil
     scan(decimal, "x0123" .. raw, 1, 5, math.maxinteger)
     scan(decimal, "x0123", 5, 5, 3)
     for _, g in ipairs(decimal) do
-        assert(not pcall(evaluator.evaluate, g, 0, 0, unreachable, {{48}}, nil, 0))
+        assert.raises(function()
+            evaluator.evaluate(g, 0, 0, unreachable, {{48}}, nil, 0)
+        end)
         local _, site = evaluator.evaluate(g, 0, 0, unreachable, {{48}}, nil, -1, 0)
         assert(site > 0)
     end
@@ -485,14 +548,18 @@ export function hexBytePairs(): nil
         if op.kind == flow.SCAN then
             found += 1
             b.names[i + 2] = "lt"
-            assert(not pcall(control.verify, g, signatures))
+            assert.raises(function()
+                control.verify(g, signatures)
+            end)
             b.names[i + 2] = "eq"
             local miss = b.operations[i + 3].y + 1
             local block = b.blocks[b.edges[miss] + 1]
             local ret = b.operations[block.first + block.count]
             local x, y = ret.x, ret.y
             ret.x, ret.y = op.result, ir.PRESENT
-            assert(not pcall(control.verify, g, signatures))
+            assert.raises(function()
+                control.verify(g, signatures)
+            end)
             ret.x, ret.y = x, y
         end
     end
@@ -508,7 +575,9 @@ export function use(xs: Span<u8>, i: i64): i64?
     local suffix = " return x end"
     assert(modules.resolve("app", {app = prefix .. "if x == nil then return nil end" .. suffix}))
     local annotated = prefix:gsub("local x =", "local x: i64 =")
-    assert(not pcall(modules.resolve, "app", {app = annotated .. "if x == nil then return nil end" .. suffix}))
+    assert.raises(function()
+        modules.resolve("app", {app = annotated .. "if x == nil then return nil end" .. suffix})
+    end)
     for _, guard in ipairs({
         "if x ~= nil then return nil end",
         "if i == nil then return nil end",
@@ -517,16 +586,24 @@ export function use(xs: Span<u8>, i: i64): i64?
         "if x == nil then return i64(xs[x]) end",
         "if x == nil then return nil else return x end"
     }) do
-        assert(not pcall(modules.resolve, "app", {app = prefix .. guard .. suffix}), guard)
+        assert.raises(function()
+            modules.resolve("app", {app = prefix .. guard .. suffix})
+        end)
     end
     -- Whether a guard is required depends on the resolved signature.
     local work = workspace.open("app", "arm64", 1)
-    assert(not pcall(workspace.refresh, work, {app = prefix .. suffix}))
+    assert.raises(function()
+        workspace.refresh(work, {app = prefix .. suffix})
+    end)
     local plain = prefix:gsub("i64%? return", "i64 return")
     assert(workspace.refresh(work, {app = plain .. "if x == 0 then return nil end" .. suffix}))
-    assert(not pcall(workspace.refresh, work, {app = plain .. "if x == nil then return nil end" .. suffix}))
+    assert.raises(function()
+        workspace.refresh(work, {app = plain .. "if x == nil then return nil end" .. suffix})
+    end)
     assert(workspace.refresh(work, {app = plain .. suffix}))
-    assert(not pcall(workspace.refresh, work, {app = prefix .. suffix}))
+    assert.raises(function()
+        workspace.refresh(work, {app = prefix .. suffix})
+    end)
     workspace.close(work)
     local reader = [[export function read(s: string, i: integer): integer?
     return assert(s:byte(i + 1))
@@ -554,12 +631,9 @@ export function pairedReaders(): nil
     }
     for _, g in ipairs(plans) do
         control.verify(g, signatures)
-        assert(
-            not pcall(control.verify, g, {
-                [ROOT .. ".hexByte"] = control.SCAN,
-                [ROOT .. ".unicode"] = control.SCAN_PAIR
-            })
-        )
+        assert.raises(function()
+            control.verify(g, {[ROOT .. ".hexByte"] = control.SCAN, [ROOT .. ".unicode"] = control.SCAN_PAIR})
+        end)
     end
 
     local function check(text: string, at: integer, expected: integer?, after: integer): nil
@@ -597,7 +671,9 @@ export function use(t: Span<u8>, i: i64): (i64?, i64)
     control.verify(g, {["app.read"] = control.SCAN_PAIR})
     for _, bad in ipairs({"x", "x + 1", "i64(t[x])", "missing"}) do
         local invalid = reader:gsub("nil, after", "nil, " .. bad)
-        assert(not pcall(modules.resolve, "app", {app = invalid}), bad)
+        assert.raises(function()
+            modules.resolve("app", {app = invalid})
+        end)
     end
 end
 
@@ -607,9 +683,15 @@ export function unicodePairs(): nil
     local plans = checked(assert(graphs[ROOT .. ".unicode"]), 3)
     for _, g in ipairs(plans) do
         assert(g.optionalResult and g.pairResult)
-        assert(not pcall(evaluator.evaluateOptional, g, {}, leaf, 0))
-        assert(not pcall(evaluator.evaluatePair, g, {}, leaf))
-        assert(not pcall(evaluator.evaluatePair, g, {}, leaf, 0, 0))
+        assert.raises(function()
+            evaluator.evaluateOptional(g, {}, leaf, 0)
+        end)
+        assert.raises(function()
+            evaluator.evaluatePair(g, {}, leaf)
+        end)
+        assert.raises(function()
+            evaluator.evaluatePair(g, {}, leaf, 0, 0)
+        end)
     end
 
     local function check(text: string, at: integer, expected: integer?, offset: integer): nil
@@ -652,7 +734,9 @@ end]]
         assert(first == nil and second == 0 and site == text:find("+ delta", 1, true))
         first, second, site = evaluator.evaluatePair(g, {}, unreachable, 1, 0)
         assert(first == nil and second == 0 and site == text:find("[at]", 1, true))
-        assert(not pcall(evaluator.evaluate, g, 0, 0, unreachable, {{12}}, nil, 0, 1))
+        assert.raises(function()
+            evaluator.evaluate(g, 0, 0, unreachable, {{12}}, nil, 0, 1)
+        end)
     end
 
     for _, bad in ipairs({
@@ -661,7 +745,9 @@ end]]
         "export function bad(xs: Span<u8>): (i64, i64?) return 0, nil end",
         "export function bad(x: i64): (i64?, i64) return x, x end"
     }) do
-        assert(not pcall(modules.resolve, "bad", {bad = bad}), bad)
+        assert.raises(function()
+            modules.resolve("bad", {bad = bad})
+        end)
     end
 
     local ops = graph.body.operations
@@ -669,18 +755,28 @@ end]]
     local second = ops[at]
     assert(second.kind == flow.SECOND and ops[at + 1].kind == ir.RETURN)
     graph.pairResult = nil
-    assert(not pcall(control.verify, graph, {}))
+    assert.raises(function()
+        control.verify(graph, {})
+    end)
     graph.pairResult = true
     local saved = second.x
     second.x = 0
-    assert(not pcall(control.verify, graph, {}))
+    assert.raises(function()
+        control.verify(graph, {})
+    end)
     second.x, second.y = saved, 1
-    assert(not pcall(control.verify, graph, {}))
+    assert.raises(function()
+        control.verify(graph, {})
+    end)
     second.y, second.result = 0, saved
-    assert(not pcall(control.verify, graph, {}))
+    assert.raises(function()
+        control.verify(graph, {})
+    end)
     second.result = -1
     ops[at], ops[at - 1] = ops[at - 1], ops[at]
-    assert(not pcall(control.verify, graph, {}))
+    assert.raises(function()
+        control.verify(graph, {})
+    end)
     ops[at], ops[at - 1] = ops[at - 1], ops[at]
     control.verify(graph, {})
 end
@@ -696,12 +792,20 @@ end]]
             local low, high, site = evaluator.evaluateScalarPair(g, x, 0, unreachable)
             assert(site == 0 and low == math.min(x, 0) and high == math.max(x, 0))
         end
-        assert(not pcall(evaluator.evaluateScalarPair, g, 0, nil, unreachable))
-        assert(not pcall(evaluator.evaluatePair, g, {}, unreachable))
-        assert(not pcall(evaluator.evaluate, g, 0, 0, unreachable))
+        assert.raises(function()
+            evaluator.evaluateScalarPair(g, 0, nil, unreachable)
+        end)
+        assert.raises(function()
+            evaluator.evaluatePair(g, {}, unreachable)
+        end)
+        assert.raises(function()
+            evaluator.evaluate(g, 0, 0, unreachable)
+        end)
     end
     graph.optionalResult = true
-    assert(not pcall(control.verify, graph, {}))
+    assert.raises(function()
+        control.verify(graph, {})
+    end)
     graph.optionalResult = nil
     control.verify(graph, {})
 
@@ -717,7 +821,9 @@ end]]
         "export function f(x: i64): (i64, i64) coroutine.yield() return x, x end",
         text .. "\nexport function f(x: i64, y: i64): i64 return order(x, y) end"
     }) do
-        assert(not pcall(workspace.edit, w, "app", bad), bad)
+        assert.raises(function()
+            workspace.edit(w, "app", bad)
+        end)
         assert(w.current == baseline)
     end
     workspace.close(w)
@@ -761,11 +867,15 @@ export function utf8Packing(): nil
         end
     end
     for _, code in ipairs({math.mininteger, -1, 0xd800, 0xdabc, 0xdfff, 0x110000, math.maxinteger}) do
-        assert(not pcall(utf8encode.pack, code))
+        assert.raises(function()
+            utf8encode.pack(code)
+        end)
         for _, g in ipairs(plans) do
             local word, size, site = evaluator.evaluateScalarPair(g, code, nil, unreachable)
             assert(word == 0 and size == 0 and site > 0 and d.text:sub(site, site + 5) == "assert")
         end
     end
-    assert(not pcall(evaluator.evaluateScalarPair, plans[1], 0, 0, unreachable))
+    assert.raises(function()
+        evaluator.evaluateScalarPair(plans[1], 0, 0, unreachable)
+    end)
 end

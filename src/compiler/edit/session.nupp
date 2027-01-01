@@ -1,17 +1,20 @@
--- The caller key tracks signatures, frame requirements, relative slots
+-- The caller key tracks signatures, frame requirements, logical failure distances
 -- and any constructor contract used to initialize local storage.
+import compiler.edit.transfers
 import compiler.edit.localrecords
 import compiler.edit.batchselect
+import compiler.edit.branchslots
 import compiler.edit.callabi
+import compiler.edit.calltargets
 import compiler.edit.bounds
 import compiler.edit.capacity
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.arithmetic
 import compiler.edit.sourcegraph
 import compiler.edit.selection
 import compiler.edit.ir
 import compiler.edit.limits
-import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.source
 import compiler.edit.calleffects
@@ -23,6 +26,7 @@ export type Entry = {
     boolMask: integer?,
     textInput: boolean?,
     textSlice: boolean?,
+    textReader: boolean?,
     textResult: boolean?,
     pairResult: boolean?,
     byteSpan: boolean?,
@@ -30,12 +34,16 @@ export type Entry = {
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordArrays: {[integer]: integer}?,
     recordMaps: {[integer]: integer}?,
+    recordStrings: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
+    nilResult: boolean?,
     digest: boolean?,
+    fileRead: boolean?,
     managedRecord: boolean?,
+    textField: integer?,
     recordResult: string?,
     recordSize: integer?,
     arrayResult: string?,
@@ -50,6 +58,8 @@ export type Entry = {
 local type Origin = {
     messages: {[integer]: string}?,
     digestAt: integer?,
+    fileReadAt: integer?,
+    sliceSite: integer?,
     forward: string?,
     name: string,
     source: string,
@@ -57,9 +67,11 @@ local type Origin = {
 }
 
 local type Index = {
+    closed: boolean?,
     byName: {[string]: integer},
     known: ir.Signatures,
     slots: native.Slots,
+    addresses: {integer},
     masks: {[string]: integer},
     nonIntegerResults: {[string]: boolean},
     arrayResults: {[string]: string},
@@ -71,12 +83,15 @@ local type Index = {
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
     digestCount: integer,
+    digestRangeCount: integer,
+    fileReadCount: integer,
     growthCount: integer
 }
 
 export type Revision = {
     index: Index?,
     keyCount: integer?,
+    relocations: integer?,
     tasks: integer?,
     slotCopyMs: number?,
     proofs: {[string]: bounds.Facts},
@@ -89,6 +104,10 @@ export type Revision = {
     checked: {string},
     selected: {string},
     layoutChanged: boolean,
+    parseMs: number,
+    keyMs: number,
+    lowerMs: number,
+    proofMs: number,
     optimizeMs: number,
     encodeMs: number
 }
@@ -114,12 +133,22 @@ export function failure(r: Revision, entry: string, site: integer): string
         d = assert(r.origins[r.entries[origin].name])
         site = site & 0xffffffff
     end
+    if d.fileReadAt then
+        assert(site == 1)
+        return tokens.diagnostic(d.source, d.fileReadAt, "source file read failed in " .. d.name)
+    end
     if d.digestAt then
         assert(site == 1)
         return tokens.diagnostic(d.source, d.digestAt, "digest failed in " .. d.name)
     end
     local at = d.first + site - 1
+    if site == d.sliceSite then
+        return tokens.diagnostic(d.source, at, "string slice failed in " .. d.name)
+    end
     local op = d.source:sub(at, at)
+    if site > 0 and op == "{" then
+        return tokens.diagnostic(d.source, at, "record allocation failed in " .. d.name)
+    end
     if site > 0 and op == "[" then
         return tokens.diagnostic(d.source, at, "array index out of bounds in " .. d.name)
     end
@@ -166,7 +195,6 @@ local function identity(
     known: ir.Signatures,
     index: Index,
     position: integer,
-    base: integer,
     target: native.Target,
     share: boolean,
     flags: integer,
@@ -176,7 +204,7 @@ local function identity(
     local parts: {
         string
     } = {
-        d.structured and "edition2-loop-v7" or "edition2-i64-frame-v9",
+        d.structured and "edition2-loop-v13" or "edition2-i64-frame-v11",
         target,
         tostring(share),
         tostring(flags),
@@ -192,18 +220,26 @@ local function identity(
     end
     if d.digest then
         parts[#parts + 1] = "sha256-span-v1"
+    elseif d.fileRead then
+        parts[#parts + 1] = "read-source-v1"
     end
     if d.recordResult then
-        parts[#parts + 1] = "owned-record-v1:" .. d.recordResult .. ":" .. tostring(d.recordSize)
+        local version = d.textField and "text-record-v1:"
+            or d.managedResult and d.managedResult.child == 0 and "empty-columns-v1:"
+            or "owned-record-v1:"
+        parts[#parts + 1] = version .. d.recordResult .. ":" .. tostring(d.recordSize)
     end
     if d.arrayResult then
         parts[#parts + 1] = "owned-array-v1:" .. d.arrayResult
-        parts[#parts + 1] = "runtime:" .. tostring(base)
     end
-    if d.textSlice then
+    if d.textReader then
+        parts[#parts + 1] = "text-reader-v1"
+    elseif d.textSlice then
         parts[#parts + 1] = d.optionalResult and "optional-slice-v1" or "text-slice-v1"
     elseif d.textResult then
         parts[#parts + 1] = d.optionalResult and "optional-utf8-v1" or "static-utf8-v1"
+    elseif d.nilResult then
+        parts[#parts + 1] = "nil-v1"
     elseif d.optionalResult then
         parts[#parts + 1] = "optional-i64-v1"
     end
@@ -228,7 +264,9 @@ local function identity(
 
     local function dependency(name: string): nil
         -- A failure identifies a declaration, independently of its size.
-        parts[#parts + 1] = tostring(position - (index.byName[name] or 0))
+        if d.structured then
+            parts[#parts + 1] = tostring(position - (index.byName[name] or 0))
+        end
         parts[#parts + 1] = name
         parts[#parts + 1] = tostring(known[name])
         local layout = index.structResults[name] or index.recordInputs[name]
@@ -243,32 +281,9 @@ local function identity(
         end
         parts[#parts + 1] = tostring(masks[name])
         parts[#parts + 1] = tostring(effects[name])
-        parts[#parts + 1] = tostring((index.slots[name] or 0) - base)
     end
 
-    if d.structured then
-        for _, action in ipairs(d.actions) do
-            -- Array runtime entries have fixed addresses before slot zero.
-            if action.kind == "push"
-                or action.kind == "arrayCall"
-                or action.byteCall
-                or action.wordPair
-                or action.region and action.callee
-                or calleffects.callsBytesPair(action, known)
-            then
-                parts[#parts + 1] = "runtime:" .. tostring(base)
-            end
-            local callee = action.callee
-            if callee then
-                dependency(callee.text)
-            end
-        end
-    end
-    for _, s in ipairs(d.body) do
-        if s.op == "call" or s.op == "forwardBytes" or s.op == "forwardWords" then
-            dependency(s.left.text)
-        end
-    end
+    calltargets.visit(d, dependency)
 
     return store.identity(cache, table.concat(parts, "\0"))
 end
@@ -276,15 +291,21 @@ end
 -- Keep the start stub in slot zero. Larger bodies occupy consecutive
 -- whole slots so a patch can never overwrite the following declaration.
 export function extent(code: string): integer
-    return (#code == 0 and 1 or (#code + macho.SLOT - 1) // macho.SLOT) * macho.SLOT
+    return branchslots.extent(#code, capacity.SLOT)
 end
 
-local function accept(r: Revision, cache: store.Cache, index: integer, result: selection.Result): nil
+local function accept(r: Revision, cache: store.Cache, index: integer, result: selection.Result): transfers.List?
     local entry = r.entries[index]
     entry.code = result.fragment.code
     r.optimizeMs += result.optimizeMs
     r.encodeMs += result.encodeMs
-    store.remember(cache, entry.key, entry.code)
+    local fixups = result.fragment.fixups
+    if fixups and #fixups.items == 0 then
+        fixups = nil
+    end
+    store.remember(cache, entry.key, entry.code, fixups)
+
+    return fixups
 end
 
 local function needsProofs(d: source.Declaration): boolean
@@ -292,7 +313,14 @@ local function needsProofs(d: source.Declaration): boolean
         return true
     end
     for _, a in ipairs(d.actions) do
-        if a.kind == "list" or a.kind == "arrayCall" or a.kind == "assert" or a.unpack or a.byteCall or a.byteView then
+        if a.kind == "list"
+            or a.kind == "arrayCall"
+            or a.kind == "assert"
+            or a.kind == "while" and not d.suspended
+            or a.unpack
+            or a.byteCall
+            or a.byteView
+        then
             return true
         end
     end
@@ -328,22 +356,27 @@ end
 -- Facts are keyed by the declaration text, referenced constants, callee
 -- contracts and target, exactly like the fragment that consumes them.
 local function prepare(
+    revision: Revision,
     d: source.Declaration,
     index: Index,
     cache: store.Cache,
-    key: string,
+    key: string?,
     hit: boolean,
     optimize: boolean,
     safeCalls: {[string]: boolean}
-): (control.Graph?, store.Checked)
+): (control.Graph?, store.Checked, control.Facts?)
     local prior = cache.prior
-    local saved = cache.proofs[key] or (prior and prior[key])
+    local saved = key and (cache.proofs[key] or (prior and prior[key]))
     if hit and saved then
-        return nil, saved
+        return nil, saved, nil
     end
+    local start = os.monotonic()
     local leaves = callees(d, index)
     local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
-    control.verify(g, leaves)
+    local lowered = os.monotonic()
+    revision.lowerMs += lowered - start
+    local original = g
+    local verified = control.verify(g, leaves)
     if optimize then
         localrecords.mark(g, index.localConstructors)
     end
@@ -357,12 +390,18 @@ local function prepare(
         fails = failedAt ~= nil,
         directRecord = localrecords.constructor(g) or nil
     }
-    store.rememberProof(cache, key, checked)
-    if optimize or d.noraise then
-        return bounds.reduce(g, facts), checked
+    if key then
+        store.rememberProof(cache, key, checked)
     end
+    if optimize or d.noraise then
+        g = bounds.reduce(g, facts)
+    end
+    revision.proofMs += os.monotonic() - lowered
 
-    return g, checked
+    -- Bounds removal renumbers operations. Local records change the
+    -- ownership contract. Recheck either transformation in selection.
+
+    return g, checked, g == original and not g.localRecords and verified or nil
 end
 
 local function selectionJob(
@@ -371,11 +410,9 @@ local function selectionJob(
     index: Index,
     position: integer,
     target: native.Target,
-    base: integer,
     share: boolean
 ): selection.Job
-    local slots, known = index.slots, index.known
-    local calls: native.Slots = {}
+    local known = index.known
     local job: selection.Job
     if d.structured then
         local leaves = callees(d, index)
@@ -394,7 +431,6 @@ local function selectionJob(
             constructors = verified
         end
         for name in pairs(leaves) do
-            calls[name] = assert(slots[name])
             distances[name] = position - assert(index.byName[name])
         end
         job = {
@@ -403,19 +439,15 @@ local function selectionJob(
             leaves = leaves,
             distances = distances,
             target = target,
-            base = base,
-            slots = calls,
+            base = 0,
+            slots = {},
+            template = true,
             share = share
         }
     else
         local body = ir.check(d.source, d, known)
         ir.verify(body, known)
-        for _, s in ipairs(d.body) do
-            if s.op == "call" then
-                calls[s.left.text] = assert(slots[s.left.text])
-            end
-        end
-        job = {body = body, target = target, base = base, slots = calls, share = share}
+        job = {body = body, target = target, base = 0, slots = {}, share = share, template = true}
     end
 
     return job
@@ -424,6 +456,7 @@ end
 local function newIndex(): Index
     return {
         byName = {},
+        addresses = {},
         known = {},
         slots = {},
         masks = {},
@@ -437,6 +470,8 @@ local function newIndex(): Index
         aggregates = {},
         safeCalls = {},
         digestCount = 0,
+        digestRangeCount = 0,
+        fileReadCount = 0,
         growthCount = 0
     }
 end
@@ -444,7 +479,7 @@ end
 -- Scalar forwarding has no nominal argument information. Even a
 -- single-field struct cannot accept a caller passing a bare integer.
 local function checkArrayCall(index: Index, text: string, target: tokens.Token): nil
-    if index.known[target.text] == control.RECORD_RESULT or index.known[target.text] == control.MANAGED_RESULT then
+    if control.recordProducer(index.known[target.text]) then
         tokens.reject(text, target.at, "owned records require an inferred local binding")
     elseif index.arrayResults[target.text] then
         tokens.reject(text, target.at, "calls returning owned arrays are unsupported")
@@ -461,6 +496,52 @@ local function scalarCall(index: Index, text: string, target: tokens.Token): nil
     end
 end
 
+local function rememberContract(
+    index: Index,
+    effects: {[string]: integer},
+    d: source.Declaration,
+    signature: integer,
+    trackFailure: boolean,
+    flags: integer,
+    directRecord: boolean?
+): nil
+    if directRecord then
+        index.localConstructors[d.name] = true
+    end
+    effects[d.name] = flags
+    if trackFailure or signature >= 2 and assert(index.masks[d.name]) & 255 == 0 then
+        index.safeCalls[d.name] = flags & FAILS == 0
+    end
+end
+
+-- A declaration with no entry slot still owes every source diagnostic.
+-- Check it against the same preceding declarations, without allocating
+-- a fragment key, retaining the graph or running machine selection.
+local function checkOmitted(
+    revision: Revision,
+    d: source.Declaration,
+    index: Index,
+    cache: store.Cache,
+    flags: integer
+): (integer, boolean?)
+    revision.checked[#revision.checked + 1] = d.name
+    if d.structured and needsProofs(d) then
+        local _, checked = prepare(revision, d, index, cache, nil, false, true, index.safeCalls)
+        return FRAMED | (checked.fails and FAILS or 0), checked.directRecord
+    end
+    local start = os.monotonic()
+    if d.structured then
+        local leaves = callees(d, index)
+        local graph = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
+        control.verify(graph, leaves)
+    else
+        ir.verify(ir.check(d.source, d, index.known), index.known)
+    end
+    revision.lowerMs += os.monotonic() - start
+
+    return flags, nil
+end
+
 local function compileBodies(
     declarations: {source.Declaration},
     target: native.Target,
@@ -468,20 +549,26 @@ local function compileBodies(
     previous: Revision?,
     share: boolean,
     workers: integer?,
-    checkpoint: (function(): nil)?,
+    cancelled: (function(): boolean)?,
     reuse: Index?,
-    layout: {Entry}?
+    plan: calltargets.Plan?
 ): Revision?
 
     local limit = limits.workers(workers or 1)
     assert(limit > 0, "invalid worker count")
     local index = reuse or newIndex()
+    local bodies = plan and plan.bodies or declarations
+    if plan then
+        index.closed = true
+    end
     local known, slots, masks = index.known, index.slots, index.masks
+    -- Small serial builds can discard each verified graph immediately.
+    local streaming = not reuse and not batchselect.canDispatch(limit, #bodies)
     local work: {batchselect.Work} = {}
     local effects: {[string]: integer} = {}
     local revision: Revision = {
         index = index,
-        keyCount = #declarations,
+        keyCount = #bodies,
         parent = previous and previous.entries,
         target = target,
         changed = {},
@@ -491,9 +578,13 @@ local function compileBodies(
         proofs = {},
         checked = {},
         selected = {},
+        parseMs = 0,
+        keyMs = 0,
+        lowerMs = 0,
+        proofMs = 0,
         optimizeMs = 0,
         encodeMs = 0,
-        layoutChanged = previous == nil or previous.target ~= target or #previous.entries ~= #declarations
+        layoutChanged = previous == nil or previous.target ~= target or #previous.entries ~= #bodies
     }
     if reuse and previous then
         -- The slot array is a shallow snapshot. Never edit a published
@@ -507,21 +598,21 @@ local function compileBodies(
         revision.proofs = previous.proofs
         revision.layoutChanged = false
     end
-    local nextBase = macho.SLOT
+    local fixups: {[integer]: transfers.List?} = {}
     for position, d in ipairs(declarations) do
-        if checkpoint then
-            checkpoint()
+        if cancelled and cancelled() then
+            return nil
         end
         local signature, trackFailure = callabi.classify(d)
         local recordInput = d.recordResult
-        if signature == control.RECORD_CALL
-            or signature == control.WIDE_RECORD_CALL
+        if control.takesRecord(signature)
             or signature == callabi.RECORD_PREDICATE
             or signature == callabi.OPTIONAL_RECORD
         then
-            recordInput = assert(assert(d.recordKeys)[1])
+            local keys = assert(d.recordKeys)
+            recordInput = keys[2] and graphinputs.pairKey(keys[1], keys[2]) or assert(keys[1])
         end
-        local i = position
+        local i = plan and #revision.entries + 1 or position
         if reuse then
             local slot = index.byName[d.name]
             if not slot or known[d.name] ~= signature or masks[d.name] ~= callabi.parameterMask(d) then
@@ -529,15 +620,17 @@ local function compileBodies(
             end
             i = slot
         end
-        local base = reuse and assert(slots[d.name]) or nextBase
-        local estimate = layout and layout[i]
-        nextBase += estimate and extent(estimate.code) or macho.SLOT
         if reuse
             and (
-                index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult or d.textResult or d.pairResult)
+                index.nonIntegerResults[
+                    d.name
+                ] ~= (d.boolResult or d.nilResult or d.optionalResult or d.textResult or d.pairResult)
+                or revision.entries[i].nilResult ~= d.nilResult
                 or revision.entries[i].optionalResult ~= d.optionalResult
                 or revision.entries[i].digest ~= d.digest
+                or revision.entries[i].fileRead ~= d.fileRead
                 or revision.entries[i].arrayResult ~= d.arrayResult
+                or revision.entries[i].textField ~= d.textField
                 or revision.entries[i].recordResult ~= d.recordResult
                 or revision.entries[i].recordSize ~= d.recordSize
                 or index.structResults[d.name] ~= d.structResult
@@ -546,6 +639,7 @@ local function compileBodies(
                     d.name
                 ] ~= (d.structInputs or d.textInput or d.byteSpan or (d.recordWidths or d.wordMapMask) and true)
                 or revision.entries[i].textSlice ~= d.textSlice
+                or revision.entries[i].textReader ~= d.textReader
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
                 or revision.entries[i].pairResult ~= d.pairResult
@@ -567,12 +661,18 @@ local function compileBodies(
                 and action.kind ~= "forwardWords"
                 and not calleffects.callsBytesPair(action, known)
             then
-                if known[called.text] == control.RECORD_CALL
-                    or known[called.text] == control.WIDE_RECORD_CALL
+                local slot = index.byName[called.text]
+                local procedure = slot and revision.entries[slot].nilResult or plan and plan.omittedNil[called.text]
+                if procedure and action.kind ~= "call" then
+                    tokens.reject(d.source, called.at, "cannot use a nil result as a value")
+                end
+                if procedure
+                    or control.takesRecord(known[called.text])
                     or action.region
                     or action.unpack
                     or action.scan
                     or action.byteView
+                    or known[called.text] == control.SPAN_WRITE
                 then
                     checkArrayCall(index, d.source, called)
                 else
@@ -601,18 +701,33 @@ local function compileBodies(
             if d.structInputs or d.textInput or d.byteSpan or d.recordWidths or d.wordMapMask then
                 index.aggregates[d.name] = true
             end
-            if d.boolResult or d.optionalResult or d.textResult or d.pairResult then
+            if d.boolResult or d.nilResult or d.optionalResult or d.textResult or d.pairResult then
                 index.nonIntegerResults[d.name] = true
             end
         end
-        local key = identity(cache, d, known, index, i, base, target, share, flags, effects, masks)
-        local code = cache.entries[key] or cache.lookup(key)
+        if plan and not plan.live[d.name] then
+            local summary, direct = checkOmitted(revision, d, index, cache, flags)
+            rememberContract(index, effects, d, signature, trackFailure, summary, direct)
+            known[d.name] = signature
+            if d.nilResult then
+                plan.omittedNil[d.name] = true
+            end
+            continue
+        end
+        local keyStart = os.monotonic()
+        local key = identity(cache, d, known, index, i, target, share, flags, effects, masks)
+        revision.keyMs += os.monotonic() - keyStart
+        local code, saved = store.fragment(cache, key)
+        if saved and not transfers.fits(saved, target == "arm64", index.byName, i) then
+            code, saved = nil, nil
+        end
         local directRecord: boolean? = nil
         local prepared: control.Graph? = nil
+        local verified: control.Facts? = nil
         local old = previous and previous.entries[i]
         if d.structured and needsProofs(d) then
-            local graph, checked = prepare(d, index, cache, key, code ~= nil, share, index.safeCalls)
-            prepared, directRecord = graph, checked.directRecord
+            local graph, checked, facts = prepare(revision, d, index, cache, key, code ~= nil, share, index.safeCalls)
+            prepared, directRecord, verified = graph, checked.directRecord, facts
             if previous and revision.proofs == previous.proofs then
                 revision.proofs = table.clone(previous.proofs)
             end
@@ -632,15 +747,14 @@ local function compileBodies(
                 return nil
             end
         else
-            if directRecord then
-                index.localConstructors[d.name] = true
-            end
-            effects[d.name] = flags
-            if trackFailure or signature >= 2 and assert(masks[d.name]) & 255 == 0 then
-                index.safeCalls[d.name] = flags & FAILS == 0
-            end
+            rememberContract(index, effects, d, signature, trackFailure, flags, directRecord)
             if d.digest then
                 index.digestCount += 1
+                if #d.parameters == 3 then
+                    index.digestRangeCount += 1
+                end
+            elseif d.fileRead then
+                index.fileReadCount += 1
             end
             if growth then
                 index.growthCount += 1
@@ -659,26 +773,29 @@ local function compileBodies(
                 source = d.source,
                 first = d.first,
                 digestAt = d.digest and first.left.at or nil,
+                fileReadAt = d.fileRead and first.left.at or nil,
+                sliceSite = d.textSlice and first.left.at - d.first + 1 or nil,
                 messages = assertionMessages(d),
                 forward = first and first.op == "call" and first.left.text or nil
             }
         end
+        local job: selection.Job? = nil
         if code == nil then
-            local job = selectionJob(d, prepared, index, i, target, base, share)
+            local start = os.monotonic()
+            job = selectionJob(d, prepared, index, i, target, share)
+            job.verified = verified
+            revision.lowerMs += os.monotonic() - start
             revision.checked[#revision.checked + 1] = d.name
-            work[#work + 1] = {index = i, job = job}
             revision.selected[#revision.selected + 1] = d.name
         else
-            store.remember(cache, key, code)
+            fixups[i] = saved
+            store.remember(cache, key, code, saved)
         end
         if old == nil or old.name ~= d.name then
             revision.layoutChanged = true
         end
-        if old == nil or old.key ~= key then
-            revision.changed[#revision.changed + 1] = i
-        end
         if not reuse then
-            known[d.name], slots[d.name] = signature, base
+            known[d.name] = signature
         end
         revision.entries[
             i
@@ -693,6 +810,7 @@ local function compileBodies(
             arity = #d.parameters,
             textInput = d.textInput,
             textSlice = d.textSlice,
+            textReader = d.textReader,
             textResult = d.textResult,
             pairResult = d.pairResult,
             byteSpan = d.byteSpan,
@@ -700,45 +818,103 @@ local function compileBodies(
             recordLinks = d.recordLinks,
             recordArrays = d.recordArrays,
             recordMaps = d.recordMaps,
+            recordStrings = d.recordStrings,
             recordScalars = d.recordScalars,
             recordFlags = d.recordFlags,
             recordKeys = d.recordKeys,
             optionalResult = d.optionalResult,
+            nilResult = d.nilResult,
             arrayResult = d.arrayResult,
             digest = d.digest,
+            fileRead = d.fileRead,
             managedRecord = d.managedResult ~= nil or nil,
+            textField = d.textField,
             recordResult = d.recordResult,
             recordSize = d.recordSize,
             boolMask = d.boolMask
         }
-    end
-    local results, tasks = batchselect.schedule(work, limit, checkpoint)
-    revision.tasks = tasks
-    for i, item in ipairs(work) do
-        accept(revision, cache, item.index, results[i])
-    end
-    if previous ~= nil and not revision.layoutChanged then
-        for _, i in ipairs(revision.changed) do
-            if extent(revision.entries[i].code) ~= extent(previous.entries[i].code) then
-                if reuse then
+        if job then
+            if streaming then
+                fixups[i] = accept(revision, cache, i, selection.selectBody(job))
+                if cancelled and cancelled() then
                     return nil
                 end
-                revision.layoutChanged = true
-                break
+            else
+                work[#work + 1] = {index = i, job = job}
             end
         end
     end
-    if previous ~= nil and not revision.layoutChanged then
-        local patch: {integer} = {}
-        for _, i in ipairs(revision.changed) do
-            if revision.entries[i].code ~= previous.entries[i].code then
-                patch[#patch + 1] = i
-            end
-        end
-        revision.changed = patch
+    local results, tasks = batchselect.schedule(work, limit, cancelled)
+    if not results then
+        return nil
+    end
+    revision.tasks = tasks
+    for i, item in ipairs(work) do
+        fixups[item.index] = accept(revision, cache, item.index, results[i])
     end
 
+    -- Only a full build allocates the ordinal table. A sparse edit
+    -- borrows the published addresses until a changed extent forces
+    -- a new layout. Never write candidate lengths into a prior revision.
+    local addresses = index.addresses
+    if not reuse then
+        for i, entry in ipairs(revision.entries) do
+            addresses[i] = #entry.code
+        end
+        branchslots.layout(addresses)
+    end
+    local relocations: integer = 0
+    for position, d in ipairs(bodies) do
+        local i = reuse and assert(index.byName[d.name]) or position
+        local entry = revision.entries[i]
+        local old = previous and previous.entries[i]
+        if not reuse then
+            slots[d.name] = addresses[i]
+        end
+        if old and extent(entry.code) ~= extent(old.code) then
+            if reuse then
+                return nil
+            end
+            revision.layoutChanged = true
+        end
+        local list = fixups[i]
+        if list then
+            relocations += #list.items
+            entry.code = native.relocate(target, entry.code, list, i, index.byName, addresses)
+        end
+        if not old or old.name ~= entry.name or old.code ~= entry.code then
+            revision.changed[#revision.changed + 1] = i
+        end
+    end
+    revision.relocations = relocations
+
     return revision
+end
+
+export function compileEdit(
+    declarations: {source.Declaration},
+    target: native.Target,
+    cache: store.Cache,
+    previous: Revision?,
+    share: boolean,
+    workers: integer?,
+    cancelled: (function(): boolean)?
+): Revision?
+    return compileBodies(declarations, target, cache, previous, share, workers, cancelled, nil)
+end
+
+-- A closed executable lists all externally reachable declaration names.
+-- Recompute reachability on each build. Cached fragments remain reusable
+-- across root changes because their keys include logical call distances.
+export function compileClosed(
+    declarations: {source.Declaration},
+    roots: {string},
+    target: native.Target,
+    cache: store.Cache,
+    workers: integer?
+): Revision
+    local plan = calltargets.plan(declarations, roots)
+    return assert(compileBodies(declarations, target, cache, nil, true, workers, nil, nil, plan))
 end
 
 export function compileDeclarations(
@@ -747,38 +923,9 @@ export function compileDeclarations(
     cache: store.Cache,
     previous: Revision?,
     share: boolean,
-    workers: integer?,
-    checkpoint: (function(): nil)?
+    workers: integer?
 ): Revision
-    -- External branches have fixed widths. Logical call distances in
-    -- failure sites do not depend on byte addresses. One correction can
-    -- therefore place every body, even when several grew together.
-    local function place(layout: {Entry}?): Revision
-        return assert(compileBodies(declarations, target, cache, previous, share, workers, checkpoint, nil, layout))
-    end
-
-    local estimate = previous and previous.entries
-    local initial = place(estimate)
-    for i, entry in ipairs(initial.entries) do
-        local old = estimate and estimate[i]
-        if extent(entry.code) ~= (old and extent(old.code) or macho.SLOT) then
-            local final = place(initial.entries)
-            for j, placed in ipairs(final.entries) do
-                assert(#placed.code == #initial.entries[j].code, "relocation changed fragment length")
-            end
-            final.optimizeMs += initial.optimizeMs
-            final.encodeMs += initial.encodeMs
-            final.keyCount = #declarations * 2
-            final.tasks = (initial.tasks or 0) + (final.tasks or 0)
-            for _, name in ipairs(initial.selected) do
-                final.selected[#final.selected + 1] = name
-                final.checked[#final.checked + 1] = name
-            end
-            return final
-        end
-    end
-
-    return initial
+    return assert(compileEdit(declarations, target, cache, previous, share, workers))
 end
 
 -- The module binder has verified stable imports, order, names and
@@ -788,13 +935,13 @@ export function reselect(
     declarations: {source.Declaration},
     cache: store.Cache,
     workers: integer,
-    checkpoint: function(): nil
+    cancelled: function(): boolean
 ): Revision?
-    if not previous.index then
+    if not previous.index or previous.index.closed then
         return nil
     end
 
-    return compileBodies(declarations, previous.target, cache, previous, true, workers, checkpoint, previous.index, nil)
+    return compileBodies(declarations, previous.target, cache, previous, true, workers, cancelled, previous.index)
 end
 
 -- An earlier edit can move a failure site without changing its key.
@@ -821,5 +968,11 @@ export function compile(
     share: boolean,
     workers: integer?
 ): Revision
-    return compileDeclarations(source.parse(text), target, cache, previous, share, workers)
+    local start = os.monotonic()
+    local declarations = source.parse(text)
+    local parsed = os.monotonic()
+    local revision = compileDeclarations(declarations, target, cache, previous, share, workers)
+    revision.parseMs = parsed - start
+
+    return revision
 end

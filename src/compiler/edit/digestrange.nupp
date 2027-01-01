@@ -1,0 +1,117 @@
+-- Borrow a half-open range of a contiguous byte span and tail-call the
+-- existing Darwin digest provider. The frame must have no live owned
+-- result. A rejected range sets BOUNDS and clears the descriptor.
+import compiler.edit.arrayabi
+import compiler.edit.branches
+import compiler.edit.fieldwriter
+import compiler.edit.storage
+import compiler.edit.taskabi
+import compiler.edit.x64writer
+
+const word = fieldwriter.append
+const instruction = x64writer.instruction
+const ARM_FAILURE: integer = 36
+const X64_FAILURE: integer = 29
+
+-- x0 = data, x1 = length, x2 = frame, x3 = first, x4 = stop.
+export function arm(provider: integer, result: integer): string
+    assert(result >= 0)
+    assert(result <= 63 - arrayabi.DATA)
+    local output: {integer} = {}
+    local _first = word(output, 0xf100007f) -- cmp x3, #0
+    local negativeAt: integer = ARM_FAILURE - #output
+    local negative = branches.armConditional(negativeAt, 11)
+    local _negative = word(output, negative)
+    local _order = word(output, 0xeb03009f) -- cmp x4, x3
+    local reversedAt: integer = ARM_FAILURE - #output
+    local reversed = branches.armConditional(reversedAt, 11)
+    local _reversed = word(output, reversed)
+    local _length = word(output, 0xeb01009f) -- cmp x4, x1
+    local pastAt: integer = ARM_FAILURE - #output
+    local past = branches.armConditional(pastAt, 12)
+    local _past = word(output, past)
+    local _data = word(output, 0x8b030000) -- add x0, x0, x3
+    local _count = word(output, 0xcb030081) -- sub x1, x4, x3
+    local toProvider: integer = provider - #output
+    local tail = branches.armTransfer(toProvider, 0)
+    local _tail = word(output, tail)
+
+    assert(#output == ARM_FAILURE)
+    local _zero = word(output, 0xd2800000)
+    local bounds = 0xd2800001 | (taskabi.BOUNDS << 5)
+    local _bounds = word(output, bounds)
+    local _site = word(output, 0xd2800023)
+    local _status = word(output, 0xf9000041)
+    local _value = word(output, 0xa9018c40) -- stp x0, x3, [x2, #24]
+    local descriptor = 0xa9007c5f | (result << 15)
+    local _descriptor = word(output, descriptor)
+    local ownership = 0xa9007c5f | ((result + arrayabi.DATA) << 15)
+    local _ownership = word(output, ownership)
+    local _return = word(output, 0xd65f03c0)
+
+    return storage.pack(output)
+end
+
+local function shortBranch(output: {integer}, opcode: integer): integer
+    local distance: integer = X64_FAILURE - #output
+    local encoded = branches.x64Short(distance, opcode)
+    output[#output + 1] = encoded & 255
+    output[#output + 1] = encoded >> 8
+
+    return #output
+end
+
+-- rdi = data, rsi = length, rdx = frame, rcx = first, r8 = stop.
+export function x64(provider: integer, result: integer): string
+    assert(result >= 0)
+    assert(result <= 15 - arrayabi.HEAP)
+    local output: {integer} = {}
+    local _first = instruction(output, 0x4885c9) -- test rcx, rcx
+    local _negative = shortBranch(output, 0x78)
+    local _order = instruction(output, 0x4939c8) -- cmp r8, rcx
+    local _reversed = shortBranch(output, 0x7c)
+    local _length = instruction(output, 0x4939f0) -- cmp r8, rsi
+    local _past = shortBranch(output, 0x7f)
+    local _data = instruction(output, 0x4801cf) -- add rdi, rcx
+    local _copy = instruction(output, 0x4c89c6) -- mov rsi, r8
+    local _count = instruction(output, 0x4829ce) -- sub rsi, rcx
+    local toProvider: integer = provider - #output
+    local tail = branches.x64Transfer(toProvider, 0)
+    local _tail = x64writer.transfer(output, tail)
+
+    assert(#output == X64_FAILURE)
+    local _zero = instruction(output, 0x31c0)
+    local _status = instruction(output, 0x48c702)
+    local _bounds = word(output, taskabi.BOUNDS)
+    local _value = instruction(output, 0x48894218)
+    local _site = instruction(output, 0x48c7422001000000)
+    local i: integer = 0
+    while i < arrayabi.WORDS do
+        local clear = 0x48894200 | ((result + i) * 8)
+        local _clear = instruction(output, clear)
+        i += 1
+    end
+    output[#output + 1] = 0xc3
+
+    return storage.pack(output)
+end
+
+-- Convert a one-based inclusive slice to the adapter's half-open ABI.
+-- A minimum integer underflows on decrement. Pass -1 so the adapter
+-- rejects it as out of bounds before adjusting the borrowed pointer.
+export function fromSlice(arch: integer): string
+    local output: {integer} = {}
+    if arch == 1 then
+        local _decrement = word(output, 0xf1000463)
+        local _underflow = word(output, 0xda9f7063)
+    else
+        -- The compiler frame uses r9 for its second extra operand.
+        local _last = instruction(output, 0x4d89c8) -- mov r8, r9
+        local _subtract = instruction(output, 0x4883e901)
+        local _noOverflow = instruction(output, 0x7107)
+        local _move = instruction(output, 0x48c7c1)
+        local _invalid = word(output, -1)
+    end
+
+    return storage.pack(output)
+end

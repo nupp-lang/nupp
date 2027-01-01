@@ -140,8 +140,8 @@ function M.reusableInstanceAppliesTheSameWidthToEveryCall(): nil
         "local function g(firstParameter: number, secondParameter: string): number\n" .. "return 2\nend\n",
         "b"
     )
-    assert(a:find("\n    firstParameter", 1, true), "first call broke at width 40: " .. a)
-    assert(b:find("\n    firstParameter", 1, true), "second call broke at width 40 too, from the same instance: " .. b)
+    assert.contains(a, "\n    firstParameter", "first call broke at width 40: " .. a)
+    assert.contains(b, "\n    firstParameter", "second call broke at width 40 too, from the same instance: " .. b)
 end
 
 function M.tableConstructorsBreak(): nil
@@ -445,7 +445,7 @@ function M.docblockRefillsTheParagraphRatherThanTheLine(): nil
             assert(body == "" or body:find(" "), "a word was stranded alone:\n" .. got)
         end
     end
-    assert(got:find("takes `targetName` instead.", 1, true), "the paragraph is intact")
+    assert.contains(got, "takes `targetName` instead.", "the paragraph is intact")
     assert.eq(fmt1(got), got, "refill idempotency")
 end
 

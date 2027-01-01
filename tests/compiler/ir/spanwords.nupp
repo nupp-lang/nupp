@@ -1,0 +1,193 @@
+import assert
+import compiler.edit.bounds
+import compiler.edit.callabi
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
+
+export const PROGRAM = [[export function store(key: Span<u8>, cells: Array<i64>, value: i64): i64
+    local start = #cells
+    cells:push(value)
+    cells:push(#key)
+    local i: i64 = 0
+    while i < #key do
+        cells:push(i64(key[i]))
+        i += 1
+    end
+    return cells[start] + #cells
+end
+
+export function match(key: Span<u8>, cells: Array<i64>): i64
+    if #cells < 2 then
+        return -1
+    end
+    if cells[1] ~= #key then
+        return -1
+    end
+    local i: i64 = 0
+    while i < #key do
+        if i64(key[i]) ~= cells[i + 2] then
+            return -1
+        end
+        i += 1
+    end
+    return cells[0]
+end]]
+
+local function unused(name: string, _: integer): integer
+    error("unexpected scalar call " .. name)
+end
+
+local function localBuffers(): nil
+    local text = [[export function remember(input: Span<u8>, words: Array<i64>): i64
+    local n = #input
+    words:clear()
+    if n > 0 then
+        words:push(i64(input[0]))
+    end
+    return n
+end
+
+export function borrow(input: Span<u8>, words: Array<i64>): i64
+    local fixed: Array<u8> = {7, 8}
+    local work: Array<u8> = {}
+    work:push(9)
+    local n = remember(fixed, words)
+    local before = words[0]
+    local m = remember(work, words)
+    work:clear()
+    work:push(11)
+    local after = words[0]
+    local k = remember(work, words)
+    return n * 10000 + m * 1000 + before * 100 + after * 10 + words[0]
+end]]
+    local files: modules.Sources = {scratch = text}
+    local signatures: {[string]: integer} = {}
+    local helpers: {[string]: control.Graph} = {}
+    for _, d in ipairs(modules.resolve("scratch", files)) do
+        signatures[d.name] = callabi.classify(d)
+        local g = sourcegraph.lower(d, signatures)
+        control.verify(g, signatures)
+        helpers[d.name] = g
+    end
+    local g = assert(helpers["scratch.borrow"])
+    local facts = bounds.analyze(g, 8192)
+    boundscheck.check(g, facts, signatures)
+    for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
+        control.verify(graph, signatures)
+        local words: {integer} = {99}
+        local n, site = evaluator.evaluate(graph, 0, 0, unused, {{}, words}, helpers)
+        assert(site == 0 and n == 21801 and #words == 1 and words[1] == 11)
+    end
+    for _, arch in ipairs({"arm64", "x86_64"}) do
+        local work = workspace.open("scratch", arch as native.Target, 1)
+        local revision = assert(workspace.refresh(work, files))
+        assert(#revision.entries == 2)
+        workspace.close(work)
+    end
+end
+
+-- A nested bytes producer may invalidate the previous word-array bound.
+local function producer(): nil
+    local text = [[export function take(input: Span<u8>, words: Array<i64>): bytes
+    local output: Array<u8> = {}
+    output:push(u8(words[0]))
+    words:clear()
+    return bytes(output)
+end
+
+export function caller(input: Span<u8>, words: Array<i64>): bytes
+    local output: Array<u8> = {}
+    words:push(8)
+    local code: bytes = take(input, words)
+    output:push(u8(words[0]))
+    return bytes(output)
+end]]
+    local files: modules.Sources = {bytesink = text}
+    local signatures = {["bytesink.take"] = control.SPAN_WORD_BYTES}
+    local helpers: {[string]: control.Graph} = {}
+    for _, d in ipairs(modules.resolve("bytesink", files)) do
+        assert(callabi.classify(d) == control.SPAN_WORD_BYTES)
+        helpers[d.name] = sourcegraph.lower(d, signatures)
+    end
+    local g = assert(helpers["bytesink.caller"])
+    local facts = bounds.analyze(g, 8192)
+    boundscheck.check(g, facts, signatures)
+    local caller = assert(text:find("export function caller", 1, true))
+    local last = assert(text:find("[0]", caller, true))
+    for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
+        control.verify(graph, signatures)
+        local words: {integer} = {}
+        local output, site = evaluator.evaluateArray(graph, 0, 0, unused, {{}, words}, helpers)
+        assert(site == last - caller + 1 and #output == 0 and #words == 0)
+    end
+    local work = workspace.open("bytesink", "arm64", 1)
+    local before = assert(workspace.refresh(work, files))
+    for _, invalid in ipairs({
+        text:gsub("take%(input, words%)", "take(input, 0)"),
+        text:gsub("take%(input, words%)", "take(input, input)"),
+        text:gsub("take%(input, words%)", "take(input, output)"),
+        (text:gsub("words: Array<i64>", "words: Array<u8>", 1))
+    }) do
+        assert.raises(function()
+            workspace.edit(work, "bytesink", invalid)
+        end)
+        assert(work.current == before)
+    end
+    workspace.close(work)
+end
+
+export function adoption(): nil
+    producer()
+    localBuffers()
+    local files: modules.Sources = {words = PROGRAM}
+    local declarations = modules.resolve("words", files)
+    for _, d in ipairs(declarations) do
+        assert(callabi.classify(d) == (#d.parameters == 2 and control.SPAN_WRITE or callabi.SPAN_WORDS))
+        local original = sourcegraph.lower(d)
+        local facts = bounds.analyze(original, 8192)
+        boundscheck.check(original, facts)
+        for _, graph in ipairs({original, bounds.reduce(original, facts)}) do
+            control.verify(graph, {})
+            local key = {97, 0, 255}
+            local cells: {integer} = {}
+            if d.name == "words.store" then
+                local n, site = evaluator.evaluate(graph, 0, 0, unused, {key, cells}, nil, nil, 65537)
+                assert(n == 65542 and site == 0 and table.concat(cells, ",") == "65537,3,97,0,255")
+                assert.raises(function()
+                    evaluator.evaluate(graph, 0, 0, unused, {key, key}, nil, nil, 2)
+                end)
+                assert.raises(function()
+                    evaluator.evaluate(graph, 0, 0, unused, {{256}, cells}, nil, nil, 2)
+                end)
+            else
+                cells = {-9000, 3, 97, 0, 255}
+                local n, site = evaluator.evaluate(graph, 0, 0, unused, {key, cells})
+                assert(n == -9000 and site == 0)
+                cells[5] = 254
+                assert(evaluator.evaluate(graph, 0, 0, unused, {key, cells}) == -1)
+                table.remove(cells)
+                n, site = evaluator.evaluate(graph, 0, 0, unused, {key, cells})
+                assert(n == 0 and site == assert(d.text:find("[i + 2]", 1, true)))
+            end
+        end
+    end
+    local w = workspace.open("words", "arm64", 1)
+    local before = assert(workspace.refresh(w, files))
+    assert(before.entries[1].arrayMask == 3 and not before.entries[1].byteMask)
+    for _, invalid in ipairs({
+        PROGRAM:gsub("cells:push%(value%)", "key:clear()", 1),
+        PROGRAM:gsub("cells:push%(value%)", "key[0] = value", 1),
+        (PROGRAM:gsub("Array<i64>", "Array<u8>", 1))
+    }) do
+        assert.raises(function()
+            workspace.edit(w, "words", invalid)
+        end)
+        assert(w.current == before)
+    end
+    workspace.close(w)
+end

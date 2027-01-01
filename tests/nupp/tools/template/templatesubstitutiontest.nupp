@@ -23,8 +23,8 @@ function M.anUndeclaredNameIsRefusedWithItsFile(): nil
     local got, err = template.substitute("${nope}", {name = "x"}, "src/main.nupp")
     assert.eq(got, nil, "an undeclared name substitutes to nothing")
     local message = tostring(err)
-    assert(message:find("src/main.nupp", 1, true) ~= nil, message)
-    assert(message:find("${nope}", 1, true) ~= nil, message)
+    assert.contains(message, "src/main.nupp")
+    assert.contains(message, "${nope}")
 end
 
 return M

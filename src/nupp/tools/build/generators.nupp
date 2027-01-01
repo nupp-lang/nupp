@@ -1,3 +1,4 @@
+import compiler.filepath
 import nupp.tools.build.capabilities
 import nupp.compiler.project.fingerprint
 import nupp.compiler.stable
@@ -66,7 +67,7 @@ export function run(root: string, outDir: string, config: any, records: any, pre
         if not inputs then
             return nil, inputErr
         end
-        local output = fs.join(root, fs.join(outDir, "generated/" .. name))
+        local output = filepath.join(root, filepath.join(outDir, "generated/" .. name))
         local staged = output .. ".nupp-staged"
         local old = previous and previous[name]
         local key = hash.digest(
@@ -104,7 +105,8 @@ export function run(root: string, outDir: string, config: any, records: any, pre
                 return nil, writeErr
             end
             local compilerRoot = os.getenv("NUPP_COMPILER_ROOT")
-            local executable = compilerRoot and fs.join(compilerRoot, "bin/nupp") or tostring(io.cli.args[0] or "nupp")
+            local executable = compilerRoot and filepath.join(compilerRoot, "bin/nupp")
+                or tostring(io.cli.args[0] or "nupp")
             -- Isolated so the deadline and the address-space ceiling hold: `run`
             -- would start the worker with neither, and a generator that hangs
             -- would hang the build with it.

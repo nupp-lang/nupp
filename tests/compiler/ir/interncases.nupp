@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -69,10 +70,7 @@ export function cases(): {Case}
 end
 
 export function sources(): modules.Sources
-    local files = realmodules.capture(ROOT)
-    for name, text in pairs(realmodules.capture("compiler.edit.wordmap")) do
-        files[name] = text
-    end
+    local files = realmodules.captureAll({ROOT, "compiler.edit.wordmap"})
 
     files[CLIENT] = CALLER_BODY
 
@@ -122,12 +120,18 @@ local function checkCaller(edition: modules.Sources): nil
             assert(caller.body.names[i] == INTERN and caller.body.numbers[i] == 5)
             local old = op.x
             op.x = op.y
-            assert(not pcall(control.verify, caller, leaves), "accepted a scalar in the record slot")
+            -- Reject a scalar in the record slot.
+            assert.raises(function()
+                control.verify(caller, leaves)
+            end)
             op.x = old
             local input = caller.body.operations[i - 1]
             assert(input.kind == flow.CALL_INPUT and input.y == 5)
             input.y = 4
-            assert(not pcall(control.verify, caller, leaves), "accepted a missing fifth call input")
+            -- Reject a missing fifth call input.
+            assert.raises(function()
+                control.verify(caller, leaves)
+            end)
             input.y = 5
             calls += 1
         end
@@ -136,7 +140,10 @@ local function checkCaller(edition: modules.Sources): nil
     local recordInputs = assert(caller.recordInputs)
     local key = assert(recordInputs[INTERN])
     recordInputs[INTERN] = "forged"
-    assert(not pcall(control.verify, caller, leaves), "accepted a forged callee layout")
+    -- Reject a forged callee layout.
+    assert.raises(function()
+        control.verify(caller, leaves)
+    end)
     recordInputs[INTERN] = key
     control.verify(caller, leaves)
 
@@ -173,7 +180,9 @@ local function checkCaller(edition: modules.Sources): nil
         "local value = interning.intern(index, tag, x, y, id, 0) return value",
         "local cells = index.cells local value = interning.intern(index, tag, x, y, id) return value + #cells"
     }) do
-        assert(not pcall(workspace.edit, work, CLIENT, IMPORT .. head .. body .. " end"), body)
+        assert.raises(function()
+            workspace.edit(work, CLIENT, IMPORT .. head .. body .. " end")
+        end)
         assert(work.current == revision)
     end
     local wrong = IMPORT
@@ -189,7 +198,9 @@ export function bad(index: Other, tag: i64, x: i64, y: i64, id: i64): i64
     local value = interning.intern(index, tag, x, y, id)
     return value
 end]]
-    assert(not pcall(workspace.edit, work, CLIENT, wrong))
+    assert.raises(function()
+        workspace.edit(work, CLIENT, wrong)
+    end)
     assert(work.current == revision)
     workspace.close(work)
 end
@@ -206,14 +217,23 @@ export function adoption(): nil
     local mapFlags = assert(intern.recordMaps)
     assert(mapFlags[1] == 1)
     intern.recordMaps = nil
-    assert(not pcall(control.verify, intern, leaves), "accepted map field without record metadata")
+    -- Reject map field without record metadata.
+    assert.raises(function()
+        control.verify(intern, leaves)
+    end)
     intern.recordMaps = mapFlags
     mapFlags[1] = 2
-    assert(not pcall(control.verify, intern, leaves), "accepted a raw array as a map field")
+    -- Reject a raw array as a map field.
+    assert.raises(function()
+        control.verify(intern, leaves)
+    end)
     mapFlags[1] = 1
     local calls = assert(intern.mapCalls)
     intern.mapCalls = nil
-    assert(not pcall(control.verify, intern, leaves), "accepted implicit map call without metadata")
+    -- Reject implicit map call without metadata.
+    assert.raises(function()
+        control.verify(intern, leaves)
+    end)
     intern.mapCalls = calls
     control.verify(intern, leaves)
 

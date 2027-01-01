@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
@@ -99,19 +100,27 @@ export function adoption(): nil
     -- Corrupt each column independently of the source binder.
     local slots = assert(insert.arrayFields)
     slots[1] = 1
-    assert(not pcall(control.verify, insert, leaves))
+    assert.raises(function()
+        control.verify(insert, leaves)
+    end)
     slots[1] = FIELD
     local fieldMasks = assert(insert.recordArrays)
     fieldMasks[1] = 3
-    assert(not pcall(control.verify, insert, leaves))
+    assert.raises(function()
+        control.verify(insert, leaves)
+    end)
     fieldMasks[1] = 2
     local params = assert(insert.arrayParams)
     params[2] = 1
-    assert(not pcall(control.verify, insert, leaves))
+    assert.raises(function()
+        control.verify(insert, leaves)
+    end)
     params[2] = 2
     local key = assert(assert(insert.recordKeys)[1])
     insert.recordInputs = {consume = key}
-    assert(not pcall(control.checkRecordCall, insert, 2, 0, "consume"))
+    assert.raises(function()
+        control.checkRecordCall(insert, 2, 0, "consume")
+    end)
     insert.recordInputs = nil
     control.verify(insert, leaves)
     for _, entry in ipairs(original.entries) do
@@ -161,18 +170,20 @@ export function adoption(): nil
         end
     end
     assert(checked and not facts.exhausted)
-    assert(
-        not pcall(evaluator.evaluate, insert, 0, 0, unreachable, {first, second}, graphs, nil, nil, nil, nil, {
+    assert.raises(function()
+        evaluator.evaluate(insert, 0, 0, unreachable, {first, second}, graphs, nil, nil, nil, nil, {
             [1] = {[FIELD] = cells}
         })
-    )
+    end)
 
     for _, wrong in ipairs({
         "index: model.Packed): i64 local cells = index.cells local id, left = probe.intern(cells, 1, 2, 3) return id",
         "index: model.Index): i64 local cells = index.count local id, left = probe.intern(cells, 1, 2, 3) return id"
     }) do
         local bad = IMPORTS .. "export function run(" .. wrong .. " end"
-        assert(not pcall(workspace.edit, work, ROOT, bad), wrong)
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
         assert(work.current == original)
     end
     workspace.close(work)

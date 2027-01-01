@@ -1,0 +1,151 @@
+import assert
+import bench.realmodules
+import compiler.edit.evaluator
+import compiler.edit.importrows
+import compiler.edit.modules
+import compiler.edit.source
+import compiler.edit.sourcetokens
+import compiler.edit.tokenarena
+import compiler.edit.workspace
+import tests.compiler.ir.scannercases
+
+export const ROOT = "compiler.edit.importrows"
+const MODELS = [[export record Entry value: i64 end
+export type Index = i64
+local type Private = i64
+export function twice(x: i64): i64 return x + x end]]
+const APP = [[import geom -- parent
+  .model.{Entry,
+          Index,}
+export function run(x: Index): i64
+    local entry = Entry(value = x)
+    return entry.value
+end]]
+
+local function syntax(): nil
+    local list = source.dependencies(APP)
+    assert(#list == 1 and list[1].path == "geom.model")
+    local types = assert(list[1].types)
+    assert(#types == 2 and types[1].text == "Entry" and types[2].text == "Index")
+    assert(types[1].at == APP:find("Entry", 1, true))
+    local ordered = source.dependencies("import model import model.{Position} import geom.model.{Cell}")
+    assert(#ordered == 3 and not ordered[1].types and assert(ordered[2].types)[1].text == "Position")
+    local values: {integer} = {91}
+    local count = sourcetokens.scan(APP, values)
+    local scanned = source.parseScanned(APP, values, 1, count)
+    local parsed = source.parseModule(APP)
+    assert(scanned.functions[1].first == parsed.functions[1].first)
+    assert(scanned.imports[1].alias.at == list[1].alias.at)
+    local edited = source.parseModule((APP:gsub("return entry.value", "return 1")), parsed)
+    assert(edited.imports == parsed.imports and edited.bodyStart == parsed.bodyStart)
+    local before = source.parseModule("import a export type X = i64")
+    local longer = source.parseModule("import a .b export type X = i64", before)
+    assert(longer.imports ~= before.imports and longer.imports[1].path == "a.b")
+    local added = source.parseModule("import a import b export type X = i64", before)
+    assert(#added.imports == 2 and #before.imports == 1)
+    assert.raises(
+        function()
+            source.parseModule(APP .. "\nexport type Index = i64", parsed)
+        end,
+        "duplicate type Index"
+    )
+    local arena = tokenarena.new(APP)
+    tokenarena.read(arena, #APP + 1)
+    assert(table.concat(parsed.arena.rows.nameIds, ",") == table.concat(arena.rows.nameIds, ","))
+    assert(table.concat(parsed.arena.rows.kinds, ",") == table.concat(arena.rows.kinds, ","))
+    assert(table.concat(parsed.arena.rows.starts, ",") == table.concat(arena.rows.starts, ","))
+    assert(table.concat(parsed.arena.rows.stops, ",") == table.concat(arena.rows.stops, ","))
+    assert(#source.dependencies("importable alpha") == 0)
+    assert(#source.dependencies("import io.files export function broken(") == 1)
+
+    local function reject(text: string, message: string): nil
+        assert.raises(
+            function()
+                source.dependencies(text)
+            end,
+            message
+        )
+        assert.raises(
+            function()
+                source.parseModule(text)
+            end,
+            message
+        )
+    end
+
+    reject("import a.{}", "expected an identifier")
+    reject("import a.{Mesh Point}", "expected ',' or '}'")
+    reject("import a.{Mesh,,Point}", "expected an identifier")
+    reject("import a.{Mesh,Mesh}", "duplicate import name Mesh")
+    reject("import a.{Mesh} import b.Mesh", "duplicate import name Mesh")
+    reject("import other.{Mesh} import geom.model.{Mesh}", "import geom.model and write model.Mesh")
+    reject("import a.{if}", "expected an identifier")
+    reject("import a as b", "imports cannot be renamed")
+    reject("import io", "delete the import")
+    reject("import io.files import app.files", "import app and write app.files")
+    reject("import a.{Mesh} --[[broken", "unterminated block comment")
+end
+
+local function binding(): nil
+    local files: modules.Sources = {app = APP, ["geom.model"] = MODELS}
+    local work = workspace.open("app", "arm64", 1)
+    local first = assert(workspace.refresh(work, files))
+    local app = assert(work.units.app)
+    local shape = MODELS:gsub("record Entry", "struct Entry")
+    local changed = assert(workspace.edit(work, "geom.model", shape))
+    assert(table.concat(changed.selected) == "app.run")
+    assert(assert(work.units.app).syntax == app.syntax)
+    local back = assert(workspace.edit(work, "geom.model", MODELS))
+    assert(#back.selected == 0 and back.entries[2].code == first.entries[2].code)
+
+    local function reject(text: string, message: string?): nil
+        assert.raises(
+            function()
+                workspace.edit(work, "app", text)
+            end,
+            message
+        )
+        assert(work.current == back and work.files.app == APP)
+    end
+
+    reject("import geom.model.{twice}", "import geom.model and write model.twice")
+    reject("import geom.model.{Private}", "expected an exported type")
+    reject("import geom.model.{Index} export function run(x: Index): i64 return model.twice(x) end")
+    reject("import geom.model.{Index} export type Index = i64", "duplicate type Index")
+    local both = "import geom.model import geom.model.{Index} export function run(x: Index): i64 return model.twice(x) end"
+    local r = assert(workspace.edit(work, "app", both))
+    assert(#r.entries == 2 and r.entries[1].name == "geom.model.twice")
+    workspace.close(work)
+end
+
+local function parser(): nil
+    local files = realmodules.capture(ROOT)
+    local graphs, leaf = scannercases.resolve(ROOT, files)
+    local g = assert(graphs[ROOT .. ".scan"])
+    for _, text in ipairs({
+        APP,
+        "",
+        "import a import b.c",
+        "import io.files.{F,}",
+        "import a.",
+        "import a.{T T}",
+        "import a --[[",
+        "importx",
+        "import a.{T} -- ok"
+    }) do
+        local expected: {integer}, actual: {integer}, bytes: {integer} = {71}, {71}, {}
+        local count = importrows.scan(text, expected)
+        for i = 1, #text do
+            bytes[i] = assert(text:byte(i))
+        end
+        local result, site = evaluator.evaluate(g, 0, 0, leaf, {bytes, actual}, graphs)
+        assert(site == 0 and result == count, text)
+        assert(table.concat(actual, ",") == table.concat(expected, ","), text)
+    end
+end
+
+export function adoption(): nil
+    syntax()
+    binding()
+    parser()
+end

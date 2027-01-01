@@ -27,6 +27,7 @@ running included, so what it emits follows from the sources and that compiler
 alone: a rebuild emits the bytes a cold build does
 (tests/core/guests/incremental.nupp).
 ]]
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.compiler.process
 import nupp.core.guestbuild
@@ -54,15 +55,15 @@ local function stageMarkdown(root: string, status: integer, built: string): nil
     local named = assert(built:match("([^\r\n]+)\r?\n?$"), "scripts/toolchain cmark named no library")
     local prefix = fs.fromShell(named)
     local filename = libraries.filename("nupp_markdown")
-    local directory = fs.join(root, MARKDOWN_DIRECTORY)
+    local directory = filepath.join(root, MARKDOWN_DIRECTORY)
     assert(fs.exists(directory) or fs.mkdir(directory), "cannot create " .. directory)
-    local destination = fs.join(directory, filename)
+    local destination = filepath.join(directory, filename)
     local pending = destination .. "." .. fs.stagingSuffix()
     -- A Windows DLL is installed beside the programs, named as MinGW names it.
-    local source = fs.join(prefix, "lib/" .. filename)
+    local source = filepath.join(prefix, "lib/" .. filename)
     for _, candidate in ipairs({"bin/" .. filename, "bin/lib" .. filename}) do
         if not fs.exists(source) then
-            source = fs.join(prefix, candidate)
+            source = filepath.join(prefix, candidate)
         end
     end
     assert(fs.copyFile(source, pending), "cannot stage " .. filename)
@@ -77,9 +78,9 @@ const FFI_WINDOWS_LIBRARY = "lib/libnuppffi.dll"
 
 -- Copies `source` to `relative` under `output`, through a staging name.
 local function stage(output: string, relative: string, source: string): nil
-    local directory = fs.dirname(fs.join(output, relative))
+    local directory = filepath.dirname(filepath.join(output, relative))
     assert(fs.exists(directory) or fs.mkdir(directory), "cannot create " .. directory)
-    local destination = fs.join(output, relative)
+    local destination = filepath.join(output, relative)
     local pending = destination .. "." .. fs.stagingSuffix()
     assert(fs.copyFile(source, pending), "cannot stage " .. relative)
     assert(os.rename(pending, destination), "cannot stage " .. destination)
@@ -91,8 +92,8 @@ local function stageFfi(output: string, status: integer, built: string): nil
     assert(status == 0, "libffi did not build: " .. built)
     local named = assert(built:match("([^\r\n]+)\r?\n?$"), "scripts/native-libraries libffi named no library")
     local prefix = fs.fromShell(named)
-    local library = fs.exists(fs.join(prefix, FFI_WINDOWS_LIBRARY)) and FFI_WINDOWS_LIBRARY or FFI_LIBRARY
-    stage(output, library, fs.join(prefix, library))
+    local library = fs.exists(filepath.join(prefix, FFI_WINDOWS_LIBRARY)) and FFI_WINDOWS_LIBRARY or FFI_LIBRARY
+    stage(output, library, filepath.join(prefix, library))
 end
 
 local function fail(message: string, status: integer): integer
@@ -120,10 +121,10 @@ export function main(argv: {string}): integer
         local caseName, name = COMPILER_CASE, COMPILER_BUNDLE
         -- Each lookup takes a second or more even when its library is built.
         -- Ask for both at once; libffi is staged once the bundle is written.
-        local lookups = {{"sh", fs.join(root, "scripts/native-libraries"), "libffi"}}
+        local lookups = {{"sh", filepath.join(root, "scripts/native-libraries"), "libffi"}}
         local named = os.getenv("NUPP_MARKDOWN_LIBRARY")
         if named == nil or named == "" then
-            lookups[2] = {"sh", fs.join(root, "scripts/toolchain"), "cmark"}
+            lookups[2] = {"sh", filepath.join(root, "scripts/toolchain"), "cmark"}
         end
         local found = process.captureAll(lookups, {cwd = root})
         if found[2] ~= nil then
@@ -136,12 +137,12 @@ export function main(argv: {string}): integer
         guestbuild.reportProgress()
         if entry ~= nil then
             local fixture = (entry as string):gsub("%.nupp$", "")
-            local base = fs.basename(fixture)
+            local base = filepath.basename(fixture)
             caseName, name = guestbuild.declareProgram(fixture), base .. ".bundle"
         end
         local bytes = guestprogramproducer.bundle(caseName, SCRATCH)
         assert(fs.exists(output as string) or fs.mkdir(output as string), "cannot create " .. output)
-        local path = fs.join(output, name)
+        local path = filepath.join(output, name)
         local written, why = fs.writeFile(path, bytes)
         assert(written, "cannot write " .. path .. ": " .. tostring(why))
         stageFfi(output as string, found[1].code, found[1].output)

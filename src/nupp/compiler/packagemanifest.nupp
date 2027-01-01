@@ -20,6 +20,7 @@ no `package.nupp`. `nupp.tools.build.manifest` checks what either one says.
 `data` reads the same way a file that returns a plain table, which is what a
 template's `template.nupp` is.
 ]]
+import compiler.filepath
 import nupp.compiler.edition
 import nupp.compiler.fs
 import nupp.compiler.syntax.lexer
@@ -80,14 +81,14 @@ end
 
 --- The manifest in `directory`, or nil when it is not a package root.
 export function located(directory: string): string?
-    local path = fs.join(directory, FILE)
+    local path = filepath.join(directory, FILE)
     if fs.exists(path) then
         local source = fs.readFile(path)
         if source ~= nil and isManifest(source) then
             return path
         end
     end
-    path = fs.join(directory, LUA_FILE)
+    path = filepath.join(directory, LUA_FILE)
 
     return fs.exists(path) and path or nil
 end
@@ -96,7 +97,7 @@ end
 export function named(directory: string): string
     local path = located(directory)
 
-    return path ~= nil and fs.basename(path) or FILE
+    return path ~= nil and filepath.basename(path) or FILE
 end
 
 local function firstToken(node: any): lexer.Token?
@@ -372,7 +373,7 @@ end
 
 --- What the manifest at `path` says, before anything has checked it.
 export function read(path: string): (Read?, string?)
-    if fs.basename(path) ~= FILE then
+    if filepath.basename(path) ~= FILE then
         return readLua(path)
     end
     local source, why = fs.readFile(path)

@@ -123,7 +123,7 @@ function M.noVariableKeepsPrintingEveryLibrary(): nil
         "NUPP_YAML_LIBRARY=",
         "NUPP_SQLITE_LIBRARY="
     }) do
-        assert(text:find(variable, 1, true), text)
+        assert.contains(text, variable)
     end
     assert(calls(directory) == "zlib,zstd,isal,libyaml,sqlite", calls(directory))
     scratchdir.remove(directory)

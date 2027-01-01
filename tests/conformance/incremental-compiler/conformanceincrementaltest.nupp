@@ -2,7 +2,12 @@
 -- (specs/design/planning/rewrite-core/incremental-compiler.md), a case or more
 -- for each of its sections, read from the programs the compiler accepts and
 -- from the query sources incremental core adds.
+import compiler.edit.calltargets
+import compiler.edit.modules
+import compiler.edit.selectionorder
+import compiler.edit.source
 import compiler.edit.tokenarena
+import compiler.edit.workspace
 import tests.helpers.conformance
 import assert
 
@@ -76,11 +81,27 @@ conformance.case(
         tokenarena.read(old, 3)
         tokenarena.read(edited, 3)
         tokenarena.read(old, 1)
-        assert(#old.kinds == 3 and old.starts[3] == 6 and old.stops[3] == 9)
-        assert(old.nameIds[1] == old.nameIds[3] and old.nameIds[1] ~= 0)
-        assert(edited.nameIds[1] ~= edited.nameIds[3])
-        assert(old.pool.values[old.nameIds[1]] == "key")
-        assert(edited.pool.values[edited.nameIds[1]] == "item")
+        assert(#old.rows.kinds == 3 and old.rows.starts[3] == 6 and old.rows.stops[3] == 9)
+        assert(old.rows.nameIds[1] == old.rows.nameIds[3] and old.rows.nameIds[1] ~= 0)
+        assert(edited.rows.nameIds[1] ~= edited.rows.nameIds[3])
+        assert(old.values[old.rows.nameIds[1]] == "key")
+        assert(edited.values[edited.rows.nameIds[1]] == "item")
+    end
+)
+
+conformance.case(
+    "incremental-compiler#reusing-function-bodies",
+    "changing the number of tokens leaves the next body reusable at the same byte",
+    function(): nil
+        local program = [[local function first(x: i64): i64 return x + 1 end
+export function second(x: i64): i64 return x * 2 end]]
+        local old = source.parseModule(program)
+        local edited = program:gsub("x %+ 1", "12345")
+        local current = source.parseModule(edited, old)
+        assert(current.functions[1].body ~= old.functions[1].body)
+        assert(current.functions[2].body == old.functions[2].body)
+        assert(current.rows.starts[2] == old.rows.starts[2] - 2)
+        assert(old.functions[2].source == program and current.functions[2].source == edited)
     end
 )
 
@@ -113,6 +134,53 @@ conformance.case(
     end,
     INCREMENTAL
 )
+
+conformance.case("incremental-compiler#measuring-a-cold-build", "reused modules charge no parse time", function(): nil
+    local files: modules.Sources = {main = "export function run(x: i64): i64 return x end"}
+    local first = modules.stage("main", files, {})
+    assert(#first.parsed == 1 and first.parseMs >= 0)
+    local warm = modules.stage("main", files, first.units)
+    assert(#warm.parsed == 0 and warm.parseMs == 0)
+end)
+
+conformance.case(
+    "incremental-compiler#cold-build-work-order",
+    "large bodies take priority and ties follow source order",
+    function(): nil
+        local lanes = selectionorder.distribute({1, 1, 9, 1, 1}, 2)
+        assert.eq(table.concat(lanes, ","), "1,1,0,1,1")
+        assert.eq(table.concat(selectionorder.distribute({1, 1, 1}, 2), ","), "0,1,0")
+    end
+)
+
+conformance.case("incremental-compiler#selecting-reachable-functions", "a call retains its imported target", function(): nil
+    local declarations = modules.resolve("app", {
+        helpers = [[export function unused(x: i64): i64 return 1 end
+export function keep(x: i64): i64 return x end]],
+        app = [[import helpers
+export function run(x: i64): i64 return helpers.keep(x) end]]
+    })
+    local plan = calltargets.plan(declarations, {"app.run"})
+    assert(#plan.bodies == 2 and not plan.live["helpers.unused"])
+    assert(plan.bodies[1].name == "helpers.keep" and plan.bodies[2].name == "app.run")
+end)
+
+conformance.case("incremental-compiler#reusing-a-live-front-end", "a second target reuses source units", function(): nil
+    local files: modules.Sources = {main = "export function run(x: i64): i64 return x end"}
+    local first = workspace.open("main", "arm64", 1)
+    local arm = assert(workspace.refresh(first, files))
+    local child = workspace.fork(first, "x86_64", 1)
+    local other = assert(workspace.refresh(child, files))
+    assert(child.units.main == first.units.main and #child.parsed == 0 and #child.bound == 0)
+    assert(other.target == "x86_64" and arm.target == "arm64" and other.entries[1].code ~= arm.entries[1].code)
+end)
+
+conformance.case("incremental-compiler#cold-name-lookup", "word collisions preserve first use", function(): nil
+    local a = tokenarena.new("else emit else emit")
+    tokenarena.read(a, 5)
+    assert.eq(table.concat(a.rows.nameIds, ","), "1,2,1,2,0")
+    assert(a.values[1] == "else" and a.values[2] == "emit")
+end)
 
 conformance.case(
     "incremental-compiler#first-workload",

@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.session
@@ -104,8 +105,10 @@ end]]
     assert(next(facts.removed) ~= nil)
     boundscheck.check(graph(source.parse(text)[1]), facts)
     local unsafe = text:gsub("i < #xs and", "i < #xs or")
-    local ok, message = pcall(session.compile, unsafe, "arm64", cache, revision, true)
-    assert(not ok and tostring(message):find("noraise", 1, true), tostring(message))
+    local message = assert.raises(function()
+        session.compile(unsafe, "arm64", cache, revision, true)
+    end)
+    assert(tostring(message):find("noraise", 1, true), tostring(message))
 end
 
 local function limits(): nil
@@ -113,10 +116,14 @@ local function limits(): nil
     local tail = " then return 1 end return 0 end"
     local full = head .. "x == 0" .. string.rep(" or x == 1", 31)
     assert(source.parse(full .. tail))
-    assert(not pcall(source.parse, full .. " or x == 2" .. tail))
+    assert.raises(function()
+        source.parse(full .. " or x == 2" .. tail)
+    end)
     local d = source.parse(head .. "x == x or missing > 0" .. tail)[1]
-    local ok, reason = pcall(sourcegraph.lower, d)
-    assert(not ok and tostring(reason):find("unknown integer missing", 1, true), tostring(reason))
+    local reason = assert.raises(function()
+        sourcegraph.lower(d)
+    end)
+    assert(tostring(reason):find("unknown integer missing", 1, true), tostring(reason))
 
     local alternate = head .. "x == 1 then return 1 elseif x == 2 or x == 3 then return 2 else return 0 end end"
     local g = graph(source.parse(alternate)[1])
@@ -134,7 +141,9 @@ local function limits(): nil
         predicate .. "x > 0 and has(xs, x)" .. tail,
         decoder .. "x == nil or i < 0 then return nil end return x end"
     }) do
-        assert(not pcall(source.parse, bad), bad)
+        assert.raises(function()
+            source.parse(bad)
+        end)
     end
 end
 

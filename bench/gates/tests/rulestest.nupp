@@ -8,22 +8,23 @@ local suite = {}
 
 --- A process whose every iteration takes `time`, so it classifies flat and its
 --- steady time is exactly `time`.
-local function flat(time: number): {number}
-    local series: {number} = {}
-    for iteration = 1, 40 do
-        series[iteration] = time
+local function flat(time: f64): Array<f64>
+    local series: Array<f64> = {}
+    for _ = 1, 40 do
+        series:push(time)
     end
 
     return series
 end
 
-local function processes(time: number): {{number}}
-    return {flat(time), flat(time), flat(time)}
+-- Match the nested lists returned by json.decodevalue for a fixture.
+local function processes(time: f64): any
+    return {flat(time):toList(), flat(time):toList(), flat(time):toList()}
 end
 
-local function awfy(nupp: number, references: {[string]: number}): any
-    local runs: {[string]: any} = {nupp = processes(nupp)}
-    for name, time in pairs(references) do
+local function awfy(nupp: f64, references: Map<string, f64>): any
+    local runs: any = {nupp = processes(nupp)}
+    for name, time in references do
         runs[name] = processes(time)
     end
 
@@ -31,11 +32,11 @@ local function awfy(nupp: number, references: {[string]: number}): any
 end
 
 --- One latency run in which every sample took `value`.
-local function latencyRuns(value: integer): any
+local function latencyRuns(value: i64): any
     return {{{value, 1000}}, {{value, 1000}}}
 end
 
-local function latencyFixture(nupp: integer, rust: integer): any
+local function latencyFixture(nupp: i64, rust: i64): any
     return {
         configurations = {
             {name = "steady", runs = {nupp = latencyRuns(nupp), rust = latencyRuns(rust)}},
@@ -44,7 +45,7 @@ local function latencyFixture(nupp: integer, rust: integer): any
     }
 end
 
-local function status(name: string, results: {[string]: any}, budgets: any): string
+local function status(name: string, results: Map<string, any>, budgets: any): string
     local gate = rules.find(name)
     assert(gate ~= nil, "no gate " .. name)
 
@@ -56,10 +57,10 @@ local function expect(actual: string, expected: string, label: string): nil
 end
 
 function suite.everyGateIsUnavailableWithoutItsFixtures(): nil
-    for _, gate in ipairs(rules.GATES) do
+    for _, gate in rules.GATES do
         local verdict = rules.evaluate(gate, {}, {})
         expect(verdict.status, "unavailable", gate.name)
-        assert(verdict.reason:find(gate.fixtures[1], 1, true) ~= nil, verdict.reason)
+        assert(verdict.reason:has(gate.fixtures[0]), verdict.reason)
     end
 end
 
@@ -71,19 +72,19 @@ function suite.theCheckpointHoldsNuppToTheBaselineCompiler(): nil
 end
 
 function suite.throughputTakesTheFasterManagedRuntime(): nil
-    local references = {hotspot = 10.0, graalvm = 8.0}
+    local references: Map<string, f64> = {hotspot = 10.0, graalvm = 8.0}
     expect(status("throughput", {awfy = awfy(8.0, references)}, nil), "passed", "at")
     expect(status("throughput", {awfy = awfy(7.9, references)}, nil), "passed", "under")
     expect(status("throughput", {awfy = awfy(8.1, references)}, nil), "failed", "over")
 
     local verdict = rules.evaluate(rules.find("throughput") as rules.Gate, {awfy = awfy(8.0, references)}, nil)
-    expect(verdict.benchmarks[1].reference, "graalvm", "reference")
-    assert(verdict.benchmarks[1].flat == 6, "every process is flat")
-    assert(verdict.measures[1].low == 1.0 and verdict.measures[1].upper == 1.0, "a point interval")
+    expect(verdict.benchmarks[0].reference, "graalvm", "reference")
+    assert(verdict.benchmarks[0].flat == 6, "every process is flat")
+    assert(verdict.measures[0].low == 1.0 and verdict.measures[0].upper == 1.0, "a point interval")
 end
 
 function suite.nativeThroughputAllowsAFifthOverTheNativeReference(): nil
-    local function benchmarks(nupp: number): {[string]: any}
+    local function benchmarks(nupp: f64): Map<string, any>
         return {["benchmarks-game"] = awfy(nupp, {rust = 10.0})}
     end
 
@@ -93,7 +94,7 @@ function suite.nativeThroughputAllowsAFifthOverTheNativeReference(): nil
 end
 
 function suite.tailLatencyHoldsEachGatedPercentile(): nil
-    local function fixtures(frame: integer): {[string]: any}
+    local function fixtures(frame: i64): Map<string, any>
         return {frame = latencyFixture(frame, 1000), server = latencyFixture(1000, 1000)}
     end
 
@@ -103,14 +104,14 @@ function suite.tailLatencyHoldsEachGatedPercentile(): nil
 
     local verdict = rules.evaluate(rules.find("tail-latency") as rules.Gate, fixtures(1100), nil)
     assert(#verdict.measures == 4, "p99 and p999 of each gated configuration")
-    expect(verdict.measures[1].name, "frame steady p99", "first measure")
+    expect(verdict.measures[0].name, "frame steady p99", "first measure")
     expect(status("tail-latency", {frame = latencyFixture(1000, 1000), server = {}}, nil), "unavailable", "empty")
 end
 
 --- A recorded report: one fallback in a function with half the samples and
 --- one in a function with a tenth of a percent of them.
 local function recorded(hotReason: string?): any
-    local fallbacks = {{["function"] = "cold.setup", site = "world.nupp:12", reason = "stored into a global"}}
+    local fallbacks: any = {{["function"] = "cold.setup", site = "world.nupp:12", reason = "stored into a global"}}
     if hotReason ~= nil then
         fallbacks[2] = {["function"] = "frame.update", site = "frame.nupp:40", reason = hotReason}
     end
@@ -136,12 +137,12 @@ function suite.noHotPathMayFallBackToTheCollector(): nil
     )
     expect(verdict.status, "failed", "a hot fallback")
     expect(verdict.reason, "frame frame.update at frame.nupp:40: captured by a suspended closure", "reason")
-    assert(verdict.measures[1].point == 1, "one hot fallback")
+    assert(verdict.measures[0].point == 1, "one hot fallback")
 
     local twice = recorded("captured by a suspended closure")
     twice.fixtures[2] = recorded("captured by a suspended closure").fixtures[1]
     local shared = rules.evaluate(rules.find("collector-fallbacks") as rules.Gate, {fallbacks = twice}, nil)
-    assert(shared.measures[1].point == 1, "an allocation hot in two programs counts once")
+    assert(shared.measures[0].point == 1, "an allocation hot in two programs counts once")
 
     local many = recorded(nil)
     for index = 1, 7 do
@@ -152,8 +153,8 @@ function suite.noHotPathMayFallBackToTheCollector(): nil
         ] = {["function"] = "frame.update", site = "frame.nupp:" .. index, reason = "it is returned"}
     end
     local long = rules.evaluate(rules.find("collector-fallbacks") as rules.Gate, {fallbacks = many}, nil)
-    assert(long.measures[1].point == 7, "every hot fallback counts")
-    assert(long.reason:find("frame.nupp:5: it is returned; and 2 more", 1, true) ~= nil, "a long list is cut short")
+    assert(long.measures[0].point == 7, "every hot fallback counts")
+    assert(long.reason:has("frame.nupp:5: it is returned; and 2 more"), "a long list is cut short")
 
     expect(status("collector-fallbacks", {fallbacks = {fixtures = {}}}, nil), "unavailable", "no compiler report")
     expect(
@@ -164,7 +165,7 @@ function suite.noHotPathMayFallBackToTheCollector(): nil
 end
 
 function suite.rebuildsHoldToTheOwnersBudgets(): nil
-    local function compile(seconds: number): {[string]: any}
+    local function compile(seconds: f64): Map<string, any>
         return {compile = {measures = {{name = "edit-body", value = seconds, unit = "s"}}}}
     end
 
@@ -188,25 +189,18 @@ function suite.countsAreReportedAndDecideNothing(): nil
     local verdict = rules.evaluate(gate, {awfy = results}, nil)
     expect(verdict.status, "passed", "more instructions than the reference")
     local text = report.markdown(verdict, gate.description)
-    assert(text:find("| richards | nupp | 5 | 2 |", 1, true) ~= nil, text)
-    assert(text:find("| richards | hotspot-c1 | unavailable | unavailable |", 1, true) ~= nil, text)
-    local encoded = report.json(verdict, "null")
-    assert(
-        encoded:find(
-            "\"implementation\": \"nupp\", \"instructions\": 5000000000, \"cycles\": 2000000000",
-            1,
-            true
-        ) ~= nil,
-        encoded
-    )
-    assert(encoded:find("\"instructions\": null, \"cycles\": null", 1, true) ~= nil, encoded)
+    assert(text:has("| richards | nupp | 5 | 2 |"), text)
+    assert(text:has("| richards | hotspot-c1 | unavailable | unavailable |"), text)
+    local encoded = report.jsonText(verdict, "null")
+    assert(encoded:has("\"implementation\": \"nupp\", \"instructions\": 5000000000, \"cycles\": 2000000000"), encoded)
+    assert(encoded:has("\"instructions\": null, \"cycles\": null"), encoded)
 end
 
 function suite.countsWithoutACounterAreUnavailable(): nil
     local gate = rules.find("throughput-checkpoint") as rules.Gate
     local verdict = rules.evaluate(gate, {awfy = awfy(9.0, {["hotspot-c1"] = 10.0})}, nil)
     assert(#verdict.counts == 2, "a row for each implementation")
-    for _, count in ipairs(verdict.counts) do
+    for _, count in verdict.counts do
         assert(count.instructions == nil and count.cycles == nil, count.implementation)
     end
 end

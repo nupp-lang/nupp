@@ -1,5 +1,6 @@
+import assert
 import bench.realmodules
-import compiler.edit.seedpad
+import compiler.edit.padding
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.modules
@@ -47,12 +48,58 @@ local function unreachable(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
+-- A body edit can revoke the conversion even if its signature is unchanged.
+local function publication(): nil
+    local constructor = "export function freeze(a: Array<u8>): bytes return bytes(a) end"
+    local client = [[import octets
+export function make(n: i64): bytes
+    local output: Array<u8> = {}
+    output:push(17)
+    return octets.freeze(output)
+end]]
+    local work = workspace.open("client", "arm64", 1)
+    local original = assert(workspace.refresh(work, {octets = constructor, client = client}))
+    local replacement = [[export function freeze(a: Array<u8>): bytes
+    local different: Array<u8> = {}
+    return bytes(different)
+end]]
+    -- The replacement is a valid producer in isolation.
+    local other = workspace.open("octets", "arm64", 1)
+    assert(workspace.refresh(other, {octets = replacement}))
+    workspace.close(other)
+    local problem = assert.raises(function()
+        workspace.edit(work, "octets", replacement)
+    end)
+    assert(tostring(problem):find("expected a direct Array<u8> to bytes constructor", 1, true))
+    assert(work.current == original and work.files.octets == constructor)
+    for _, wrong in ipairs({
+        client:gsub("make%(n:", "make(octets:"),
+        client:gsub("output:push%(17%)", "local octets = n"),
+        client:gsub("output: Array<u8>", "output: Array<i64>"),
+        (client:gsub("freeze%(output%)", "freeze()"))
+    }) do
+        assert.raises(function()
+            workspace.edit(work, "client", wrong)
+        end)
+        assert(work.current == original and work.files.client == client)
+    end
+    local moved = assert(workspace.edit(work, "octets", "-- Same constructor.\n" .. constructor))
+    assert(#moved.changed == 0)
+    -- An unrelated caller binding cannot shadow a qualified constructor.
+    local unrelated = client:gsub("make%(n:", "make(bytes:")
+    assert(workspace.edit(work, "client", unrelated))
+    workspace.close(work)
+end
+
 export function adoption(): nil
+    publication()
     local sources = realmodules.capture(ROOT)
     local work = workspace.open(ROOT, "arm64", 1)
     local revision = assert(workspace.refresh(work, sources))
-    local declaration = modules.resolve(ROOT, sources)[1]
-    assert(declaration.name == PAD and revision.entries[1].name == PAD)
+    local declarations = modules.resolve(ROOT, sources)
+    assert(#declarations == 2 and declarations[1].name == "compiler.edit.storage.pack")
+    local declaration = declarations[2]
+    assert(declaration.name == PAD and revision.entries[2].name == PAD)
     local graph = sourcegraph.lower(declaration)
     assert(graph.byteSpan and graph.body.arity == 3 and graph.arrayResult == "bytes")
     control.verify(graph, {})
@@ -61,7 +108,7 @@ export function adoption(): nil
         local data = bytes(case.data)
         local output, failed = evaluator.evaluateArray(graph, 0, 0, unreachable, {data}, nil, case.size)
         local expected = case.data .. string.rep("\0", case.size - #case.data)
-        assert(seedpad.pad(case.data, case.size) == expected)
+        assert(padding.pad(case.data, case.size) == expected)
         assert(failed == 0 and #output == case.size and storage.pack(output) == expected)
         assert(storage.pack(data) == case.data)
         if #data > 0 then
@@ -70,12 +117,16 @@ export function adoption(): nil
         end
     end
     for _, case in ipairs(failures()) do
-        assert(not pcall(seedpad.pad, case.data, case.size))
+        assert.raises(function()
+            padding.pad(case.data, case.size)
+        end)
         local data = bytes(case.data)
         local output, failed = evaluator.evaluateArray(graph, 0, 0, unreachable, {data}, nil, case.size)
         assert(failed == site(assert(sources[ROOT])) and #output == 0)
         assert(storage.pack(data) == case.data)
     end
-    assert(not pcall(evaluator.evaluateArray, graph, 0, 0, unreachable, {{}}))
+    assert.raises(function()
+        evaluator.evaluateArray(graph, 0, 0, unreachable, {{}})
+    end)
     workspace.close(work)
 end

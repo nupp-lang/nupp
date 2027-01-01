@@ -1,0 +1,118 @@
+-- Bounded Darwin source reads. The caller supplies a NUL-terminated
+-- path and a writable buffer of limit + 1 bytes. The limit is at most
+-- 2,147,483,646 bytes. The sentinel distinguishes
+-- an exact fit from an oversized file without a stat/read race.
+import compiler.edit.readbytes
+import compiler.edit.sourcefileruntime
+import compiler.edit.storage
+
+export const OPEN_FAILED: integer = -1
+export const IO_FAILED: integer = -2
+export const TOO_LARGE: integer = -3
+export const INVALID_LIMIT: integer = -4
+
+-- Symbol numbers are one-based in the Mach-O relocation field. The
+-- standalone reader uses the first four symbols. The source adapter
+-- also allocates the owned result and releases it on failure.
+export const ENTRY_CALLS: integer = 4
+export const PREFIX_CALLS: integer = 6
+
+export function name(symbol: integer): string
+    if symbol == 1 then
+        return "_open"
+    end
+    if symbol == 2 then
+        return "_read"
+    end
+    if symbol == 3 then
+        return "___error"
+    end
+    if symbol == 4 then
+        return "_close"
+    end
+    if symbol == 5 then
+        return "_malloc"
+    end
+    if symbol == 6 then
+        return "_free"
+    end
+
+    return ""
+end
+
+-- Emit rows from the last call back to the first. On x64 the
+-- relocation points at the immediate after the CALL opcode.
+local function offset(arm: integer, row: integer): integer
+    assert(arm >= 0)
+    assert(arm <= 1)
+    assert(row >= 0)
+    assert(row < ENTRY_CALLS)
+    if arm == 1 then
+        if row == 0 then
+            return readbytes.ARM_CLOSE
+        end
+        if row == 1 then
+            return readbytes.ARM_ERROR
+        end
+        if row == 2 then
+            return readbytes.ARM_READ
+        end
+        return readbytes.ARM_OPEN
+    end
+    if row == 0 then
+        return readbytes.X64_CLOSE
+    end
+    if row == 1 then
+        return readbytes.X64_ERROR
+    end
+    if row == 2 then
+        return readbytes.X64_READ
+    end
+
+    return readbytes.X64_OPEN
+end
+
+export function entryCall(arm: integer, row: integer): (integer, integer)
+    local at = offset(arm, row)
+    local symbol = ENTRY_CALLS - row
+    return at, symbol
+end
+
+export function prefixCall(arm: integer, row: integer): (integer, integer)
+    assert(arm >= 0)
+    assert(arm <= 1)
+    assert(row >= 0)
+    assert(row < PREFIX_CALLS)
+    if row < ENTRY_CALLS then
+        local at = offset(arm, row)
+        local symbol = ENTRY_CALLS - row
+        if arm == 1 then
+            return at + sourcefileruntime.ARM_READER, symbol
+        end
+        return at + sourcefileruntime.X64_READER, symbol
+    end
+    if arm == 1 then
+        if row == ENTRY_CALLS then
+            return sourcefileruntime.ARM_FREE, 6
+        end
+        return sourcefileruntime.ARM_ALLOC, 5
+    end
+    if row == ENTRY_CALLS then
+        return sourcefileruntime.X64_FREE, 6
+    end
+
+    return sourcefileruntime.X64_ALLOC, 5
+end
+
+export function entry(arm: integer): string
+    local output: {integer} = {}
+    assert(arm >= 0)
+    assert(arm <= 1)
+    if arm == 1 then
+        local _arm = readbytes.arm(output, 0)
+    else
+        local _x64 = readbytes.x64(output, 0)
+    end
+
+    return storage.pack(output)
+end

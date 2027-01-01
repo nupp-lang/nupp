@@ -224,7 +224,7 @@ function M.errorsComputeLinesOnlyWhenRaised(): nil
     local err = failure("<a>\n\n  <b></a>")
     assert(xml.counters.positions == before + 1)
     assert(err.line == 3 and err.column == 6 and err.byte == 11)
-    assert(tostring(err):find("line 3, column 6", 1, true) ~= nil, tostring(err))
+    assert.contains(tostring(err), "line 3, column 6")
 end
 
 return M

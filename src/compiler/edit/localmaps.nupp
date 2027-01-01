@@ -3,6 +3,7 @@
 import compiler.edit.infix
 import compiler.edit.nametext
 import compiler.edit.statements
+import compiler.edit.regionrows
 import compiler.edit.tokens
 
 local type MapBinding = {
@@ -42,7 +43,7 @@ local function check(text: string, maps: Maps, token: tokens.Token?): nil
         if token.text:sub(dot, dot) == "." then
             local member = nametext.prefix(token.text:sub(dot + 1))
             if member and maps[name .. "." .. member] then
-                tokens.reject(text, token.at, "borrow a record map field into an inferred local before use")
+                tokens.reject(text, token.at, "record map fields may only be read or written by key")
             end
         end
     end
@@ -111,37 +112,51 @@ local function helper(
     }
 end
 
-local function narrow(text: string, actions: {statements.Action}, i: integer, name: string): tokens.Token
-    local guard, miss = actions[i + 1], actions[i + 2]
+local function narrow(
+    text: string,
+    actions: {statements.Action},
+    ranges: regionrows.Columns?,
+    i: integer,
+    name: string
+): tokens.Token
+    local guard, arm = actions[i + 1], actions[i + 2]
     local region = guard and guard.region
     if not guard
         or not region
         or guard.kind ~= "if"
         or guard.key.text ~= "if"
-        or region.test.op ~= "nil"
+        or region.test.op ~= "nil" and region.test.op ~= "present"
         or region.test.left.text ~= name
-        or region.alternate ~= i + 3
-        or region.finish ~= i + 3
-        or not miss
-        or #miss.args ~= 1
-        or miss.second
+        or not ranges
+        or ranges.alternates[region.id] ~= i + 3
+        or ranges.finishes[region.id] ~= i + 3
+        or not arm
+        or #arm.args ~= 1
+        or arm.second
     then
-        tokens.reject(text, actions[i].key.at, "expected an immediate nil guard with one statement on a missing key")
+        tokens.reject(text, actions[i].key.at, "expected an immediate nil guard with one statement")
     end
-    if miss.kind ~= "return" and (miss.kind ~= "write" or miss.key.text ~= name or miss.key.index or miss.callee) then
-        tokens.reject(text, miss.key.at, "expected an i64 return or assignment to the missing map value")
-    end
-    local value = miss.args[1]
-    if tokens.references(value.left, name) or tokens.references(value.right, name) then
-        tokens.reject(text, miss.key.at, "cannot use a map value on the missing edge")
+    local hit = region.test.op == "present"
+    if hit then
+        if arm.kind ~= "return" then
+            tokens.reject(text, arm.key.at, "expected a return on the present map edge")
+        end
+    else
+        if arm.kind ~= "return" and (arm.kind ~= "write" or arm.key.text ~= name or arm.key.index or arm.callee) then
+            tokens.reject(text, arm.key.at, "expected an i64 return or assignment to the missing map value")
+        end
+        local value = arm.args[1]
+        if tokens.references(value.left, name) or tokens.references(value.right, name) then
+            tokens.reject(text, arm.key.at, "cannot use a map value on the missing edge")
+        end
     end
     local flag = hidden("present", i, region.test.left.at)
     local zero = {text = "0", at = region.test.right.at}
     local replacement = table.clone(guard)
+    replacement.mapHit = hit and name or nil
     replacement.region = {
-        test = {left = flag, right = zero, op = "==", operatorAt = region.test.operatorAt},
-        alternate = region.alternate,
-        finish = region.finish
+        test = {left = flag, right = zero, op = hit and "~=" or "==", operatorAt = region.test.operatorAt},
+        id = region.id
     }
     actions[i + 1] = replacement
 
@@ -169,6 +184,7 @@ export function lower(
     text: string,
     parameters: {string},
     actions: {statements.Action},
+    ranges: regionrows.Columns?,
     body: {tokens.Statement},
     borrowed: tokens.Token?,
     fields: {[string]: boolean}?
@@ -206,12 +222,22 @@ export function lower(
         end
     end
 
+    local function storage(binding: MapBinding, at: integer): infix.Expression
+        local token = binding.storage
+        if fields and fields[token.text] then
+            foundField = true
+            return expression({text = token.text, at = at, internal = true})
+        end
+
+        return expression(token)
+    end
+
     local sawRegion = false
     for i, a in ipairs(actions) do
         if a.region then
             sawRegion = true
         end
-        local target = nametext.root(a.key.text)
+        local target = a.key.index and a.key.index.path or nametext.root(a.key.text)
         local destination = target and maps[target]
         local value = a.args[1]
         if destination and destination.field and borrowField(a, fields) then
@@ -237,7 +263,7 @@ export function lower(
             local key = keyExpression(text, maps, a.key)
             checkExpression(text, maps, value)
             actions[i] = helper("put", hidden("prior", i, at), hidden("present", i, at), at, {
-                expression(destination.storage),
+                storage(destination, a.key.at),
                 key,
                 value
             })
@@ -247,7 +273,7 @@ export function lower(
             check(text, maps, a.constructor)
             check(text, maps, a.unpack)
             check(text, maps, a.second)
-            local readName = value and nametext.root(value.left.text)
+            local readName = value and value.left.index and value.left.index.path
             local from = readName and maps[readName]
             if value
                 and from
@@ -262,8 +288,8 @@ export function lower(
                 end
                 local at = assert(value.left.bracket)
                 local key = keyExpression(text, maps, value.left)
-                local flag = narrow(text, actions, i, a.key.text)
-                actions[i] = helper("find", a.key, flag, at, {expression(from.storage), key})
+                local flag = narrow(text, actions, ranges, i, a.key.text)
+                actions[i] = helper("find", a.key, flag, at, {storage(from, value.left.at), key})
             else
                 for _, arg in ipairs(a.args) do
                     checkExpression(text, maps, arg)

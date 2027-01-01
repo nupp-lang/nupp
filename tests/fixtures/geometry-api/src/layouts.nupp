@@ -4,12 +4,12 @@
 import example.geometry.f32
 import example.geometry.f64
 
-local function expect(layout: any, size: integer, names: {string}, ctype: string, label: string)
+local function expect(layout: any, size: i64, names: Array<string>, ctype: string, label: string)
     assert(layout.size == size, ("%s: want %d bytes, got %d"):format(label, size, layout.size))
     assert(#layout.fields == #names, label .. ": field count")
     local offset = 0
-    for index, name in ipairs(names) do
-        local field = layout.fields[index]
+    for index, name in names do
+        local field = layout.fields[index + 1]
         assert(field.name == name, ("%s: field %d is %s, want %s"):format(label, index, field.name, name))
         assert(field.offset == offset, ("%s.%s: offset %d, want %d"):format(label, name, field.offset, offset))
         assert(field.padding == 0, label .. "." .. name .. ": padding")

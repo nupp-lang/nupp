@@ -1,10 +1,15 @@
 -- Native array storage. Scratch x9/rcx is excluded from the allocator.
 import compiler.edit.armfields
+import compiler.edit.branchbytes
 import compiler.edit.arrayabi
 import compiler.edit.packedfields
 import compiler.edit.native
 import compiler.edit.resumecode
 import compiler.edit.x64fields
+
+-- Nine words include the full digest range adapter. A byte offset
+-- within this payload still fits the x64 signed 8-bit displacement.
+export const CAPTURE_LIMIT: integer = 72
 
 const word = packedfields.word
 const words = packedfields.words
@@ -60,6 +65,76 @@ local function frameWord(arm: boolean, index: integer, reg: integer, read: boole
     assert(index >= 0 and index < 16)
     return arm and word((read and 0xf9400040 or 0xf9000040) | armfields.scaled(index, reg))
         or byte(x64fields.rex(reg, 2), read and 0x8b or 0x89, 0x40 | modrm(reg, 2), index * 8)
+end
+
+export function recordWord(arm: boolean, read: boolean, base: integer, value: integer, field: integer): string
+    if arm then
+        return word((read and 0xf9400000 or 0xf9000000) | (base << 5) | armfields.scaled(field, value))
+    end
+
+    -- r12 requires a SIB and r13 needs a displacement even at offset zero.
+    local offset = field * 8
+    local mode = offset == 0 and base & 7 ~= 5 and 0 or offset < 128 and 0x40 or 0x80
+    local code = byte(x64fields.rex(value, base), read and 0x8b or 0x89, mode | modrm(value, base))
+    if base & 7 == 4 then
+        code ..= byte(0x24)
+    end
+    if mode ~= 0 then
+        code ..= mode == 0x40 and byte(offset) or word(offset)
+    end
+
+    return code
+end
+
+-- Only after allocation can pointers into the payload be installed.
+-- Descriptor storage follows the logical fields in declaration order.
+local function installFields(arm: boolean, width: integer, arrays: integer): string
+    local base = scratch(arm)
+    local code = ""
+    local offset = width * 8
+    for field = 0, width - 1 do
+        if arrays & (1 << field) ~= 0 then
+            -- ADD x0,x9,#offset or LEA rax,[rcx+offset].
+            code ..= arm and word(0x91000120 | armfields.scaled(offset, 0)) or byte(0x48, 0x8d, 0x81) .. word(offset)
+            code ..= recordWord(arm, false, base, 0, field)
+            offset += arrayabi.WORDS * 8
+        end
+    end
+
+    return code
+end
+
+-- A constructor with earlier owned inputs publishes its local descriptor
+-- through the common result transfer after installing all field pointers.
+export function finishRecord(target: native.Target, slot: integer, width: integer, arrays: integer): string
+    local arm = target == "arm64"
+    local code = stack(arm, slot + arrayabi.DATA, scratch(arm), true)
+    code ..= installFields(arm, width, arrays)
+    code ..= native.load(target, 0, width)
+
+    return code .. stack(arm, slot + arrayabi.LENGTH, 0, false)
+end
+
+-- Empty columns have no fallible work after allocation. The scratch
+-- register holds the payload address, so publish it before reusing it.
+export function publishRecord(
+    target: native.Target,
+    dest: integer,
+    width: integer,
+    total: integer,
+    arrays: integer
+): string
+    local arm = target == "arm64"
+    local base = scratch(arm)
+    local code = installFields(arm, width, arrays)
+    code ..= frameWord(arm, dest + arrayabi.DATA, base, false)
+    code ..= native.load(target, base, total)
+    code ..= frameWord(arm, dest + arrayabi.CAPACITY, base, false)
+    code ..= native.load(target, base, width)
+    code ..= frameWord(arm, dest + arrayabi.LENGTH, base, false)
+    code ..= native.load(target, base, 1)
+
+    return code .. frameWord(arm, dest + arrayabi.HEAP, base, false)
 end
 
 -- The task frame belongs to the caller. Only a successful return
@@ -158,6 +233,20 @@ export function view(arm: boolean, slot: integer, borrowed: boolean, growing: bo
     return length(arm, slot, false, size) .. pointer
 end
 
+-- A discarded pop changes only the descriptor length. Both inline
+-- arrays and borrowed descriptors start with that word.
+export function pop(arm: boolean, slot: integer, borrowed: boolean): string
+    local pointer = descriptor(arm, slot, borrowed, scratch(arm))
+    if arm then
+        -- ldr x16, [x9] / cbz x16, done / sub x16, x16, #1 / str x16, [x9]
+        return pointer .. words({0xf9400130, 0xb4000070, 0xd1000610, 0xf9000130})
+    end
+
+    -- cmp qword [rcx], 0 / je done / dec qword [rcx]
+
+    return pointer .. byte(0x48, 0x83, 0x39, 0, 0x74, 3, 0x48, 0xff, 0x09)
+end
+
 export function clear(target: native.Target, slot: integer, borrowed: boolean): string
     local arm = target == "arm64"
     local temp = scratch(arm)
@@ -242,22 +331,33 @@ end
 
 -- Return element zero in x0/rax. A failed or empty result has length
 -- zero, so skip the data pointer entirely and retain that zero instead.
-export function firstElement(arm: boolean, slot: integer, packed: boolean): string
+local function readElement(arm: boolean, slot: integer, load: string): string
     local read = stack(arm, slot + arrayabi.DATA, 0, true)
     local size = length(arm, slot, false, 0)
+    read ..= load
     if arm then
-        read ..= word(packed and 0x39400000 or 0xf9400000)
         return size .. word(0xb4000000 | ((1 + #read // 4) << 5)) .. read
     end
-    read ..= packed and byte(0x0f, 0xb6, 0x00) or byte(0x48, 0x8b, 0x00)
 
     return size .. byte(0x48, 0x85, 0xc0, 0x74, #read) .. read
+end
+
+export function firstElement(arm: boolean, slot: integer, packed: boolean): string
+    local read = arm and word(packed and 0x39400000 or 0xf9400000)
+        or packed and byte(0x0f, 0xb6, 0x00)
+        or byte(0x48, 0x8b, 0x00)
+    return readElement(arm, slot, read)
+end
+
+export function recordScalar(arm: boolean, slot: integer, offset: integer): string
+    assert(offset >= 0 and offset <= 2)
+    return readElement(arm, slot, recordWord(arm, true, 0, 0, offset))
 end
 
 -- Compare the descriptor length before reading. Zero the entire report
 -- first, including padding and stale bytes from a previous invocation.
 export function captureBytes(arm: boolean, slot: integer, at: integer, size: integer): string
-    assert(at % 8 == 0 and size > 0 and size <= 32)
+    assert(at % 8 == 0 and size > 0 and size <= CAPTURE_LIMIT)
     local zero = arm and "" or byte(0x31, 0xc0)
     local copy = stack(arm, slot + arrayabi.DATA, 1, true)
     for i = 0, size - 1, 8 do
@@ -273,12 +373,18 @@ export function captureBytes(arm: boolean, slot: integer, at: integer, size: int
             0x390003e0 | ((at + i) << 10)
         }) or byte(0x8a, 0x41, i, 0x88, 0x84, 0x24) .. word(at + i)
     end
-    assert(arm or #copy <= 127)
     local check = length(arm, slot, false, 0)
-    check ..= arm and words({
-        0xf100001f | (size << 10),
-        0x54000001 | ((1 + #copy // 4) << 5)
-    }) or byte(0x48, 0x83, 0xf8, size, 0x75, #copy)
+    if arm then
+        check ..= words({0xf100001f | (size << 10), 0x54000001 | ((1 + #copy // 4) << 5)})
+    else
+        check ..= byte(0x48, 0x83, 0xf8, size)
+        -- A partial final word can require seven individual byte stores.
+        if #copy <= 127 then
+            check ..= byte(0x75, #copy)
+        else
+            check ..= branchbytes.x64Conditional(#copy + 6, 5)
+        end
+    end
 
     return zero .. check .. copy
 end

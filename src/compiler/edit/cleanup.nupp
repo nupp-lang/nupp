@@ -9,7 +9,8 @@ import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.limits
 import compiler.edit.rows
-import compiler.edit.task
+import compiler.edit.taskabi
+import compiler.edit.emptiness
 
 export type Tail = {
     owner: integer,
@@ -38,7 +39,7 @@ local function build(b: rows.Body, collide: boolean, limit: integer): Plan?
     -- prefix. Only the head can still be under construction.
     local function exit(i: integer, status: integer): boolean
         local head: integer = 0
-        if status ~= task.WAITING then
+        if status ~= taskabi.WAITING then
             local drops = assert(lists[i])
             for j = #drops, 1, -1 do
                 local id = drops[j]
@@ -101,20 +102,20 @@ local function build(b: rows.Body, collide: boolean, limit: integer): Plan?
         elseif k == flow.RELEASE then
             ended += 1
         elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
-            if not exit(i, task.OVERFLOW) then
+            if not exit(i, taskabi.OVERFLOW) then
                 return nil
             end
         elseif k == flow.BOUNDS then
-            if not exit(i, task.BOUNDS) then
+            if not exit(i, taskabi.BOUNDS) then
                 return nil
             end
         elseif k == flow.YIELD then
-            if not exit(i, task.CANCELLED) then
+            if not exit(i, taskabi.CANCELLED) then
                 return nil
             end
             -- The caller already zeroed the counters. The common pause
             -- before any explicit release has no cleanup to decode.
-            if ended > 0 and not exit(0, task.WAITING) then
+            if ended > 0 and not exit(0, taskabi.WAITING) then
                 return nil
             end
         elseif k == 127 then
@@ -131,7 +132,7 @@ end
 
 export function analyze(b: rows.Body, collide: boolean, limit: integer): Plan?
     flow.verify(b)
-    if next(assert(b.widths)) == nil then
+    if emptiness.none(assert(b.widths)) then
         return nil
     end
 

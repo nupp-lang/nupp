@@ -1,5 +1,6 @@
 -- Connect short-circuit edges directly to the next test or a shared
 -- terminal. These expressions contain only total scalar comparisons.
+import compiler.edit.statementrows
 import compiler.edit.tokens
 
 local type Term = {
@@ -17,23 +18,22 @@ local type Tree = {
 }
 
 export function literal(c: tokens.Cursor): tokens.Token
-    local t = c.token
-    if t.text ~= "true" and t.text ~= "false" then
-        tokens.reject(c.source, t.at, "expected true or false as the boolean result")
+    local text, at = c.text, c.at
+    if text ~= "true" and text ~= "false" then
+        tokens.reject(c.source, at, "expected true or false as the boolean result")
     end
-    tokens.advance(c)
+    tokens.skip(c)
 
-    return {text = t.text == "true" and "1" or "0", at = t.at}
+    return {text = text == "true" and "1" or "0", at = at}
 end
 
 export function textOperand(c: tokens.Cursor): tokens.Token
-    return c.token.literal ~= nil and tokens.advance(c) or tokens.operand(c)
+    return c.literal ~= nil and tokens.advance(c) or tokens.operand(c)
 end
 
 local function scalar(tree: Tree): (tokens.Token, boolean)
     local c = tree.cursor
-    local t = c.token
-    if t.text == "true" or t.text == "false" then
+    if c.text == "true" or c.text == "false" then
         return literal(c), true
     end
     local value = tokens.operand(c)
@@ -48,25 +48,25 @@ local function comparison(tree: Tree): Term
     local c = tree.cursor
     if tree.parameter then
         local left = textOperand(c)
-        local op = c.token
-        if op.text ~= "==" and op.text ~= "~=" then
-            tokens.reject(c.source, op.at, "expected string equality or inequality")
+        local op, at = c.text, c.at
+        if op ~= "==" and op ~= "~=" then
+            tokens.reject(c.source, at, "expected string equality or inequality")
         end
-        tokens.advance(c)
-        return {op = op.text, left = left, right = textOperand(c), yes = 0, no = 0}
+        tokens.skip(c)
+        return {op = op, left = left, right = textOperand(c), yes = 0, no = 0}
     end
     local left, booleanLeft = scalar(tree)
-    local op = c.token
-    if op.text == "==" or op.text == "~=" or op.text == "<" or op.text == ">" or op.text == "<=" or op.text == ">=" then
-        tokens.advance(c)
+    local op, at = c.text, c.at
+    if op == "==" or op == "~=" or op == "<" or op == ">" or op == "<=" or op == ">=" then
+        tokens.skip(c)
         local right, booleanRight = scalar(tree)
         if booleanLeft ~= booleanRight then
             tokens.reject(c.source, right.at, "cannot mix boolean and i64")
         end
-        if booleanLeft and op.text ~= "==" and op.text ~= "~=" then
-            tokens.reject(c.source, op.at, "booleans have no ordering")
+        if booleanLeft and op ~= "==" and op ~= "~=" then
+            tokens.reject(c.source, at, "booleans have no ordering")
         end
-        return {op = op.text, left = left, right = right, yes = 0, no = 0}
+        return {op = op, left = left, right = right, yes = 0, no = 0}
     end
     if not booleanLeft then
         tokens.reject(c.source, left.at, "expected a boolean")
@@ -80,7 +80,7 @@ end
 local function expression(tree: Tree, minimum: integer, depth: integer): nil
     local c = tree.cursor
     if depth > 32 or #tree.terms >= 128 then
-        tokens.reject(c.source, c.token.at, "predicate expression too large")
+        tokens.reject(c.source, c.at, "predicate expression too large")
     end
     local first = #tree.terms + 1
     if tokens.take(c, "(") then
@@ -92,12 +92,12 @@ local function expression(tree: Tree, minimum: integer, depth: integer): nil
         tree.terms[first] = term
     end
     while true do
-        local op = c.token.text
+        local op = c.text
         local precedence = op == "and" and 2 or op == "or" and 1 or 0
         if precedence < minimum then
             return
         end
-        tokens.advance(c)
+        tokens.skip(c)
         local nextTest = #tree.terms + 1
         local edge = op == "and" and -1 or -2
         for i = first, nextTest - 1 do
@@ -113,12 +113,19 @@ local function expression(tree: Tree, minimum: integer, depth: integer): nil
     end
 end
 
-export function parse(c: tokens.Cursor, parameters: {string}, mask: integer, parameter: string?): {tokens.Statement}
+export function parse(
+    c: tokens.Cursor,
+    edges: statementrows.Columns,
+    parameters: {string},
+    mask: integer,
+    parameter: string?
+): {tokens.Statement}
     tokens.expect(c, "return")
-    local at = c.token.at
-    if parameter and (c.token.text == "true" or c.token.text == "false") then
+    local at = c.at
+    if parameter and (c.text == "true" or c.text == "false") then
         local t = literal(c)
-        return {{op = "return", left = t, right = t, yes = 0, no = 0, arguments = {}}}
+        statementrows.append(edges, 0, 0, 0)
+        return {{op = "return", left = t, right = t, arguments = {}}}
     end
     local tree: Tree = {terms = {}, booleans = {}, cursor = c, parameter = parameter}
     for i, name in ipairs(parameters) do
@@ -128,23 +135,21 @@ export function parse(c: tokens.Cursor, parameters: {string}, mask: integer, par
     local result: {tokens.Statement} = {}
     local last = #tree.terms
     for i, term in ipairs(tree.terms) do
-        result[
-            i
-        ] = {
-            left = term.left,
-            right = term.right,
-            op = term.op,
-            arguments = {},
-            yes = term.yes > 0 and term.yes or last - term.yes,
-            no = term.no > 0 and term.no or last - term.no
-        }
+        result[i] = {left = term.left, right = term.right, op = term.op, arguments = {}}
+        statementrows.append(
+            edges,
+            0,
+            term.yes > 0 and term.yes or last - term.yes,
+            term.no > 0 and term.no or last - term.no
+        )
         if parameter then
             tokens.textComparison(c, result[i], parameter)
         end
     end
     for _, value in ipairs({"1", "0"}) do
         local t: tokens.Token = {at = at, text = value}
-        result[#result + 1] = {op = "return", left = t, right = t, yes = 0, no = 0, arguments = {}}
+        statementrows.append(edges, 0, 0, 0)
+        result[#result + 1] = {op = "return", left = t, right = t, arguments = {}}
     end
 
     return result

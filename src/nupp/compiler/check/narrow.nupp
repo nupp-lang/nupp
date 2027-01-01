@@ -1268,6 +1268,31 @@ export function install(c: state.Checker): Ops
                         if safe then
                             eqNil = {}
                         end
+                        -- A name bound from a correlated pack selects its arms: the
+                        -- ones where its slot is nil, and the ones where it holds a
+                        -- value. That is what makes `err ~= nil` say as much as `err`.
+                        local tested = syntaxreads.kind(view, nameNode) == "name"
+                            and syntaxreads.field(view, nameNode, "token")
+                            or nil
+                        local entry = tested and c.lookupEntry(tested.text) or nil
+                        local group = entry and entry.packCorrelation
+                        local slot = entry and entry.packCorrelationIndex
+                        if group and slot then
+                            local absent, present = {}, {}
+                            for _, arm in ipairs(group.pack.alternatives or {}) do
+                                local armType = types.packAt(arm, slot) or types.nil_
+                                if isA(types.nil_, armType) then
+                                    absent[#absent + 1] = arm
+                                end
+                                if subtract(armType, types.nil_) ~= types.never then
+                                    present[#present + 1] = arm
+                                end
+                            end
+                            local whenNil, whenValue = eqNil[key], neNil[key]
+                            correlateGroup(view, eqNil, absent, group)
+                            correlateGroup(view, neNil, present, group)
+                            eqNil[key], neNil[key] = whenNil, whenValue
+                        end
                         if op == "==" then
                             return {t = eqNil, f = neNil}
                         else

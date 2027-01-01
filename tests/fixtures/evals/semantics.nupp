@@ -92,8 +92,8 @@ local nestedNames = tier2eval.suiteNames({"tests/compiler/check/checktest.lua", 
 equal(nestedNames[1], "checktest", "nested Lua suite name")
 equal(nestedNames[2], "streamadapterstest", "nested Nupp suite name")
 local prompt = tier2eval.prompt({"checktest", "projecttest"})
-assert(prompt:find("checktest, projecttest", 1, true), "prompt names all suites")
-assert(prompt:find("./bin/nupp test checktest", 1, true), "prompt names the first command")
+assert.contains(prompt, "checktest, projecttest", "prompt names all suites")
+assert.contains(prompt, "./bin/nupp test checktest", "prompt names the first command")
 
 local function debugged(condition: string, passed: boolean, cost: number, calls: any): any
     return {

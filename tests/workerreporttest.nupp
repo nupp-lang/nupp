@@ -301,8 +301,8 @@ function M.workerReportsRejectMissingMalformedAndAbnormalChildren(): nil
                 or badMetrics[mode] and "invalid worker metric"
                 or mode == "exit" and "worker exit 2"
                 or "worker killed by signal 9"
-            assert(failures:find(expected, 1, true), failures)
-            assert(failures:find("artifacts:", 1, true), failures)
+            assert.contains(failures, expected)
+            assert.contains(failures, "artifacts:")
             local outFiles = workerArtifactsIn(dir, "out")
             assert(#outFiles > 0)
             assert.matches(read(outFiles[1]), "q bad%-child")

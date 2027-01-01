@@ -1,4 +1,6 @@
 -- The derived command registry and shared terminal policy.
+import compiler.filepath
+
 local loader: any = require
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
@@ -437,15 +439,15 @@ end
 function M.projectCommandsFindTheNearestManifestAndKeepFileArgumentsRelative(): nil
     local fs = loader("nupp.compiler.fs")
     local temp = scratchdir.make()
-    local repository = fs.join(temp, "repository")
-    local member = fs.join(repository, "member")
-    local source = fs.join(member, "src")
+    local repository = filepath.join(temp, "repository")
+    local member = filepath.join(repository, "member")
+    local source = filepath.join(member, "src")
 
     local function manifest(root: any, name: any): any
         assert(fs.mkdir(root))
         assert(
             fs.writeFile(
-                fs.join(root, "nupp.lua"),
+                filepath.join(root, "nupp.lua"),
                 (
                     [=[return {
     include = {"src"}, build = {outDir = "build"}, tasks = {["%s"] = {argv = {"unused"}}}
@@ -459,7 +461,7 @@ function M.projectCommandsFindTheNearestManifestAndKeepFileArgumentsRelative(): 
         manifest(repository, "outer")
         manifest(member, "inner")
         assert(fs.mkdir(source))
-        assert(fs.writeFile(fs.join(source, "sample.nupp"), "export const value = 1\n"))
+        assert(fs.writeFile(filepath.join(source, "sample.nupp"), "export const value = 1\n"))
         local status, stdout, stderr = run(source, "task --list --json inner")
         assert(status == 0 and json.decode(stdout).name == "inner", stdout .. stderr)
         assert(stderr == "", stderr)

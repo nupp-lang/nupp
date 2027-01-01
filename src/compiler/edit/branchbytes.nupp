@@ -1,0 +1,47 @@
+-- The checked displacement encoders return the low bytes of an instruction.
+-- Publish exactly its width, including any zero bytes in the displacement.
+import compiler.edit.branches
+import compiler.edit.fieldwriter
+import compiler.edit.x64writer
+import compiler.edit.storage
+
+export function armTransfer(distance: integer, link: integer): string
+    local output: {integer} = {}
+    local instruction = branches.armTransfer(distance, link)
+    local _ = fieldwriter.append(output, instruction)
+
+    return storage.pack(output)
+end
+
+export function armConditional(distance: integer, condition: integer): string
+    local output: {integer} = {}
+    local instruction = branches.armConditional(distance, condition)
+    local _ = fieldwriter.append(output, instruction)
+
+    return storage.pack(output)
+end
+
+export function x64Transfer(distance: integer, link: integer): string
+    local output: {integer} = {}
+    local instruction = branches.x64Transfer(distance, link)
+    local _ = x64writer.transfer(output, instruction)
+
+    return storage.pack(output)
+end
+
+export function x64Conditional(distance: integer, condition: integer): string
+    local output: {integer} = {}
+    local instruction = branches.x64Conditional(distance, condition)
+    local _ = x64writer.conditional(output, instruction)
+
+    return storage.pack(output)
+end
+
+export function x64Short(distance: integer, opcode: integer): string
+    local output: {integer} = {}
+    local instruction = branches.x64Short(distance, opcode)
+    output[#output + 1] = instruction & 255
+    output[#output + 1] = instruction >> 8
+
+    return storage.pack(output)
+end

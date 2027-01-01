@@ -1,0 +1,89 @@
+-- A Darwin text atom with one entry point and external direct calls.
+import compiler.edit.objectheader
+import compiler.edit.objectrows
+import compiler.edit.storage
+
+const ARM: integer = 0
+const ENTRY: integer = 1
+const CALLS: integer = 2
+const IMPORTS: integer = 3
+const FIRST: integer = 4
+
+-- The string table begins with an empty name and _main. Each import
+-- contributes one offset to the symbol table and one terminated name.
+local function names(output: {integer}, layout: {integer}): integer
+    output[#output + 1] = 0
+    output[#output + 1] = 95
+    output[#output + 1] = 109
+    output[#output + 1] = 97
+    output[#output + 1] = 105
+    output[#output + 1] = 110
+    output[#output + 1] = 0
+    local i = FIRST + 2 * layout[CALLS + 1]
+    while i < #layout do
+        local size = layout[i + 1]
+        i += 1
+        local stop = i + size
+        while i < stop do
+            local octet = layout[i + 1]
+            assert(octet > 0)
+            assert(octet <= 255)
+            output[#output + 1] = octet
+            i += 1
+        end
+        output[#output + 1] = 0
+    end
+
+    return #output
+end
+
+export function write(text: string, layout: {integer}): string
+    local header: {integer} = {}
+    local output: {integer} = {}
+    local rows: {integer} = {}
+    local tail: {integer} = {}
+    assert(#layout >= FIRST)
+    local arm = layout[ARM + 1]
+    local entry = layout[ENTRY + 1]
+    local calls = layout[CALLS + 1]
+    local imports = layout[IMPORTS + 1]
+    assert(calls >= 0)
+    assert(calls <= #text)
+    assert(#text <= 0xffffffff)
+    assert(imports >= 0)
+    assert(imports <= 0xffffff)
+    rows[#rows + 1] = #text
+    rows[#rows + 1] = entry
+    rows[#rows + 1] = imports
+    local i: integer = FIRST
+    local stop = FIRST + 2 * calls
+    assert(stop <= #layout)
+    while i < stop do
+        local value = layout[i + 1]
+        rows[#rows + 1] = value
+        i += 1
+    end
+    local length: integer = 7
+    local count: integer = 0
+    while count < imports do
+        local size = layout[i + 1]
+        i += 1
+        assert(size > 0)
+        assert(size <= #layout - i)
+        rows[#rows + 1] = length
+        length += size + 1
+        i += size
+        count += 1
+    end
+    assert(i == #layout)
+    header[#header + 1] = arm
+    header[#header + 1] = #text
+    header[#header + 1] = calls
+    header[#header + 1] = imports
+    header[#header + 1] = length
+    local _header = objectheader.append(output, header)
+    local _rows = objectrows.append(tail, rows)
+    local _names = names(tail, layout)
+
+    return storage.pack(output) .. text .. storage.pack(tail)
+end

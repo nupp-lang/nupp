@@ -1,9 +1,10 @@
 -- Resolve a build target's explicit source selection before checking modules.
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.tools.build.deps
 import nupp.tools.build.manifest.{Target}
 
-local normalize = fs.normalize
+local normalize = filepath.normalize
 local expandGlob = deps.expandGlob
 
 local function hiddenDirectory(name: string): boolean

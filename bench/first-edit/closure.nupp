@@ -184,13 +184,12 @@ local function exercise(target: native.Target, workers: integer): nil
         return
     end
     if os.getenv("REOPEN") then
-        local reads = store.withMapped(path .. ".cache", function(restored: store.Cache): nil
-            editor = workspace.open("driver", target, workers, restored)
-            build("open", 0)
-            files["bench.owned"] = owned:gsub("numbers%[1%] %- numbers%[0%]", "numbers[1] + numbers[0]")
-            build("repeat", 0, "bench.owned")
-            files["bench.owned"] = owned
-        end)
+        local restored, reads = store.mapped(path .. ".cache")
+        editor = workspace.open("driver", target, workers, restored)
+        build("open", 0)
+        files["bench.owned"] = owned:gsub("numbers%[1%] %- numbers%[0%]", "numbers[1] + numbers[0]")
+        build("repeat", 0, "bench.owned")
+        files["bench.owned"] = owned
         assert(reads.decoded > 0)
         return
     end

@@ -1,0 +1,136 @@
+import assert
+import bench.realmodules
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.modules
+import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
+import tests.compiler.ir.mapgraphs
+
+export const ROOT = "parserclient"
+export const PARSE = ROOT .. ".parse"
+export const TRIM = ROOT .. ".trim"
+export const VISIT = ROOT .. ".visit"
+const STORE = "compiler.edit.postorder"
+const CLIENT = [[import compiler.edit.postorder
+
+export function parse(token: i64): i64
+    local nodes = postorder.new()
+    local first = postorder.append(nodes, token, 0)
+    postorder.append(nodes, token + 1, 1)
+    postorder.truncate(nodes, first)
+    local last = postorder.append(nodes, token, 0)
+    return last
+end
+
+export function trim(nodes: postorder.Nodes, keep: i64): i64
+    if #nodes.tokens > 0 then
+        postorder.truncate(nodes, keep)
+        return nodes.tokens[0]
+    end
+    return 0
+end
+
+export function mix(nodes: postorder.Nodes, a: i64, b: i64, c: i64): i64
+    local row = postorder.append(nodes, a, b)
+    return row + c
+end
+
+export function visit(token: i64): i64
+    local nodes = postorder.new()
+    local value = mix(nodes, token, 0, token)
+    return value
+end]]
+
+export function sources(): modules.Sources
+    local files = realmodules.capture(STORE)
+    files[ROOT] = CLIENT
+    return files
+end
+
+export function boundsSite(): integer
+    return assert(CLIENT:find("[0]", 1, true)) - assert(CLIENT:find("export function trim", 1, true)) + 1
+end
+
+local function unused(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function shrink(graphs: {[string]: control.Graph}): nil
+    local g = assert(graphs[TRIM])
+    local facts = bounds.analyze(g, 8192)
+    boundscheck.check(g, facts)
+    local checks = 0
+    for i, op in ipairs(g.body.operations) do
+        if op.kind == flow.BOUNDS then
+            checks += 1
+            assert(not facts.removed[i] and flow.site(g.body, i) == boundsSite())
+        end
+    end
+    assert(checks == 1 and not facts.exhausted)
+    for _, variant in ipairs({g, bounds.reduce(g, facts)}) do
+        for keep = 0, 1 do
+            local data = {7}
+            local result, at = evaluator.evaluate(variant, 0, keep, unused, {{0, 0, 0}}, graphs, nil, nil, nil, nil, {
+                [1] = {[1] = data, [2] = {0}, [3] = {1}}
+            })
+            assert(#data == keep and result == keep * 7 and at == (keep == 0 and boundsSite() or 0))
+        end
+    end
+end
+
+export function adoption(): nil
+    local files = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local original = assert(workspace.refresh(work, files))
+    local graphs, leaves = mapgraphs.resolve(ROOT, files, original)
+    shrink(graphs)
+    for name, expected in pairs({[PARSE] = 2, [VISIT] = 8}) do
+        local g = assert(graphs[name])
+        local value, site = evaluator.evaluate(g, 7, 0, unused, nil, graphs)
+        assert(value == expected and site == 0)
+        local calls = 0
+        for i, op in ipairs(g.body.operations) do
+            if op.kind == flow.OWNED_RECORD_CALL then
+                calls += 1
+                local count = g.body.numbers[i]
+                g.body.numbers[i] = count + 1
+                -- Reject a forged record call count.
+                assert.raises(function()
+                    control.verify(g, leaves)
+                end)
+                g.body.numbers[i] = count
+            end
+        end
+        assert(calls == (name == PARSE and 4 or 1))
+        control.verify(g, leaves)
+    end
+
+    local truncate = STORE .. ".truncate"
+    local trim = assert(graphs[TRIM])
+    leaves[truncate] = 2
+    -- Reject a scalar signature for a borrowed record.
+    assert.raises(function()
+        control.verify(trim, leaves)
+    end)
+    leaves[truncate] = control.recordHelper(2)
+    control.verify(trim, leaves)
+
+    for _, call in ipairs({
+        "postorder.truncate(nodes)",
+        "postorder.truncate(nodes, first, 2)",
+        "postorder.truncate(first, first)",
+        "local x = postorder.truncate(nodes, first)",
+        "postorder.append(nodes, first)"
+    }) do
+        local invalid, replaced = CLIENT:gsub("postorder%.truncate%(nodes, first%)", call)
+        assert(replaced == 1, call)
+        assert.raises(function()
+            workspace.edit(work, ROOT, invalid)
+        end)
+        assert(work.current == original)
+    end
+    workspace.close(work)
+end

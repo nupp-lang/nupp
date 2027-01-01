@@ -3,6 +3,7 @@ import compiler.edit.arrayabi
 import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.graphbuilder
+import compiler.edit.graphinputs
 import compiler.edit.ir
 import compiler.edit.rows
 import compiler.edit.source
@@ -108,7 +109,9 @@ export function input(
 
     local keys, params = assert(d.recordKeys), g.arrayParams
     for owner in pairs(g.arrayFields or {}) do
-        if keys[assert(assert(params)[owner])] == actual then
+        if keys[assert(assert(params)[owner])] == actual
+            and (link or not graphinputs.stableDescriptors(g, parameter))
+        then
             tokens.reject(d.source, argument.at, "cannot call through a record with a live borrowed array field")
         end
     end
@@ -116,6 +119,30 @@ export function input(
     register(g, callee.text, expected)
 
     return parameter - 1, link or 0
+end
+
+-- Forward the two original borrows in place. A child, an owned
+-- temporary or a reordered argument would require a different frame.
+export function forwardPair(
+    g: control.Graph,
+    d: source.Declaration,
+    target: tokens.Token,
+    action: statements.Action,
+    expected: string?
+): nil
+    local keys = assert(d.recordKeys)
+    for i = 1, 2 do
+        local token = action.args[i].left
+        local binding = assert(d.recordArguments)[token.text]
+        if not binding or binding.parameter ~= i or binding.link then
+            tokens.reject(d.source, token.at, "expected direct record arguments in parameter order")
+        end
+        input(g, d, target, token, keys[i], true)
+    end
+    if not expected or expected ~= graphinputs.pairKey(keys[1], keys[2]) then
+        tokens.reject(d.source, target.at, "borrowed record arguments have the wrong nominal types")
+    end
+    register(g, target.text, expected)
 end
 
 export function call(
@@ -163,11 +190,17 @@ export function bindFields(g: control.Graph, fields: {[string]: OwnedField}, own
     owned[owner], widths[owner], sizes[assert(a.callee).text] = key, width, width
     g.ownedRecords, g.ownedWidths, g.recordSizes = owned, widths, sizes
     local hidden: integer = 0
+    if a.textField then
+        local strings: {[integer]: integer} = g.ownedText or {}
+        strings[owner] = a.textField
+        g.ownedText = strings
+        hidden = 1 << (a.textField - 1)
+    end
     if managed then
         local layouts: {[integer]: tokens.Managed} = g.ownedManaged or {}
         layouts[owner] = managed
         g.ownedManaged = layouts
-        hidden = managed.arrays | managed.flags | (1 << (managed.child - 1))
+        hidden = tokens.hiddenFields(managed)
     end
     for i, field in ipairs(names) do
         if hidden & (1 << (i - 1)) == 0 then

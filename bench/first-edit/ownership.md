@@ -128,9 +128,9 @@ plus encoding with one worker rose from 0.89 to 1.12 ms on ARM64 and
 from 0.77 to 0.95 ms on x64 versus the [previous run](closure.md#measurements).
 Those runs were separate. They do not establish an edit latency speedup.
 
-The [source survey](decisions.md#how-often-can-the-compiler-use-either-pass)
-still admits just two of 19,620 compiler bodies in isolation. Neither has
-an eligible owner. Measured savings on that set are zero bytes.
+The [historical source survey](decisions.md#how-often-can-the-compiler-use-either-pass)
+accepted two of 19,620 compiler bodies in isolation. Neither had
+an eligible owner. Measured savings on that set were zero bytes.
 
 ## Reproducing the measurements
 

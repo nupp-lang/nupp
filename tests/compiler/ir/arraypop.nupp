@@ -1,0 +1,133 @@
+import assert
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.selection
+import compiler.edit.sourcegraph
+import tests.compiler.ir.boundscheck
+
+const MODEL = [[export record Nodes
+    first: Array<i64>
+    second: Array<i64>
+end]]
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function lower(text: string): control.Graph
+    local files: modules.Sources = {app = "import model\n" .. text, model = MODEL}
+    local g = sourcegraph.lower(modules.resolve("app", files)[1])
+    control.verify(g, {})
+    return g
+end
+
+local function variants(text: string, removed: integer, retained: integer): {control.Graph}
+    local g = lower(text)
+    local facts = bounds.analyze(g, 8192)
+    assert(not facts.exhausted)
+    boundscheck.check(g, facts)
+    for i, op in ipairs(g.body.operations) do
+        if op.kind == flow.BOUNDS then
+            if facts.removed[i] then
+                removed -= 1
+            else
+                retained -= 1
+            end
+        end
+    end
+    assert(removed == 0 and retained == 0)
+    local reduced = bounds.reduce(g, facts)
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local target = name as native.Target
+        local job: selection.GraphJob = {graph = reduced, target = target, leaves = {}, base = 0, slots = {}}
+        assert(#selection.selectGraph(job).fragment.code > 0)
+    end
+
+    return {g, reduced}
+end
+
+local function localArray(): nil
+    local text = [[export function run(x: i64): i64
+        local xs: Array<i64> = {x, 23}
+        local alias = xs
+        alias:pop()
+        local saved = xs[0]
+        xs:pop()
+        xs:pop()
+        return saved + #alias
+    end]]
+    for _, g in ipairs(variants(text, 1, 0)) do
+        local value, site = evaluator.evaluate(g, 11, 0, unexpected)
+        assert(value == 11 and site == 0)
+    end
+end
+
+local function borrowed(): nil
+    local text = [[export function run(xs: Array<i64>, i: i64): i64
+        local alias = xs
+        if i >= 0 and i < #xs then
+            local before = xs[i]
+            alias:pop()
+            return alias[i] + before
+        end
+        xs:pop()
+        return #xs
+    end]]
+    local at = assert(text:find("[i] +", 1, true))
+    for _, g in ipairs(variants(text, 1, 1)) do
+        local cells: {integer} = {}
+        local value, site = evaluator.evaluate(g, 0, 0, unexpected, {cells})
+        assert(value == 0 and site == 0 and #cells == 0)
+        cells = {11, 23}
+        value, site = evaluator.evaluate(g, 0, 0, unexpected, {cells})
+        assert(value == 22 and site == 0 and #cells == 1 and cells[1] == 11)
+        value, site = evaluator.evaluate(g, 0, 0, unexpected, {cells})
+        assert(value == 0 and site == at and #cells == 0)
+    end
+end
+
+local function fields(): nil
+    local text = [[export function run(nodes: model.Nodes, i: i64): i64
+        if i >= 0 and i < #nodes.first then
+            nodes.second:pop()
+            return nodes.first[i]
+        end
+        return -1
+    end]]
+    local at = assert(text:find("[i]", 1, true))
+    for _, g in ipairs(variants(text, 0, 1)) do
+        local first, second = {11, 23}, {31, 37}
+
+        local function run(other: {integer}): (integer, integer)
+            return evaluator.evaluate(g, 0, 1, unexpected, {{0, 0}}, nil, nil, nil, nil, nil, {
+                [1] = {[1] = first, [2] = other}
+            })
+        end
+
+        local value, site = run(second)
+        assert(value == 23 and site == 0 and #first == 2 and #second == 1 and second[1] == 31)
+        value, site = run(first)
+        assert(value == 0 and site == at and #first == 1 and first[1] == 11)
+    end
+end
+
+export function adoption(): nil
+    localArray()
+    borrowed()
+    fields()
+    for _, invalid in ipairs({
+        "xs: Array<i64>): i64 xs:pop(1) return 0",
+        "xs: Array<i64>): i64 return xs:pop()",
+        "xs: Array<u8>): i64 xs:pop() return 0",
+        "xs: Span<u8>): i64 xs:pop() return 0",
+        "xs: i64): i64 xs:pop() return 0"
+    }) do
+        assert.raises(function()
+            lower("export function run(" .. invalid .. " end")
+        end)
+    end
+end

@@ -7,7 +7,7 @@ there while the code is being written, which is exactly when it does not check.
 import nupp.compiler.syntax.lexer
 import nupp.compiler.syntax.postorder
 import nupp.compiler.syntax.syntaxtree
-import nupp.tools.lsp.wire
+import nupp.serde.internal.json.values
 import nupp.tools.lsp.tree
 import nupp.tools.lsp.text
 
@@ -72,7 +72,7 @@ local function declarationChildren(flat: tree.Flat, stat: integer, source: strin
             kind = SYMBOL_KINDS[kind] or SYMBOL_KINDS.field,
             range = text.spanRange(source, from, to as integer),
             selectionRange = text.tokenRange(source, nameTok),
-            children = wire.array({}),
+            children = values.asarray({}),
         }
     end
 
@@ -120,20 +120,20 @@ local function declarationChildren(flat: tree.Flat, stat: integer, source: strin
                     kind = SYMBOL_KINDS[definition.kind] or SYMBOL_KINDS.method,
                     range = text.tokenRange(source, origin),
                     selectionRange = text.tokenRange(source, origin),
-                    children = wire.array({}),
+                    children = values.asarray({}),
                 }
             end
         end
     end
 
-    return wire.array(children)
+    return values.asarray(children)
 end
 
 --- The declarations a file makes, as a nested outline. A qualified name is written as
 --- its path: `record m.Point` is a declaration called `m.Point`, because that is the
 --- name a reader searches for.
 export function documentSymbols(result: tree.Parse, source: string): {Symbol}
-    local found = wire.array({})
+    local found = values.asarray({})
     local flat = tree.flatOf(result)
     local syntax = flat.tree
 

@@ -8,6 +8,7 @@ import compiler.edit.utf8scan
 import compiler.edit.rows
 import compiler.edit.arithmetic
 import compiler.edit.flow
+import compiler.edit.removed
 
 export const CONSTANT: integer = 1
 export const COMPARE: integer = 38
@@ -69,7 +70,7 @@ local function value(text: string, d: source.Declaration, b: Body, t: tokens.Tok
         end
     end
     if digitspan.decimal(t.text, 0) < 0 then
-        tokens.reject(text, t.at, "unknown integer " .. t.text)
+        tokens.reject(text, t.at, removed.unknown("integer", t.text))
     end
     local n = source.integerValue(text, t)
     if expected == BOOL and n ~= 0 and n ~= 1 then
@@ -90,7 +91,7 @@ local function tail(text: string, d: source.Declaration, b: Body, s: tokens.Stat
         end
     end
     if known[name] == nil then
-        tokens.reject(text, s.left.at, "unknown function " .. name)
+        tokens.reject(text, s.left.at, removed.unknown("function", name))
     end
     if known[name] ~= #s.arguments or #s.arguments > b.arity then
         tokens.reject(text, s.left.at, "wrong arity for " .. name)
@@ -146,7 +147,10 @@ export function check(text: string, d: source.Declaration, known: Signatures): B
         tokens.reject(text, d.first, "expected a string decision signature")
     end
     if d.textResult and not d.textInput then
-        tokens.reject(text, d.first, "a string result requires a string decision")
+        if arity ~= 1 or mask ~= 0 or d.arrayMask or d.structInputs or d.optionalResult then
+            tokens.reject(text, d.first, "expected a unary integer decision with a static string result")
+        end
+        source.requireDecision(d)
     end
     if d.optionalResult then
         if d.boolResult or d.structInputs then
@@ -207,7 +211,8 @@ export function check(text: string, d: source.Declaration, known: Signatures): B
         else
             local condition, flip = test(text, d, b, s)
             local edge = #b.edges
-            b.edges[edge + 1], b.edges[edge + 2] = (flip and s.no or s.yes) - 1, (flip and s.yes or s.no) - 1
+            local yes, no = d.edges.yes[index], d.edges.no[index]
+            b.edges[edge + 1], b.edges[edge + 2] = (flip and no or yes) - 1, (flip and yes or no) - 1
             emit(b, BRANCH, condition, edge, s.left)
         end
         b.blocks[index] = {first = first, count = #b.operations - first}
@@ -268,7 +273,12 @@ export function verify(b: Body, known: Signatures): nil
                 assert(kindOfResult == I64 or kindOfResult == BOOL and (n == 0 or n == 1))
             elseif kind == TEXT_EQ or kind == TEXT_LITERAL then
                 local literal = b.names[nextOp]
-                assert(stringLeaf and kindOfResult == (kind == TEXT_EQ and BOOL or TEXT) and op.x == 0 and op.y == 0)
+                if not stringLeaf then
+                    assert(kind == TEXT_LITERAL and b.arity == 1 and b.types[1] == I64)
+                    local ret = b.operations[nextOp + 1]
+                    assert(j == 1 and block.count == 2 and ret.kind == RETURN and ret.x == op.result and ret.y == 0)
+                end
+                assert(kindOfResult == (kind == TEXT_EQ and BOOL or TEXT) and op.x == 0 and op.y == 0)
                 assert(type(literal) == "string" and utf8scan.invalidOffset(literal) == #literal)
             elseif kind == COMPARE then
                 assert(valid(op.x) and valid(op.y) and j + 1 == block.count and kindOfResult == BOOL)
@@ -416,6 +426,13 @@ end
 
 export function evaluateOptionalText(b: Body, value: string): integer?
     return runText(b, value, true)
+end
+
+export function evaluateLabel(b: Body, value: integer): string
+    assert(not b.framed and b.arity == 1 and b.types[1] == I64)
+    verify(b, {})
+    local index = assert(run(b, {}, nil, false, value, 0, nil, nil, true))
+    return assert(b.names[index])
 end
 
 export function evaluateString(b: Body, value: string, optional: boolean): string?

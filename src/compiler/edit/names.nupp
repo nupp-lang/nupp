@@ -1,22 +1,33 @@
--- One pool per revision. The complete byte string is the key. Assign
--- IDs in encounter order, independent of the dictionary's bucket order.
-export type Pool = {
-    values: {string},
-    ids: {[string]: integer}
-}
+-- One packed name dictionary per revision. An ID is the entry's
+-- insertion ordinal. Neither the slot nor the value offset is stable.
+import compiler.edit.textmap
+
+export type Pool = {integer}
 
 export function new(): Pool
-    return {values = {}, ids = {}}
+    local cells: {integer} = {}
+    return cells
 end
 
-export function intern(pool: Pool, text: string): integer
-    local prior = pool.ids[text]
-    if prior ~= nil then
-        return prior
+export function intern(text: string, pool: {integer}): integer
+    local at, present = textmap.locate(text, pool, 1)
+    if at == nil then
+        return 0
     end
-    local id = #pool.values + 1
-    pool.values[id] = text
-    pool.ids[text] = id
+    if present == 0 then
+        local sizeAt: integer = 0
+        pool[at + 1] = pool[sizeAt + 1]
+    end
 
-    return id
+    return pool[at + 1]
+end
+
+-- Look up a word without inserting into a completed revision.
+export function lookup(text: string, pool: {integer}): integer
+    local at, _ = textmap.locate(text, pool, 0)
+    if at == nil then
+        return 0
+    end
+
+    return pool[at + 1]
 end

@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.modules
 import compiler.edit.source
 
@@ -36,16 +37,24 @@ local function rejectUses(): nil
         "local n = helper(xs) return n",
         "return helper(xs)"
     }) do
-        assert(not pcall(source.parseModule, header .. body .. " end"), body)
+        assert.raises(function()
+            source.parseModule(header .. body .. " end")
+        end)
     end
-    assert(not pcall(source.parse, header .. "return #xs end"))
-    assert(not pcall(source.parseModule, "export function f<T>(xs: Span<i64>): i64 return #xs end"))
+    assert.raises(function()
+        source.parse(header .. "return #xs end")
+    end)
+    assert.raises(function()
+        source.parseModule("export function f<T>(xs: Span<i64>): i64 return #xs end")
+    end)
     local files: modules.Sources = {live = TEMPLATE, slots = "export const COUNT: i64 = 8"}
     for _, argument in ipairs({"x", "1", "#values", "values[0]"}) do
         files.app = "import live export function run(x: i64, values: Array<i64>): i64 local n = live.position("
             .. argument
             .. ") return n end"
-        assert(not pcall(modules.resolve, "app", files), argument)
+        assert.raises(function()
+            modules.resolve("app", files)
+        end)
     end
 end
 

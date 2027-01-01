@@ -249,7 +249,7 @@ function M.nestedDeclarationsAreFoundOrNamed(): nil
         return xml.codec(Outer)
     end)
     if not ok then
-        assert(tostring(why):find("declarations", 1, true) ~= nil, tostring(why))
+        assert.contains(tostring(why), "declarations")
     end
 end
 

@@ -1,5 +1,0 @@
--- Padding for the seed's raw byte strings.
-export function pad(s: string, size: integer): string
-    assert(#s <= size, "fragment outgrew its development slot")
-    return s .. string.rep("\0", size - #s)
-end

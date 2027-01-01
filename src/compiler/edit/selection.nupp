@@ -15,11 +15,14 @@ import compiler.edit.frame
 import compiler.edit.expressions
 
 export type Job = {
+    -- Ephemeral verifier output for the exact, unreduced graph in this job.
+    verified: control.Facts?,
     localConstructors: {[string]: boolean}?,
     graph: control.Graph?,
     leaves: ir.Signatures?,
     body: rows.Body?,
     target: native.Target,
+    template: boolean?,
     base: integer,
     distances: native.Slots?,
     slots: native.Slots,
@@ -54,15 +57,16 @@ export type GraphJob = {
     graph: control.Graph,
     target: native.Target,
     leaves: ir.Signatures,
+    template: boolean?,
     base: integer,
     distances: native.Slots?,
     slots: native.Slots
 }
 
-export function selectGraph(job: GraphJob): Timings
+local function emitGraph(job: GraphJob, prior: control.Facts?): Timings
     local g, target, leaves, base, slots = job.graph, job.target, job.leaves, job.base, job.slots
     local start = os.monotonic()
-    local facts = control.verify(g, leaves)
+    local facts = prior or control.verify(g, leaves)
     local verified = os.monotonic()
     local f = machine.select(g, target, facts)
     local selected = os.monotonic()
@@ -84,7 +88,7 @@ export function selectGraph(job: GraphJob): Timings
         local allocated = os.monotonic()
         locationcheck.check(f, plan, job.localConstructors)
         local checked = os.monotonic()
-        local result = encoding.encode(f, plan, base, slots, job.distances)
+        local result = encoding.encode(f, plan, base, slots, job.distances, job.template)
         allocateMs += allocated - begin
         checkMs += checked - allocated
         encodeMs += os.monotonic() - checked
@@ -117,19 +121,27 @@ export function selectGraph(job: GraphJob): Timings
     }
 end
 
+export function selectGraph(job: GraphJob): Timings
+    return emitGraph(job, nil)
+end
+
 export function selectBody(job: Job): Result
     local started = os.monotonic()
     local graph = job.graph
     if graph then
-        local t = selectGraph({
-            localConstructors = job.localConstructors,
-            graph = graph,
-            target = job.target,
-            base = job.base,
-            slots = job.slots,
-            distances = job.distances,
-            leaves = assert(job.leaves)
-        })
+        local t = emitGraph(
+            {
+                localConstructors = job.localConstructors,
+                graph = graph,
+                target = job.target,
+                base = job.base,
+                template = job.template,
+                slots = job.slots,
+                distances = job.distances,
+                leaves = assert(job.leaves)
+            },
+            job.verified
+        )
         return {fragment = t.fragment, optimizeMs = os.monotonic() - started - t.encodeMs, encodeMs = t.encodeMs}
     end
     local input = assert(job.body)
@@ -145,18 +157,14 @@ export function selectBody(job: Job): Result
         end
         return {fragment = code, optimizeMs = ready - started, encodeMs = os.monotonic() - ready}
     end
-    local plan = decisions.reduce(input, job.share, false, capacity.WORK)
+    local plan, original = decisions.candidates(input, job.share, false, capacity.WORK)
     -- A fixed order can duplicate entire subgraphs. Price both layouts
     -- after branch relaxation and flag reuse, before slot padding.
-    local original: decisions.Plan? = nil
-    if job.share and not plan.exhausted and plan.nodes[plan.root].yes ~= 0 then
-        original = decisions.reduce(input, false, false, 0)
-    end
     local selected = os.monotonic()
-    local fragment = native.encode(job.target, plan, job.base, job.slots)
+    local fragment = native.encode(job.target, plan, job.base, job.slots, job.template)
 
     if original then
-        local baseline = native.encode(job.target, original, job.base, job.slots)
+        local baseline = native.encode(job.target, original, job.base, job.slots, job.template)
         if #baseline.code <= #fragment.code then
             fragment = baseline
         end

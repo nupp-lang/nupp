@@ -10,6 +10,8 @@ export type Context = {
     source: string,
     span: boolean?,
     byteSpan: boolean?,
+    textReader: boolean?,
+    textOwners: {[integer]: boolean},
     byteArrays: {[integer]: boolean},
     immutable: {[integer]: boolean},
     borrowed: {[integer]: integer},
@@ -113,6 +115,39 @@ export function operands(
     end
 
     local first = a.args[1]
+    local name = not first.left.index and not first.left.widenByte and statements.arrayName(first)
+    local inputOwner = name and names[name] or nil
+    if a.stringResult then
+        if #a.args == 3 and ctx.textReader and inputOwner == 1 and (not leaves or actual == control.TEXT_RANGE) then
+            local firstIndex = evaluate(a.args[2])
+            local lastIndex = evaluate(a.args[3])
+            return {kind = flow.TEXT_RANGE, x = firstIndex, y = lastIndex, bytes = true}
+        end
+        if not ctx.textReader
+            or not inputOwner
+            or not ctx.textOwners[inputOwner]
+            or #a.args ~= 1
+            or leaves and actual ~= control.TEXT_UNARY
+        then
+            tokens.reject(ctx.source, callee.at, "expected a string producer on the string parameter")
+        end
+        return {kind = flow.TEXT_PRODUCER, x = assert(inputOwner), y = -1, bytes = true}
+    end
+    if frozen and not pair and ctx.byteSpan and inputOwner and (inputOwner == 1 or ctx.immutable[inputOwner]) then
+        local words = #a.args == 2 and owner(ctx, names, a.args[2])
+        if words then
+            if ctx.byteArrays[words] or leaves and actual ~= control.SPAN_WORD_BYTES then
+                tokens.reject(ctx.source, callee.at, "expected a span and Array<i64> producer returning bytes")
+            end
+            return {kind = flow.SPAN_WORD_PRODUCER, x = inputOwner, y = words, bytes = true}
+        end
+        local expected = #a.args == 2 and control.SPAN_BYTES or control.WHOLE_SPAN_BYTES
+        if leaves and actual ~= expected then
+            tokens.reject(ctx.source, callee.at, "expected a matching span producer returning bytes")
+        end
+        local size = #a.args == 2 and evaluate(a.args[2]) or -1
+        return {kind = flow.SPAN_PRODUCER, x = inputOwner, y = size, bytes = true}
+    end
     if #a.args == 2 then
         if bytes then
             tokens.reject(ctx.source, callee.at, "expected an Array<i64> result for a word producer")
@@ -151,4 +186,51 @@ export function operands(
         y = -1,
         bytes = bytes
     }
+end
+
+-- Word queues and byte buffers use different registers for their second
+-- descriptor. Only the byte-buffer convention mutates the first operand.
+export function writer(
+    ctx: Context,
+    arrays: {[string]: integer},
+    a: statements.Action,
+    evaluate: function(infix.Expression): integer
+): (integer, integer, integer)
+    local target = assert(a.callee)
+    local signature = ctx.leaves and ctx.leaves[target.text]
+    local span = signature == control.SPAN_WRITE
+    if #a.args ~= 2
+        or signature and not span and signature ~= control.BYTE_CALL and signature ~= control.BUFFER_CALL
+    then
+        tokens.reject(ctx.source, target.at, "expected a synchronous buffer helper matching the arguments")
+    end
+    local first, second = a.args[1], a.args[2]
+    local name = not first.left.index and not first.left.widenByte and statements.arrayName(first)
+    local input = name and arrays[name] or nil
+    if span then
+        if not ctx.byteSpan or not input or input ~= 1 and (not ctx.byteArrays[input] or ctx.borrowed[input]) then
+            tokens.reject(ctx.source, first.left.at, "expected a borrowed span or local byte buffer")
+        end
+    elseif not input or not ctx.byteArrays[input] or ctx.immutable[input] then
+        tokens.reject(ctx.source, first.left.at, "expected a mutable Array<u8> argument")
+    elseif not ctx.borrowed[input] then
+        ctx.growing[input] = true
+    end
+    local other = not second.left.index and not second.left.widenByte and statements.arrayName(second)
+    local fields = other and arrays[other] or nil
+    if ctx.leaves and (span or signature == control.BUFFER_CALL) ~= (fields ~= nil) then
+        local expected = fields and "i64" or "Array<i64>"
+        tokens.reject(ctx.source, second.left.at, "expected " .. expected .. " as the second argument")
+    end
+    if fields then
+        if ctx.byteArrays[fields] or ctx.byteSpan and fields == 1 then
+            tokens.reject(ctx.source, second.left.at, "expected an Array<i64> argument")
+        end
+        if not ctx.borrowed[fields] then
+            ctx.growing[fields] = true
+        end
+        return assert(input), span and flow.SPAN_WRITE or flow.BUFFER_CALL, fields
+    end
+
+    return assert(input), flow.BYTE_CALL, evaluate(second)
 end

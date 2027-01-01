@@ -67,7 +67,30 @@ five samples per compile and seven launches per target and entry point.
 Each timed launch makes one million calls. See the
 [measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-9-compiler-modules).
 
+## Reachable functions in the source scanner
+
+Run `./bin/nupp run bench/first-edit/sourcetokens.nupp` to compile and
+sign the scanner for ARM64 and x64. The three entry points read a file,
+walk the token ranges and check literal decoding. The driver checks
+four results, including the failure site of a missing file.
+
+Set `NUPP_COMPARE_ENTRIES=1` to alternate six pairs of cold builds
+with and without reachability. Each `build` row gives the target,
+whether the entry set was closed, declarations checked, functions
+selected, body bytes, milliseconds to parse and bind, and milliseconds
+to compile the bound declarations. Each `signed` row gives the path,
+file size and milliseconds from launch through exit. The driver runs
+each final executable once.
+
 ## One-buffer edits
+
+Run `./bin/nupp run bench/first-edit/lexedits.nupp` to edit a comparison
+in the real scanner. The `parse` row gives source bytes, token count,
+reused rows, reused function bodies and median milliseconds for a clean parse and an edit over
+nine alternating pairs. The `compile` rows give the target, function
+count, emitted bytes and elapsed milliseconds for a fresh build, an edit
+and undo. The driver checks the token columns and native fragments
+against a clean build. It excludes linking and launch.
 
 [The scaling driver](scaling.nupp) changes one private function with 1,
 32 or 128 unrelated modules reachable from the root. It compares
@@ -95,11 +118,31 @@ task counts for those three operations. This mode checks all fragments
 against one-worker builds. See the
 [worker measurements](../../specs/design/planning/rewrite-core/unified-backend.md#milestone-12-selection-batches).
 
+Use `SCALE_PHASES=1 ./bin/nupp run bench/first-edit/scaling.nupp` for
+six pairs of cold builds at one and four workers. Each pair reverses
+the previous order. The [phase measurements](../../specs/design/planning/rewrite-core/incremental-compiler.md#measuring-a-cold-build)
+cover a small-body workload that stays serial and a mixed workload that
+starts three background tasks. Neither links or launches a program.
+
+Use `./bin/nupp run bench/first-edit/batchslots.nupp` to move a checked
+call, a tail jump and array runtime calls across a slot boundary. The
+[driver](batchslots.nupp) signs and runs four revisions of 263 functions
+on each target. It starts with a two-slot string, shrinks it to one slot,
+restores the original string and repeats the shrink from a mapped cache.
+Each row gives the target, revision, bodies selected, transfers patched,
+fragments whose bytes changed, bytes written, keys built and worker tasks,
+followed by optimization, encoding and elapsed compilation time in
+milliseconds. The timer starts after parsing and stops before linking.
+
 ## Signed edits, replay and bootstrap coverage
 
 Run the following from the repository root on the MBP. Run the two
 closure commands in order. The second starts with an empty in-memory
-cache and opens the first process's mapped file.
+cache and opens the first process's mapped file. A cold lookup maps
+the file, searches the directory and copies the candidate bytes. It
+unmaps the file before checking the digest and returning to the
+compiler. The mapped counter sums the sizes of these mappings. It can
+exceed the file size. The touched counter counts requested bytes.
 
 ```sh
 SCALE_LAUNCH=1 ./bin/nupp run bench/first-edit/scaling.nupp
@@ -135,9 +178,34 @@ resident bytes and physical footprint bytes for the host process. The
 [replay driver](resume.nupp) checks a compatible patch, a refused migration
 and replay from an earlier checkpoint in each direction. It records effects in a single-writer file.
 
-The [encoder driver](selfhost.nupp) runs the production branch and
-ARM64 memory operand encoders and builds a second executable from the
-emitted jump. The [row driver](rowcode.nupp) changes the imported
+The [layout driver](branchlayout.nupp) exercises the replacement compiler's
+[slot assignment and symbol binding](../../src/compiler/edit/branchslots.nupp).
+It checks the end of a variable-width image, the number of transfers
+bound and the entry address of the digest range adapter. The same driver
+checks x64 local branch relaxation on both targets.
+
+The [encoder driver](selfhost.nupp) runs the production branch,
+register and ARM64 memory operand encoders. It checks a mixed batch
+of [branch patches](../../src/compiler/edit/branchpatch.nupp) in
+non-address order. The [template writer](../../src/compiler/edit/branchsplice.nupp)
+fills adjacent call and jump slots without changing the surrounding
+bytes. A second executable uses the tail jump it emits for the actual
+source and destination slots. The driver also compares each 64-byte
+window of the native array, digest, file reader and publisher
+routines with the original instruction fixtures. The encoder and [digest](digestcases.nupp)
+drivers check both external relocations in each installed stub.
+The [file reader driver](fileread.nupp) captures the standalone reader
+in overlapping 64-byte windows. It links those bytes with the relocation
+pairs and UTF-8 names returned by the native writer, then runs the file
+fixtures through the result. It also checks the span adapter's six
+relocations.
+
+The encoder driver checks the 312-byte Mach-O header and relocation
+and symbol rows separately, then all 473 bytes of the complete object.
+It lends the writer the unmodified text span and a separate word
+array of call pairs and length-prefixed import names. Each window
+checks five releases, including the two temporary metadata arrays.
+The [row driver](rowcode.nupp) changes the imported
 `Block` declaration, compares the signed patch with a clean build and
 checks both clients again after undo. The [predicate driver](predicates.nupp)
 runs the compiler's own range and bitwise tests on each architecture.
@@ -191,20 +259,32 @@ substituting the driver name for `NAME`.
 
 | Driver | What the executable checks |
 | --- | --- |
+| [namekeys](namekeys.nupp) | Intern full names and token slices across collisions, growth, invalid UTF-8 boundaries and private edits |
+| [recordtext](recordtext.nupp) | Return an owned string field, borrow it across a call and verify cleanup and overflow after a layout edit |
+| [recordprocedures](recordprocedures.nupp) | Append and truncate parser rows, reuse terminal tokens, trap on a stale index and release all storage |
+| [arrayrecords](arrayrecords.nupp) | Empty array fields, growth through a borrow and cleanup after overflow |
 | [recordresults](recordresults.nupp) | Record construction, nominal type and field order |
-| [commandcases](commandcases.nupp) | Mach-O load commands, absolute signature ranges and malformed input |
+| [commandcases](commandcases.nupp) | Mach-O entry offsets, absolute signature ranges and malformed load commands |
 | [guardcases](guardcases.nupp) | Boolean byte-span readers, identifier segments and linker paths |
 | [scannercases](scannercases.nupp) | Name ranges, allowed path bytes and exact decimal and hexadecimal scans |
 | [keywordcases](keywordcases.nupp) | String predicates, keyword boundaries, edits and undo |
 | [digestcases](digestcases.nupp) | Full SHA-256 result, release, cache reuse and report changes |
+| [digestrange](digestrange.nupp) | Compile and run the native adapter writer, then use its output for full and partial CodeDirectory pages and time the range calls |
+| [adhocpages](adhocpages.nupp) | Dirty-page planning for ordered edits, including page boundaries and shared pages |
+| [adhoclayout](adhoclayout.nupp) | Signed signing gate and checked SHA-256 page bytes on both native targets |
+| [adhoctail](adhoctail.nupp) | Signed byte-for-byte assembly of a signature tail with ordered digest replacements |
+| [keywordcache](keywordcache.nupp) | Parse and classify identifiers in eight compiler modules, with paired original and cached cursor checks |
+| [literaldecode](literaldecode.nupp) | Signed byte-for-byte decoding of packed scanner literals, including shared refs and partial words |
 | [indexclients](indexclients.nupp) | Owned index, shared child budget and collection cleanup |
 | [sharingresults](sharingresults.nupp) | Boolean budget charges and optional node IDs |
 | [recordclients](recordclients.nupp) | Repeated borrows, field updates and cleanup after overflow |
+| [bdd](bdd.nupp) | Shannon expansion, exact collision budgets and source-order versus selected code |
+| [egraph](egraph.nupp) | Native equality saturation with two record arguments, collisions, overflow and budget exhaustion |
 | [interncases](interncases.nupp) | Exact keys, collisions, budget exhaustion and record mutation through calls |
 | [mapinputs](mapinputs.nupp) | Borrowed map probes, growth and malformed storage |
 | [maplocals](maplocals.nupp) | Local maps, overwrite and miss handling |
 | [wordmapcases](wordmapcases.nupp) | Probing and growth of ordered map storage |
-| [recordmaps](recordmaps.nupp) | Map fields and alias visibility |
+| [recordmaps](recordmaps.nupp) | Direct map field access, hit guards and alias visibility |
 | [paddingcases](paddingcases.nupp) | Borrowed bytes, padding, size checks and independent publication |
 | [arrayresults](arrayresults.nupp) | Empty and grown byte and word results, including failure cleanup |
 | [arraycallers](arraycallers.nupp) | Transfer to a caller, forwarding and failure after transfer |
@@ -249,13 +329,24 @@ and [shared results](setsharing.nupp) cover the compiler's SSA sets.
 transfer. Each driver builds signed ARM64 and x64 probes on the MBP.
 
 The [bootstrap census](bootstrap.nupp) tries every replacement module
-as a root, first verbatim and then after capture-time migration. The
+as a root, first verbatim and then after capture-time migration.
+The inventory and root counts cover only `compiler.edit` modules.
+Each `external` row identifies a direct import outside that set by
+group, importer and dependency. Those edges remain unresolved in
+both compilations, including the seed's file providers. The
 `annotations` label includes declaration migration and conversion of
-asserted one-based byte reads to zero-based span accesses. The `frontier` rows
+one-based byte reads to zero-based span accesses. It also lowers
+the seed's join of two packed buffers around a span into checked
+appends and one final publication. The `frontier` rows
 give each blocked module's first parse error, even when its importer
 fails earlier. The summary separates roots with no emitted functions
-and counts a shared function variant only once. A successful encoder
-run alone cannot establish self-hosting.
+and counts a shared function variant only once. Each `combined` row
+imports every successful root from the workspace and linker closure
+into a single program. It counts emitted functions, selections,
+code bytes and padded slot bytes in that common layout. The two times
+cover binding and single-worker compilation from in-memory sources.
+Neither includes linking or execution. The synthetic importer cannot
+stand in for the compiler driver.
 
 ## Borrowed calls and resume slots
 

@@ -1,3 +1,4 @@
+import assert
 -- Signed development probes for flat borrowed record arguments.
 import bench.realmodules
 import bench.arrayprobes
@@ -88,7 +89,9 @@ local function validate(target: native.Target): nil
         {name = "records.update", x = 0, y = 0, recordX = {0, 0}, ys = {0, 0}, mode = "finish"}
     }
     for _, probe in ipairs(invalid) do
-        assert(not pcall(link.update, path .. "_invalid", changed, {probe}, nil))
+        assert.raises(function()
+            link.update(path .. "_invalid", changed, {probe}, nil)
+        end)
     end
     link.verify(patch)
     workspace.close(work)
@@ -158,9 +161,13 @@ end]]
     local path = ".nupp/wide_array_" .. target
     run(link.update(path, revision, {pick}, nil), record(42, task.DONE, 0))
     pick.w = nil
-    assert(not pcall(link.update, path .. "_invalid", revision, {pick}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {pick}, nil)
+    end)
     pick.w, pick.byteMask = -13, 1
-    assert(not pcall(link.update, path .. "_invalid", revision, {pick}, nil))
+    assert.raises(function()
+        link.update(path .. "_invalid", revision, {pick}, nil)
+    end)
     workspace.close(work)
 end
 
@@ -268,8 +275,10 @@ local function nodekey(target: native.Target): nil
     )
     for _, invalidFlag in ipairs({-1, 2}) do
         local probe: macho.Probe = {name = bucket, x = 1, y = 2, z = 3, w = invalidFlag, mode = "finish"}
-        local accepted, reason = pcall(link.update, path .. "_bad_flag", revision, {probe}, nil)
-        assert(not accepted and tostring(reason):find("expected a boolean argument", 1, true), tostring(reason))
+        local reason = assert.raises(function()
+            link.update(path .. "_bad_flag", revision, {probe}, nil)
+        end)
+        assert(tostring(reason):find("expected a boolean argument", 1, true), tostring(reason))
     end
     workspace.close(work)
 end

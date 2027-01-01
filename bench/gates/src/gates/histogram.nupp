@@ -16,11 +16,11 @@ recorded in their place.
 ]]
 
 --- Values below this are exact; above it, buckets are 1/1024 of their octave.
-local EXACT_LIMIT: integer = 2048
+local EXACT_LIMIT: i64 = 2048
 
 --- The width of the bucket holding `value`.
-local function width(value: integer): integer
-    local size: integer = 1
+local function width(value: i64): i64
+    local size: i64 = 1
     while value >= EXACT_LIMIT * size do
         size = size * 2
     end
@@ -29,7 +29,7 @@ local function width(value: integer): integer
 end
 
 --- The lowest value in the bucket holding `value`.
-local function lowest(value: integer): integer
+local function lowest(value: i64): i64
     local size = width(value)
 
     return value - value % size
@@ -38,12 +38,12 @@ end
 --- Counts of values by bucket, mergeable across runs.
 export record Histogram
     --- Values recorded, corrections included.
-    total: integer
+    total: i64
 
     --- The largest value recorded, exactly.
-    largest: integer
+    largest: i64
 
-    _counts: {[integer]: integer}
+    _counts: Map<i64, i64>
 end
 
 function Histogram.constructor(self)
@@ -55,7 +55,7 @@ end
 --- Counts `value`, `times` times.
 ---
 --- @raises string for a negative value
-function Histogram.record(self, value: integer, times: integer?): nil
+function Histogram.record(self, value: i64, times: i64?): nil
     if value < 0 then
         error("gates.histogram: a value must not be negative, got " .. tostring(value), 2)
     end
@@ -70,7 +70,7 @@ end
 
 --- Counts `value` and the samples a stall of that length hid, given the
 --- interval at which the fixture meant to issue operations.
-function Histogram.recordCorrected(self, value: integer, expectedInterval: integer): nil
+function Histogram.recordCorrected(self, value: i64, expectedInterval: i64): nil
     self:record(value)
     if expectedInterval <= 0 then
         return
@@ -84,7 +84,7 @@ end
 
 --- Adds every count of `other` to this histogram.
 function Histogram.merge(self, other: Histogram): nil
-    for bucket, count in pairs(other._counts) do
+    for bucket, count in other._counts do
         self._counts[bucket] = (self._counts[bucket] or 0) + count
     end
     self.total = self.total + other.total
@@ -97,18 +97,18 @@ end
 --- highest value its bucket stands for.
 ---
 --- @raises string when nothing has been recorded
-function Histogram.percentile(self, fraction: number): integer
+function Histogram.percentile(self, fraction: f64): i64
     if self.total == 0 then
         error("gates.histogram: percentile of an empty histogram", 2)
     end
-    local wanted = math.max(math.ceil(fraction * self.total), 1)
-    local buckets: {integer} = {}
-    for bucket in pairs(self._counts) do
-        buckets[#buckets + 1] = bucket
+    local wanted = math.max(math.ceil(fraction * f64(self.total)), 1)
+    local buckets: Array<i64> = {}
+    for bucket in self._counts do
+        buckets:push(bucket)
     end
-    table.sort(buckets)
+    buckets:sort()
     local seen = 0
-    for _, bucket in ipairs(buckets) do
+    for _, bucket in buckets do
         seen = seen + (self._counts[bucket] or 0)
         if seen >= wanted then
             return math.min(bucket + width(bucket) - 1, self.largest)

@@ -2,6 +2,7 @@
 -- input, called in process.
 import bgame.programs
 import assert
+import bytes.{SharedBytes}
 
 local suite = {}
 
@@ -19,14 +20,26 @@ local function read(name: string): string
     return text
 end
 
-local function matches(name: string, n: integer, expected: string, input: string?): nil
+local function matches(name: string, n: i64, expected: string, input: string?): nil
     local program = programs.find(name)
     assert(program ~= nil, "no program " .. name)
     if program == nil then
         return
     end
     local output = program(n, input or "")
-    assert(output == read(expected), name .. " " .. tostring(n) .. " differs from " .. expected)
+    local message = name .. " " .. tostring(n) .. " differs from " .. expected
+    if type(output) == "string" then
+        assert(output == read(expected), message)
+    else
+        local data = output as SharedBytes
+        local reference = assert(SharedBytes.readfile(EXPECTED .. expected))
+        assert(data:len() == reference:len(), message)
+        local actual = data:view()
+        local wanted = reference:view()
+        for i = 0, data:len() - 1 do
+            assert(actual[i] == wanted[i], message)
+        end
+    end
 end
 
 function suite.binaryTrees(): nil

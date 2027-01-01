@@ -13,6 +13,7 @@
 -- those sources, so its identity stands for them; the declarations it reads
 -- from the checkout are still inputs. A compiler edit there leaves every
 -- kernel standing until a new bundle runs.
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.compiler.project.fingerprint
 import nupp.compiler.imagemodules
@@ -177,7 +178,7 @@ local function collect(
     if not fs.exists(base) then
         return false
     end
-    local prefix = #fs.normalize(base)
+    local prefix = #filepath.normalize(base)
     for _, path in ipairs(fs.listFiles(base)) do
         local rest = path:sub(prefix + 1)
         if rest:sub(-#suffix) == suffix and (nested or not rest:find("/", 2, true)) then

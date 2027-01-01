@@ -683,6 +683,7 @@ for name, value in pairs(functions) do
     end
 end
 -- The plain-text helpers, which no call of the core answers.
+stringmembers.byteat = stringhelpers.byteat
 stringmembers.codes = stringhelpers.codes
 stringmembers.count = stringhelpers.count
 stringmembers.cutprefix = stringhelpers.cutprefix
@@ -700,6 +701,91 @@ stringmembers.startswith = stringhelpers.startswith
 stringmembers.trim = stringhelpers.trim
 stringmembers.trimend = stringhelpers.trimend
 stringmembers.trimstart = stringhelpers.trimstart
+-- The float helpers Lua's `math` has and the core answers no call for.
+const DEGREES_PER_RADIAN = 180.0 / math.pi
+const RADIANS_PER_DEGREE = math.pi / 180.0
+
+-- The power of two a float is scaled by in one step while its parts are taken.
+const SCALE_BITS = 64
+const SCALE = 18446744073709551616.0
+
+-- The exponents `ldexp` gives an infinity above and a zero below.
+const HIGHEST_EXPONENT = 1024
+const LOWEST_EXPONENT = -1075
+
+-- Past this, in either direction, `ldexp` of any float is an infinity or zero.
+const FAR_EXPONENT = 4096
+
+-- The lowest exponent `frexp` gives a float that is not subnormal.
+const LOWEST_NORMAL_EXPONENT = -1021
+
+local function frexp(x: number): (float, integer)
+    local value: float = x + 0.0
+    if value == 0.0 or value ~= value or value == math.huge or value == -math.huge then
+        return value, 0
+    end
+    local negative = value < 0.0
+    local part: float = negative and -value or value
+    local exponent: integer = 0
+    while part >= SCALE do
+        part = part / SCALE
+        exponent = exponent + SCALE_BITS
+    end
+    while part < 1.0 / SCALE do
+        part = part * SCALE
+        exponent = exponent - SCALE_BITS
+    end
+    while part >= 1.0 do
+        part = part / 2.0
+        exponent = exponent + 1
+    end
+    while part < 0.5 do
+        part = part * 2.0
+        exponent = exponent - 1
+    end
+
+    return negative and -part or part, exponent
+end
+
+mathmembers.deg = function(x: number): float
+    return x * DEGREES_PER_RADIAN
+end
+mathmembers.rad = function(x: number): float
+    return x * RADIANS_PER_DEGREE
+end
+mathmembers.modf = function(x: number): (float, float)
+    local value: float = x + 0.0
+    if value == math.huge or value == -math.huge then
+        return value, 0.0
+    end
+    local fraction: float = math.fmod(value, 1.0) + 0.0
+
+    return value - fraction, fraction
+end
+mathmembers.frexp = frexp
+mathmembers.ldexp = function(m: number, e: integer): float
+    local part, exponent = frexp(m)
+    if part == 0.0 or part ~= part or part == math.huge or part == -math.huge then
+        return part
+    end
+    -- An exponent this far out gives the same answer as the limit. Clamping it
+    -- first keeps the sum below from overflowing.
+    local scale = e > FAR_EXPONENT and FAR_EXPONENT or e < -FAR_EXPONENT and -FAR_EXPONENT or e
+    local total = exponent + scale
+    if total > HIGHEST_EXPONENT then
+        return part < 0.0 and -math.huge or math.huge
+    elseif total < LOWEST_EXPONENT then
+        return part * 0.0
+    elseif total == HIGHEST_EXPONENT then
+        return part * 2.0 * 2.0 ^ (total - 1)
+    elseif total >= LOWEST_NORMAL_EXPONENT then
+        return part * 2.0 ^ total
+    end
+
+    -- A subnormal result rounds once: the first product is exact.
+
+    return part * 2.0 ^ LOWEST_NORMAL_EXPONENT * 2.0 ^ (total - LOWEST_NORMAL_EXPONENT)
+end
 -- Scalar functions and namespace aliases read these same canonical tables.
 mathmembers.i32 = {}
 mathmembers.i32.wrap = function(value: integer): int32

@@ -1,117 +1,48 @@
 -- Incremental ad hoc signing for the development images produced by link.
 -- The cold system signer defines the layout. The system verifier still
 -- checks every candidate before publication. All offsets are zero-based.
-import compiler.edit.binary
-import compiler.edit.fieldreader
+import compiler.edit.adhoclayout
+import compiler.edit.adhocpages
+import compiler.edit.adhoctail
+import compiler.edit.adhocdigest
 import compiler.edit.signaturecommand
 
 export type Range = {
     at: integer,
     data: string
 }
-local type Directory = {
-    limit: integer,
-    hashes: integer,
-    page: integer
-}
-
--- Accept only the single SHA-256 directory from our own thin, unsigned
--- identity (no certificate, entitlements, alternate directories or CMS).
-local function directory(data: string, start: integer, size: integer): Directory?
-    local function big(at: integer): integer
-        return fieldreader.big(data, start + at)
-    end
-
-    if size < 36
-        or start + size ~= #data
-        or big(0) ~= 0xfade0cc0
-        or big(4) > size
-        or big(8) ~= 3
-        or big(12) ~= 0
-        or big(16) ~= 36
-        or big(20) ~= 2
-        or big(28) ~= 0x10000
-    then
-        return nil
-    end
-    local cd, requirements, wrapper = big(16), big(24), big(32)
-    if wrapper + 8 ~= big(4)
-        or requirements + 12 ~= wrapper
-        or cd + 98 > requirements
-        or big(wrapper) ~= 0xfade0b01
-        or big(wrapper + 4) ~= 8
-        or big(requirements) ~= 0xfade0c01
-        or big(requirements + 4) ~= 12
-        or big(requirements + 8) ~= 0
-        or big(cd) ~= 0xfade0c02
-        or big(cd + 4) + cd ~= requirements
-        or big(cd + 8) ~= 0x20400
-        or big(cd + 12) ~= 2
-        or big(cd + 20) ~= 88
-        or big(cd + 24) ~= 2
-        or big(cd + 32) ~= start
-        or data:sub(start + cd + 89, start + cd + 98) ~= "nupp.edit\0"
-    then
-        return nil
-    end
-    local format = big(cd + 36)
-    if format ~= 0x2002000c and format ~= 0x2002000e then
-        return nil
-    end
-    local page = 1 << (format & 255)
-    local count, hashes = big(cd + 28), big(cd + 16)
-    if hashes ~= 162 or count ~= (start + page - 1) // page or cd + hashes + count * 32 ~= requirements then
-        return nil
-    end
-
-    return {limit = start, hashes = start + cd + hashes, page = page}
-end
-
-local function layout(data: string): Directory?
-    local start, size = signaturecommand.locate(data, 0)
-    if start == nil then
-        return nil
-    end
-
-    return directory(data, start, size)
-end
-
 -- Build the next immutable snapshot from slices. Page hashes have to
 -- see all writes to a page, including slots straddling a page boundary.
 export function sign(data: string, changes: {Range}): string?
-    local dir = layout(data)
-    if not dir then
+    local limit, pageSize = adhoclayout.locate(data)
+    if limit == nil then
         return nil
     end
-    local pages: {integer} = {}
+    local ranges: {integer} = {pageSize == 4096 and 12 or 14}
     local parts: {string} = {}
     local offset: integer = 0
     for _, change in ipairs(changes) do
         local endAt = change.at + #change.data
-        assert(change.at >= offset and endAt <= dir.limit and endAt > change.at)
+        assert(change.at >= offset and endAt <= limit and endAt > change.at)
         parts[#parts + 1] = data:sub(offset + 1, change.at)
         parts[#parts + 1] = change.data
         offset = endAt
-        for page = change.at // dir.page, (endAt - 1) // dir.page do
-            if pages[#pages] ~= page then
-                pages[#pages + 1] = page
-            end
-        end
+        ranges[#ranges + 1] = change.at
+        ranges[#ranges + 1] = endAt
     end
-    parts[#parts + 1] = data:sub(offset + 1, dir.limit)
+    parts[#parts + 1] = data:sub(offset + 1, limit)
+    local pages = adhocpages.plan(ranges, limit)
     local code = table.concat(parts)
-    parts = {code}
-    offset = dir.limit
+    local slots: {integer} = {#data - limit}
+    local hashes: {string} = {}
     for _, page in ipairs(pages) do
-        local start = page * dir.page
-        local hash = binary.digest(code:sub(start + 1, math.min(start + dir.page, dir.limit)))
-        local at = dir.hashes + page * 32
+        local start = page * pageSize
+        local hash = adhocdigest.page(code, start + 1, math.min(start + pageSize, limit))
+        local at = limit + signaturecommand.FIRST_HASH + page * 32
         changes[#changes + 1] = {at = at, data = hash}
-        parts[#parts + 1] = data:sub(offset + 1, at)
-        parts[#parts + 1] = hash
-        offset = at + #hash
+        slots[#slots + 1] = at - limit
+        hashes[#hashes + 1] = hash
     end
-    parts[#parts + 1] = data:sub(offset + 1)
 
-    return table.concat(parts)
+    return code .. adhoctail.finish(data:sub(limit + 1) .. table.concat(hashes), slots)
 end

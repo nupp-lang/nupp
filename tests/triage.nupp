@@ -226,6 +226,7 @@ fileviewstest                 | keep        | -                     | the standa
 fixedwidthtest                | keep        | -                     | the type system: surface has fixed static results; value refinements require establishment; keeps the process starts that compile its C oracle
 flattokenstest                | keep        | -                     | the parser: flat kind and offset arrays with trivia tokens; every repository .nupp file reprints from them
 flattypestest                 | keep        | -                     | the type system: flat type IDs index tags and operands; the relation caches by the pair of IDs
+typederrorstest               | keep        | -                     | the checker and runtime: typed errors, the root Error interface and its chain, correlated results, dropped errors, assert and exit suffixes on an error, the defaults an interface states for its fields and what implementors inherit
 typerevisionstest             | keep        | -                     | the type system: a replaced check lets go of the types that nothing else holds
 fmtcacheclitest               | keep        | -                     | the tools: the project answer is the same warm as cold; write still rewrites a file already known to be unformatted; keeps the process starts that test exit codes
 fmtclitest                    | keep        | -                     | the tools: reports the project files that are not formatted; writes the project and says what it changed; keeps the process starts that test argument parsing
@@ -278,6 +279,7 @@ inlinemethodtest              | keep        | -                     | the checke
 inlinemodulestest             | port        | -                     | the program graph: no call of an `@inline` function is left in any file; its body is part of its module's interface
 inlinepathtest                | keep        | -                     | the checker: The `inline-module-path` lint and the import its fix writes
 genericversionstest           | keep        | -                     | typed versions of generic functions: which calls run one, one per kind across modules, the same answers with and without, replaced exports, damaged records refused
+gpulanetest                   | keep        | -                     | GPU kernel lanes built by hand: what the verifier refuses, the WGSL printed for them, and the CPU evaluator's values
 inlinetest                    | keep        | -                     | Small functions put in place of calls: random programs answer the same and leave the same bytes (nupp.compiler.backend.inline)
 interfacehashtest             | keep        | -                     | the project model: what an interface digest reads of a function, and what its facts carry
 interfaceimagetest            | keep        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
@@ -620,6 +622,7 @@ vmspanaccesstest              | retire-with | native-code           | checks spa
 warntest                      | keep        | -                     | the standard library: starts enabled and concatenates without formatting; single control strings toggle warnings
 weakfieldstest                | keep        | -                     | the checker: a `weak` field is an optional shared reference of a record or struct
 weakmetatabletest             | keep        | -                     | the standard library: a weak table drops entries nothing else holds and keeps the rest
+widereadtest                  | keep        | -                     | the standard library: the fixed-width reads of a string match the shifts at every offset and refuse a read past the end
 windowtest                    | keep        | -                     | the standard library: frames run and end when the platform closes the window; size and scale changes raise the revision between frames
 workerreporttest              | keep        | -                     | the compiler: Process report transport controls through the ordinary installed CLI; keeps the process starts that test stdout and stderr
 workersupporttest             | keep        | -                     | the standard library: concatenation keeps nil positions and avoids copying uncaptured arguments; callable addresses prefer descriptors then deterministic loaded aliases

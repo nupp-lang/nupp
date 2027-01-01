@@ -1,4 +1,6 @@
+import assert
 import bench.realmodules
+import compiler.edit.bounds
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.fieldreader
@@ -6,8 +8,10 @@ import compiler.edit.fieldwriter
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.modules
+import compiler.edit.source
 import compiler.edit.sourcegraph
 import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
 
 export const ROOT = "fieldio"
 export const LITTLE = "compiler.edit.fieldreader.little"
@@ -33,10 +37,7 @@ export function readback(output: Array<u8>, fields: Array<i64>): i64
 end]]
 
 export function sources(): modules.Sources
-    local result = realmodules.capture("compiler.edit.fieldreader")
-    for name, text in pairs(realmodules.capture("compiler.edit.fieldwriter")) do
-        result[name] = text
-    end
+    local result = realmodules.captureAll({"compiler.edit.fieldreader", "compiler.edit.fieldwriter"})
     result[ROOT] = CLIENT
 
     return result
@@ -56,10 +57,36 @@ local function unexpected(name: string, _: integer): integer
     error("unexpected scalar call " .. name)
 end
 
+local function marginsAfterMutation(): nil
+    local text = [[export function read(data: Array<u8>, at: i64): i64
+    local alias = data
+    local limit = #data - 4
+    assert(at >= 0)
+    assert(at <= limit)
+    if at == 0 then
+        alias:clear()
+    end
+    local index = at + 3
+    return i64(data[index])
+end]]
+    local graph = sourcegraph.lower(source.parse(text)[1])
+    local facts = bounds.analyze(graph, 8192)
+    boundscheck.check(graph, facts)
+    assert(not facts.exhausted and next(facts.removed) == nil)
+    local access = assert(text:find("[index]", 1, true))
+    for _, lowered in ipairs({graph, bounds.reduce(graph, facts)}) do
+        local _, site = evaluator.evaluate(lowered, 0, 0, unexpected, {{1, 2, 3, 4}})
+        assert(site == access)
+        local value, safe = evaluator.evaluate(lowered, 0, 1, unexpected, {{1, 2, 3, 4, 5}})
+        assert(value == 5 and safe == 0)
+    end
+end
+
 export function adoption(): nil
+    marginsAfterMutation()
     local edition = sources()
     local target = workspace.open(ROOT, "arm64", 1)
-    assert(workspace.refresh(target, edition))
+    local revision = assert(workspace.refresh(target, edition))
     workspace.close(target)
 
     local signatures: ir.Signatures = {
@@ -85,9 +112,30 @@ export function adoption(): nil
     end
     assert(found)
 
+    local little = assert(graphs[LITTLE])
+    local facts = assert(revision.proofs[LITTLE])
+    boundscheck.check(little, facts)
+    local guards = 0
+    for i, op in ipairs(little.body.operations) do
+        if op.kind == flow.BOUNDS then
+            assert(facts.removed[i])
+            guards += 1
+        end
+    end
+    assert(guards == 4)
+    local reduced = bounds.reduce(little, facts)
+    graphs[LITTLE] = reduced
+
     local data: {integer} = {}
     for i = 1, #INPUT do
         data[i] = assert(INPUT:byte(i))
+    end
+    local short: {integer} = {}
+    for length = 0, 3 do
+        local _, before = evaluator.evaluate(little, 0, 0, unexpected, {short}, graphs, 0)
+        local _, after = evaluator.evaluate(reduced, 0, 0, unexpected, {short}, graphs, 0)
+        assert(before > 0 and before == after)
+        short[length + 1] = 0
     end
     for _, name in ipairs({LITTLE, BIG}) do
         local graph = assert(graphs[name])
@@ -115,5 +163,7 @@ export function adoption(): nil
     local prefix: {integer} = {42, 255}
     local size, site = evaluator.evaluate(writer, 0, 0, unexpected, {prefix, {}}, graphs)
     assert(size == 2 and site == 0 and #prefix == 2 and prefix[1] == 42 and prefix[2] == 255)
-    assert(not pcall(evaluator.evaluate, writer, 0, 0, unexpected, {prefix, prefix}, graphs))
+    assert.raises(function()
+        evaluator.evaluate(writer, 0, 0, unexpected, {prefix, prefix}, graphs)
+    end)
 end

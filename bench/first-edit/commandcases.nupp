@@ -1,5 +1,7 @@
+import assert
 import bench.arrayprobes
 import bench.decoderprobes
+import bench.realmodules
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
@@ -46,6 +48,22 @@ export function run(target: native.Target): nil
         launch()
     end
 
+    for _, sample in ipairs(commandcases.directories()) do
+        probes[
+            1
+        ] = {
+            name = commandcases.PAGE,
+            x = 0,
+            y = 0,
+            z = sample.offset,
+            byteSpan = sample.data,
+            mode = "finish",
+            report = true
+        }
+        expected = arrayprobes.record(sample.size, task.DONE, 0)
+        launch()
+    end
+
     local invalid: {
         macho.Probe
     } = {
@@ -62,7 +80,33 @@ export function run(target: native.Target): nil
         {name = commandcases.ENTRY, x = 0, y = 0, z = 0, byteSpan = "", mode = "finish", optionalResult = true}
     }
     for _, probe in ipairs(invalid) do
-        assert(not pcall(link.update, path .. "_invalid", revision, {probe}, nil))
+        assert.raises(function()
+            link.update(path .. "_invalid", revision, {probe}, nil)
+        end)
+    end
+    workspace.close(work)
+
+    work = workspace.open(commandcases.MAIN, target, 1)
+    revision = assert(workspace.refresh(work, realmodules.capture(commandcases.MAIN)))
+    for _, sample in ipairs(commandcases.entries()) do
+        probes[
+            #probes + 1
+        ] = {
+            name = commandcases.MAIN .. ".locate",
+            x = 0,
+            y = 0,
+            z = sample.offset,
+            byteSpan = sample.data,
+            mode = "finish",
+            report = true
+        }
+        expected ..= arrayprobes.record(sample.start or -1, task.DONE, 0)
+        if #probes == 3 then
+            launch()
+        end
+    end
+    if #probes > 0 then
+        launch()
     end
     workspace.close(work)
 end

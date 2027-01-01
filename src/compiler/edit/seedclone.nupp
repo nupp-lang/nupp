@@ -1,0 +1,61 @@
+-- The stage-zero linker uses Darwin's descriptor-bound APFS clone.
+-- Pin the source and the staging directory for the operation. The kernel
+-- creates a new inode only if the staging name does not already exist.
+import nupp.runtime.filesystem
+import nupp.runtime.filesystemfd
+
+cdef function fclonefileat(source: int32, directory: int32, name: string, flags: uint32): int32
+
+const FLAGS: uint32 = 0
+-- Stage zero exposes nonblocking open as a private filecalls flag.
+-- It lets us inspect and reject a FIFO without waiting for a peer.
+const NONBLOCKING_READ = 256
+
+local function staging(path: string): (string?, string?)
+    if path:find("\0", 1, true) then
+        return nil, nil
+    end
+    local directory, name = path:match("^(.*)/([^/]*)$")
+    if name == nil then
+        name = path
+        directory = "."
+    elseif directory == "" then
+        directory = "/"
+    end
+    if name == "" or name == "." or name == ".." then
+        return nil, nil
+    end
+
+    return directory, name
+end
+
+export function stage(source: string, path: string): (boolean, string?)
+    local directory, name = staging(path)
+    if directory == nil or name == nil then
+        return false, "invalid clone staging path"
+    end
+
+    local input, openError = filesystemfd.open(source, filesystemfd.READING + NONBLOCKING_READ)
+    if input == nil then
+        return false, openError
+    end
+    local sourceFd = filesystemfd.value(input)
+    local info, inspectError = filesystem.status(sourceFd)
+    if info == nil then
+        return false, inspectError
+    end
+    if info.kind ~= "file" then
+        return false, "clone source must be a regular file"
+    end
+
+    local parent, directoryError = filesystemfd.open(directory, filesystemfd.READING + filesystemfd.DIRECTORY)
+    if parent == nil then
+        return false, directoryError
+    end
+    local directoryFd = filesystemfd.value(parent)
+    if fclonefileat(sourceFd as int32, directoryFd as int32, name, FLAGS) ~= 0 then
+        return false, "cannot clone into staging directory"
+    end
+
+    return true, nil
+end

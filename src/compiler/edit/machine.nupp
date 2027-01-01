@@ -14,6 +14,7 @@ import compiler.edit.valueset
 export const A: integer = -1
 export const B: integer = -2
 export const RANGE_OFFSET: integer = 128
+export const EMPTY_COLUMNS: integer = 129
 export type Instruction = {
     kind: integer,
     x: integer,
@@ -26,6 +27,7 @@ export type Instruction = {
     aliasOwner: integer?,
     scanOptional: boolean?,
     field: integer?,
+    viewParent: integer?,
     name: string,
     owner: integer,
     secondOwner: integer?,
@@ -57,6 +59,7 @@ end
 
 export function arrayProducer(kind: integer): boolean
     return kind == flow.ARRAY_PRODUCER
+        or flow.spanProducer(kind)
         or kind == flow.WORD_PRODUCER
         or kind == flow.WORD_UPDATE
         or kind == flow.MANAGED_CALL
@@ -85,13 +88,15 @@ export function arrayCall(kind: integer): boolean
         or kind == flow.WORD_PAIR_CALL
         or kind == flow.BYTE_CALL
         or kind == flow.BUFFER_CALL
+        or kind == flow.SPAN_WRITE
         or arrayProducer(kind)
         or arrayTest(kind)
         or forwardWords(kind)
         or kind == flow.SCAN
         or kind == flow.SCAN_RANGE
         or kind == flow.DECODE
-        or kind == flow.DIGEST
+        or kind == flow.TEXT_RECORD
+        or kind == flow.SPAN_PROVIDER
         or kind == flow.FORWARD_BYTES
         or kind == flow.STRUCT_CALL
 end
@@ -101,7 +106,7 @@ export function frameRead(kind: integer): boolean
 end
 
 export function clobbers(kind: integer): boolean
-    return scalarCall(kind) or arrayCall(kind) or kind == flow.PUSH
+    return scalarCall(kind) or arrayCall(kind) or kind == flow.PUSH or kind == EMPTY_COLUMNS
 end
 
 -- Tie the x64 result to the left operand for both forms of IMUL.
@@ -114,6 +119,9 @@ end
 export function select(g: control.Graph, target: native.Target, facts: control.Facts): Function
     local b = g.body
     local blocks: {{Instruction}} = {}
+    -- The input verifier proved the complete payload is zero and
+    -- every push shares the constructor's single allocation site.
+    local columns = g.managedResult and g.managedResult.child == 0
     for id, block in ipairs(b.blocks) do
         local live = facts.outgoing[id]
         local reverse: {Instruction} = {}
@@ -122,16 +130,28 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
             local k = op.kind
             -- A discarded second component needs no load. The call itself
             -- must still run and propagate failure even when both are dead.
-            local deadLoad = (k == flow.LENGTH or frameRead(k)) and not valuepredicates.has(live, op.result)
-            if deadLoad and frameRead(k) then
+            local omit = (k == flow.LENGTH or frameRead(k)) and not valuepredicates.has(live, op.result)
+            -- Keep the assertion in the graph for byte narrowing. Its operands
+            -- still execute, but a proved comparison needs no failure edge.
+            if k == flow.ASSERT and g.safe and g.safe[i] then
+                omit = true
+            end
+            if omit and frameRead(k) then
                 -- A payload-free decoder binds the flag and cursor together
                 -- before another call can overwrite either frame word.
                 local call = b.operations[i - (k == flow.PRESENCE and 1 or 2)]
                 if call and call.kind == flow.DECODE and call.result == -1 then
-                    deadLoad = false
+                    omit = false
                 end
             end
-            if k ~= ir.CONSTANT and k ~= ir.COMPARE and not deadLoad then
+            if columns and k == flow.PUSH then
+                if b.operations[i - 1].kind == flow.LIST then
+                    k = EMPTY_COLUMNS
+                else
+                    omit = true
+                end
+            end
+            if k ~= ir.CONSTANT and k ~= ir.COMPARE and not omit then
                 local ins: Instruction = {
                     kind = k,
                     x = -1,
@@ -173,6 +193,8 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     -- different parameter IDs refer to the same record.
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
                     ins.field = b.numbers[i]
+                elseif k == EMPTY_COLUMNS then
+                    ins.owner, ins.site = b.numbers[i], flow.site(b, i)
                 elseif k == flow.PUSH or k == flow.ARGARRAY then
                     ins.owner, ins.x = b.numbers[i], op.x
                     if k == flow.PUSH then
@@ -180,9 +202,12 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     elseif g.arrayFields then
                         ins.field = g.arrayFields[ins.owner]
                     end
-                elseif k == flow.LIST or k == flow.CLEAR or k == flow.LENGTH then
+                elseif k == flow.LIST or k == flow.CLEAR or k == flow.POP or k == flow.LENGTH then
                     ins.owner, ins.result = b.numbers[i], op.result
-                    if k == flow.LENGTH then
+                    local view = g.fieldViews and g.fieldViews[ins.owner]
+                    if k == flow.LIST and view then
+                        ins.viewParent, ins.field = view.parent, view.slot
+                    elseif k == flow.LENGTH then
                         -- Byte spans carry the length as a live argument. Arrays use
                         -- -1.
                         ins.x = op.x
@@ -211,11 +236,19 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                         -- Keep owner IDs out of SSA liveness. Updates and
                         -- managed constructors take a scalar second input.
                         ins.secondOwner, ins.x, ins.y = op.x, -1, -1
-                        if k == flow.WORD_PRODUCER then
+                        if k == flow.TEXT_RANGE then
+                            ins.secondOwner, ins.x, ins.y = 1, op.y, 1
+                        elseif k == flow.SPAN_WORD_PRODUCER then
+                            ins.thirdOwner, ins.y = op.y, op.x == 1 and 1 or -1
+                        elseif flow.spanProducer(k) then
+                            ins.x, ins.y = op.y, op.x == 1 and 1 or -1
+                        elseif k == flow.WORD_PRODUCER then
                             ins.thirdOwner = op.y
                         elseif k == flow.WORD_UPDATE or k == flow.MANAGED_CALL then
                             ins.x = op.y
                         end
+                    elseif k == flow.SPAN_WRITE then
+                        ins.secondOwner, ins.y = op.y, -1
                     elseif k == flow.DECODE then
                         -- The destination is an owner. The live scalar inputs
                         -- are the offset and the original byte span length.
@@ -258,16 +291,23 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     assert(k == control.JUMP)
                     ins.edge = op.y + 1
                 end
+                if (k == ir.BRANCH or k == flow.ASSERT) and (ins.name == "eq" or ins.name == "lt") then
+                    local left = facts.literals[ins.x]
+                    if left ~= nil and facts.literals[ins.y] == nil and native.compareImmediate(target, left) then
+                        ins.x, ins.y = ins.y, ins.x
+                        if ins.name == "lt" then
+                            ins.name = "gt"
+                        end
+                    end
+                end
                 local n = facts.literals[ins.y]
                 if ins.owner == 0
                     and ins.field == nil
                     and k ~= flow.SCALAR_CALL
                     and not bitwise.contains(k)
                     and n ~= nil
-                    and (
-                        (target == "arm64" and k ~= arithmetic.MUL and n >= 0 and n < 4096)
-                        or (target == "x86_64" and n >= -128 and n <= 127)
-                    )
+                    and (target ~= "arm64" or k ~= arithmetic.MUL)
+                    and native.compareImmediate(target, n)
                 then
                     ins.immediate = n
                 end
@@ -281,7 +321,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     live = valueset.add(live, ins.y)
                 end
                 reverse[#reverse + 1] = ins
-                if k == flow.SCAN_RANGE then
+                if k == flow.SCAN_RANGE or k == flow.TEXT_RANGE then
                     -- Stage the first scalar in x3/rcx, outside the allocator.
                     -- The call then consumes the second scalar and span length.
                     reverse[
@@ -353,6 +393,10 @@ export function listing(f: Function): string
                 s = "setfield " .. x .. ", #" .. tostring(ins.field) .. ", " .. y
             elseif ins.kind == RANGE_OFFSET then
                 s = "range.offset " .. x
+            elseif ins.kind == flow.SPAN_WRITE then
+                s ..= "call.writer " .. ins.name .. "(span" .. tostring(
+                    ins.owner
+                ) .. ", array" .. tostring(ins.secondOwner) .. ")"
             elseif ins.kind == flow.DECODE then
                 s = (
                     ins.result >= 0 and s or ""
@@ -363,8 +407,10 @@ export function listing(f: Function): string
                 s ..= "range " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.STRUCT_CALL then
                 s ..= "call.struct " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
-            elseif ins.kind == flow.DIGEST then
-                s = "return.digest " .. ins.name .. "(span1, " .. y .. ")"
+            elseif ins.kind == flow.TEXT_RECORD then
+                s = "return.record " .. ins.name .. "(span1, " .. x .. ")"
+            elseif ins.kind == flow.SPAN_PROVIDER then
+                s = "return.provider " .. ins.name .. "(span1, " .. y .. ")"
             elseif ins.kind == flow.FORWARD_BYTES then
                 s = "return.bytes " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN then
@@ -374,6 +420,13 @@ export function listing(f: Function): string
                 s ..= "call.managed " .. ins.name .. "(owned" .. tostring(
                     ins.secondOwner
                 ) .. ", " .. x .. ") -> owned" .. tostring(ins.owner)
+            elseif flow.spanProducer(ins.kind) then
+                local size = ins.thirdOwner and ", array" .. tostring(ins.thirdOwner) or ins.x >= 0 and ", " .. x or ""
+                local input = ins.secondOwner == 1 and "span1, " .. y or "array" .. tostring(ins.secondOwner)
+                local action = ins.kind == flow.TEXT_RANGE and "call.slice "
+                    or ins.kind == flow.TEXT_PRODUCER and "call.string "
+                    or "call.bytes "
+                s ..= action .. ins.name .. "(" .. input .. size .. ") -> array" .. tostring(ins.owner)
             elseif resultCall(ins.kind) then
                 local input = arrayProducer(ins.kind) and "array" .. tostring(ins.secondOwner) or x
                 if ins.kind == flow.WORD_PRODUCER then
@@ -396,7 +449,7 @@ export function listing(f: Function): string
                     ins.arity
                 ) .. "(array" .. tostring(ins.owner) .. ", " .. y .. ")"
             elseif ins.kind == flow.OWNED_RECORD_CALL then
-                local extra = ins.arity == 5 and ", " .. y or ""
+                local extra = ins.y >= 0 and ", " .. y or ""
                 s ..= "call.record " .. ins.name .. "(owned" .. tostring(ins.owner) .. extra .. ")"
             elseif arrayCall(ins.kind) then
                 local action = ins.kind == flow.BORROW and "borrow "
@@ -407,11 +460,13 @@ export function listing(f: Function): string
             elseif ins.owner > 0 then
                 local name = ins.kind == flow.LIST and "list"
                     or ins.kind == flow.CLEAR and "clear"
+                    or ins.kind == flow.POP and "pop"
                     or ins.kind == flow.LENGTH and "length"
                     or ins.kind == flow.LOAD and "load"
                     or ins.kind == flow.INIT and "init"
                     or ins.kind == flow.ARGARRAY and "array.arg"
                     or ins.kind == flow.PUSH and "push"
+                    or ins.kind == EMPTY_COLUMNS and "allocate.columns"
                     or "store"
                 s = (ins.result >= 0 and s or "") .. name .. " array" .. tostring(ins.owner)
                 if ins.x >= 0 then

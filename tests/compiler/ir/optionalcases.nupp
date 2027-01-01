@@ -1,3 +1,11 @@
+import assert
+import bench.realmodules
+import compiler.edit.arithmetic
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.sourcegraph
+import tests.compiler.ir.boundscheck
 import compiler.edit.ir
 import compiler.edit.image
 import compiler.edit.modules
@@ -17,26 +25,97 @@ export function lookup(value: string): i64?
     return nil
 end]]
 
+-- Exercise the same checked arithmetic used by folding and range analysis.
+local function checkedResults(): nil
+    local root = "compiler.edit.arithmetic"
+    local files = realmodules.capture(root)
+    local declarations = modules.resolve(root, files)
+    local d = assert(declarations[#declarations])
+    assert(d.name == root .. ".compute" and d.structured)
+    local signatures: ir.Signatures = {}
+    local helpers: {[string]: control.Graph} = {}
+    for _, item in ipairs(declarations) do
+        if item.structured and item.name ~= d.name then
+            local helper = sourcegraph.lower(item, {})
+            control.verify(helper, {})
+            helpers[item.name] = helper
+            signatures[item.name] = 3
+        end
+    end
+    local graph = sourcegraph.lower(d, signatures)
+    control.verify(graph, signatures)
+    local facts = bounds.analyze(graph, 8192)
+    boundscheck.check(graph, facts, {})
+    local reduced = bounds.reduce(graph, facts)
+    control.verify(reduced, signatures)
+
+    local function check(op: integer, x: integer, y: integer, expected: integer?): nil
+        assert(arithmetic.compute(op, x, y) == expected)
+        for _, g in ipairs({graph, reduced}) do
+            local value, site = evaluator.evaluateOptionalScalar(g, op, x, y, nil, nil, helpers)
+            assert(site == 0 and value == expected)
+        end
+    end
+
+    local low, high = math.mininteger, math.maxinteger
+    check(arithmetic.ADD, high, 1, nil)
+    check(arithmetic.ADD, low, -1, nil)
+    check(arithmetic.ADD, low, high, -1)
+    check(arithmetic.SUB, low, 1, nil)
+    check(arithmetic.SUB, high, -1, nil)
+    check(arithmetic.SUB, -1, low, high)
+    check(arithmetic.SUB, 0, low, nil)
+
+    local function product(x: integer, y: integer, expected: integer?): nil
+        check(arithmetic.MUL, x, y, expected)
+        check(arithmetic.MUL, y, x, expected)
+    end
+
+    product(low, -1, nil)
+    product(low, 0, 0)
+    product(low, 1, low)
+    product(high, high, nil)
+    product(-17, -23, 391)
+    product(2147483648, 4294967296, nil)
+    product(-2147483648, 4294967296, low)
+    product(4611686018427387904, -2, low)
+    product(4611686018427387905, -2, nil)
+    product(4611686018427387903, -2, low + 2)
+    product(3037000499, 3037000499, 9223372030926249001)
+    product(3037000500, 3037000500, nil)
+end
+
 export function decisions(): nil
+    checkedResults()
     local files: modules.Sources = {fixture = CODE}
     local declarations = modules.resolve("fixture", files)
     local pick = ir.check(declarations[1].source, declarations[1], {})
     local lookup = ir.check(declarations[2].source, declarations[2], {})
     ir.verify(pick, {})
     ir.verify(lookup, {})
-    assert(not pcall(ir.evaluateText, lookup, ""))
-    assert(not pcall(ir.evaluate, {pick = pick}, "pick", 0, 1, 2))
+    assert.raises(function()
+        ir.evaluateText(lookup, "")
+    end)
+    assert.raises(function()
+        ir.evaluate({pick = pick}, "pick", 0, 1, 2)
+    end)
     local alias = "local type Index = i64 local type Result = Index? export function get(x: Index): Result return x end"
     local get = modules.resolve("aliases", {aliases = alias})[1]
     local aliased = ir.check(alias, get, {})
     assert(ir.evaluateOptional(aliased, 0, 0) == 0)
-    local accepted, reason = pcall(image.write, {get = aliased})
-    assert(not accepted and tostring(reason):find("wire signatures require plain i64 results", 1, true))
+    local reason = assert.raises(function()
+        image.write({get = aliased})
+    end)
+    assert(tostring(reason):find("wire signatures require plain i64 results", 1, true))
     local returned = aliased.operations[#aliased.operations]
     returned.y = ir.ABSENT
-    assert(not pcall(ir.verify, aliased, {}))
+    assert.raises(function()
+        ir.verify(aliased, {})
+    end)
     returned.y = 3
-    assert(not pcall(ir.verify, aliased, {}))
+    assert.raises(function()
+        ir.verify(aliased, {})
+    end)
 
     assert(ir.evaluateOptional(pick, -1, 5, 7, nil) == nil)
     assert(ir.evaluateOptional(pick, 0, 0, 7, nil) == 0)
@@ -57,7 +136,9 @@ export function decisions(): nil
         [[export function f(x: i64): i64? return true end]],
         [[export function f(x: i64): i64? return "x" end]]
     }) do
-        assert(not pcall(session.compile, text, "arm64", store.new(), nil, true, 1), text)
+        assert.raises(function()
+            session.compile(text, "arm64", store.new(), nil, true, 1)
+        end)
     end
 end
 
@@ -69,8 +150,10 @@ export function dependencies(): nil
     local baseline = assert(workspace.refresh(work, {model = original, app = app}))
     assert(#baseline.entries == 2 and #baseline.selected == 2)
 
-    local ok, message = pcall(workspace.edit, work, "model", optional)
-    assert(not ok and tostring(message):find("expected an integer result", 1, true), tostring(message))
+    local message = assert.raises(function()
+        workspace.edit(work, "model", optional)
+    end)
+    assert(tostring(message):find("expected an integer result", 1, true), tostring(message))
     assert(work.current == baseline and work.files.model == original)
 
     local unchanged = assert(workspace.refresh(work, {model = original, app = app}))
@@ -120,7 +203,9 @@ export function empty(s: string): i64? return data.empty[s] end]]
         [[export function get(data: string): i64? return data.values[data] end]]
     }) do
         local text = "import data\n" .. localData .. "\n" .. bad
-        assert(not pcall(modules.resolve, "app", {app = text, data = MAP_DATA}), bad)
+        assert.raises(function()
+            modules.resolve("app", {app = text, data = MAP_DATA})
+        end)
     end
 
     local w = workspace.open("app", "arm64", 1)
@@ -152,7 +237,9 @@ export function empty(s: string): i64? return data.empty[s] end]]
     end
     local units = w.units
     local hidden = MAP_DATA:gsub("export const values", "const values")
-    assert(not pcall(workspace.edit, w, "data", hidden))
+    assert.raises(function()
+        workspace.edit(w, "data", hidden)
+    end)
     assert(w.current == restored and w.units == units and w.files.data == MAP_DATA)
     assert(lookup(assert(w.units.app).declarations[1], "café") == 7)
     workspace.close(w)

@@ -591,7 +591,7 @@ function M.editionOneHasNoSuchType(): nil
         true
     )
     assert.eq(bytes, nil)
-    assert(tostring(problem):find("unknown type name \"Array\"", 1, true) ~= nil, tostring(problem))
+    assert.contains(tostring(problem), "unknown type name \"Array\"")
 end
 
 -- Arrays of numbers, structs and records, and what `told` says of them.

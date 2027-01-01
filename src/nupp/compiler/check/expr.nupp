@@ -15,6 +15,7 @@ import nupp.compiler.types.relations
 import nupp.compiler.types.narrowing
 import nupp.compiler.syntax.cst
 import nupp.compiler.syntax.lexer
+import nupp.compiler.check.errorresults
 import nupp.compiler.check.operators
 import nupp.compiler.syntax.syntaxview
 import nupp.compiler.stable
@@ -975,6 +976,42 @@ export function install(c: checkState.Checker): nil
             if absent and remaining then
                 pack = remaining
             end
+        end
+        local succeeded, failed = errorresults.arms(c, pack)
+        if succeeded and failed then
+            -- The error slot decides. A loop has no caller to hand the error to.
+            if exitKind ~= "return" then
+                c.diag("NUPP2180", at, ("`or %s` would drop this operand's error"):format(exitKind), nil, {
+                    help = "bind the error and test it, so that skipping a failed item is written out"
+                })
+                return types.any
+            end
+            local value = succeeded.head[1] as Type?
+            if #succeeded.head == 2 and value ~= nil then
+                -- One value: the failed arm is what leaves. A value that is never nil
+                -- or false is there exactly when the error is not, so the test of the
+                -- first result is the test of the error. One that can be either is
+                -- told from a failure by the error slot alone, which the lowering
+                -- tests instead.
+                checkExitReturn(node, failed, types.nil_)
+                if falsyPart(value as Type) ~= types.never then
+                    dynamic.orExitErrorSlot = #failed.head
+                end
+                dynamic.orExitSuccess = value
+                dynamic.orExitFailure = types.nil_
+                dynamic.orExitWidth = #failed.head
+                local roots = c.own.capabilityFacts(operand, nil, false).roots
+                if roots and roots[1] then
+                    c.own.capabilityFacts(node).roots = roots
+                end
+                retainInputDependencies(node, operand)
+
+                return value as Type
+            end
+            c.diag("NUPP2149", at, "this operand has several success values, which the suffix cannot read yet", nil, {
+                help = explicitForm(exitKind)
+            })
+            return types.any
         end
         if pack.alternatives then
             c.diag(

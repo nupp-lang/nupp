@@ -12,6 +12,7 @@ same-named siblings. What it prepares is the changed chunks with their
 manifests, which the host installs and routes the running functions to, so
 every closure, method and direct call takes the new body on its next call.
 ]]
+import compiler.filepath
 import nupp.compiler.project.incremental
 import nupp.compiler.diagnostics
 import nupp.compiler.hash
@@ -619,7 +620,7 @@ export function libraries(config: any, rootDir: string): {[string]: string}, {[s
         if type(name) ~= "string" or name == "" or type(path) ~= "string" or path == "" then
             error("hotreload.libraries must map non-empty string names to non-empty paths", 2)
         end
-        local configuredPath = fs.absolute(fs.join(rootDir, path))
+        local configuredPath = fs.absolute(filepath.join(rootDir, path))
         spelled[name] = configuredPath
         canonical[name] = fs.canonical(configuredPath)
     end

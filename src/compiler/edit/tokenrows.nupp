@@ -1,0 +1,70 @@
+-- Zero-based byte offsets, exclusive ends and one-based token IDs.
+-- Faults and EOF each occupy one terminal row, regardless of lookahead.
+export const WORD: integer = 1
+export const NUMBER: integer = 2
+export const PUNCTUATION: integer = 3
+export const QUOTED: integer = 4
+export const EOF: integer = 5
+export const COMMENT_ERROR: integer = 6
+export const STRING_ERROR: integer = 7
+
+export type Columns = {
+    kinds: {integer},
+    starts: {integer},
+    stops: {integer},
+    nameIds: {integer}
+}
+
+export function new(): Columns
+    return {kinds = {}, starts = {}, stops = {}, nameIds = {}}
+end
+
+-- Return the existing row or zero if the caller needs to scan more.
+export function lookup(rows: Columns, ordinal: integer): integer
+    assert(ordinal >= 1)
+    local count = #rows.kinds
+    if ordinal <= count then
+        return ordinal
+    end
+    if count > 0 and rows.kinds[count] >= EOF then
+        return count
+    end
+
+    return 0
+end
+
+export function append(rows: Columns, kind: integer, start: integer, stop: integer, name: integer): integer
+    local count = #rows.kinds
+    assert(kind >= WORD and kind <= STRING_ERROR and start >= 0 and stop >= start)
+    if kind == WORD then
+        assert(name > 0)
+    else
+        assert(name == 0)
+    end
+    if count > 0 then
+        assert(rows.kinds[count] < EOF and rows.stops[count] <= start)
+    end
+    local row = count + 1
+    rows.kinds[row] = kind
+    rows.starts[row] = start
+    rows.stops[row] = stop
+    rows.nameIds[row] = name
+
+    return row
+end
+
+-- Check the replaced rows (first, last] for an old first use that
+-- no longer occurs before convergence. Zero means the suffix is safe.
+export function missingName(rows: Columns, first: integer, last: integer, seen: integer): integer
+    assert(first >= 0 and first <= last and last <= #rows.nameIds)
+    local count = first
+    while count < last do
+        count += 1
+        local id = rows.nameIds[count]
+        if id > seen then
+            return id
+        end
+    end
+
+    return 0
+end

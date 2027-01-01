@@ -1,0 +1,118 @@
+-- Compare identifier classification and full parsing on captured compiler modules.
+-- Run from the repository root. Timings exclude source capture.
+import bench.realmodules
+import compiler.edit.keywords
+import compiler.edit.nameguards
+import compiler.edit.source
+import compiler.edit.tokenrows
+import compiler.edit.tokens
+
+const ROOTS: {
+    string
+} = {
+    "compiler.edit.lexeme",
+    "compiler.edit.loadcommand",
+    "compiler.edit.signaturecommand",
+    "compiler.edit.tokenrows",
+    "compiler.edit.statementrows",
+    "compiler.edit.adhocpages",
+    "compiler.edit.branchlayout",
+    "compiler.edit.fieldreader"
+}
+const REPEATS = 5
+const BATCHES = 13
+
+local samples: {string} = {}
+local names: integer = 0
+local declarations: integer = 0
+local corpusBytes: integer = 0
+local cached: {source.Module} = {}
+for i, root in ipairs(ROOTS) do
+    local text = realmodules.read(root)
+    samples[i] = text
+    corpusBytes += #text
+    local parsed = source.parseModule(text)
+    cached[i] = parsed
+    declarations += #parsed.functions
+    for _, kind in ipairs(parsed.arena.rows.kinds) do
+        if kind == tokenrows.WORD then
+            names += 1
+        end
+    end
+end
+
+local function fullParse(): integer
+    local seen: integer = 0
+    for _ = 1, REPEATS do
+        for _, text in ipairs(samples) do
+            local parsed = source.parseModule(text)
+            seen += #parsed.functions
+        end
+    end
+
+    return seen
+end
+
+local function currentName(c: tokens.Cursor): nil
+    tokens.name(c)
+end
+
+local function originalName(c: tokens.Cursor): nil
+    if not nameguards.start(c.text) or keywords.reserved(c.text) then
+        error("non-identifier in the recorded input")
+    end
+    local _ = tokens.advance(c)
+end
+
+local type Consume = function(tokens.Cursor): nil
+
+local function classify(consume: Consume): integer
+    local seen: integer = 0
+    for _ = 1, REPEATS * 3 do
+        for _, node in ipairs(cached) do
+            local c = tokens.fromArena(node.arena)
+            tokens.skip(c)
+            while c.text ~= "" do
+                local id = c.arena.rows.nameIds[c.ordinal]
+                if id > 0 and not keywords.reserved(c.text) then
+                    consume(c)
+                    seen += 1
+                else
+                    tokens.skip(c)
+                end
+            end
+        end
+    end
+
+    return seen
+end
+
+local function median(values: {number}): number
+    table.sort(values)
+    return values[(#values + 1) // 2]
+end
+
+local function timeClassify(callback: Consume, expected: integer): number
+    local start = os.monotonic()
+    assert(classify(callback) == expected)
+    return os.monotonic() - start
+end
+
+assert(fullParse() == REPEATS * declarations)
+local expected = classify(originalName)
+assert(classify(currentName) == expected)
+local full: {number}, oldKernel: {number}, newKernel: {number} = {}, {}, {}
+for i = 1, BATCHES do
+    local start = os.monotonic()
+    assert(fullParse() == REPEATS * declarations)
+    full[i] = os.monotonic() - start
+    if i & 1 == 0 then
+        newKernel[i] = timeClassify(currentName, expected)
+        oldKernel[i] = timeClassify(originalName, expected)
+    else
+        oldKernel[i] = timeClassify(originalName, expected)
+        newKernel[i] = timeClassify(currentName, expected)
+    end
+end
+print(corpusBytes, names, declarations, "parse ms", median(full), "kernel ms", median(oldKernel), median(newKernel))
+print("parse samples", table.concat(full, ","))

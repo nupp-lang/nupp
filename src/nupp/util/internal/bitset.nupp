@@ -657,7 +657,8 @@ function Bitset.__pairs(self): (function(any, any): ((integer, true) | (nil)), B
     return pairStep, self, nil
 end
 
-function Bitset.__bor(self, right: Bitset): Bitset
+--- A new set of the positions either set holds.
+function Bitset.union(self, right: Bitset): Bitset
     local result = Bitset((math.max(self._used, right._used) * BITS_PER_WORD) as integer)
     result:copyfrom(self)
     result:orwith(right)
@@ -665,7 +666,12 @@ function Bitset.__bor(self, right: Bitset): Bitset
     return result
 end
 
-function Bitset.__band(self, right: Bitset): Bitset
+function Bitset.__bor(self, right: Bitset): Bitset
+    return self:union(right)
+end
+
+--- A new set of the positions both sets hold.
+function Bitset.intersection(self, right: Bitset): Bitset
     local smaller, larger = self, right
     if self._used > right._used then
         smaller, larger = right, self
@@ -677,12 +683,21 @@ function Bitset.__band(self, right: Bitset): Bitset
     return result
 end
 
-function Bitset.__sub(self, right: Bitset): Bitset
+function Bitset.__band(self, right: Bitset): Bitset
+    return self:intersection(right)
+end
+
+--- A new set of the positions `right` doesn't hold.
+function Bitset.difference(self, right: Bitset): Bitset
     local result = Bitset((self._used * BITS_PER_WORD) as integer)
     result:copyfrom(self)
     result:andnotwith(right)
 
     return result
+end
+
+function Bitset.__sub(self, right: Bitset): Bitset
+    return self:difference(right)
 end
 
 function Bitset.__bxor(self, right: Bitset): Bitset

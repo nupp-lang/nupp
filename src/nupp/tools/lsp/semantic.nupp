@@ -8,7 +8,8 @@ import nupp.compiler.syntax.cst
 import nupp.compiler.syntax.syntaxtree
 import nupp.tools.lsp.tree
 import nupp.tools.lsp.text
-import nupp.tools.lsp.wire
+import nupp.serde.internal.json.values
+import compiler.edit.keywords
 import nupp.compiler.syntax.lexer
 import nupp.compiler.types
 
@@ -101,7 +102,7 @@ export type Api = {
     lastSent: function(uri: string): any
 }
 
-export const semanticTypes = wire.array({
+export const semanticTypes = values.asarray({
     "namespace",
     "type",
     "class",
@@ -124,7 +125,7 @@ export const semanticTypes = wire.array({
     "label",
 })
 
-export const semanticModifiers = wire.array({"declaration", "readonly", "deprecated"})
+export const semanticModifiers = values.asarray({"declaration", "readonly", "deprecated"})
 
 --- The VS Code extension maps this language-specific semantic type to the Nupp
 --- keyword TextMate scope, preserving theme keyword colors.
@@ -458,7 +459,7 @@ export function install(s: Session): Api
                 or tok.kind == "istringClose"
             then
                 kind = not embedded[tok] and "string" or nil
-            elseif lexer.KEYWORDS[tok.kind] or lexer.RESERVED[tok.kind] then
+            elseif keywords.reserved(tok.kind) then
                 kind = keywordType
             elseif tok.kind == "name" then
                 kind = syntaxKind
@@ -514,7 +515,7 @@ export function install(s: Session): Api
     --- token before it. Encoding a filtered list is therefore not the same as filtering
     --- an encoded one, which is why the range request filters here.
     local function encodeSemanticEntries(entries)
-        local data = wire.array({})
+        local data = values.asarray({})
         local lastLine, lastCharacter = 0, 0
         for _, entry in ipairs(entries) do
             local deltaLine = entry.line - lastLine
@@ -577,15 +578,15 @@ export function install(s: Session): Api
             suffix = suffix + 5
         end
         local deleteCount = #before - prefix - suffix
-        local inserted = wire.array({})
+        local inserted = values.asarray({})
         for index = prefix + 1, #after - suffix do
             inserted[#inserted + 1] = after[index]
         end
         if deleteCount == 0 and #inserted == 0 then
-            return wire.array({})
+            return values.asarray({})
         end
 
-        return wire.array({{start = prefix, deleteCount = deleteCount, data = inserted,}})
+        return values.asarray({{start = prefix, deleteCount = deleteCount, data = inserted,}})
     end
 
     return {

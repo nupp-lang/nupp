@@ -1,6 +1,7 @@
 -- Intraprocedural interval and current-length facts for typed block SSA.
 -- A negative key denotes an owner's mutable length. A positive bit in
 -- below[v] relates an immutable value to that owner's *current* length.
+-- A margin records v <= current length(owner) - distance for a positive distance.
 import compiler.edit.budgetfactory
 import compiler.edit.capacity
 import compiler.edit.cons
@@ -11,14 +12,18 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.refinement
 import compiler.edit.rows
-import compiler.edit.task
+import compiler.edit.emptiness
 
 local type Values = {[integer]: integer}
 export type State = {
     lo: Values,
     hi: Values,
     length: Values,
-    below: Values
+    below: Values,
+    margins: {[integer]: {
+        owner: integer,
+        distance: integer
+    }}
 }
 export type Facts = {
     entries: {State},
@@ -32,7 +37,7 @@ const MIN = math.mininteger
 const MAX = math.maxinteger
 
 local function state(): State
-    return {lo = {}, hi = {}, length = {}, below = {}}
+    return {lo = {}, hi = {}, length = {}, below = {}, margins = {}}
 end
 
 local function move(to: State, dst: integer, from: State, src: integer): nil
@@ -44,6 +49,12 @@ local function move(to: State, dst: integer, from: State, src: integer): nil
         to.length[dst] = nil
     end
     to.below[dst] = from.below[src] or 0
+    local margin = from.margins[src]
+    if margin then
+        to.margins[dst] = margin
+    else
+        to.margins[dst] = nil
+    end
 end
 
 local function copy(s: State, g: control.Graph): State
@@ -79,6 +90,22 @@ local function merge(g: control.Graph, old: State, nextState: State, back: boole
             old.below[v] = after
             changed = true
         end
+        local margin = old.margins[v]
+        if margin then
+            local incoming = nextState.margins[v]
+            if not incoming or incoming.owner ~= margin.owner then
+                old.margins[v] = nil
+                changed = true
+            elseif incoming.distance < margin.distance then
+                -- Avoid weakening a distance one iteration at a time.
+                if back then
+                    old.margins[v] = nil
+                else
+                    old.margins[v] = incoming
+                end
+                changed = true
+            end
+        end
     end
 
     return changed
@@ -95,6 +122,11 @@ local function resize(s: State, owner: integer, low: integer, high: integer, mon
             end
         end
     end
+    for v, margin in pairs(s.margins) do
+        if margin.owner == owner then
+            s.margins[v] = nil
+        end
+    end
     if not monotone then
         for v, mask in pairs(s.below) do
             s.below[v] = mask & ~bit
@@ -108,20 +140,24 @@ local function maxLength(g: control.Graph, owner: integer): integer
     end
     local params, growing = g.arrayParams, g.growing
 
-    return ((params and params[owner]) or (growing and growing[owner])) and flow.MAX_LENGTH or assert(g.arrays)[owner]
+    return ((params and params[owner]) or (growing and growing[owner]) or (g.fieldViews and g.fieldViews[owner]))
+        and flow.MAX_LENGTH
+        or assert(g.arrays)[owner]
 end
 
-local function mutate(g: control.Graph, s: State, owner: integer, push: boolean): nil
+local function mutate(g: control.Graph, s: State, owner: integer, kind: integer): nil
+    local push = kind == flow.PUSH
     local lo = math.max(0, s.lo[-owner] or MIN)
     local hi = math.min(maxLength(g, owner), s.hi[-owner] or MAX)
-    resize(
-        s,
-        owner,
-        push and math.min(flow.MAX_LENGTH - 1, lo) + 1 or 0,
-        push and math.min(flow.MAX_LENGTH, hi + 1) or 0,
-        push,
-        push
-    )
+    if push then
+        lo = math.min(flow.MAX_LENGTH - 1, lo) + 1
+        hi = math.min(flow.MAX_LENGTH, hi + 1)
+    elseif kind == flow.POP then
+        lo, hi = math.max(1, lo) - 1, math.max(1, hi) - 1
+    else
+        lo, hi = 0, 0
+    end
+    resize(s, owner, lo, hi, push, push)
     local params = g.arrayParams
     if params and params[owner] and not g.byteSpan then
         for alias in pairs(params) do
@@ -153,6 +189,10 @@ local function refine(s: State, op: string, x: integer, y: integer): nil
         end
     elseif op == "ge" then
         s.lo[x], s.hi[y] = math.max(xl, yl), math.min(yh, xh)
+        local margin, previous = s.margins[x], s.margins[y]
+        if margin and (not previous or margin.distance > previous.distance) then
+            s.margins[y] = margin
+        end
     elseif op == "eq" then
         local low, high = math.max(xl, yl), math.min(xh, yh)
         s.lo[x], s.lo[y], s.hi[x], s.hi[y] = low, low, high, high
@@ -167,12 +207,31 @@ local function arithmeticFact(s: State, op: rows.Operation): boolean
     local add = op.kind == arithmetic.ADD
     local low, high = s.lo[op.y] or MIN, s.hi[op.y] or MAX
     local a, b = add and low or high, add and high or low
-    local left = task.compute(op.kind, s.lo[op.x] or MIN, a)
-    local right = task.compute(op.kind, s.hi[op.x] or MAX, b)
+    local left = arithmetic.compute(op.kind, s.lo[op.x] or MIN, a)
+    local right = arithmetic.compute(op.kind, s.hi[op.x] or MAX, b)
     s.lo[op.result] = left or ((add == (a < 0)) and MIN or MAX)
     s.hi[op.result] = right or ((add == (b < 0)) and MIN or MAX)
 
     return left ~= nil and right ~= nil
+end
+
+-- Query the incoming facts before the assertion refines its own operands.
+local function implied(s: State, name: string, x: integer, y: integer): boolean
+    if x == y then
+        return name == "eq" or name == "ge"
+    end
+    local xl, xh = s.lo[x] or MIN, s.hi[x] or MAX
+    local yl, yh = s.lo[y] or MIN, s.hi[y] or MAX
+    if name == "lt" then
+        local owner = s.length[y]
+        return xh < yl or owner ~= nil and ((s.below[x] or 0) & (1 << (owner - 1))) ~= 0
+    elseif name == "ge" then
+        return xl >= yh
+    elseif name == "eq" then
+        return xl == xh and xl == yl and yl == yh
+    end
+
+    return name == "ne" and (xh < yl or yh < xl)
 end
 
 local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
@@ -190,21 +249,30 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     end
     if v >= 0 then
         s.lo[v], s.hi[v], s.length[v], s.below[v] = nil, nil, nil, nil
+        s.margins[v] = nil
     end
     local owner = b.numbers[i]
     if k == ir.CONSTANT then
         s.lo[v], s.hi[v] = owner, owner
     elseif k == flow.LIST then
         local size = assert(g.arrays)[owner]
-        resize(s, owner, size, size)
-    elseif k == flow.DECODE then
+        resize(s, owner, size, g.fieldViews and g.fieldViews[owner] and flow.MAX_LENGTH or size)
+    elseif k == flow.DECODE or k == flow.SPAN_WRITE then
         -- The borrowed source span cannot alias the destination. Even
         -- an absent result can leave partial output in the destination.
         resize(s, y, 0, maxLength(g, y))
-    elseif k == flow.MANAGED_CALL or k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
+    elseif k == flow.MANAGED_CALL
+        or k == flow.RESULT_CALL
+        or k == flow.ARRAY_PRODUCER
+        or flow.spanProducer(k)
+        or flow.wordProducer(k)
+    then
         -- A scalar input cannot alias. A mutable input can also
         -- invalidate the caller's other borrowed descriptor.
-        if k ~= flow.RESULT_CALL and k ~= flow.MANAGED_CALL then
+        if k == flow.SPAN_WORD_PRODUCER then
+            -- The word array can grow or shrink. The byte span cannot alias it.
+            resize(s, y, 0, maxLength(g, y))
+        elseif k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
             resize(s, x, 0, maxLength(g, x))
             if k == flow.WORD_PRODUCER then
                 resize(s, y, 0, maxLength(g, y))
@@ -224,15 +292,15 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         resize(s, owner, 0, maxLength(g, owner))
     elseif k == flow.LOAD and (g.byteSpan and owner == 1 or g.byteArrays and g.byteArrays[owner]) then
         s.lo[v], s.hi[v] = 0, 255
-    elseif k == flow.CLEAR or k == flow.PUSH then
-        mutate(g, s, owner, k == flow.PUSH)
+    elseif k == flow.CLEAR or k == flow.PUSH or k == flow.POP then
+        mutate(g, s, owner, k)
         -- BORROW, VIEW and SCAN preserve length. Ordinary calls may resize an alias.
     elseif k == ir.CALL
         or k == flow.PAIR_CALL
         or k == flow.WORD_PAIR_CALL
         or k == flow.RECORD_CALL
         or k == flow.OWNED_RECORD_CALL
-        or k == flow.SCALAR_CALL and b.numbers[i] == 5
+        or k == flow.SCALAR_CALL and b.types[op.x + 1] == ir.RECORD
         or k == flow.BYTE_CALL
         or k == flow.BUFFER_CALL
         or k == flow.WORD_TEST
@@ -251,17 +319,28 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         if arithmeticFact(s, op) and facts then
             facts.safe[i] = true
         end
-        if k == arithmetic.SUB and (s.lo[y] or MIN) > 0 then
+        local distance = s.lo[y] or MIN
+        if k == arithmetic.SUB and distance > 0 then
             local current = s.length[x]
             if current then
                 s.below[v] = 1 << (current - 1)
+                s.margins[v] = {owner = current, distance = distance}
+            end
+        elseif k == arithmetic.ADD then
+            local margin, offset = s.margins[x], s.hi[y] or MAX
+            if margin and offset >= 0 and offset < margin.distance then
+                s.margins[v] = {owner = margin.owner, distance = margin.distance - offset}
             end
         end
     elseif k == flow.ASSERT then
+        if facts and implied(s, b.names[i], x, y) then
+            facts.safe[i] = true
+        end
         refine(s, b.names[i], x, y)
     elseif k == flow.BOUNDS then
         local low, high = s.lo[x] or MIN, s.hi[x] or MAX
-        local relation = (s.below[x] or 0) & (1 << (owner - 1)) ~= 0
+        local margin = s.margins[x]
+        local relation = (s.below[x] or 0) & (1 << (owner - 1)) ~= 0 or (margin ~= nil and margin.owner == owner)
         if facts and s.length[y] == owner and refinement.inRange(low, high, s.lo[y] or MIN, relation) then
             facts.removed[
                 i
@@ -383,8 +462,9 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
     for i, op in ipairs(g.body.operations) do
         local k = op.kind
         if k == flow.BOUNDS and not facts.removed[i]
-            or k == flow.DIGEST
-            or k == flow.ASSERT
+            or k == flow.TEXT_RECORD
+            or k == flow.SPAN_PROVIDER
+            or k == flow.ASSERT and not facts.safe[i]
             or (
                 k == flow.BORROW
                 or k == flow.PAIR_CALL
@@ -395,6 +475,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
                 or k == flow.MANAGED_CALL
                 or k == flow.RESULT_CALL
                 or k == flow.ARRAY_PRODUCER
+                or flow.spanProducer(k)
                 or k == flow.WORD_UPDATE
                 or k == flow.WORD_PRODUCER
                 or k == flow.BYTE_CALL
@@ -405,6 +486,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
                 or k == flow.SET_TEST
                 or k == flow.STRUCT_CALL
                 or k == flow.DECODE
+                or k == flow.SPAN_WRITE
                 or k == flow.FORWARD_BYTES
                 or k == flow.FORWARD_UPDATE
                 or k == flow.FORWARD_WORDS
@@ -423,7 +505,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
 end
 
 export function reduce(g: control.Graph, facts: Facts): control.Graph
-    if g.waits or facts.exhausted or (next(facts.removed) == nil and next(facts.safe) == nil) then
+    if g.waits or facts.exhausted or (emptiness.none(facts.removed) and emptiness.none(facts.safe)) then
         return g
     end
     local b = g.body
@@ -461,7 +543,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
                     j
                 ], out.numbers[j], out.positions[j], out.names[j] = op, b.numbers[i], b.positions[i], b.names[i]
                 if facts.safe[i] then
-                    assert(op.kind == arithmetic.ADD or op.kind == arithmetic.SUB)
+                    assert(op.kind == arithmetic.ADD or op.kind == arithmetic.SUB or op.kind == flow.ASSERT)
                     safe[j] = true
                 end
             end
@@ -474,6 +556,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         slot = g.slot,
         span = g.span,
         digest = g.digest,
+        fileRead = g.fileRead,
         byteSpan = g.byteSpan,
         textSlice = g.textSlice,
         byteArrays = g.byteArrays,
@@ -487,6 +570,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         mapCalls = g.mapCalls,
         recordArrays = g.recordArrays,
         recordMaps = g.recordMaps,
+        recordStrings = g.recordStrings,
         recordScalars = g.recordScalars,
         recordFlags = g.recordFlags,
         recordWidths = g.recordWidths,
@@ -503,12 +587,15 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         arrays = g.arrays,
         arrayParams = g.arrayParams,
         arrayFields = g.arrayFields,
+        fieldViews = g.fieldViews,
         growing = g.growing,
         resultOwner = g.resultOwner,
         aliasResult = g.aliasResult,
         arrayResult = g.arrayResult,
         managedResult = g.managedResult,
         ownedManaged = g.ownedManaged,
+        ownedText = g.ownedText,
+        textField = g.textField,
         recordResult = g.recordResult,
         recordSize = g.recordSize,
         safe = safe,

@@ -86,7 +86,7 @@ function M.inspectDefinitionReferencesAndSymbols(): nil
     local inspected = json.decode(captureJson(dir, "lsp inspect --json main.nupp 2 20"))
     assert(inspected.symbol.name == "double", "inspect names the member")
     assert(inspected.symbol.kind == "function", "inspect reports its kind")
-    assert(inspected.symbol.detail:find("function lib.double", 1, true), "inspect includes the written signature")
+    assert.contains(inspected.symbol.detail, "function lib.double", "inspect includes the written signature")
     assert(inspected.symbol.documentation == "Double a value.", "inspect includes its documentation")
     assert(inspected.symbol.definition.file == "lib.nupp", "inspect includes the cross-file definition")
 

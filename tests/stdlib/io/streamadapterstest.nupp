@@ -198,7 +198,7 @@ function M.shortReadsRaiseBeforeConsuming(): nil
         reader:readuint16()
     end)
     assert(not ok)
-    assert(tostring(reason):find("needs 2 bytes, has 1", 1, true) ~= nil)
+    assert.contains(tostring(reason), "needs 2 bytes, has 1")
     assert(reader:remaining() == 1)
 end
 

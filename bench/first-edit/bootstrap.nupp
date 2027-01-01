@@ -11,13 +11,20 @@ import compiler.edit.store
 
 local type File = {
     imports: {string},
+    external: {string},
     bodies: integer
 }
 
 local function inspect(text: string): File
-    local file: File = {imports = {}, bodies = 0}
+    local file: File = {imports = {}, external = {}, bodies = 0}
     for _, item in ipairs(source.dependencies(text)) do
-        file.imports[#file.imports + 1] = item.path
+        -- Keep the root population confined to src/compiler/edit. Do
+        -- not invent stubs for host imports in either set of sources.
+        if item.path:match("^compiler%.edit%.") then
+            file.imports[#file.imports + 1] = item.path
+        else
+            file.external[#file.external + 1] = item.path
+        end
     end
     for line in text:gmatch("[^\n]+") do
         if line:match("^%s*local function [%a_]") or line:match("^%s*export function [%a_]") then
@@ -73,7 +80,11 @@ assert(#compiler > 2)
 local function measure(label: string, paths: {string}): nil
     local functions, bytes_, changed = 0, 0, 0
     for _, name in ipairs(paths) do
-        functions += assert(inventory[name]).bodies
+        local file = assert(inventory[name])
+        for _, dependency in ipairs(file.external) do
+            print("external", label, name, dependency)
+        end
+        functions += file.bodies
         bytes_ += #assert(original[name])
         if migrated[name] ~= original[name] then
             changed += 1
@@ -205,9 +216,8 @@ local function attempt(
     if not compiled then
         return {stage = "compilation", detail = diagnostic(revision)}
     end
-    -- A fragment larger than its initial slot can trigger a second
-    -- placement. The selection log includes both passes. Check coverage
-    -- by name and count only the final code at each declaration.
+    -- Check coverage by name. Every entry must have a final address
+    -- before the next body can call it.
     assert(#revision.entries == #declarations, root)
     local selected: {[string]: boolean} = {}
     for _, name in ipairs(revision.selected) do
@@ -262,6 +272,40 @@ local function summarize(label: string, paths: {string}, results: {[string]: Res
     print("summary", label, #paths, counts.accepted or 0, empty, functions, bytes_)
 end
 
+-- Compile the intersection of the dependency closure and the accepted
+-- roots as one program. Keep the synthetic importer out of root counts.
+local function combined(label: string, files: modules.Sources, target: native.Target, results: {[string]: Result}): nil
+    local imports: {string} = {}
+    for _, name in ipairs(compiler) do
+        if assert(results[name]).entries then
+            imports[#imports + 1] = "import " .. name
+        end
+    end
+    if #imports == 0 then
+        return
+    end
+    table.sort(imports)
+    local inputs: modules.Sources = table.clone(files)
+    inputs.bootstrap = table.concat(imports, "\n")
+    local start = os.monotonic()
+    local declarations = modules.resolve("bootstrap", inputs)
+    local bound = os.monotonic()
+    local revision = session.compileDeclarations(declarations, target, store.new(), nil, true, 1)
+    local stop = os.monotonic()
+    assert(revision.keyCount == #declarations and #revision.entries == #declarations)
+    local selected: {[string]: boolean} = {}
+    for _, name in ipairs(revision.selected) do
+        assert(not selected[name], "selected twice in one sequential build: " .. name)
+        selected[name] = true
+    end
+    local code: integer, space: integer = 0, 0
+    for _, entry in ipairs(revision.entries) do
+        code += #entry.code
+        space += session.extent(entry.code)
+    end
+    print("combined", label, #imports, #declarations, #revision.selected, code, space, bound - start, stop - bound)
+end
+
 local function census(mode: string, files: modules.Sources, target: native.Target): nil
     local failures = parseFailures(files)
     local results: {[string]: Result} = {}
@@ -271,6 +315,7 @@ local function census(mode: string, files: modules.Sources, target: native.Targe
         results[name] = result
         print("root", label, name, result.stage, result.detail)
     end
+    combined(label, files, target, results)
     summarize(label .. "/all", names, results)
     summarize(label .. "/workspace+link", compiler, results)
     -- Traverse the inventoried closure even when an importer fails first.
@@ -282,7 +327,16 @@ local function census(mode: string, files: modules.Sources, target: native.Targe
     end
 end
 
-print("inventory columns", "group", "modules", "named-definitions", "source-bytes", "migrated-files", "paths")
+print("external columns", "group", "importer", "dependency outside compiler.edit")
+print(
+    "inventory columns",
+    "group",
+    "compiler.edit modules",
+    "named-definitions",
+    "source-bytes",
+    "migrated-files",
+    "paths"
+)
 measure("all", names)
 measure("workspace", closure({EDITOR}))
 measure("link", closure({LINKER}))
@@ -295,6 +349,17 @@ print(
     "diagnostic or closure-functions and code-bytes"
 )
 print("summary columns", "group", "roots", "accepted", "zero-code", "distinct-body-variants", "code-bytes")
+print(
+    "combined columns",
+    "group",
+    "roots",
+    "functions",
+    "selected",
+    "code-bytes",
+    "slot-bytes",
+    "bind-ms",
+    "compile-ms"
+)
 print("frontier columns", "group", "module", "first blocker", "diagnostic")
 census("unmodified", original, "arm64")
 census("unmodified", original, "x86_64")

@@ -1,0 +1,18 @@
+-- Locate the exact trailing signing directory the incremental linker can edit.
+import compiler.edit.signaturecommand
+
+export function locate(data: string): (integer?, integer)
+    local start, size = signaturecommand.locate(data, 0)
+    if start == nil then
+        return nil, 0
+    end
+    if size ~= #data - start then
+        return nil, 0
+    end
+    local page = signaturecommand.pageSize(data, start)
+    if page == 0 then
+        return nil, 0
+    end
+
+    return start, page
+end

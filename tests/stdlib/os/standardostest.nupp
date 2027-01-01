@@ -334,7 +334,7 @@ function M.fileMutationsAcceptPathTypesAndRetainTheirRuntimeFeatures(): nil
     end
 end
 
-function M.temporaryNamesReportDeprecation(): nil
+function M.temporaryNamesAreNotDeprecated(): nil
     local parser = loader("nupp.compiler.syntax.parser")
     local checker = loader("tests.helpers.fragment")
     local root = loader("tests.helpers.paths").tests .. "/.."
@@ -349,11 +349,7 @@ function M.temporaryNamesReportDeprecation(): nil
     ) do
         local parsed = parser.parse(source, "temporary-name.nupp")
         local diagnostics = checker.check(parsed, "temporary-name.nupp", env)
-        assert(#diagnostics > 0, "deprecation was lost: " .. source)
-        for _, diagnostic in ipairs(diagnostics) do
-            assert.eq(diagnostic.code, "NUPP2513", source)
-            assert(diagnostic.message:find("manual cleanup", 1, true))
-        end
+        assert.eq(#diagnostics, 0, source .. ": " .. (diagnostics[1] and diagnostics[1].message or ""))
     end
     local source = "local os = {tmpname = function(): string return \"local\" end}\nreturn os.tmpname()"
     local parsed = parser.parse(source, "shadowed-temporary-name.nupp")

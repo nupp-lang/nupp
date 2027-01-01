@@ -1,0 +1,108 @@
+import assert
+import bench.realmodules
+import compiler.edit.arrayabi
+import compiler.edit.arrayruntime
+import compiler.edit.evaluator
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.releasebytes
+import compiler.edit.storage
+import tests.compiler.ir.instructiongraphs
+
+export const ROOT = "compiler.edit.releasebytes"
+export type Case = {
+    name: string,
+    target: native.Target,
+    count: integer,
+    bytes_: string,
+    relocation: integer
+}
+
+-- Clang's Mach-O assembly leaves BL at the relocation on ARM64 and
+-- the four-byte field after CALL at the relocation on x64.
+export function cases(): {Case}
+    local words = packedfields.words
+    local byte = string.char
+    local save = words({0xa9bd7bfd, 0x910003fd, 0xa90107e0, 0xf90013e2, 0xf9400800})
+    local count = words({0xf9400449, 0x91000529, 0xf9000449})
+    local restore = words({0x94000000, 0xf94013e2, 0xa94107e0, 0xa8c37bfd, 0xd65f03c0})
+    local guard = byte(0x48, 0x83, 0x7f, 24, 0, 0x74)
+    local data = byte(0x52, 0x56, 0x50, 0x48, 0x8b, 0x7f, 16)
+    local tail = byte(0xe8, 0, 0, 0, 0, 0x58, 0x5e, 0x5a, 0xc3)
+
+    return {
+        {
+            name = ROOT .. ".arm",
+            target = "arm64",
+            count = 0,
+            relocation = 28,
+            bytes_ = words({
+                0xf9400c09,
+                0xb4000149
+            }) .. save .. restore
+        },
+        {
+            name = ROOT .. ".arm",
+            target = "arm64",
+            count = 1,
+            relocation = 40,
+            bytes_ = words({
+                0xf9400c09,
+                0xb40001a9
+            }) .. save .. count .. restore
+        },
+        {
+            name = ROOT .. ".x64",
+            target = "x86_64",
+            count = 0,
+            relocation = 15,
+            bytes_ = guard .. byte(15) .. data .. tail
+        },
+        {
+            name = ROOT .. ".x64",
+            target = "x86_64",
+            count = 1,
+            relocation = 19,
+            bytes_ = guard .. byte(19) .. data .. byte(0x48, 0xff, 0x42, 8) .. tail
+        }
+    }
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local graphs = instructiongraphs.lower(ROOT, realmodules.capture(ROOT))
+    local start = arrayabi.FREE - arrayabi.PUSH
+    for _, case in ipairs(cases()) do
+        local graph = assert(graphs[case.name])
+        assert(graph.arrayResult == "bytes" and graph.body.arity == 1)
+        local output, site = evaluator.evaluateArray(graph, case.count, 0, unexpected, nil, graphs)
+        assert(site == 0 and storage.pack(output) == case.bytes_)
+        local write = case.target == "arm64" and releasebytes.arm or releasebytes.x64
+        assert(write(case.count) == case.bytes_)
+        local arm = case.target == "arm64"
+        local prefix = arm and arrayruntime.arm(case.count) or arrayruntime.x64(case.count)
+        local free = arm and arrayruntime.armRelease(case.count) or arrayruntime.x64Release(case.count)
+        assert(free == start + case.relocation)
+        assert(prefix:sub(start + 1, start + #case.bytes_) == case.bytes_)
+    end
+    local p: macho.Probe = {
+        name = ROOT .. ".arm",
+        x = 1,
+        y = 0,
+        mode = "finish",
+        report = true,
+        arrayResult = "bytes",
+        reportSize = 64
+    }
+    macho.requireArrayResult(p, true)
+    for _, invalid in ipairs({0, 65}) do
+        p.reportSize = invalid
+        assert.raises(function()
+            macho.requireArrayResult(p, true)
+        end)
+    end
+end

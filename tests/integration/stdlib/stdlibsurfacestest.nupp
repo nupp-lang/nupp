@@ -595,7 +595,7 @@ function M.jsonEncodingRefusesEveryMalformedUtf8Shape(): nil
         if valid then
             assert.eq(result, case[4] or ("\"" .. value .. "\""), "the encoding of " .. what)
         else
-            assert(tostring(result):find("invalid UTF-8", 1, true), "a refusal says what was wrong with " .. what)
+            assert.contains(tostring(result), "invalid UTF-8", "a refusal says what was wrong with " .. what)
         end
         -- The same bytes as an object key take the same route as a value.
         assert.eq(pcall(json.encode, {[value] = 1}), valid, "encoding " .. what .. " as a key")

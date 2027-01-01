@@ -1,22 +1,22 @@
 export record Timing
-    id: integer
-    entered: number
-    finished: number
-    checksum: integer
+    id: i64
+    entered: f64
+    finished: f64
+    checksum: i64
 end
 
-export function cpu(id: integer, iterations: integer): Timing
-    const entered = os.monotonic()
+export function cpu(id: i64, iterations: i64): Timing
+    const entered = f64(os.monotonic())
     local checksum = id
     for iteration = 1, iterations do
         checksum = (checksum * 33 + iteration) & 0xFFFF
     end
 
-    return Timing(id = id, entered = entered, finished = os.monotonic(), checksum = checksum)
+    return Timing(id = id, entered = entered, finished = f64(os.monotonic()), checksum = checksum)
 end
 
-export function hold(id: integer, milliseconds: number): Timing
-    const entered = os.monotonic()
+export function hold(id: i64, milliseconds: f64): Timing
+    const entered = f64(os.monotonic())
     coroutine.sleep(milliseconds)
-    return Timing(id = id, entered = entered, finished = os.monotonic(), checksum = 0)
+    return Timing(id = id, entered = entered, finished = f64(os.monotonic()), checksum = 0)
 end

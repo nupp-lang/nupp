@@ -1,3 +1,10 @@
+import assert
+import bench.realmodules
+import compiler.edit.arrayabi
+import compiler.edit.source
+import compiler.edit.binary
+import compiler.edit.packedfields
+import compiler.edit.transfers
 import compiler.edit.control
 import compiler.edit.macho
 import compiler.edit.modules
@@ -26,7 +33,7 @@ export const PAYLOAD = "fixture.payload"
 export const CALLER = "fixture.caller"
 
 local function assertionSite(): integer
-    local at = assert(BEFORE:find("assert", 1, true))
+    local at = assert(BEFORE:index("assert"))
     return at
 end
 
@@ -46,14 +53,17 @@ end
 -- The returning string is embedded in its function's native fragment.
 export function fixture(target: native.Target): ({session.Revision}, {string})
     local cache = store.new()
-    local payloads: {string} = {"short", ("a"):rep(macho.SLOT + 9), ("b"):rep(macho.SLOT + 9), "short"}
+    local payloads: {
+        string
+    } = {"short", ("a"):rep(macho.SLOT + 9), ("b"):rep(macho.SLOT + 9), ("c"):rep(macho.SLOT + 1), "short"}
     local revisions: {session.Revision} = {}
     local previous: session.Revision? = nil
     for i, payload in ipairs(payloads) do
         local declarations = modules.resolve("fixture", {fixture = BEFORE .. payload .. AFTER})
         local r = session.compileDeclarations(declarations, target, cache, previous, true)
         local index = assert(r.index)
-        local payloadExtent = i == 2 or i == 3
+        local payloadExtent = i >= 2 and i <= 4
+        local patch = i == 3 or i == 4
         assert(
             #r.entries == 3
             and r.entries[1].name == CHECKED
@@ -62,26 +72,318 @@ export function fixture(target: native.Target): ({session.Revision}, {string})
         )
         assert(index.slots[CHECKED] == macho.SLOT and index.slots[PAYLOAD] == 2 * macho.SLOT)
         assert(index.slots[CALLER] == (payloadExtent and 4 or 3) * macho.SLOT)
-        assert(r.layoutChanged == (i ~= 3))
+        for ordinal, entry in ipairs(r.entries) do
+            assert(index.addresses[ordinal] == index.slots[entry.name])
+        end
+        assert(r.layoutChanged == not patch)
         assert(session.failure(r, CALLER, routedSite()) == session.failure(r, CHECKED, assertionSite()))
         local clean = session.compileDeclarations(declarations, target, store.new(), nil, true)
         same(r, clean)
+        assert(clean.keyCount == 3 and table.concat(clean.selected, ",") == CHECKED .. "," .. PAYLOAD .. "," .. CALLER)
+        assert(r.keyCount == 3 and #r.selected == (i == 1 and 3 or i < 5 and 1 or 0))
         local retained = session.compileDeclarations(declarations, target, cache, r, true)
         assert(#retained.changed == 0 and #retained.selected == 0 and not retained.layoutChanged)
         same(retained, clean)
-        if i == 3 then
+        if patch then
             assert(#r.changed == 1 and r.changed[1] == 2)
+            local before = revisions[i - 1].entries[2].code
+            local after = r.entries[2].code
+            local gap = i == 3 and 0 or 8
+            assert(#before - #after == gap)
+            assert(macho.fill(after, #before) == after .. string.rep("\0", gap))
         end
         previous = r
         revisions[i] = r
     end
     assert(revisions[2].entries[3].code ~= revisions[1].entries[3].code)
-    same(revisions[4], revisions[1])
+    for _, i in ipairs({2, 5}) do
+        local resized = revisions[i]
+        assert(resized.entries[3].key == revisions[1].entries[3].key)
+        assert(#resized.changed == 2 and resized.changed[1] == 2 and resized.changed[2] == 3)
+    end
+    same(revisions[#revisions], revisions[1])
+
+    -- A new declaration can preserve the byte distance while changing
+    -- the logical distance used to propagate the original assertion.
+    local gap = [[export function gap(x: i64): i64 return x end
+]]
+    local shifted = modules.resolve("fixture", {
+        fixture = BEFORE .. "short" .. AFTER:replace("export function caller", gap .. "export function caller")
+    })
+    local moved = session.compileDeclarations(shifted, target, cache, revisions[2], true)
+    assert(assert(moved.index).slots[CALLER] == assert(revisions[2].index).slots[CALLER])
+    assert(moved.entries[4].key ~= revisions[2].entries[3].key)
+    assert(
+        session.failure(
+            moved,
+            CALLER,
+            routedSite() + control.BORROW_SITE
+        ) == session.failure(moved, CHECKED, assertionSite())
+    )
+    assert(
+        session.failure(revisions[2], CALLER, routedSite()) == session.failure(revisions[2], CHECKED, assertionSite())
+    )
 
     return revisions, payloads
 end
 
+-- Put three different transfer sites after a variable-width fragment.
+-- The arithmetic helpers ensure the four-worker path actually dispatches.
+export function batch(payload: string): string
+    local functions = {
+        "export function leaf(x: i64): i64 return x end",
+        BEFORE .. payload .. AFTER,
+        "export function tail(x: i64): i64 return leaf(x) end",
+        [[export function grow(x: i64): i64
+            local xs: Array<i64> = {}
+            xs:push(x)
+            return xs[0]
+        end]]
+    }
+    for i = 1, 257 do
+        functions[#functions + 1] = ("export function helper%d(x: i64): i64 return x + %d end"):format(i, i)
+    end
+
+    return table.concat(functions, "\n")
+end
+
+local function slots(): nil
+    for _, length in ipairs({0, 1, macho.SLOT - 1, macho.SLOT, macho.SLOT + 1, 2 * macho.SLOT}) do
+        local code = string.rep(string.char(255), length)
+        local width = session.extent(code)
+        assert(macho.fill(code, width) == code .. string.rep("\0", width - length))
+        assert(macho.fill(code, length) == code)
+    end
+    assert.raises(
+        function()
+            macho.fill("abc", 2)
+        end,
+        "fragment outgrew"
+    )
+    assert.raises(
+        function()
+            macho.fill("", macho.SLOT + 1)
+        end,
+        "unused slot"
+    )
+end
+
+local function provider(target: native.Target, root: string, address: integer): nil
+    local declaration = modules.resolve(root, realmodules.capture(root))[1]
+    local cache = store.new()
+    local one = session.compileDeclarations({declaration}, target, cache, nil, true)
+    local before = source.parse("export function prior(x: i64): i64 return x end")[1]
+    local moved = session.compileDeclarations(
+        {before, declaration},
+        target,
+        store.restore(store.snapshot(cache)),
+        one,
+        true
+    )
+    assert(#moved.selected == 1 and moved.selected[1] == "prior" and moved.relocations == 1)
+    assert(one.entries[1].key == moved.entries[2].key)
+    assert(one.entries[1].code == native.jump(target, address - macho.SLOT, false))
+    assert(moved.entries[2].code == native.jump(target, address - 2 * macho.SLOT, false))
+end
+
+local function relaxed(target: native.Target): nil
+    provider(target, "compiler.edit.binary", arrayabi.DIGEST)
+    provider(target, "compiler.edit.sourceinput", arrayabi.FILE_READ)
+    local arm = target == "arm64"
+    local base = 4 * macho.SLOT
+    local locations = {helper = macho.SLOT}
+    local labels = {[7] = 3}
+    local patches: {
+        native.Patch
+    } = {
+        {index = 1, to = 7, order = "", invert = false, callee = ""},
+        {index = 3, to = 0, order = "", invert = false, callee = "helper"},
+        {index = 4, to = 0, order = "", invert = false, callee = transfers.PUSH, call = true}
+    }
+
+    local function parts(): {string}
+        return {
+            native.branchSpace(arm, false),
+            ("x"):rep(140),
+            native.branchSpace(arm, true),
+            native.branchSpace(arm, true)
+        }
+    end
+
+    local list = assert(transfers.new(arm, true))
+    local code = native.resolve(target, parts(), labels, patches, base, locations, list)
+    local direct = native.resolve(target, parts(), labels, patches, base, locations)
+    local width = arm and 4 or 5
+    assert(#list.items == 2 and list.items[1].at == 140 + width and list.items[2].at == 140 + 2 * width)
+    assert(not list.items[1].call and list.items[2].call)
+    local ordinals = {helper = 1}
+    local addresses = {macho.SLOT, base}
+    assert(native.relocate(target, code, list, 2, ordinals, addresses) == direct)
+    local other = base + macho.SLOT
+    assert(
+        native.relocate(target, code, list, 2, ordinals, {
+            macho.SLOT,
+            other
+        }) == native.resolve(target, parts(), labels, patches, other, locations)
+    )
+    local c = store.new()
+    local key = binary.digest(target)
+    store.remember(c, key, code, list)
+    local saved = store.snapshot(c)
+    local restored, restoredList = store.fragment(store.restore(saved), key)
+    assert(restored == code and native.relocate(target, code, assert(restoredList), 2, ordinals, addresses) == direct)
+    assert(store.snapshot(c) == saved)
+end
+
+-- Check the envelope digest and the structural validation independently.
+-- Each bad offset below is covered by a correct digest.
+local function corrupt(): nil
+    local cache = store.new()
+    local key = binary.digest("fixups")
+    local code = ("\0"):rep(12)
+    local list = assert(transfers.new(true, true))
+    transfers.add(list, 0, "leaf", false)
+    transfers.add(list, 8, "leaf", true)
+    store.remember(cache, key, code, list)
+    local saved = store.snapshot(cache)
+    local payload = transfers.pack(code, list)
+    local header = saved:sub(1, #saved - #payload - 32)
+
+    local function changed(at: integer, value: integer): string
+        local bytes = payload:sub(1, at) .. packedfields.word(value) .. payload:sub(at + 5)
+        return header .. binary.digest(key .. bytes) .. bytes
+    end
+
+    local scratch = assert(os.mktemp("fragment-fixups-"))
+    local path = tostring(scratch:path())
+    local mapped = store.mapped(path)
+    for _, bad in ipairs({
+        saved:sub(1, -2) .. "z",
+        changed(4, 1),
+        changed(16, 2),
+        changed(20, 9),
+        changed(20, 6),
+        changed(24, 0xffffffff),
+        changed(32, 0),
+        changed(32, 12),
+        changed(36, 1)
+    }) do
+        assert(#store.restore(bad).order == 0)
+        local file = assert(io.open(path, "wb"))
+        assert(file:write(bad))
+        assert(file:close())
+        assert(mapped.lookup(key) == nil)
+    end
+    scratch:close()
+end
+
+-- Equal prefixes include embedded zeros. The last byte crosses the
+-- signed boundary, so signed ordering would miss the outer rows.
+local function directory(): nil
+    local scratch = assert(os.mktemp("fragment-keys-"))
+    local path = tostring(scratch:path())
+    local cache = store.new()
+    local prefix = ("\0"):rep(31)
+    local keys = {255, 127, 0, 128}
+    for _, byte in ipairs(keys) do
+        store.remember(cache, prefix .. string.char(byte), string.char(byte))
+    end
+    local file = assert(io.open(path, "wb"))
+    assert(file:write(store.snapshot(cache)))
+    assert(file:close())
+    local mapped, reads = store.mapped(path)
+    assert(mapped.lookup(prefix) == nil and mapped.lookup(prefix .. "xy") == nil and reads.mapped == 0)
+    assert(mapped.lookup(prefix .. "a") == nil and reads.copied == 0)
+    local before = reads.touched
+    assert(mapped.lookup(("x"):rep(32)) == nil)
+    assert(reads.copied == 0 and reads.touched - before < 32)
+    for _, byte in ipairs(keys) do
+        local code = string.char(byte)
+        local copied = reads.copied
+        assert(mapped.lookup(prefix .. code) == code)
+        assert(reads.copied - copied == #transfers.pack(code, nil) + 32)
+    end
+    scratch:close()
+end
+
+-- Entry order and duplicates must not affect placement. Leave an unused
+-- body between a fallible helper and its caller to test failure routing.
+local function closedEntries(target: native.Target): nil
+    local cache = store.new()
+    local declarations = modules.resolve("fixture", {fixture = BEFORE .. "short" .. AFTER})
+    local full = session.compileDeclarations(declarations, target, cache, nil, true)
+    local compact = session.compileClosed(declarations, {CALLER, CALLER}, target, cache)
+    local index = assert(compact.index)
+    assert(#compact.entries == 2 and compact.keyCount == 2)
+    assert(index.byName[CHECKED] == 1 and index.byName[CALLER] == 2 and not index.byName[PAYLOAD])
+    assert(index.slots[CALLER] == 2 * macho.SLOT and not index.slots[PAYLOAD])
+    assert(table.concat(compact.selected) == CALLER)
+    assert(compact.entries[2].key ~= full.entries[3].key)
+    local site = control.BORROW_SITE + assertionSite()
+    assert(session.failure(compact, CALLER, site) == session.failure(full, CALLER, routedSite()))
+    local restored = store.restore(store.snapshot(cache))
+    local again = session.compileClosed(declarations, {CALLER}, target, restored)
+    assert(#again.selected == 0)
+    same(again, compact)
+    local expanded = session.compileClosed(declarations, {CALLER, PAYLOAD}, target, restored)
+    assert(#expanded.selected == 0)
+    same(expanded, full)
+    assert.raises(
+        function()
+            session.compileClosed(declarations, {"fixture.absent"}, target, store.new())
+        end,
+        "missing native entry"
+    )
+end
+
+export function closed(): nil
+    closedEntries("arm64")
+    closedEntries("x86_64")
+    local program = [[local function id(x: i64): i64 return x end
+local function discard(x: i64): nil return nil end
+local function unused(x: i64): i64
+    local xs: Array<i64> = {}
+    xs:push(x)
+    return xs[0]
+end
+local function pass(x: i64): i64 return id(x) end
+export function run(x: i64): i64 return pass(x) end]]
+    local declarations = modules.resolve("app", {app = program})
+    local cache = store.new()
+    local live = session.compileClosed(declarations, {"app.run"}, "arm64", cache)
+    assert(#live.checked == 5 and #live.entries == 3 and #cache.order == 3)
+    assert(table.concat(live.selected, ",") == "app.id,app.pass,app.run")
+    assert(assert(live.index).growthCount == 0)
+    local added = session.compileClosed(declarations, {"app.unused", "app.run"}, "arm64", cache)
+    assert(#added.entries == 4 and assert(added.index).growthCount == 1)
+    assert.raises(
+        function()
+            session.compileClosed(declarations, {}, "arm64", cache)
+        end,
+        "expected at least one native entry"
+    )
+    local main = [[export function main(x: i64): i64 return x end]]
+    local failures = {
+        [[export function invalid(x: i64): i64 return missing end]],
+        [[@noraise export function invalid(x: i64): i64 return x + 1 end]]
+    }
+    for id, unused in ipairs(failures) do
+        local decls = source.parse(main .. "\n" .. unused)
+        assert.raises(
+            function()
+                session.compileClosed(decls, {"main"}, "arm64", store.new())
+            end,
+            id == 1 and "unknown integer missing" or "@noraise"
+        )
+    end
+end
+
 export function layout(): nil
+    directory()
+    corrupt()
+    relaxed("arm64")
+    relaxed("x86_64")
+    slots()
     fixture("arm64")
     fixture("x86_64")
 end

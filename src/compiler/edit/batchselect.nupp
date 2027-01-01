@@ -1,5 +1,6 @@
 -- Dispatch independent selection jobs in deterministic batches.
 import compiler.edit.selection
+import compiler.edit.selectionorder
 
 export type Work = {
     index: integer,
@@ -10,29 +11,62 @@ export type Work = {
 -- Bound the time between cancellation checks and avoid starting a new
 -- set of workers for a short remainder.
 const MIN_PARALLEL = 256
-const MAX_BATCH = 128
+
+-- Below this threshold even an entirely cold batch runs in the caller.
+export function canDispatch(workers: integer, count: integer): boolean
+    return workers > 1 and count >= MIN_PARALLEL
+end
+
+local function plan(work: {Work}, first: integer, last: integer, workers: integer): {{integer}}
+    local weights: {integer} = {}
+    for i = first, last do
+        local job = work[i].job
+        local graph = job.graph
+        local body = graph and graph.body or assert(job.body)
+        weights[i - first + 1] = #body.operations + #body.blocks
+    end
+
+    local lanes: {{integer}} = {}
+    for i = 1, workers do
+        lanes[i] = {}
+    end
+    local assignments = selectionorder.distribute(weights, workers)
+    for index, worker in ipairs(assignments) do
+        local lane = lanes[worker + 1]
+        lane[#lane + 1] = index
+    end
+
+    return lanes
+end
 
 -- Handles borrow their scope. Keep at most three on the call stack and
--- let the caller handle the last range. Await order cannot affect slots.
-local function dispatch(work: {Work}, results: {selection.Result}, first: integer, last: integer, workers: integer): nil
-    if workers == 1 then
-        for i = first, last do
+-- let the caller handle the last batch. Publish in declaration order.
+local function dispatch(
+    work: {Work},
+    results: {selection.Result},
+    offset: integer,
+    lanes: {{integer}},
+    worker: integer
+): nil
+    local lane = lanes[worker]
+    if worker == #lanes then
+        for _, index in ipairs(lane) do
+            local i = offset + index
             results[i] = selection.selectBody(work[i].job)
         end
         return
     end
-    local count = (last - first + 1) // workers
     local batch: {selection.Job} = {}
-    for i = 1, count do
-        batch[i] = work[first + i - 1].job
+    for i, index in ipairs(lane) do
+        batch[i] = work[offset + index].job
     end
     local scope = coroutine.scope()
     local task = scope:work(batch, selection.selectBatch)
-    dispatch(work, results, first + count, last, workers - 1)
+    dispatch(work, results, offset, lanes, worker + 1)
     local selected = task:await()
-    assert(#selected == count)
+    assert(#selected == #lane)
     for i, result in ipairs(selected) do
-        results[first + i - 1] = result
+        results[offset + lane[i]] = result
     end
 end
 
@@ -53,23 +87,27 @@ local function worthDispatch(work: {Work}, first: integer, last: integer): boole
     return false
 end
 
-export function schedule(work: {Work}, workers: integer, checkpoint: (function(): nil)?): ({selection.Result}, integer)
+export function schedule(
+    work: {Work},
+    workers: integer,
+    cancelled: (function(): boolean)?
+): ({selection.Result}?, integer)
     local results: {selection.Result} = {}
     local tasks: integer = 0
-    local window = workers * MAX_BATCH
+    local window = workers * selectionorder.MAX_BATCH
     for first = 1, #work, window do
         local last = math.min(#work, first + window - 1)
-        if workers > 1 and last - first + 1 >= MIN_PARALLEL and worthDispatch(work, first, last) then
-            dispatch(work, results, first, last, workers)
+        if canDispatch(workers, last - first + 1) and worthDispatch(work, first, last) then
+            dispatch(work, results, first - 1, plan(work, first, last, workers), 1)
             tasks += workers - 1
-            if checkpoint then
-                checkpoint()
+            if cancelled and cancelled() then
+                return nil, tasks
             end
         else
             for i = first, last do
                 results[i] = selection.selectBody(work[i].job)
-                if checkpoint then
-                    checkpoint()
+                if cancelled and cancelled() then
+                    return nil, tasks
                 end
             end
         end

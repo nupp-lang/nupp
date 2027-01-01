@@ -87,6 +87,15 @@ differential tests only where the semantics still agree. When they differ,
 test the adopted rule directly. A question the spec leaves open needs a
 language decision. Agreement between compilers cannot overrule the spec.
 
+Do not carry Lua globals into the replacement or add aliases for them.
+This includes `pcall`, `xpcall`, `select`, `warn`, `require`, `rawset` and
+`rawget`. Resolve dependencies through imports. Follow the adopted
+[error model](../../../todo/language/error-handling.md) for expected
+failures, task boundaries and tests. The editor returns cancellation
+explicitly. A client panic propagates even if its message happens to
+match a cancellation diagnostic. A corrupt cache is a miss. Finish
+converting the bootstrap census to typed errors before cutover.
+
 ### What the experiments establish
 
 The executable and module edits prove a path through the backend and
@@ -455,6 +464,8 @@ Use the typed graph for source loops and variable indexing. Follow
 | Acceptance case | Required result |
 | --- | --- |
 | Iterate from zero while `i < #xs` with stable length | No bounds check in the loop body |
+| Assert a comparison already established by the incoming facts | Omit the comparison and failure edge. Keep any failures in the operands |
+| Assert the same index bound after clearing the array | Check it against the new length |
 | Read `xs[i]` after `assert(i >= 0 and i < #xs)` | Use both successful comparisons to discharge the check. Report a failed comparison at the assertion |
 | Test `i >= 0 and i < #xs and xs[i] > 0` | Use the first two branch edges to discharge the check on the third term |
 | Change the second `and` to `or` | Keep the check on the path that reaches the read without both bounds |
@@ -487,6 +498,11 @@ database across the CLI and LSP. Bound resident results by bytes, including
 type interning. A diagnostic retained by a client owns its source span or
 text. Closing a document releases its last revision once active requests,
 snapshots and explicitly retained results have finished with it.
+
+Use the [cold build measurements](incremental-compiler.md#measuring-a-cold-build)
+to prioritize worker scheduling, relocation, parsing and cache reuse.
+Compare the same declarations and emitted bytes at one and four workers.
+Keep the bootstrap interpreter and native self-build results separate.
 
 ### Ownership and execution
 
@@ -585,11 +601,10 @@ still dominates the measured edit to a runnable program.
 ### Independent bootstrap and removal gates
 
 Run the [bootstrap census](../../../../bench/first-edit/bootstrap.nupp)
-as a prerequisite to milestone 17. The editor and linker reach 113
-modules. One compiles unchanged as a root. After capture translates
-supported seed declarations and storage operations, 50 compile as
-roots on both targets. Seven emit no functions. Neither top-level
-root compiles. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
+as a prerequisite to milestone 17. Count roots that compile unchanged
+separately from those that need seed translation. Report empty roots,
+distinct bodies, emitted bytes and whether the editor and linker entry
+points compile. The [native probes](unified-backend.md#type-declarations-and-predicate-functions)
 run two compiler predicates and clients of the compiler's IR rows.
 The [arithmetic classifier](unified-backend.md#borrowed-string-input)
 also runs natively with a borrowed UTF-8 string and an
@@ -628,7 +643,19 @@ now unpacks that pair and appends the bytes to a
   accept chains of signed comparisons. For `assert(a or b and c)`,
   success of `a` skips both remaining comparisons. Otherwise `b` and
   `c` must pass in that order. A false assertion reports the call site.
-  A trapping operand keeps its own source location. A literal
+  The [bounds pass](../../../../src/compiler/edit/bounds.nupp)
+  tests each integer assertion before adding its success facts.
+  The typed operation stays available for byte narrowing. The evaluator
+  and native selector skip the proved comparison. A failing operand
+  still runs and reports its own source location. The [independent checker](../../../../tests/compiler/ir/boundscheck.nupp)
+  reconstructs the incoming ranges and current length identities.
+  The four comparisons in the branch example in
+  [the assertion tests](../../../../tests/compiler/ir/assertionchains.nupp)
+  all discharge. On the M5 Pro, turning optimization on reduced that
+  function from 120 to 44 bytes on ARM64 and from 107 to 42 on x64.
+  Signed runs checked the minimum integer, zero and the maximum integer
+  on both targets. The x64 run used Rosetta.
+  A literal
   [assertion message](../../../todo/language/error-handling.md)
   lives in the revision's diagnostic data, keyed by the call's byte
   offset within its function. Relocating the function changes the
@@ -655,6 +682,8 @@ now unpacks that pair and appends the bytes to a
   A bucket helper can mutate a borrowed array and return two integers.
   [Integer maps](unified-backend.md#integer-map-storage) support
   insertion, updates and guarded lookups on local and borrowed maps.
+  A [map field](../../../../tests/compiler/ir/mapfields.nupp) accepts
+  a key directly. A lookup can return early on a hit, including zero.
   The [index](unified-backend.md#compiling-the-hash-consing-index)
   uses an integer map of bucket heads and a flat array of entries.
   Lookup, insertion, exact comparison and budget exhaustion compile
@@ -675,14 +704,20 @@ now unpacks that pair and appends the bytes to a
   descriptors to a helper. Its [field encoders](unified-backend.md#publishing-binary-fields)
   now return bytes directly from local buffers. The writer still needs
   the digest boundary. [Padding](unified-backend.md#padding-binary-output)
-  the array runtime stubs now exercises byte span publication. The [source location reader](unified-backend.md#returning-source-locations)
+  the digest stub exercises byte span publication. The
+  [array runtime](unified-backend.md#building-the-array-runtime-prefix)
+  emits both push widths and the release routine in one owned buffer.
+  The [source location reader](unified-backend.md#returning-source-locations)
   returns a two-field struct. [Owned arrays](unified-backend.md#owned-array-results)
   can cross synchronous calls. The field encoder, three set constructors,
   three set predicates and the budgeted bucket update compile with the
   adopted array syntax. Both [immediate encoders](unified-backend.md#emitting-a-load-for-the-next-image)
   now publish a register load from two integer inputs. A second signed
-  image executes that instruction sequence. The seed still links both
-  images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
+  image executes that instruction sequence. The five [branch writers](unified-backend.md#milestone-16-compile-the-branch-encoders)
+  publish complete instructions. The next executable uses their bytes
+  to transfer control to the displacement encoder. The [x64 layout
+  pass](unified-backend.md#choosing-short-x64-branches) settles local
+  branch widths before emission. The seed still links both images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
   reuse a borrowed input or transfer a new array. Keep the distinction
   when adding internal callers that retain a possibly borrowed result.
   [Byte publication](unified-backend.md#publishing-immutable-bytes)
@@ -692,7 +727,10 @@ now unpacks that pair and appends the bytes to a
   [digest entry](unified-backend.md#hashing-binary-input) uses the
   Darwin provider for a whole byte span. The native
   [load command reader](unified-backend.md#locating-the-signing-directory)
-  locates the signing directory. The UTF-8 reader borrows the snapshot.
+  locates the signing directory and validates the development layout
+  for both page sizes. The UTF-8 reader borrows the snapshot.
+  [Zero-based iteration](unified-backend.md#zero-based-iteration)
+  covers integer ranges and index and element pairs from word arrays.
   Add general argument and result types, managed fields, calls with
   struct values, function values, optional narrowing and operations on
   strings, bytes and maps. Extend
@@ -706,9 +744,46 @@ now unpacks that pair and appends the bytes to a
   name remain distinct. The parser shares a [token arena](incremental-compiler.md#revision-owned-tokens)
   across speculative reads. Unchanged modules retain their token ranges
   and name IDs. Scalar infix expressions now use postorder rows and
-  sparse bindings for resolved operands. Move statement and declaration
-  nodes to the same storage. Consume owned text results inside the
-  compiler and return token records that include strings.
+  sparse bindings for resolved operands. The three [postorder storage](unified-backend.md#postorder-syntax-storage)
+  functions compile together on both targets after the seed migration.
+  An all-array constructor reserves the complete payload once and
+  transfers its descriptors directly to the caller.
+  A [parser client](../../../../tests/compiler/ir/recordprocedures.nupp)
+  now constructs, fills and truncates the tree through synchronous
+  calls. The [name dictionary](../../../../src/compiler/edit/textmap.nupp)
+  interns exact keys in a packed insertion log. The
+  [token columns](../../../../src/compiler/edit/tokenrows.nupp)
+  share the same terminal row across repeated lookahead. The
+  [native scanner](../../../../src/compiler/edit/sourcetokens.nupp)
+  reads a source snapshot and writes token kinds, byte ranges,
+  interned name IDs and shared, decoded literals. The parser can
+  consume those rows and reuse the resulting arena for the next edit.
+  The [import scanner](unified-backend.md#import-headers) now compiles
+  for both targets. Discovery and parsing use its token roles and ranges.
+  The cursor and declaration parser still run on the seed. Compile
+  them natively and keep the snapshot available for diagnostics.
+  The [parser client census](unified-backend.md#parser-client-census)
+  on `563ea7f4d` accepted 62 of 125 roots reachable from the editor and
+  linker after translation. Seven emitted no code. One root compiled
+  unchanged. Both entry points still needed the seed.
+  Single-buffer edits now reuse token rows across the changed region
+  when both byte content and token boundaries match. The
+  [name client](unified-backend.md#consuming-owned-text-and-bytes)
+  passes an owned token slice to the native dictionary.
+  [Function rows](incremental-compiler.md#reusing-function-bodies)
+  now track token intervals and signature boundaries. Edits can share
+  unchanged syntax and bindings without retaining the old source.
+  Final statements now keep branch edges and operator positions in
+  [columns](../../../../src/compiler/edit/statementrows.nupp) shared by
+  both lowering paths. [Structured regions](unified-backend.md#structured-regions)
+  keep their action boundaries in separate columns. A caller can index
+  and grow a returned record’s word arrays directly. Move the remaining
+  operands, action payloads and declaration data to columns.
+  The parser now builds an [index operand](../../../../src/compiler/edit/tokenvalue.nupp)
+  with text and a byte position. Its [native constructor](unified-backend.md#returning-text-in-a-record)
+  copies the text and returns one owned allocation. A caller can lend
+  the record to a reader and release it on either exit. Extend this to
+  optional decoded literals and the expression ranges in a full token.
   Move remaining one-based storage and substring operations to the
   adopted collection and text APIs. Finish file access, hash calls on
   byte ranges and signing in the replacement runtime.

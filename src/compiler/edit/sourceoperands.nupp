@@ -15,6 +15,7 @@ import compiler.edit.rows
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.tokens
+import compiler.edit.removed
 
 local type Scope = lexicalscope.Scope
 
@@ -22,6 +23,7 @@ export type Context = {
     body: rows.Body,
     text: string,
     byteSpan: boolean?,
+    textOwners: {[integer]: boolean},
     recordFields: {[string]: source.RecordField}?,
     ownedFields: {[string]: recordlower.OwnedField},
     booleans: {[string]: integer},
@@ -63,6 +65,9 @@ export function arrayOp(ctx: Context, kind: integer, owner: integer, x: integer,
             tokens.reject(ctx.text, at, "cannot mutate a read-only byte span")
         end
     end
+    if kind == flow.POP and ctx.byteArrays[owner] then
+        tokens.reject(ctx.text, at, "pop requires an Array<i64>")
+    end
     if ctx.immutable[owner]
         and (kind == flow.INIT or kind == flow.STORE or kind == flow.PUSH or kind == flow.CLEAR)
     then
@@ -73,6 +78,39 @@ export function arrayOp(ctx: Context, kind: integer, owner: integer, x: integer,
     ctx.body.numbers[#ctx.body.operations] = owner
 
     return result
+end
+
+-- Borrow the descriptor, not its data pointer. Growth can replace the
+-- backing storage, but the descriptor lives until its record is released.
+export function bindViews(
+    ctx: Context,
+    g: control.Graph,
+    arrays: {integer},
+    s: Scope,
+    parent: integer,
+    a: statements.Action,
+    at: integer
+): nil
+    local fields = a.arrayViews
+    if not fields then
+        return
+    end
+    local views: {[integer]: {
+        parent: integer,
+        slot: integer
+    }} = g.fieldViews or {}
+    for slot, member in ipairs(a.fields) do
+        if fields & (1 << (slot - 1)) ~= 0 then
+            if #arrays >= flow.MAX_FIELDS then
+                tokens.reject(ctx.text, at, "too many array owners")
+            end
+            local view = #arrays + 1
+            views[view] = {parent = parent, slot = slot}
+            arrays[view], s.arrays[a.key.text .. "." .. member] = 0, view
+            arrayOp(ctx, flow.LIST, view, -1, -1, at)
+        end
+    end
+    g.fieldViews = views
 end
 
 export function readBoolean(ctx: Context, t: tokens.Token): integer?
@@ -121,7 +159,7 @@ export function readScalar(ctx: Context, origin: integer, s: Scope, t: tokens.To
         return id
     end
     if digitspan.decimal(t.text, 0) < 0 then
-        tokens.reject(ctx.text, t.at, "unknown integer " .. t.text)
+        tokens.reject(ctx.text, t.at, removed.unknown("integer", t.text))
     end
     local n = source.integerValue(ctx.text, t)
     local prior = ctx.literals[n]
@@ -145,6 +183,9 @@ end
 export function subscript(ctx: Context, origin: integer, s: Scope, t: tokens.Token): (integer, integer)
     local sub = assert(t.index)
     local owner = array(ctx, s, sub.path, t.at)
+    if ctx.textOwners[owner] then
+        tokens.reject(ctx.text, t.at, "expected a byte span for indexing a string")
+    end
     local index = readScalar(ctx, origin, s, {text = sub.left.text, at = sub.left.at})
     local right = sub.right
     if right then
@@ -339,12 +380,20 @@ export function constructor(
     local target, record = assert(a.callee), assert(a.recordResult)
     local expected = recordInputs and recordInputs[target.text]
     local managed = a.managedResult
-    local signature = managed and control.MANAGED_RESULT or control.RECORD_RESULT
+    local signature = control.recordSignature(managed, a.textField)
     if not leaves or leaves[target.text] ~= signature or expected ~= record then
         tokens.reject(ctx.text, target.at, "expected the nominal owned record producer")
     end
     recordlower.register(g, target.text, record)
-    if managed then
+    if a.textField then
+        assert(g.textReader and #a.args == 2)
+        local scalar = evaluate(ctx, at, s, a.args[2])
+        return {kind = flow.TEXT_RECORD_CALL, x = 1, y = scalar, bytes = false}
+    end
+    if signature == control.EMPTY_RECORD then
+        assert(#a.args == 0)
+        return {kind = flow.RESULT_CALL, x = -1, y = -1, bytes = false}
+    elseif managed then
         local child = assert(locals[a.args[1].left.text])
         assert(assert(g.ownedRecords)[child] == managed.key)
         local flag = a.args[2].left

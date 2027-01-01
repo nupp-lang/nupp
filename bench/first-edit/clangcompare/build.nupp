@@ -1,0 +1,89 @@
+-- Build the signed probe executables and measure workspace refreshes.
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.workspace
+
+local directory = assert(os.getenv("SCOREBOARD_DIR"))
+local rounds = assert(math.tointeger(tonumber(os.getenv("SCOREBOARD_ROUNDS"))))
+local trips = assert(math.tointeger(tonumber(os.getenv("SCOREBOARD_TRIPS"))))
+local text = link.read("bench/first-edit/edition/loops.nupp")
+local helper = link.read("bench/first-edit/edition/weights.nupp")
+local changedText, replacements = text:gsub("i == k", "i <= k")
+assert(replacements == 1)
+local sources: modules.Sources = {loops = text, weights = helper}
+
+local function compile(target: native.Target): nil
+    local original: session.Revision? = nil
+    local edited: session.Revision? = nil
+    for round = 0, rounds do
+        local started = os.monotonic()
+        local work = workspace.open("loops", target, 1)
+        local first = assert(workspace.refresh(work, sources))
+        local built = os.monotonic()
+        local change = assert(workspace.edit(work, "loops", changedText))
+        local patched = os.monotonic()
+        local unchanged = assert(workspace.edit(work, "loops", changedText))
+        local finished = os.monotonic()
+        assert(#first.checked == 4)
+        assert(#change.checked == 1 and #change.changed == 1 and change.selected[1] == "loops.total")
+        assert(#unchanged.checked == 0 and #unchanged.changed == 0 and #unchanged.selected == 0)
+        if round > 0 then
+            print("compile", target, built - started, patched - built, finished - patched)
+        end
+        workspace.close(work)
+        original, edited = first, change
+    end
+
+    local base = assert(original)
+    for _, entry in ipairs(base.entries) do
+        print("size", target, entry.name, #entry.code)
+    end
+
+    local probes: {macho.Probe} = {}
+    local prefix = directory .. "/" .. target .. "_"
+
+    local function writeChecks(group: string): nil
+        link.verify(link.update(prefix .. "check_" .. group, base, probes, nil))
+        link.verify(link.update(prefix .. "edit_" .. group, assert(edited), probes, nil))
+        probes = {}
+    end
+
+    local function probe(name: string, x: integer, y: integer): macho.Probe
+        return {name = "loops." .. name, x = x, y = y, mode = "finish", report = true}
+    end
+
+    local function check(name: string, x: integer, y: integer, marker: string?, id: integer?): nil
+        local item = probe(name, x, y)
+        if marker then
+            local start = assert(text:find("export function " .. name, 1, true))
+            local offset = assert(text:find(marker, start, true)) - start + 1
+            assert(session.failure(base, item.name, offset):find("integer overflow", 1, true))
+            print("site", target, assert(id), offset)
+        end
+        probes[#probes + 1] = item
+    end
+
+    check("total", -3, 7)
+    check("total", 0, 0)
+    check("total", 8, 7)
+    check("total", 9, 8)
+    check("total", 8, -1)
+    check("frequent", 9, 1)
+    writeChecks("values")
+    check("frequent", 2, math.mininteger, "+= bias", 3)
+    check("frequent", 3, math.maxinteger // 3, "+= term", 4)
+    check("fibonacci", 0, 0)
+    check("fibonacci", 92, 0)
+    check("fibonacci", 93, 0, "+ current", 5)
+
+    writeChecks("overflow")
+
+    link.verify(link.update(prefix .. "total", base, {probe("total", trips, 7)}, nil))
+    link.verify(link.update(prefix .. "frequent", base, {probe("frequent", trips, 7)}, nil))
+end
+
+compile("arm64")
+compile("x86_64")

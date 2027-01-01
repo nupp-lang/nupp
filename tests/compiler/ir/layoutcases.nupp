@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
@@ -85,8 +86,10 @@ export function invalidation(): nil
 end
 
 local function rejected(text: string, message: string): nil
-    local ok, err = pcall(resolve, "bad", text, {})
-    assert(not ok and tostring(err):find(message, 1, true), tostring(err))
+    local err = assert.raises(function()
+        resolve("bad", text, {})
+    end)
+    assert(tostring(err):find(message, 1, true), tostring(err))
 end
 
 export function diagnostics(): nil
@@ -134,7 +137,9 @@ export function other(x: i64): i64 return x end]]
         "export struct Entry value: Entry end",
         "export struct Entry value: Unknown end"
     }) do
-        assert(not pcall(workspace.edit, w, "model", bad), bad)
+        assert.raises(function()
+            workspace.edit(w, "model", bad)
+        end)
         assert(w.current == changed and units == w.units)
     end
     local restored = assert(workspace.edit(w, "model", recordText))
@@ -234,7 +239,9 @@ end]]
     assert(#same.checked == 0)
     local changed = assert(workspace.edit(w, "model", "local struct Item value: i64 end export type Entry = Item"))
     assert(table.concat(changed.checked) == "app.run" and changed.entries[1].code ~= initial.entries[1].code)
-    assert(not pcall(workspace.edit, w, "model", "export type Entry = Array<i64>"))
+    assert.raises(function()
+        workspace.edit(w, "model", "export type Entry = Array<i64>")
+    end)
     assert(w.current == changed)
     workspace.close(w)
 end
@@ -277,11 +284,10 @@ export function same(x: model.Index): model.Index return x end]]
         retargeted.entries[1].key ~= initial.entries[1].key and retargeted.entries[1].code == initial.entries[1].code
     )
     local wrong = other:gsub("Index = i64", "Index = string")
-    local valid, reason = pcall(workspace.edit, w, "model", wrong)
-    assert(
-        not valid and tostring(reason):find("expected an i64, i64? or owned Array result type", 1, true),
-        tostring(reason)
-    )
+    local reason = assert.raises(function()
+        workspace.edit(w, "model", wrong)
+    end)
+    assert(tostring(reason):find("expected an i64, i64? or owned Array result type", 1, true), tostring(reason))
     assert(w.current == retargeted)
     workspace.close(w)
 
@@ -298,13 +304,9 @@ export function same(x: model.Index): model.Index return x end]]
         "local function f(a: model.Pair, b: model.Pair, c: i64): i64 return a.x end",
         "local function f(model: model.Pair): i64 return model.VALUE end"
     }) do
-        assert(
-            not pcall(modules.resolve, "bad", {
-                model = model .. "\nexport const VALUE: i64 = 7",
-                bad = "import model\n" .. bad
-            }),
-            bad
-        )
+        assert.raises(function()
+            modules.resolve("bad", {model = model .. "\nexport const VALUE: i64 = 7", bad = "import model\n" .. bad})
+        end)
     end
 
     -- Changing a callee's sole parameter from i64 to a one-word struct
@@ -316,8 +318,10 @@ export function same(x: model.Index): model.Index return x end]]
     local cold = assert(workspace.refresh(calls, {fn = scalar, caller = caller}))
     local borrowed = "local record Box x: i64 end export function read(b: Box): i64 return b.x end"
     for _, changedType in ipairs({aggregate, borrowed}) do
-        local ok, problem = pcall(workspace.edit, calls, "fn", changedType)
-        assert(not ok and tostring(problem):find("cannot pass scalar arguments", 1, true), tostring(problem))
+        local problem = assert.raises(function()
+            workspace.edit(calls, "fn", changedType)
+        end)
+        assert(tostring(problem):find("cannot pass scalar arguments", 1, true), tostring(problem))
         assert(calls.current == cold)
     end
     workspace.close(calls)
@@ -362,7 +366,9 @@ export function recordArguments(): nil
     value, site = evaluator.evaluate(graph, 0, 0, noCall, {a, b})
     assert(value == 0 and site == assert(BORROW:find("+=", 1, true)) - declarations[1].first + 1)
     assert(a[2] == 7 and b[2] == math.maxinteger)
-    assert(not pcall(evaluator.evaluate, graph, 0, 0, noCall, {a, {1}}))
+    assert.raises(function()
+        evaluator.evaluate(graph, 0, 0, noCall, {a, {1}})
+    end)
 
     local mixed = sourcegraph.lower(declarations[2])
     control.verify(mixed, {})
@@ -372,18 +378,24 @@ export function recordArguments(): nil
     local returned = body.operations[#body.operations]
     local result = returned.x
     returned.x = 0
-    assert(not pcall(control.verify, graph, {}))
+    assert.raises(function()
+        control.verify(graph, {})
+    end)
     returned.x = result
     for i, op in ipairs(body.operations) do
         if op.kind == flow.GETFIELD or op.kind == flow.SETFIELD then
             assert(body.numbers[i] == 1)
             body.numbers[i] = 2
-            assert(not pcall(control.verify, graph, {}))
+            assert.raises(function()
+                control.verify(graph, {})
+            end)
             body.numbers[i] = 1
             if op.kind == flow.SETFIELD then
                 local scalar = op.y
                 op.y = 1
-                assert(not pcall(control.verify, graph, {}))
+                assert.raises(function()
+                    control.verify(graph, {})
+                end)
                 op.y = scalar
             end
         end
@@ -405,7 +417,9 @@ export function recordArgumentEdits(): nil
     local graph = sourcegraph.lower(assert(w.units.app).declarations[1])
     assert(evaluator.evaluate(graph, 0, 0, noCall, {row, row}) == 11)
     assert(row[1] == 8 and row[2] == 91)
-    assert(not pcall(workspace.edit, w, "model", (MODEL:gsub("value: i64", "value: string"))))
+    assert.raises(function()
+        workspace.edit(w, "model", (MODEL:gsub("value: i64", "value: string")))
+    end)
     assert(w.current == changed)
     local restored = assert(workspace.edit(w, "model", MODEL))
     assert(#restored.selected == 0)

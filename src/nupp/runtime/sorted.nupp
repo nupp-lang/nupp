@@ -292,6 +292,21 @@ function SortedMap.clear(self): nil
     clear(self._runs)
 end
 
+--- The value of `key`, which `make` makes and the map stores first when it doesn't
+--- hold the key. `make` is called with the key, once, and only then: a key the
+--- map holds costs one lookup. A `make` that raises stores nothing.
+function SortedMap.getorinsert(self, key: K, make: function(K): V): V
+    local run, at = find(self._runs, key)
+    if run ~= nil then
+        return valueOf(run.values[at]) as V
+    end
+    local made = make(key)
+    -- `make` may have changed the map, so the key is placed again.
+    put(self._runs, key, made, "a map key")
+
+    return made
+end
+
 --- Always `"sorted"`.
 function SortedMap.order(self): Order
     return "sorted"
@@ -366,7 +381,7 @@ function SortedSet.order(self): Order
 end
 
 --- The elements of either set.
-function SortedSet.__bor(self, other: SortedSet<T>): SortedSet<T>
+function SortedSet.union(self, other: SortedSet<T>): SortedSet<T>
     local result = SortedSet<T>(_runs = empty())
     set.copyInto(result, self)
     set.copyInto(result, other)
@@ -374,20 +389,32 @@ function SortedSet.__bor(self, other: SortedSet<T>): SortedSet<T>
     return result
 end
 
+function SortedSet.__bor(self, other: SortedSet<T>): SortedSet<T>
+    return self:union(other)
+end
+
 --- The elements both sets hold.
-function SortedSet.__band(self, other: SortedSet<T>): SortedSet<T>
+function SortedSet.intersection(self, other: SortedSet<T>): SortedSet<T>
     local result = SortedSet<T>(_runs = empty())
     set.copyWhere(result, self, other, true)
 
     return result
 end
 
+function SortedSet.__band(self, other: SortedSet<T>): SortedSet<T>
+    return self:intersection(other)
+end
+
 --- The elements `other` doesn't hold.
-function SortedSet.__sub(self, other: SortedSet<T>): SortedSet<T>
+function SortedSet.difference(self, other: SortedSet<T>): SortedSet<T>
     local result = SortedSet<T>(_runs = empty())
     set.copyWhere(result, self, other, false)
 
     return result
+end
+
+function SortedSet.__sub(self, other: SortedSet<T>): SortedSet<T>
+    return self:difference(other)
 end
 
 --- The elements only one of the sets holds.

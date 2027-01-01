@@ -1,3 +1,4 @@
+import compiler.filepath
 import nupp.compiler.fs
 import nupp.tools.build.deps
 import nupp.compiler.stable
@@ -219,7 +220,7 @@ export function input(
         tostring(host and host.arch)
     }
     local seen: {[string]: boolean} = {}
-    local output = fs.absolute(fs.join(root, outDir))
+    local output = fs.absolute(filepath.join(root, outDir))
     local valid = true
 
     local function add(path: string): nil
@@ -259,15 +260,15 @@ export function input(
         if directory == "." or directory == "" then
             return nil
         end
-        tree(fs.join(root, directory))
+        tree(filepath.join(root, directory))
     end
-    tree(fs.join(root, "nupp"))
+    tree(filepath.join(root, "nupp"))
     for _, directory in ipairs(config.typeRoots or {}) do
-        tree(fs.join(root, directory))
+        tree(filepath.join(root, directory))
     end
     for _, entry in ipairs(target.entries or {}) do
         if entry:find("[/\\]") or entry:match("%.nupp$") or entry:match("%.lua$") then
-            add(fs.join(root, entry))
+            add(filepath.join(root, entry))
         end
     end
     for _, pattern in ipairs(target.sources or {}) do

@@ -6,6 +6,8 @@ import compiler.edit.control
 -- A scalar i64 call requires all three masks to be empty.
 export const RECORD_PREDICATE: integer = -41
 export const OPTIONAL_RECORD: integer = -42
+-- Distinct from an offset reader or a decoder borrowing Array<u8>.
+export const SPAN_WORDS: integer = -49
 export const FIRST_BYTE_ARRAY: integer = 1 | (1 << 4)
 export const BUFFER_ARRAYS: integer = FIRST_BYTE_ARRAY | 2
 
@@ -24,16 +26,50 @@ export function wordPairArity(signature: integer?): integer?
 end
 
 export function classify(d: source.Declaration): (integer, boolean)
+    if d.byteSpan and d.arrayMask == 3 and not d.byteMask then
+        if d.arrayResult == "bytes" then
+            assert(#d.parameters == 2 and not d.pairResult and not d.suspended and not d.optionalResult)
+            return control.SPAN_WORD_BYTES, true
+        end
+        assert(not d.arrayResult and not d.suspended)
+        if #d.parameters == 3 and d.pairResult and d.optionalResult then
+            return control.WORD_DESTINATION_PAIR, true
+        end
+        if #d.parameters == 2
+            and not d.optionalResult
+            and not d.pairResult
+            and not d.boolResult
+            and not d.nilResult
+        then
+            return control.SPAN_WRITE, true
+        end
+        return SPAN_WORDS, true
+    end
+    if d.textField then
+        assert(d.recordResult and d.recordSize == 2 and d.byteSpan and #d.parameters == 2)
+        return control.recordSignature(nil, d.textField), true
+    end
+    if d.textReader then
+        assert(d.byteSpan and not d.arrayResult and #d.parameters <= 3)
+        return control.TEXT_READER, true
+    end
     if d.textSlice then
+        if not d.optionalResult and #d.parameters == 3 then
+            return control.TEXT_RANGE, true
+        end
+        if not d.optionalResult and #d.parameters == 1 then
+            return control.TEXT_UNARY, true
+        end
         return d.optionalResult and control.OPTIONAL_TEXT_SLICE or control.TEXT_SLICE, true
     end
     if d.byteSpan and d.boolResult then
         assert(#d.parameters == 1 and d.arrayMask == 1 and not d.byteMask and not d.suspended)
         return control.SPAN_PREDICATE, true
     end
-    if d.digest then
-        assert(d.byteSpan and d.arrayResult == "bytes" and #d.parameters == 1)
-        return control.DIGEST_RESULT, true
+    if d.digest or d.fileRead then
+        local ranged = d.digest and #d.parameters == 3
+        assert(d.byteSpan and d.arrayResult == "bytes" and (ranged or #d.parameters == 1))
+        return ranged and control.SPAN_RANGE_DIGEST or control.WHOLE_SPAN_BYTES, true
     end
     -- Entry-only. Unary bytes producers receive a single argument at calls.
     if d.arrayResult == "bytes" and not d.byteSpan and #d.parameters == 2 then
@@ -43,6 +79,10 @@ export function classify(d: source.Declaration): (integer, boolean)
     end
     if d.managedResult then
         assert(d.recordResult and d.arrayResult == "i64" and d.recordSize)
+        if d.managedResult.child == 0 then
+            assert(#d.parameters == 0 and parameterMask(d) == 0 and not d.suspended and not d.recordWidths)
+            return control.EMPTY_RECORD, true
+        end
         assert(#d.parameters == 2 and parameterMask(d) == 512 and not d.suspended)
         assert(assert(d.recordKeys)[1] == d.managedResult.key)
         return control.MANAGED_RESULT, true
@@ -107,8 +147,8 @@ export function classify(d: source.Declaration): (integer, boolean)
     local keys = d.recordKeys
     local wideRecord = keys
         and keys[1]
-        and not keys[2]
-        and arity == 5
+        and arity >= 2
+        and arity <= 5
         and mask == 0
         and not d.suspended
         and not d.arrayResult
@@ -117,7 +157,7 @@ export function classify(d: source.Declaration): (integer, boolean)
         and not d.optionalResult
         and not d.boolResult
         and not d.textResult
-    local signature = wideRecord and control.WIDE_RECORD_CALL
+    local signature = wideRecord and control.recordHelper(arity, keys and keys[2] ~= nil)
         or record and control.RECORD_CALL
         or d.structResult and control.STRUCT_PAIR
         or predicate and (mask == 1 and control.WORD_TEST or control.SET_TEST)

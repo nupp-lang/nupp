@@ -2,18 +2,19 @@
 -- can then supply new constant values without reparsing its callers.
 import compiler.edit.digitspan
 import compiler.edit.exact
+import compiler.edit.infix
 import compiler.edit.tokens
 
 local function expression(c: tokens.Cursor, code: {tokens.Token}, minimum: integer, depth: integer): nil
     if depth > 32 or #code >= 255 then
-        tokens.reject(c.source, c.token.at, "constant expression too large")
+        tokens.reject(c.source, c.at, "constant expression too large")
     end
-    if c.token.text == "-" then
+    if c.text == "-" then
         local sign = tokens.advance(c)
         code[#code + 1] = {text = "0", at = sign.at}
-        expression(c, code, 3, depth + 1)
+        expression(c, code, infix.precedence("*") + 1, depth + 1)
         code[#code + 1] = sign
-    elseif digitspan.hexPrefix(c.token.text, 0) >= 0 then
+    elseif digitspan.hexPrefix(c.text, 0) >= 0 then
         local value = tokens.advance(c)
         code[#code + 1] = {text = exact.hex(c.source, value), at = value.at}
     elseif tokens.take(c, "(") then
@@ -27,8 +28,7 @@ local function expression(c: tokens.Cursor, code: {tokens.Token}, minimum: integ
         code[#code + 1] = value
     end
     while true do
-        local op = c.token.text
-        local precedence = op == "*" and 2 or (op == "+" or op == "-") and 1 or 0
+        local precedence = infix.precedence(c.text)
         if precedence < minimum then
             return
         end
@@ -39,7 +39,7 @@ local function expression(c: tokens.Cursor, code: {tokens.Token}, minimum: integ
 end
 
 export function parse(c: tokens.Cursor): (tokens.Token, {tokens.Token}?)
-    local grouped = c.token.text == "("
+    local grouped = c.text == "("
     local code: {tokens.Token} = {}
     expression(c, code, 1, 0)
     return code[1], (grouped or #code > 1) and code or nil

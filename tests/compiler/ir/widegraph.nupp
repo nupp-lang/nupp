@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.bounds
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -60,8 +61,10 @@ local function dominance(g: control.Graph): nil
     local original = ret.x
     assert(arm > saved)
     ret.x = arm
-    local ok, reason = pcall(control.verify, g, {})
-    assert(not ok and tostring(reason):find("does not dominate", 1, true))
+    local reason = assert.raises(function()
+        control.verify(g, {})
+    end)
+    assert(tostring(reason):find("does not dominate", 1, true))
     ret.x = original
     control.verify(g, {})
 end
@@ -112,8 +115,10 @@ local function limit(): nil
     local g = lower(254)
     assert(#g.body.types == 256)
     control.verify(g, {})
-    local ok, reason = pcall(lower, 255)
-    assert(not ok and tostring(reason):find("too many graph values", 1, true), tostring(reason))
+    local reason = assert.raises(function()
+        lower(255)
+    end)
+    assert(tostring(reason):find("too many graph values", 1, true), tostring(reason))
 end
 
 export function fixture(target: native.Target): ({session.Revision}, {integer})

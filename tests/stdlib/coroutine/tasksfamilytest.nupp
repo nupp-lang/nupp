@@ -465,7 +465,7 @@ function M.aSettleThatRaisesGivesBackTheFrame(): nil
     end)
     local ok, problem = pcall(scope.close, scope)
     assert.eq(ok, false, "a wait nothing can answer settled")
-    assert(tostring(problem):find("no readiness source", 1, true), tostring(problem))
+    assert.contains(tostring(problem), "no readiness source")
     assert.eq(withdrawn, 1, "the abandoned wait was withdrawn once")
     assert.eq(child:isdone(), true, "the child unwound before close raised")
     assert.eq(loader("nupp.suspension").handled(), before, "the scope's frame handler outlived its settle")

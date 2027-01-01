@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
@@ -81,7 +82,9 @@ local function run(target: native.Target): nil
     }
     for _, probe in ipairs(malformed) do
         probe.mode = "finish"
-        assert(not pcall(link.update, path .. "_invalid", revision, {probe}, nil))
+        assert.raises(function()
+            link.update(path .. "_invalid", revision, {probe}, nil)
+        end)
     end
     workspace.close(work)
 end

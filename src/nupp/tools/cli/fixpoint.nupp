@@ -8,6 +8,7 @@ stamp another identical to itself, which is what the payload format's
 determinism rests on.
 ]]
 
+import compiler.filepath
 import io.cli
 
 import nupp.compiler.fs
@@ -79,9 +80,9 @@ local function coreFixpoint(
     if pair == nil then
         return fail(tostring(problem))
     end
-    local out = fs.join(root, "build/core-fixpoint")
-    local bridge = fs.join(out, "bridge")
-    local status, built = process.capture({"sh", fs.join(root, "scripts/core-bridge")}, {
+    local out = filepath.join(root, "build/core-fixpoint")
+    local bridge = filepath.join(out, "bridge")
+    local status, built = process.capture({"sh", filepath.join(root, "scripts/core-bridge")}, {
         cwd = root,
         env = {NUPP_CORE_BRIDGE_DIR = bridge}
     })
@@ -89,7 +90,7 @@ local function coreFixpoint(
         return fail("the core bridge did not build: " .. tostring(built))
     end
     local builtBridge = tostring(built):match("([^\r\n]+)\r?\n?$") or bridge
-    local runtime = fs.join(builtBridge, "nupp-core")
+    local runtime = filepath.join(builtBridge, "nupp-core")
     if fs.exists(runtime .. ".exe") then
         runtime = runtime .. ".exe"
     end
@@ -98,7 +99,7 @@ local function coreFixpoint(
         return fail(tostring(found.reason))
     end
     -- What each stage ran on and emitted, for whoever reviews the run.
-    fs.writeFile(fs.join(out, "receipt.json"), json.encodevalue({stages = found.stages}))
+    fs.writeFile(filepath.join(out, "receipt.json"), json.encodevalue({stages = found.stages}))
     if values.packageSeed then
         local revisionStatus, head = process.capture({"git", "rev-parse", "HEAD"}, {cwd = root})
         if revisionStatus ~= 0 then
@@ -123,7 +124,7 @@ local function coreFixpoint(
             root,
             packaged.archive,
             packaged.sha256,
-            fs.join(root, "build/core-fixpoint-cold"),
+            filepath.join(root, "build/core-fixpoint-cold"),
             say,
             function(installed: string): fixpoint.CoreRecipe
                 return fixpoint.compilerRecipe(root, installed, runtime)

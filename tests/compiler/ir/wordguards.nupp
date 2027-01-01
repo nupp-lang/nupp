@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
@@ -164,7 +165,9 @@ local function scalar(xs: Array<i64>, value: i64): i64 return #xs + value end
             .. "): i64 if "
             .. condition
             .. " then return 1 end return 0 end"
-        assert(not pcall(workspace.edit, work, ROOT, bad), condition)
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
         assert(work.current == revision)
     end
     workspace.close(work)

@@ -1,0 +1,382 @@
+import assert
+-- Range endpoints and array extents are captured once per loop entry.
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
+import tests.compiler.ir.mapgraphs
+
+export const ROOT = "iteration"
+export const PROGRAM = [[export function rangeSum(n: i64): i64
+    local sum = 0
+    for i in range(n) do
+        sum += i
+        n = 0
+    end
+    return sum
+end
+
+export function indexed(xs: Array<i64>): i64
+    local sum = 0
+    for i, value in xs do
+        sum += value + i
+    end
+    return sum
+end
+
+export function altered(xs: Array<i64>): i64
+    local sum = 0
+    for _, value in xs do
+        sum += value
+        xs:clear()
+    end
+    return sum
+end
+
+export function first(xs: Array<i64>): i64
+    for _, value in xs do
+        return value
+    end
+    return -1
+end
+
+export function nested(n: i64): i64
+    local sum = 0
+    for i in range(n) do
+        for j in range(i) do
+            sum += j
+        end
+    end
+    return sum
+end
+
+export function mixed(xs: Array<i64>): i64
+    local sum = 0
+    for i in range(#xs) do
+        sum += xs[i]
+    end
+    for i, value in xs do
+        i = 42
+        sum += value
+    end
+    return sum
+end]]
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call " .. name)
+end
+
+export function adoption(): nil
+    local work = workspace.open(ROOT, "arm64", 1)
+    local files: modules.Sources = {[ROOT] = PROGRAM}
+    local revision = assert(workspace.refresh(work, files))
+    local graphs, signatures = mapgraphs.resolve(ROOT, files, revision)
+
+    local function variants(name: string, checks: integer, retained: boolean?): {control.Graph}
+        local g = assert(graphs[ROOT .. "." .. name])
+        local facts = bounds.analyze(g, 8192)
+        assert(not facts.exhausted)
+        boundscheck.check(g, facts, signatures)
+        for i, op in ipairs(g.body.operations) do
+            if op.kind == flow.BOUNDS then
+                checks -= 1
+                assert((facts.removed[i] == nil) == (retained == true))
+            end
+        end
+        assert(checks == 0)
+        local reduced = bounds.reduce(g, facts)
+        control.verify(reduced, signatures)
+
+        return {g, reduced}
+    end
+
+    for _, g in ipairs(variants("rangeSum", 0)) do
+        for n = -1, 10 do
+            local limit = math.max(0, n)
+            local value, site = evaluator.evaluate(g, n, 0, unexpected)
+            assert(value == limit * (limit - 1) // 2 and site == 0)
+        end
+    end
+    for _, g in ipairs(variants("nested", 0)) do
+        assert(evaluator.evaluate(g, 5, 0, unexpected) == 10)
+    end
+    for _, g in ipairs(variants("indexed", 1)) do
+        local value, site = evaluator.evaluate(g, 0, 0, unexpected, {{4, 7, 9}})
+        assert(value == 23 and site == 0)
+    end
+    for _, g in ipairs(variants("mixed", 2)) do
+        assert(evaluator.evaluate(g, 0, 0, unexpected, {{4, 7, 9}}) == 40)
+    end
+    for _, g in ipairs(variants("first", 1)) do
+        assert(evaluator.evaluate(g, 0, 0, unexpected, {{}}) == -1)
+        assert(evaluator.evaluate(g, 0, 0, unexpected, {{7}}) == 7)
+    end
+    local start = assert(PROGRAM:find("export function altered", 1, true))
+    local at = assert(PROGRAM:find("for _, value", start, true)) - start + 1
+    for _, g in ipairs(variants("altered", 1, true)) do
+        local _, site = evaluator.evaluate(g, 0, 0, unexpected, {{1, 2}})
+        assert(site == at)
+    end
+    for _, body in ipairs({
+        "for i in range(n) do end return i",
+        "for i in n do end return 1",
+        "for i, i in xs do end return n",
+        "for i, x in n do end return n",
+        "for i, x in xs do end return x",
+        "local range = n for i in range(n) do end return n",
+        "for i in range(n, n, 0) do end return n",
+        "for i in range(n, n, n) do end return n",
+        "for i in range(n, n, 1, 1) do end return n",
+        "for i in range() do end return n",
+        "for i in ipairs(xs) do end return n",
+        "for i, x in ipairs(n) do end return n",
+        "for i, x in ipairs(xs, n) do end return n",
+        "local ipairs = n for i, x in ipairs(xs) do end return n"
+    }) do
+        local bad = "export function invalid(xs: Array<i64>, n: i64): i64 " .. body .. " end"
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
+        assert(work.current == revision)
+    end
+    local delta = assert(workspace.edit(work, ROOT, (PROGRAM:gsub("range%(n%)", "range(n + 1)", 1))))
+    assert(table.concat(delta.checked) == ROOT .. ".rangeSum")
+    local undo = assert(workspace.edit(work, ROOT, PROGRAM))
+    assert(#undo.checked == 0)
+    workspace.close(work)
+end
+
+-- Each loop is followed by the counted loop it must equal.
+export const RANGES = [[export function count(n: i64, unused: i64): i64
+    local sum = 0
+    for i in range(n) do
+        sum += i
+    end
+    return sum
+end
+
+export function countLoop(n: i64, unused: i64): i64
+    local sum = 0
+    local limit: i64 = n
+    local counter: i64 = 0
+    while counter < limit do
+        local i: i64 = counter
+        sum += i
+        counter = counter + 1
+    end
+    return sum
+end
+
+export function from(a: i64, n: i64): i64
+    local sum = 0
+    for i in range(a, n) do
+        sum += i
+        a = 0
+        n = 0
+    end
+    return sum
+end
+
+export function fromLoop(a: i64, n: i64): i64
+    local sum = 0
+    local counter: i64 = a
+    local limit: i64 = n
+    while counter < limit do
+        local i: i64 = counter
+        sum += i
+        a = 0
+        n = 0
+        counter = counter + 1
+    end
+    return sum
+end
+
+export function down(a: i64, n: i64): i64
+    local sum = 0
+    for i in range(a, n, -1) do
+        sum += i
+    end
+    return sum
+end
+
+export function downLoop(a: i64, n: i64): i64
+    local sum = 0
+    local counter: i64 = a
+    local limit: i64 = n
+    while counter > limit do
+        local i: i64 = counter
+        sum += i
+        counter = counter - 1
+    end
+    return sum
+end
+
+export function thirds(a: i64, n: i64): i64
+    local sum = 0
+    for i in range(a, n, 3) do
+        sum += 1
+    end
+    return sum
+end
+
+export function thirdsLoop(a: i64, n: i64): i64
+    local sum = 0
+    local counter: i64 = a
+    local limit: i64 = n
+    while counter < limit do
+        local i: i64 = counter
+        sum += 1
+        if counter > 9223372036854775804 then
+            counter = limit
+        else
+            counter = counter + 3
+        end
+    end
+    return sum
+end
+
+export function backThirds(a: i64, n: i64): i64
+    local sum = 0
+    for _ in range(a, n, -3) do
+        sum += 1
+    end
+    return sum
+end
+
+export function listed(xs: Array<i64>): i64
+    local sum = 0
+    for i, value in ipairs(xs) do
+        sum += value + i
+    end
+    return sum
+end
+
+export function direct(xs: Array<i64>): i64
+    local sum = 0
+    for i, value in xs do
+        sum += value + i
+    end
+    return sum
+end
+
+export function listedLoop(xs: Array<i64>): i64
+    local sum = 0
+    local limit: i64 = #xs
+    local counter: i64 = 0
+    while counter < limit do
+        local i: i64 = counter
+        local value: i64 = xs[counter]
+        sum += value + i
+        counter = counter + 1
+    end
+    return sum
+end]]
+
+-- Source offsets and hidden names differ. Everything executable must agree.
+local function same(a: control.Graph, b: control.Graph): boolean
+    local x, y = a.body, b.body
+    if #x.operations ~= #y.operations or #x.blocks ~= #y.blocks or #x.edges ~= #y.edges then
+        return false
+    end
+    for i, op in ipairs(x.operations) do
+        local other = y.operations[i]
+        if op.kind ~= other.kind or op.result ~= other.result or op.x ~= other.x or op.y ~= other.y then
+            return false
+        end
+    end
+    for i, block in ipairs(x.blocks) do
+        local other = y.blocks[i]
+        if block.first ~= other.first
+            or block.count ~= other.count
+            or table.concat(a.parameters[i], ",") ~= table.concat(b.parameters[i], ",")
+        then
+            return false
+        end
+    end
+    for i, dest in ipairs(x.edges) do
+        if dest ~= y.edges[i] or table.concat(a.arguments[i], ",") ~= table.concat(b.arguments[i], ",") then
+            return false
+        end
+    end
+
+    return table.concat(x.types, ",") == table.concat(y.types, ",")
+end
+
+export function ranges(): nil
+    local root = "ranges"
+    local files: modules.Sources = {[root] = RANGES}
+    local codes: {[string]: {[string]: string}} = {}
+    local graphs: {[string]: control.Graph} = {}
+    local arm: native.Target, intel: native.Target = "arm64", "x86_64"
+    for _, target in ipairs({arm, intel}) do
+        local work = workspace.open(root, target, 1)
+        local revision = assert(workspace.refresh(work, files))
+        graphs = mapgraphs.resolve(root, files, revision)
+        local code: {[string]: string} = {}
+        for _, entry in ipairs(revision.entries) do
+            code[entry.name] = entry.code
+        end
+        codes[target] = code
+        workspace.close(work)
+    end
+
+    local function graph(name: string): control.Graph
+        return assert(graphs[root .. "." .. name])
+    end
+
+    for _, pair in ipairs({
+        {"count", "countLoop"},
+        {"from", "fromLoop"},
+        {"down", "downLoop"},
+        {"thirds", "thirdsLoop"},
+        {"listed", "direct"},
+        {"listed", "listedLoop"}
+    }) do
+        assert(same(graph(pair[1]), graph(pair[2])), pair[1])
+        for target, code in pairs(codes) do
+            local loop, plain = assert(code[root .. "." .. pair[1]]), assert(code[root .. "." .. pair[2]])
+            assert(#loop > 0 and #loop == #plain, target .. " " .. pair[1])
+        end
+    end
+
+    local function run(name: string, a: integer, n: integer): integer
+        local value, site = evaluator.evaluate(graph(name), a, n, unexpected)
+        assert(site == 0, name)
+        return value
+    end
+
+    for a = -3, 6 do
+        for n = -3, 6 do
+            local up: integer, back: integer, third: integer, backThird: integer = 0, 0, 0, 0
+            local i = a
+            while i < n do
+                up += i
+                third += (i - a) % 3 == 0 and 1 or 0
+                i += 1
+            end
+            i = a
+            while i > n do
+                back += i
+                backThird += (a - i) % 3 == 0 and 1 or 0
+                i -= 1
+            end
+            assert(run("from", a, n) == up and run("fromLoop", a, n) == up)
+            assert(run("down", a, n) == back and run("downLoop", a, n) == back)
+            assert(run("thirds", a, n) == third and run("thirdsLoop", a, n) == third)
+            assert(run("backThirds", a, n) == backThird)
+        end
+    end
+    -- The last step would pass the integer edge. The loop ends instead of trapping.
+    assert(run("thirds", math.maxinteger - 4, math.maxinteger) == 2)
+    assert(run("thirds", math.mininteger, math.mininteger + 7) == 3)
+    assert(run("backThirds", math.mininteger + 4, math.mininteger) == 2)
+    assert(run("down", math.mininteger + 1, math.mininteger) == math.mininteger + 1)
+    for _, name in ipairs({"listed", "direct", "listedLoop"}) do
+        local value, site = evaluator.evaluate(graph(name), 0, 0, unexpected, {{4, 7, 9}})
+        assert(value == 23 and site == 0)
+    end
+end

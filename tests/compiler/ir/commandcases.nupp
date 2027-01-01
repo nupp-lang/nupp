@@ -1,7 +1,10 @@
 import bench.realmodules
+import compiler.edit.adhoc
+import compiler.edit.binary
 import compiler.edit.bounds
 import compiler.edit.callabi
 import compiler.edit.control
+import compiler.edit.entrycommand
 import compiler.edit.evaluator
 import compiler.edit.fieldreader
 import compiler.edit.ir
@@ -10,9 +13,12 @@ import compiler.edit.packedfields
 import compiler.edit.signaturecommand
 import compiler.edit.sourcegraph
 import tests.compiler.ir.boundscheck
+import tests.compiler.ir.instructiongraphs
 
+export const MAIN = "compiler.edit.entrycommand"
 export const ROOT = "compiler.edit.signaturecommand"
 export const ENTRY = ROOT .. ".locate"
+export const PAGE = ROOT .. ".pageSize"
 const LITTLE = "compiler.edit.fieldreader.little"
 export type Case = {
     data: string,
@@ -31,11 +37,17 @@ end
 
 local type Graphs = {[string]: control.Graph}
 
-local function check(graphs: Graphs, sample: Case): nil
+local function octets(input: string): {integer}
     local data: {integer} = {}
-    for i = 1, #sample.data do
-        data[i] = assert(sample.data:byte(i))
+    for i = 1, #input do
+        data[i] = assert(input:byte(i))
     end
+
+    return data
+end
+
+local function check(graphs: Graphs, sample: Case): nil
+    local data = octets(sample.data)
     local first, size, site = evaluator.evaluatePair(
         assert(graphs[ENTRY]),
         data,
@@ -75,6 +87,54 @@ export function cases(): {Case}
     }
 end
 
+local function main(at: integer, high: integer): string
+    return packedfields.words({0x80000028, 24, at, high, 0, 0})
+end
+
+export type Entry = {
+    data: string,
+    offset: integer,
+    start: integer?
+}
+
+export function entries(): {Entry}
+    local command = main(56, 0)
+    local image = header(1, 24) .. command .. PAYLOAD
+    local object = image:sub(1, 12) .. packedfields.word(1) .. image:sub(17)
+    local wrongSize = packedfields.words({0x80000028, 16, 48, 0})
+    local broken = packedfields.words({0x1b, 0})
+
+    return {
+        {data = image, offset = 0, start = 56},
+        {data = "abc" .. image, offset = 3, start = 59},
+        {data = header(2, 48) .. OTHER .. main(83, 0) .. PAYLOAD, offset = 0, start = 83},
+        {data = header(2, 48) .. main(80, 0) .. OTHER .. PAYLOAD, offset = 0, start = 80},
+        {data = image, offset = math.mininteger},
+        {data = image, offset = math.maxinteger},
+        {data = object, offset = 0},
+        {data = header(1, 24) .. OTHER .. PAYLOAD, offset = 0},
+        {data = header(1, 16) .. wrongSize .. PAYLOAD, offset = 0},
+        {data = header(2, 48) .. main(80, 0) .. main(81, 0) .. PAYLOAD, offset = 0},
+        {data = header(2, 32) .. main(64, 0) .. broken .. PAYLOAD, offset = 0},
+        {data = header(1, 24) .. main(55, 0) .. PAYLOAD, offset = 0},
+        {data = header(1, 24) .. main(60, 0) .. PAYLOAD, offset = 0},
+        {data = header(1, 24) .. main(56, 1) .. PAYLOAD, offset = 0},
+        {data = header(1, 24) .. main(56, 0xffffffff) .. PAYLOAD, offset = 0}
+    }
+end
+
+export function entry(): nil
+    local graphs = instructiongraphs.lower(MAIN, realmodules.capture(MAIN))
+    local graph = assert(graphs[MAIN .. ".locate"])
+    for _, sample in ipairs(entries()) do
+        local data = octets(sample.data)
+        local expected = sample.start or -1
+        assert(entrycommand.locate(sample.data, sample.offset) == expected)
+        local value, site = evaluator.evaluate(graph, 0, 0, unexpected, {data}, graphs, sample.offset)
+        assert(site == 0 and value == expected)
+    end
+end
+
 local function malformed(samples: {Case}): nil
     local image = samples[1].data
     local command = signature(48, 4)
@@ -109,6 +169,127 @@ local function malformed(samples: {Case}): nil
     end
 end
 
+local function big(fields: {integer}): string
+    local parts: {string} = {}
+    for i, field in ipairs(fields) do
+        parts[i] = string.char(field >> 24, field >> 16 & 255, field >> 8 & 255, field & 255)
+    end
+
+    return table.concat(parts)
+end
+
+-- One code page, with room for the two special slots before its hash.
+local function directory(limit: integer, format: integer): string
+    return string.rep("\0", limit) .. big({
+        0xfade0cc0,
+        250,
+        3,
+        0,
+        36,
+        2,
+        230,
+        0x10000,
+        242
+    }) .. big({
+        0xfade0c02,
+        194,
+        0x20400,
+        2,
+        162,
+        88,
+        2,
+        1,
+        limit,
+        format
+    }) .. string.rep("\0", 48) .. "nupp.edit\0" .. string.rep("\0", 96) .. big({0xfade0c01, 12, 0, 0xfade0b01, 8})
+end
+
+export function directories(): {Case}
+    local valid = directory(1, 0x2002000c)
+    return {
+        {data = valid, offset = 1, size = 4096},
+        {data = directory(5, 0x2002000e), offset = 5, size = 16384},
+        {data = valid:sub(1, #valid - 1), offset = 1, size = 0},
+        {data = directory(1, 0x2002000d), offset = 1, size = 0}
+    }
+end
+
+export function signingFixture(): (string, string)
+    local code = header(1, 16) .. signature(48, 250)
+    return code .. directory(#code, 0x2002000c):sub(#code + 1), code
+end
+
+local function patchPage(): nil
+    local image, code = signingFixture()
+    local changes: {adhoc.Range} = {{at = 8, data = "x"}, {at = 10, data = "y"}}
+    local signed = assert(adhoc.sign(image, changes))
+    assert(#changes == 3 and changes[3].at == #code + 198)
+    local edited = code:sub(1, 8) .. "x" .. code:sub(10, 10) .. "y" .. code:sub(12)
+    local digest = binary.digest(edited)
+    assert(#digest == 32 and digest == changes[3].data)
+    assert(signed == edited .. image:sub(49, 246) .. digest .. image:sub(279))
+    assert(not adhoc.sign(image .. "x", {}))
+end
+
+local function checkLayout(original: Graphs, reduced: Graphs): nil
+    local function verify(data: string, start: integer, expected: integer): nil
+        assert(signaturecommand.pageSize(data, start) == expected)
+        local bytes = octets(data)
+        for _, graphs in ipairs({original, reduced}) do
+            local value, site = evaluator.evaluate(assert(graphs[PAGE]), 0, 0, unexpected, {bytes}, graphs, start)
+            assert(site == 0 and value == expected)
+        end
+    end
+
+    for _, sample in ipairs(directories()) do
+        verify(sample.data, sample.offset, sample.size)
+    end
+    local data = directory(1, 0x2002000c)
+    assert(#data == 251 and signaturecommand.FIRST_HASH == 198)
+    verify(data, math.mininteger, 0)
+    verify(data, math.maxinteger, 0)
+    verify(data, #data, 0)
+    verify(data .. "\0\0", 1, 4096)
+    verify(directory(4097, 0x2002000c), 4097, 0)
+    for n = 0, #data - 1 do
+        assert(signaturecommand.pageSize(data:sub(1, n), 1) == 0)
+    end
+    -- Flip a byte in each checked field. Special slots and code hashes
+    -- are opaque here. The system verifier checks their contents.
+    for _, at in ipairs({
+        0,
+        4,
+        8,
+        12,
+        16,
+        20,
+        24,
+        28,
+        32,
+        36,
+        40,
+        44,
+        48,
+        52,
+        56,
+        60,
+        64,
+        68,
+        72,
+        124,
+        128,
+        133,
+        230,
+        234,
+        238,
+        242,
+        246
+    }) do
+        local i = 2 + at
+        verify(data:sub(1, i - 1) .. string.char(assert(data:byte(i)) ~ 255) .. data:sub(i + 1), 1, 0)
+    end
+end
+
 export function adoption(): nil
     local declarations = modules.resolve(ROOT, sources())
     local signatures: ir.Signatures = {}
@@ -126,6 +307,9 @@ export function adoption(): nil
         control.verify(smaller, signatures)
         original[d.name], reduced[d.name] = g, smaller
     end
+    assert(signatures[PAGE] == control.OFFSET)
+    checkLayout(original, reduced)
+    patchPage()
     local samples = cases()
     local image = samples[1].data
     assert(fieldreader.little(image, 32) == 0x1d and fieldreader.little(image, 40) == 48)

@@ -1,23 +1,91 @@
+import assert
+import bench.realmodules
+import compiler.edit.evaluator
+import compiler.edit.modules
 import compiler.edit.names
+import compiler.edit.tokenrows
+import tests.compiler.ir.mapgraphs
 import compiler.edit.source
 import compiler.edit.tokenarena
 import compiler.edit.tokens
 import compiler.edit.workspace
 
+export const ROOT = "lexclient"
+export const LOOKAHEAD = ROOT .. ".lookahead"
+const CLIENT = [[import compiler.edit.tokenrows
+
+export function lookahead(id: i64): i64
+    local rows = tokenrows.new()
+    local one = tokenrows.append(rows, tokenrows.WORD, 0, 4, id)
+    local missing = tokenrows.lookup(rows, 2)
+    local last = tokenrows.append(rows, tokenrows.EOF, 4, 4, 0)
+    local removed = tokenrows.missingName(rows, 0, last, 0)
+    local repeated = tokenrows.missingName(rows, 0, last, id)
+    local tail = tokenrows.missingName(rows, one, last, 0)
+    assert(removed == id and repeated == 0 and tail == 0)
+    local after = tokenrows.lookup(rows, 300)
+    local earlier = tokenrows.lookup(rows, 1)
+    return one + missing + last + after + earlier
+end]]
+
+export function sources(): modules.Sources
+    local files = realmodules.capture("compiler.edit.tokenrows")
+    files[ROOT] = CLIENT
+    return files
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function columns(): nil
+    local rows = tokenrows.new()
+    assert(tokenrows.lookup(rows, 1) == 0)
+    assert(tokenrows.append(rows, tokenrows.WORD, 0, 4, 17) == 1)
+    assert.raises(function()
+        tokenrows.append(rows, tokenrows.NUMBER, 3, 4, 0)
+    end)
+    assert.raises(function()
+        tokenrows.append(rows, tokenrows.WORD, 4, 5, 0)
+    end)
+    assert(tokenrows.lookup(rows, 2) == 0)
+    assert(tokenrows.append(rows, tokenrows.COMMENT_ERROR, 8, 8, 0) == 2)
+    assert(tokenrows.lookup(rows, 300) == 2 and tokenrows.lookup(rows, 1) == 1)
+    assert.raises(function()
+        tokenrows.append(rows, tokenrows.EOF, 8, 8, 0)
+    end)
+    assert(#rows.kinds == 2 and #rows.starts == 2 and #rows.stops == 2 and #rows.nameIds == 2)
+
+    local files = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local graphs = mapgraphs.resolve(ROOT, files, revision)
+    local caller = assert(graphs[LOOKAHEAD])
+    local result, at = evaluator.evaluate(caller, 17, 0, unexpected, nil, graphs)
+    assert(result == 6 and at == 0)
+    local _, failure = evaluator.evaluate(caller, 0, 0, unexpected, nil, graphs)
+    assert(failure ~= 0)
+    workspace.close(work)
+end
+
 local function nameIds(): nil
     local pool = names.new()
     local strings: {string} = {"", "name", "name\0", "name\0x", "é", "e" .. string.char(204, 129)}
     for i, text in ipairs(strings) do
-        assert(names.intern(pool, text) == i and pool.values[i] == text)
+        assert(names.intern(text, pool) == i)
     end
+    local packed = table.concat(pool, ",")
     for i = #strings, 1, -1 do
         local text = strings[i]
-        assert(names.intern(pool, text) == i and pool.ids[text] == i)
+        assert(names.intern(text, pool) == i)
     end
-    assert(#pool.values == #strings)
+    assert(table.concat(pool, ",") == packed)
+    assert(names.lookup("absent", pool) == 0)
+    assert(names.lookup("name\0", pool) == 3)
+    assert(table.concat(pool, ",") == packed)
     local other = names.new()
-    assert(other ~= pool and names.intern(other, "name\0x") == 1)
-    assert(pool.ids["name\0x"] == 4 and other.values[1] == "name\0x")
+    assert(other ~= pool and names.intern("name\0x", other) == 1)
+    assert(names.intern("name\0x", pool) == 4 and names.intern("name\0x", other) == 1)
 end
 
 local function token(
@@ -39,24 +107,26 @@ local function scanners(): nil
     local firstQuote = assert(text:find(quoted, 1, true))
     local lastName = assert(text:find("name", firstQuote + #quoted, true))
     token(arena, 1, "name", 1, nil, 5)
-    assert(#arena.kinds == 1)
+    assert(#arena.rows.kinds == 1)
     token(arena, 1, "name", 1, nil, 5)
-    assert(#arena.kinds == 1)
+    assert(#arena.rows.kinds == 1)
     token(arena, 3, "name", lastName, nil, lastName + 4)
     token(arena, 2, quoted, firstQuote, "name\0é", firstQuote + #quoted)
-    assert(#arena.kinds == 3)
-    assert(arena.starts[2] == firstQuote - 1 and arena.stops[2] == firstQuote + #quoted - 1)
-    local id = arena.nameIds[1]
-    assert(id > 0 and arena.nameIds[3] == id and arena.pool.values[id] == "name")
+    assert(#arena.rows.kinds == 3)
+    assert(arena.rows.starts[2] == firstQuote - 1 and arena.rows.stops[2] == firstQuote + #quoted - 1)
+    local id = arena.rows.nameIds[1]
+    assert(id > 0 and arena.rows.nameIds[3] == id and arena.values[id] == "name")
     token(arena, 4, "", #text + 1, nil, #text + 1)
     token(arena, 40, "", #text + 1, nil, #text + 1)
     token(arena, 2, quoted, firstQuote, "name\0é", firstQuote + #quoted)
-    assert(#arena.kinds == 4)
+    assert(#arena.rows.kinds == 4)
 
     local empty = tokenarena.new("")
-    assert(not pcall(tokenarena.read, empty, 0))
+    assert.raises(function()
+        tokenarena.read(empty, 0)
+    end)
     token(empty, 2, "", 1, nil, 1)
-    assert(#empty.kinds == 1)
+    assert(#empty.rows.kinds == 1)
 
     local function bad(input: string, at: integer, contains: string): nil
         local broken = tokenarena.new(input)
@@ -65,7 +135,7 @@ local function scanners(): nil
             local raw, first, literal, after, message = tokenarena.read(broken, ordinal)
             assert(raw == "" and first == at and after == at and literal == nil)
             assert(message and message:find(contains, 1, true))
-            assert(#broken.kinds == 2)
+            assert(#broken.rows.kinds == 2)
         end
         token(broken, 1, "a", 1, nil, 2)
     end
@@ -77,23 +147,110 @@ end
 
 local function cursors(): nil
     local c = tokens.cursor("first --[[comment]] second")
-    tokens.advance(c)
+    tokens.skip(c)
     local look = tokens.lookahead(c)
-    tokens.advance(look)
-    assert(c.ordinal == 1 and c.token.text == "first")
-    assert(look.ordinal == 2 and look.token.text == "second")
-    assert(look.arena == c.arena and #c.arena.kinds == 2)
+    tokens.skip(look)
+    assert(c.ordinal == 1 and c.text == "first")
+    assert(look.ordinal == 2 and look.text == "second")
+    assert(look.arena == c.arena and #c.arena.rows.kinds == 2)
     local again = tokens.lookahead(c)
-    tokens.advance(again)
-    assert(again.token.at == look.token.at and #c.arena.kinds == 2)
+    tokens.skip(again)
+    assert(again.at == look.at and #c.arena.rows.kinds == 2)
     tokens.accept(c, look)
-    assert(c.ordinal == 2 and c.token.text == "second")
+    assert(c.ordinal == 2 and c.text == "second")
     local other = tokens.cursor(c.source)
-    assert(not pcall(tokens.accept, other, look))
-    assert(other.ordinal == 0 and #other.arena.kinds == 0)
-    tokens.advance(c)
-    tokens.advance(c)
-    assert(c.ordinal == 3 and #c.arena.kinds == 3)
+    assert.raises(function()
+        tokens.accept(other, look)
+    end)
+    assert(other.ordinal == 0 and #other.arena.rows.kinds == 0)
+    tokens.skip(c)
+    tokens.skip(c)
+    assert(c.ordinal == 3 and #c.arena.rows.kinds == 3)
+
+    local quoted = tokens.cursor([["a" name "b"]])
+    tokens.skip(quoted)
+    local saved = tokens.advance(quoted)
+    assert(quoted.text == "name" and quoted.literal == nil)
+    local peek = tokens.lookahead(quoted)
+    tokens.skip(peek)
+    assert(quoted.literal == nil and peek.literal == "b")
+    tokens.accept(quoted, peek)
+    assert(quoted.literal == "b" and quoted.at == 10)
+    tokens.position(quoted, 2)
+    assert(quoted.literal == nil and quoted.at == 5 and quoted.text == "name")
+    assert(saved.literal == "a" and saved.at == 1 and saved.text == [["a"]])
+end
+
+local function edits(): nil
+    local function compare(old: tokenarena.Arena, text: string): tokenarena.Arena
+        local fresh = tokenarena.new(text)
+        local edited = tokenarena.edit(old, text)
+        local i: integer = 1
+        while true do
+            local raw, at, value, after, failure = tokenarena.read(fresh, i)
+            local nextRaw, nextAt, nextValue, nextAfter, nextFailure = tokenarena.read(edited, i)
+            assert(raw == nextRaw and at == nextAt and value == nextValue)
+            assert(after == nextAfter and failure == nextFailure)
+            assert(edited.rows.kinds[i] == fresh.rows.kinds[i] and edited.rows.nameIds[i] == fresh.rows.nameIds[i])
+            if fresh.rows.kinds[i] >= tokenrows.EOF then
+                break
+            end
+            i += 1
+        end
+        assert(table.concat(edited.pool, ",") == table.concat(fresh.pool, ","))
+        assert(#edited.values == #fresh.values)
+        for key, name in ipairs(fresh.values) do
+            assert(edited.values[key] == name)
+        end
+
+        return edited
+    end
+
+    -- These words share the first byte and length. The same slot
+    -- can alternate between two IDs and edits can reverse their order.
+    local original = compare(tokenarena.new(""), "alpha alpha apple apple alpha")
+    local swapped = compare(original, "apple alpha apple apple alpha")
+    assert(table.concat(original.rows.nameIds, ",") == "1,1,2,2,1,0")
+    assert(table.concat(swapped.rows.nameIds, ",") == "1,2,1,1,2,0")
+    assert(swapped.values[1] == "apple" and original.values[1] == "alpha")
+    assert(next(original.recent) == nil and next(swapped.recent) == nil)
+
+    local text = [[a + b - 1 + "é" + b + a]]
+    local first = compare(tokenarena.new(""), text)
+    local numeric = compare(first, [[a + b - 100 + "é" + b + a]])
+    assert(numeric.pool == first.pool and numeric.values == first.values and numeric.rows ~= first.rows)
+    local replaced = compare(first, [[a + b - 1 + "é" + a + a]])
+    local deleted = compare(first, [[a + b - 1 + "é" + a]])
+    local inserted = compare(first, [[a + b - 1 + b + "é" + b + a]])
+    local rescanned = compare(first, [[a + b+1 + "é" + b + a]])
+    for _, same in ipairs({replaced, deleted, inserted, rescanned}) do
+        assert(same.pool == first.pool and same.values == first.values)
+    end
+    local reordered = compare(first, [[b + a - 1 + "é" + b + a]])
+    assert(reordered.pool ~= first.pool and reordered.values[1] == "b")
+    local changed = compare(inserted, [[a + b - 1 + x + "é" + b + a]])
+    assert(changed.pool ~= first.pool and #first.values == 2)
+    local renamed = compare(numeric, [[a + c - 100 + "é" + b + a]])
+    assert(renamed.pool ~= first.pool and renamed.values ~= first.values)
+    local removed = compare(first, [[a + 5 - 1 + "é" + b + a]])
+    assert(removed.pool ~= first.pool)
+    local tail = tokenarena.edit(numeric, numeric.text .. " + last")
+    assert(tail.pool ~= first.pool)
+    tokenarena.read(tail, 100)
+    assert(#tail.values == 3 and tail.values[3] == "last" and #first.values == 2)
+    local second = compare(first, [[a + c - 100 + "é" + b + a]])
+    assert(second.reused >= 5 and second.values[2] == "c" and second.values[3] == "b")
+    assert(first.values[2] == "b" and #first.values == 2)
+    compare(second, text)
+    compare(first, "")
+    compare(first, "a -- b - 1\n+ b + a")
+    compare(first, "a --[[ b - 1 + \"é\" + b + a")
+    compare(first, [[a + b - 1 + "é + b + a]])
+    compare(first, [[ax + b - 1 + "é" + b + a]])
+    compare(first, [[a + b - 1 + "é" + b + ax]])
+    local operators = compare(first, "abc < 0 + 1 + z")
+    compare(operators, "abc <= 0x10 + 1 + z")
+    compare(operators, "abc << 0 + 1 + z")
 end
 
 local function revisions(): nil
@@ -123,12 +280,15 @@ end]]
     local editedText = program:gsub("BIAS %+ 1", "BIAS + 2")
     local edited = assert(workspace.edit(work, root, editedText))
     local second = assert(work.units[root]).syntax.arena
-    assert(second ~= first and second.pool ~= first.pool)
+    assert(second ~= first and second.pool == first.pool and second.values == first.values)
+    assert(second.reused > 0 and second.reused < #second.rows.kinds)
     assert(assert(work.units.model).syntax.arena == dependency)
     assert(second.text == editedText and first.text == program)
 
     local units = work.units
-    assert(not pcall(workspace.edit, work, root, program .. "\n--[[not closed"))
+    assert.raises(function()
+        workspace.edit(work, root, program .. "\n--[[not closed")
+    end)
     assert(work.current == edited and work.units == units)
     assert(assert(work.units[root]).syntax.arena == second and assert(work.units.model).syntax.arena == dependency)
     token(first, 1, "import", 1, nil, 7)
@@ -142,8 +302,10 @@ end]]
 end
 
 export function adoption(): nil
+    columns()
     nameIds()
     scanners()
+    edits()
     cursors()
     revisions()
 end

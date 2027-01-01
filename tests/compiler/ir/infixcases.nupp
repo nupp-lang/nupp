@@ -1,3 +1,4 @@
+import assert
 import compiler.edit.bounds
 import compiler.edit.control
 import compiler.edit.evaluator
@@ -114,7 +115,9 @@ export function constants(): nil
         string.rep("(", 33) .. "x" .. string.rep(")", 33),
         string.rep("x + ", 64) .. "y"
     }) do
-        assert(not pcall(workspace.edit, w, "app", program("return " .. expr)), expr)
+        assert.raises(function()
+            workspace.edit(w, "app", program("return " .. expr))
+        end)
         assert(w.current == restored)
     end
     workspace.close(w)

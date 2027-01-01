@@ -8,8 +8,8 @@ through on the first field that turns out to be the wrong shape, and every
 message names the path to what was wrong -- `build.targets.nupp.compiler.entries[2]`
 -- because that is what the author has to go and edit.
 ]]
+import compiler.filepath
 import nupp.compiler.check
-import nupp.compiler.fs
 import nupp.compiler.native
 import nupp.compiler.packagemanifest
 import nupp.tools.build.projectgraph
@@ -22,7 +22,7 @@ import nupp.compiler.check.fixits
 import nupp.core.builtinclosure
 import nupp.compiler.edition
 
-local join = fs.join
+local join = filepath.join
 
 --[[
 The manifest's shape, as the checks below hold it to.
@@ -1550,7 +1550,7 @@ export function diagnose(source: string, path: string): {diagnostic.Diagnostic}
     local loaded, refused = packagemanifest.parse(source, path)
     local message, at = refused and refused.message, refused and refused.at
     if loaded ~= nil then
-        local filename = fs.basename(path)
+        local filename = filepath.basename(path)
         local valid, err = validateManifest(loaded.config as Config, filename)
         if valid then
             return {}
@@ -1573,9 +1573,9 @@ local function read(root: string): (Config?, string?)
         return nil, "nupp: " .. tostring(loadErr)
     end
     local config = loaded.config as Config
-    local valid, err = validateManifest(config, fs.basename(path))
+    local valid, err = validateManifest(config, filepath.basename(path))
     if not valid then
-        local where = writtenAt(tostring(err), fs.basename(path), loaded.positions)
+        local where = writtenAt(tostring(err), filepath.basename(path), loaded.positions)
         return nil, "nupp: " .. (
             where and packagemanifest.described(path, tostring(err), loaded.source, where) or tostring(err)
         )

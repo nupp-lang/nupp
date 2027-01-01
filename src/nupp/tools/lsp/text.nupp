@@ -7,9 +7,14 @@ be needed. Incremental edits arrive as replaced ranges, and a reply that says
 what changed needs the smallest run of lines that differ.
 ]]
 
--- A type and nothing else, so this module loads without the lexer and the
--- command line can convert positions and URIs without paying for the compiler.
-import nupp.compiler.syntax.lexer.{Token}
+import compiler.edit.keywords
+import compiler.edit.nameguards
+
+--- The lexical check shared by the rename command and the language server.
+--- Contextual words can be names. Binding conflicts depend on the document.
+export function validRename(name: string): boolean
+    return nameguards.identifier(name) and not keywords.reserved(name)
+end
 
 --- A position as the protocol counts it: zero-based lines, and a character
 --- offset in UTF-16 code units rather than the bytes the lexer works in.
@@ -170,7 +175,10 @@ export function spanRange(source: string, from: number, to: number): Range
     return {start = positionAtOffset(source, from), ["end"] = positionAtOffset(source, to)}
 end
 
-export function tokenRange(source: string, tok: Token): Range
+export function tokenRange(source: string, tok: {
+    offset: integer,
+    text: string
+}): Range
     return spanRange(source, tok.offset, tok.offset + #tok.text)
 end
 

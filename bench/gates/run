@@ -25,7 +25,7 @@ die() {
 # it is rebuilt only when a source is newer than the binary.
 main() {
     binary="$HERE/build/gates"
-    if [ ! -x "$binary" ] || [ -n "$(find "$HERE/src" "$HERE/nupp.lua" -newer "$binary" | head -n 1)" ]; then
+    if [ ! -x "$binary" ] || [ -n "$(find "$HERE/src" "$HERE/package.nupp" "$HERE/nupp.lua" -newer "$binary" | head -n 1)" ]; then
         (cd "$HERE" && "$ROOT/bin/nupp" build >&2) || die "the harness does not build"
     fi
     "$binary" "$@"

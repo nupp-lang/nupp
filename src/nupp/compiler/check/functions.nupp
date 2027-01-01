@@ -11,6 +11,7 @@ import nupp.compiler.types.relations
 import nupp.compiler.syntax.cst
 import nupp.compiler.syntax.syntaxview
 import nupp.compiler.apiidentity
+import nupp.compiler.check.errorresults
 import nupp.compiler.check.membersoutside
 import nupp.compiler.types.generics
 import nupp.compiler.types
@@ -1545,7 +1546,7 @@ export function install(c: Checker): StatHandlers
         local annotated = nil
         local retPack
         if syntaxreads.field(view, body, "returnPack") then
-            retPack = c.resolvePack(syntaxreads.field(view, body, "returnPack"))
+            retPack = errorresults.correlate(c, c.resolvePack(syntaxreads.field(view, body, "returnPack")))
             annotated = {}
             for j, resultT in ipairs(syntaxreads.items(view, retPack.head)) do
                 annotated[j], rets[j] = resultT, resultT
@@ -2378,7 +2379,7 @@ export function install(c: Checker): StatHandlers
         )
         local retPack = body
             and syntaxreads.field(view, body, "returnPack")
-            and c.resolvePack(syntaxreads.field(view, body, "returnPack"))
+            and errorresults.correlate(c, c.resolvePack(syntaxreads.field(view, body, "returnPack")))
             or types.pack({}, {kind = "unknown", type = types.any})
         -- A hoisted method publishes this signature before its body is checked, so the
         -- terminal a result inherits has to be settled here too. Otherwise a caller

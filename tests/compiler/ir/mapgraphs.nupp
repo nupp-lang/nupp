@@ -2,6 +2,7 @@
 import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.ir
+import compiler.edit.graphinputs
 import compiler.edit.modules
 import compiler.edit.session
 import compiler.edit.sourcegraph
@@ -21,15 +22,19 @@ export function resolve(
         masks[d.name] = callabi.parameterMask(d)
         if d.recordResult then
             records[d.name] = assert(d.recordResult)
-        elseif leaves[d.name] == control.RECORD_CALL
-            or leaves[d.name] == control.WIDE_RECORD_CALL
+        elseif control.takesRecord(leaves[d.name])
             or leaves[d.name] == callabi.RECORD_PREDICATE
             or leaves[d.name] == callabi.OPTIONAL_RECORD
         then
-            records[d.name] = assert(assert(d.recordKeys)[1])
+            local keys = assert(d.recordKeys)
+            records[d.name] = keys[2] and graphinputs.pairKey(keys[1], keys[2]) or assert(keys[1])
         end
     end
     for slot, d in ipairs(declarations) do
+        if d.textInput then
+            ir.verify(ir.check(d.source, d, leaves), leaves)
+            continue
+        end
         local graph = sourcegraph.lower(d, leaves, nil, masks, records)
         assert(graph.slot == slot and revision.entries[slot].name == d.name)
         control.verify(graph, leaves)

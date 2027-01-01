@@ -1,3 +1,4 @@
+import assert
 import bench.realmodules
 import compiler.edit.callabi
 import compiler.edit.control
@@ -89,15 +90,12 @@ export function boundaries(): nil
 
     local cursor = tokens.cursor(" \"é\"_end")
     assert(tokens.advance(cursor).text == "")
-    assert(cursor.token.text == "\"é\"" and cursor.token.literal == "é" and cursor.token.at == 2)
+    assert(cursor.text == "\"é\"" and cursor.literal == "é" and cursor.at == 2)
     assert(tokens.advance(cursor).literal == "é")
-    assert(
-        cursor.token.text == "_end"
-        and cursor.token.at == 6
-        and cursor.ordinal == 2
-        and cursor.token.at + #cursor.token.text == 10
-    )
+    assert(cursor.text == "_end" and cursor.at == 6 and cursor.ordinal == 2 and cursor.at + #cursor.text == 10)
 
-    local ok, reason = pcall(source.parse, "\n  --[[unclosed")
-    assert(not ok and tostring(reason):find("2:3: unterminated block comment", 1, true))
+    local reason = assert.raises(function()
+        source.parse("\n  --[[unclosed")
+    end)
+    assert(tostring(reason):find("2:3: unterminated block comment", 1, true))
 end

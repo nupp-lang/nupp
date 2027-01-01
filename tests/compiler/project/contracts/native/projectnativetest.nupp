@@ -1,3 +1,5 @@
+import compiler.filepath
+
 local loader: any = require
 local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
@@ -41,7 +43,7 @@ local function builtBundle(dir: any): (any, any)
     local state = assert(fixture.json.decode(fixture.read(dir .. "/out/.nupp-state.json")))
     for path in pairs(state.outputs) do
         if path:match("%.core/%x+/[^/]+%.bundle$") then
-            return fs.join(dir, path), state
+            return filepath.join(dir, path), state
         end
     end
 
@@ -89,7 +91,7 @@ export function answer(): integer
 end
 ]],
     })
-    local app = fs.join(root, "app")
+    local app = filepath.join(root, "app")
 
     local function buildAndRun(expected: any): any
         local produced, diagnostics = {}, {}
@@ -102,16 +104,16 @@ end
             diagnostics[1] and diagnostics[1].message
         )
         local artifact = assert(produced.artifact, "missing packaged executable")
-        local status, output = process.capture({fs.join(app, artifact)}, {cwd = root})
+        local status, output = process.capture({filepath.join(app, artifact)}, {cwd = root})
         testAssert.eq(status, 0, output)
         testAssert.eq(output, expected .. "\n")
     end
 
     local ok, problem = pcall(function()
-        compileLibrary(fs.join(root, "model"), "0")
+        compileLibrary(filepath.join(root, "model"), "0")
         buildAndRun("42")
         buildAndRun("42")
-        local model = fs.join(root, "model/src/model.nupp")
+        local model = filepath.join(root, "model/src/model.nupp")
         fixture.write(model, (fixture.read(model):gsub("return 40", "return 45")))
         buildAndRun("47")
     end)
@@ -140,7 +142,7 @@ export function add(a: int32, b: int32): int32 return physics_add(a, b) end
     testAssert.eq(fixture.project.build(dir), 0)
     local executable = dir .. "/dist/app" .. (hostSystem == "windows" and ".exe" or "")
     local bundle = builtBundle(dir)
-    local sidecar = fs.join(fs.dirname(bundle), "lib/" .. fixture.libraryName("physics"))
+    local sidecar = filepath.join(filepath.dirname(bundle), "lib/" .. fixture.libraryName("physics"))
     assert(fixture.exists(sidecar), "missing project sidecar at " .. sidecar)
     local code, output = process.capture({executable}, {cwd = dir})
     testAssert.eq(code, 0, output)
@@ -277,8 +279,11 @@ function M.logicalLibrariesStageTheirUsedClosureAndRefreshChangedFiles(): nil
     end
 
     local staged = stage()
-    assert(staged[fs.join(dir, "out/lib/" .. physics)], "the used library is staged")
-    assert(staged[fs.join(dir, "out/lib/" .. helper)], "a used companion is staged through a cyclic dependency closure")
+    assert(staged[filepath.join(dir, "out/lib/" .. physics)], "the used library is staged")
+    assert(
+        staged[filepath.join(dir, "out/lib/" .. helper)],
+        "a used companion is staged through a cyclic dependency closure"
+    )
     assert(not fixture.exists(dir .. "/out/lib/" .. fixture.libraryName("unused")), "an unused library is not staged")
     local before = libraries.input(bindings, {"physics"}, digest)
     testAssert.eq(libraries.input(bindings, {"physics"}, digest), before, "unchanged native bytes keep the input")

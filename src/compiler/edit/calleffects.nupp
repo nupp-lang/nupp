@@ -4,6 +4,7 @@ import compiler.edit.arithmetic
 import compiler.edit.callabi
 import compiler.edit.control
 import compiler.edit.ir
+import compiler.edit.removed
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.tokens
@@ -72,13 +73,8 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee
-            and (known[callee.text] == control.RECORD_RESULT or known[callee.text] == control.MANAGED_RESULT)
-            and not a.recordResult
-        then
+        if callee and control.recordProducer(known[callee.text]) and not a.recordResult then
             tokens.reject(d.source, callee.at, "owned records require an inferred local binding")
-        elseif callee and known[callee.text] == control.SPAN_BYTES then
-            tokens.reject(d.source, callee.at, "calls returning bytes from a span are unsupported")
         elseif callee and a.region then
             local signature = known[callee.text]
             local called = effects[callee.text] or 0
@@ -90,22 +86,13 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
             end
             flags = flags | called
             growth = true
-        elseif callee
-            and (
-                a.recordCall
-                or known[callee.text] == control.RECORD_CALL
-                or known[callee.text] == control.WIDE_RECORD_CALL
-            )
-        then
+        elseif callee and (a.recordCall or control.takesRecord(known[callee.text])) then
             local called = effects[callee.text] or 0
-            local wideRecord = #a.args == 5
-            local signature = wideRecord and control.WIDE_RECORD_CALL or control.RECORD_CALL
             if not a.recordCall
-                or known[callee.text] ~= signature
+                or known[callee.text] ~= control.recordHelper(#a.args, a.recordPair)
                 or not a.ownedRecordCall and not d.recordKeys
-                or a.kind ~= "bind"
+                or (a.kind ~= "bind" and a.kind ~= "call")
                 or a.unpack
-                or not wideRecord and #a.args ~= 1
                 or a.span
                 or a.byteView
                 or a.scan
@@ -130,21 +117,36 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 if a.recordResult then
                     if d.suspended
                         or not synchronous
-                        or #a.args ~= (a.managedResult and 2 or 1)
+                        or #a.args ~= (
+                            signature == control.EMPTY_RECORD and 0 or (a.managedResult or a.textField) and 2 or 1
+                        )
                         or a.unpack
-                        or signature ~= (a.managedResult and control.MANAGED_RESULT or control.RECORD_RESULT)
+                        or signature ~= control.recordSignature(a.managedResult, a.textField)
                         or index.recordInputs[name] ~= a.recordResult
                         or index.recordSizes[name] ~= a.recordSize
                     then
                         tokens.reject(d.source, callee.at, "expected a synchronous owned record producer")
                     end
+                elseif a.stringResult then
+                    if not d.textReader
+                        or not synchronous
+                        or signature ~= control.TEXT_UNARY and signature ~= control.TEXT_RANGE
+                        or #a.args ~= (signature == control.TEXT_RANGE and 3 or 1)
+                        or a.unpack
+                    then
+                        tokens.reject(d.source, callee.at, "expected a matching synchronous string producer")
+                    end
                 elseif a.immutable or bytesPair then
-                    local snapshot = signature == control.BYTES_RESULT
+                    local sized = signature == control.SPAN_BYTES or signature == control.SPAN_WORD_BYTES
+                    local span = sized or signature == control.WHOLE_SPAN_BYTES
+                    local snapshot = span
+                        or signature == control.BYTES_RESULT
                         or signature == control.WORD_BYTES
                         or signature == control.SCALAR_BYTES
                     if d.suspended
                         or not synchronous
-                        or #a.args ~= 1
+                        or span and not d.byteSpan
+                        or #a.args ~= (sized and 2 or 1)
                         or a.unpack and signature ~= control.BYTES_PAIR
                         or not a.unpack and not snapshot
                     then
@@ -179,7 +181,8 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 end
                 growth = true
             elseif a.scan then
-                local signature = a.decode and control.DECODE
+                local signature = a.wordDestination and control.WORD_DESTINATION_PAIR
+                    or a.decode and control.DECODE
                     or a.args[3] and control.SCAN_RANGE
                     or a.unpack and control.SCAN_PAIR
                     or a.scanMiss and control.SCAN
@@ -187,7 +190,8 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                     or control.OFFSET
                 if not d.byteSpan or not synchronous or known[name] ~= signature then
                     local returns = a.unpack and "(i64?, i64)" or a.scanMiss and "i64?" or "i64"
-                    local inputs = a.decode and "(Span<u8>, Array<u8>, i64)"
+                    local inputs = a.wordDestination and "(Span<u8>, Array<i64>, i64)"
+                        or a.decode and "(Span<u8>, Array<u8>, i64)"
                         or a.args[3] and "(Span<u8>, i64, i64)"
                         or "(Span<u8>, i64)"
                     tokens.reject(d.source, callee.at, "expected a " .. inputs .. " helper returning " .. returns)
@@ -205,6 +209,11 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                         callee.at,
                         "expected a synchronous Array<i64> pair helper matching the arguments"
                     )
+                end
+                growth = true
+            elseif a.byteCall and known[name] == control.SPAN_WRITE then
+                if not d.byteSpan or not synchronous or #a.args ~= 2 or a.unpack then
+                    tokens.reject(d.source, callee.at, "expected a synchronous (Span<u8>, Array<i64>) helper")
                 end
                 growth = true
             elseif a.byteCall then
@@ -237,6 +246,9 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 and not (d.structured and (not wide or d.byteSpan) and effects[callee.text] == FRAMED)
             )
         then
+            if known[callee.text] == nil and removed.name(callee.text) then
+                tokens.reject(d.source, callee.at, removed.unknown("function", callee.text))
+            end
             tokens.reject(d.source, callee.at, "expected a non-failing unary leaf " .. callee.text)
         end
         if a.kind == "push" then
@@ -270,6 +282,8 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
     end
     for _, s in ipairs(d.body) do
         if s.op == "publish"
+            or s.op == "digest"
+            or s.op == "readSource"
             or arithmetic.classify(s.op) ~= nil
             or mayFail(s.left)
             or mayFail(s.right)

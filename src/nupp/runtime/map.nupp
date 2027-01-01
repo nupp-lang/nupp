@@ -122,6 +122,22 @@ function HashMap.clear(self): nil
     hashentries.clear(self._slots)
 end
 
+--- The value of `key`, which `make` makes and the map stores first when it doesn't
+--- hold the key. `make` is called with the key, once, and only then: a key the
+--- map holds costs one lookup. A `make` that raises stores nothing.
+function HashMap.getorinsert(self, key: K, make: function(K): V): V
+    local slots = self.slots
+    local at = hashentries.place(slots, key)
+    if at ~= nil then
+        return slots.values[at] as V
+    end
+    local made = make(key)
+    -- `make` may have changed the map, so the key is placed again.
+    hashentries.put(slots, key, made, "a map key")
+
+    return made
+end
+
 --- The map of `count` keys and their values, side by side in two lists, which gives a
 --- key listed twice its later value: what the compiler writes for a long literal.
 export function of(keys: {any}, values: {any}, count: integer): any

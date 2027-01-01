@@ -71,7 +71,7 @@ function M.rejectsDocblocksNamingMissingParameters(): nil
         )
     )
     assert(#diags == 1 and diags[1].code == "NUPP1007", "misspelled @param did not report NUPP1007")
-    assert(diags[1].message:find("valeu", 1, true), diags[1].message)
+    assert.contains(diags[1].message, "valeu")
 end
 
 function M.acceptsTheContextualSelfParameterInFunctionTypes(): nil

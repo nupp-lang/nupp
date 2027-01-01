@@ -1,0 +1,66 @@
+-- A bounded counting sort. Each weight has a chain of jobs in source
+-- order. Reuse a job's link for its worker number after taking the job.
+import compiler.edit.capacity
+
+export const MAX_BATCH: integer = 128
+-- One bucket per operation and block up to the structured graph limits.
+-- A larger scalar body still runs. It joins the most expensive bucket.
+const MAX_WEIGHT = 1280
+
+export function distribute(weights: {integer}, workers: integer): {integer}
+    assert(workers >= 1 and workers <= capacity.WORKERS)
+    assert(#weights <= workers * MAX_BATCH)
+    local heads: {integer} = {}
+    local assignments: {integer} = {}
+    local loads: {integer} = {}
+    local counts: {integer} = {}
+    local i: integer = 0
+    while i < workers do
+        loads[#loads + 1] = 0
+        counts[#counts + 1] = 0
+        i += 1
+    end
+    i = 0
+    while i < #weights do
+        assignments[#assignments + 1] = 0
+        i += 1
+    end
+    while i > 0 do
+        i -= 1
+        local weight = weights[i + 1]
+        assert(weight > 0)
+        if weight > MAX_WEIGHT then
+            weight = MAX_WEIGHT
+        end
+        while #heads <= weight do
+            heads[#heads + 1] = 0
+        end
+        local head = heads[weight + 1]
+        assignments[i + 1] = head
+        heads[weight + 1] = i + 1
+    end
+    local size = #heads
+    while size > 0 do
+        size -= 1
+        local job = heads[size + 1]
+        while job > 0 do
+            local best: integer = 0
+            local other: integer = 1
+            while other < workers do
+                if counts[other + 1] < MAX_BATCH then
+                    if counts[best + 1] == MAX_BATCH or loads[other + 1] < loads[best + 1] then
+                        best = other
+                    end
+                end
+                other += 1
+            end
+            counts[best + 1] = counts[best + 1] + 1
+            loads[best + 1] = loads[best + 1] + size
+            local slot = job - 1
+            job = assignments[slot + 1]
+            assignments[slot + 1] = best
+        end
+    end
+
+    return assignments
+end

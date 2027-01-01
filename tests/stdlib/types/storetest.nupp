@@ -46,7 +46,7 @@ end
 local function raises(body: any, needle: any)
     local ok, why = pcall(body)
     assert(not ok, "expected a raise")
-    assert(tostring(why):find(needle, 1, true) ~= nil, "unexpected message: " .. tostring(why))
+    assert.contains(tostring(why), needle, "unexpected message: " .. tostring(why))
 end
 
 -- Runtime -------------------------------------------------------------------

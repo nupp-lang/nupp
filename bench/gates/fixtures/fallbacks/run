@@ -49,7 +49,7 @@ def hot_share():
     """The share that makes a function hot, as the gate's rule has it."""
     rule = (ROOT / "bench/gates/src/gates/fallbacks.nupp").read_text()
 
-    return float(re.search(r"HOT_SHARE: number = ([0-9.]+)", rule).group(1))
+    return float(re.search(r"HOT_SHARE: f64 = ([0-9.]+)", rule).group(1))
 
 
 def rows(path):
@@ -70,7 +70,7 @@ def programs():
 
 
 def build():
-    subprocess.run([str(NUPP), "build"], cwd=HERE, check=True, stdout=sys.stderr)
+    subprocess.run([str(NUPP), "build"], cwd=ROOT / "bench", check=True, stdout=sys.stderr)
 
     return HERE / "build/gateprofile"
 
@@ -85,10 +85,10 @@ def profile(binary, fixture, name, size):
     for site, count in answer["samples"].items():
         file, line = site.rsplit(":", 1)
         path = Path(file)
-        # The profiler's own sources are named from this directory, and the
+        # The profiler's own sources are named from bench/, and the
         # standard library's from the root.
-        if not path.is_absolute() and (HERE / path).is_file():
-            path = HERE / path
+        if not path.is_absolute() and (ROOT / "bench" / path).is_file():
+            path = ROOT / "bench" / path
         if path.is_absolute():
             file = path.resolve().relative_to(ROOT).as_posix()
         samples[(file, int(line))] = samples.get((file, int(line)), 0) + count

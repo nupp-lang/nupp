@@ -1,0 +1,126 @@
+import bench.realmodules
+import compiler.edit.packedfields
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.recordtext
+
+local function run(target: native.Target): nil
+    local work = workspace.open(recordtext.ROOT, target, 1)
+    local start = os.monotonic()
+    local revision = assert(workspace.refresh(work, {[recordtext.ROOT] = recordtext.TEXT}))
+    local elapsed = os.monotonic() - start
+    local probes: {macho.Probe} = {}
+    local expected = ""
+    local cases: {{integer}} = {{}, {0, 195, 169}, {65, 66, 67, 68, 69, 70, 71, 72, 73}}
+    for i, data in ipairs(cases) do
+        probes[
+            i
+        ] = {
+            name = recordtext.NAME,
+            x = 0,
+            y = 0,
+            recordX = {7, 0},
+            arraysX = {[2] = data},
+            stringsX = 2,
+            mode = "finish",
+            report = true
+        }
+        expected ..= arrayprobes.record(7 + #data, task.DONE, 0)
+    end
+    local image = link.update(".nupp/recordtext_" .. target, revision, probes, nil)
+    link.verify(image)
+    local ms = arrayprobes.launch(image.path, expected)
+    print(target, elapsed, #revision.entries[1].code, ms)
+    workspace.close(work)
+end
+
+local function constructor(target: native.Target): nil
+    local root = recordtext.FACTORY
+    local w = workspace.open(root, target, 1)
+    local original = realmodules.read(root)
+    for field = 2, 1, -1 do
+        local input = field == 2 and original or recordtext.SWAPPED
+        local start = os.monotonic()
+        local revision = assert(workspace.refresh(w, {[root] = input}))
+        local elapsed = os.monotonic() - start
+        local entry = revision.entries[1]
+        local probes: {macho.Probe} = {}
+        local expected = ""
+        for i, text in ipairs({"", "é\0", string.rep("z", 65)}) do
+            probes[
+                i
+            ] = {
+                name = entry.name,
+                x = 0,
+                y = 0,
+                z = -i,
+                byteSpan = text,
+                recordResult = assert(entry.recordResult),
+                recordSize = 2,
+                textField = field,
+                mode = "finish",
+                report = true,
+                countFrees = true
+            }
+            expected ..= arrayprobes.record(2, task.DONE, 0, 1) .. packedfields.wide(-i) .. packedfields.wide(#text)
+        end
+        local path = ".nupp/recordvalue_" .. target .. "_" .. tostring(field)
+        local image = link.update(path, revision, probes, nil)
+        link.verify(image)
+        local ms = arrayprobes.launch(image.path, expected)
+        print("constructor", target, field, elapsed, #entry.code, ms)
+    end
+    workspace.close(w)
+end
+
+local function caller(target: native.Target): nil
+    local work = workspace.open(recordtext.CALLER, target, 1)
+    local files = recordtext.sources()
+    local start = os.monotonic()
+    local revision = assert(workspace.refresh(work, files))
+    local elapsed = os.monotonic() - start
+    local size: integer = 0
+    for _, entry in ipairs(revision.entries) do
+        size += #entry.code
+    end
+    local path = ".nupp/tokencall_" .. target
+    local probes: {macho.Probe} = {}
+    for i, value in ipairs({7, math.maxinteger}) do
+        probes[
+            i
+        ] = {
+            name = recordtext.ENTRY,
+            x = 0,
+            y = 0,
+            z = value,
+            byteSpan = "é\0",
+            mode = "finish",
+            report = true,
+            countFrees = true
+        }
+    end
+    local d = assert(revision.origins[recordtext.READER])
+    local offset = assert(d.source:find("+", d.first, true)) - d.first + 1
+    local site = arrayprobes.routedSite(revision, recordtext.ENTRY, recordtext.READER, offset)
+    local expected = arrayprobes.record(10, task.DONE, 0, 1) .. arrayprobes.record(0, task.OVERFLOW, site, 1)
+    local image = link.update(path, revision, probes, nil)
+    link.verify(image)
+    local ms = arrayprobes.launch(image.path, expected)
+    print("caller", target, elapsed, size, ms)
+    local changed = assert(workspace.edit(work, recordtext.FACTORY, recordtext.SWAPPED))
+    local patched = link.update(path, changed, probes, image)
+    link.verify(patched)
+    arrayprobes.launch(patched.path, expected)
+    workspace.close(work)
+end
+
+caller("arm64")
+caller("x86_64")
+run("arm64")
+run("x86_64")
+constructor("arm64")
+constructor("x86_64")

@@ -31,6 +31,7 @@ constant the type cannot hold -- is flagged with its rule and its reason as a
 takes `edition = 2`, so the tool run again on its own output finds an edition 2
 package and changes nothing. See specs/todo/language/editions-and-migration.md.
 ]]
+import compiler.filepath
 import nupp.compiler.diagnosticsource
 import nupp.compiler.packagemanifest
 import nupp.compiler.syntax.parser
@@ -1342,7 +1343,7 @@ end
 --- include roots, its test groups, and its manifest. Only the test groups are left
 --- to move in a package that is edition 2 already.
 export function planPackage(root: string): (PackagePlan?, string?, any)
-    local manifestPath = packagemanifest.located(root) or fs.join(root, packagemanifest.FILE)
+    local manifestPath = packagemanifest.located(root) or filepath.join(root, packagemanifest.FILE)
     local manifestSource = fs.readFile(manifestPath)
     if not manifestSource then
         local message = manifestPath .. " is not a package manifest"
