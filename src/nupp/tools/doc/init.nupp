@@ -30,9 +30,8 @@ import nupp.tools.doc.internal
 import nupp.compiler.syntax.docblock
 import nupp.tools.build.manifest
 import nupp.compiler.diagnostics
-import serde.json
 import nupp.internal.loading
-const _LOADS_DOC_DIAGNOSTICS = "@requires-dynamically nupp.tools.doc.diagnostics"
+const _LOADS_DOC_DIAGNOSTICS = "@requires-dynamically nupp.tools.doc.diagnostics, serde.json"
 
 local diagnosticMod = diagnostic
 
@@ -58,6 +57,13 @@ local type DiagnosticSettings = {
     redirects: {string}?,
     source: string?,
     title: string?
+}
+-- `serde.json`, whose name this module gives its own `json` function.
+local jsonCodec = loading.image("serde.json") as {
+    asarray: function(values: {any}): any,
+    decodevalue: function(text: string, null: any): any,
+    encodevalue: function(value: any): string,
+    NULL: any
 }
 local diagnosticsMod = loading.image(
     "nupp.tools.doc.diagnostics"
@@ -258,7 +264,7 @@ end
 --- than silently misreading it.
 export function json(modules: {extractMod.Module}, annotationItems: {extractMod.Item}?): string
     local function array(items, convert)
-        local out = json.asarray({})
+        local out = jsonCodec.asarray({})
         for _, item in ipairs(items or {}) do
             out[#out + 1] = convert and convert(item) or item
         end
@@ -2216,7 +2222,7 @@ local function reconcileSiteFiles(output: string, written: {string}): boolean?, 
     local previous: {any} = {}
     local encoded = readFile(statePath)
     if encoded then
-        local decoded = json.decodevalue(encoded, json.NULL)
+        local decoded = jsonCodec.decodevalue(encoded, jsonCodec.NULL)
         if type(decoded) == "table" then
             previous = decoded
         end
@@ -2242,7 +2248,7 @@ local function reconcileSiteFiles(output: string, written: {string}): boolean?, 
     end
     table.sort(written)
 
-    return filesMod.writeFile(statePath, json.encodevalue(written) .. "\n")
+    return filesMod.writeFile(statePath, jsonCodec.encodevalue(written) .. "\n")
 end
 
 --- Generates the documentation a target asked for. Returns the exit code, and the
