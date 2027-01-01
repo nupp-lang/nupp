@@ -15,6 +15,11 @@ export const F32: integer = 8
 export const F32X2: integer = 9
 export const F32X3: integer = 10
 export const F32X4: integer = 11
+-- Four columns of f32x4.
+export const F32X4X4: integer = 12
+-- Parameter types only. Neither is a value.
+export const TEXTURE: integer = 13
+export const SAMPLER: integer = 14
 
 -- Kinds the portable IR already has keep its numbers.
 --
@@ -56,6 +61,12 @@ export const VECTOR: integer = 26
 export const EXTRACT: integer = 27
 -- A vector with x in every lane.
 export const SPLAT: integer = 28
+-- The texel of a texture at the f32x2 in x, at its largest level. The
+-- texture is the operation's number and the sampler is y, both parameter
+-- positions.
+export const SAMPLE: integer = 29
+-- A math function, by the operation's name, of the values in `operands`.
+export const CALL: integer = 92
 -- The relation is the operation's name: eq, ne, lt or le.
 export const COMPARE: integer = 38
 -- The span is the operation's number, a parameter position. x is the index.
@@ -70,6 +81,15 @@ export const RETURN: integer = 127
 
 export const IF: integer = 1
 export const LOOP: integer = 2
+
+-- What a lane is the body of. A compute lane runs once for each element
+-- of its output. A vertex or fragment lane is a function from its inputs
+-- to its outputs: its first values are its inputs in order, its scalar
+-- parameters follow, and its RETURN lists one value for each output in
+-- `operands`.
+export const COMPUTE: integer = 0
+export const VERTEX: integer = 1
+export const FRAGMENT: integer = 2
 
 export type Operation = {
     kind: integer,
@@ -98,8 +118,19 @@ export type Parameter = {
     span: boolean,
     writable: boolean
 }
+-- One field of a stage's input or output. A builtin is WGSL's name for
+-- it, such as position or vertex_index, and empty for a numbered
+-- location. Locations count the other fields in order.
+export type Field = {
+    name: string,
+    type: integer,
+    builtin: string
+}
 export type Lane = {
     name: string,
+    stage: integer,
+    inputs: {Field},
+    outputs: {Field},
     gather: boolean,
     parameters: {Parameter},
     types: {integer},
@@ -130,10 +161,54 @@ export function lanes(t: integer): integer
     return t >= F32X2 and t <= F32X4 and t - F32X2 + 2 or 0
 end
 
--- f32 and the vectors of it, which share their arithmetic.
+-- f32, the vectors of it and the matrix, which are all held as f32 lanes.
 export function float(t: integer): boolean
-    return t == F32 or lanes(t) > 0
+    return t == F32 or lanes(t) > 0 or t == F32X4X4
 end
+
+-- A type's size and alignment in bytes where a device shares it with the host.
+export function layout(t: integer): (integer, integer)
+    if t == F32X2 then
+        return 8, 8
+    elseif t == F32X3 then
+        return 12, 16
+    elseif t == F32X4 then
+        return 16, 16
+    elseif t == F32X4X4 then
+        return 64, 16
+    end
+
+    return 4, 4
+end
+
+-- Whether a parameter is a value in the body: a scalar, a vector or a
+-- matrix, and not a span, a texture or a sampler.
+export function scalar(p: Parameter): boolean
+    return not p.span and p.type ~= TEXTURE and p.type ~= SAMPLER
+end
+
+-- How many values the lane starts with before its scalar parameters.
+export function entryValues(k: Lane): integer
+    return k.stage == COMPUTE and 1 or #k.inputs
+end
+
+local ARITY: {
+    [string]: integer
+} = {
+    abs = 1,
+    floor = 1,
+    ceil = 1,
+    fract = 1,
+    sqrt = 1,
+    length = 1,
+    normalize = 1,
+    min = 2,
+    max = 2,
+    dot = 2,
+    cross = 2,
+    clamp = 3,
+    mix = 3
+}
 
 export function terminator(kind: integer): boolean
     return kind == BRANCH or kind == JUMP or kind == RETURN
@@ -203,6 +278,15 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
         end
     elseif binary(kind) then
         local t = typeOf(op.result)
+        if kind == MUL and typeOf(op.x) == F32X4X4 then
+            if typeOf(op.y) ~= t or t ~= F32X4 and t ~= F32X4X4 then
+                return "a matrix multiplies an f32x4 or another matrix"
+            end
+            return nil
+        end
+        if t == F32X4X4 then
+            return "a matrix has only *"
+        end
         if typeOf(op.x) ~= t or (not shift(kind) and typeOf(op.y) ~= t) then
             return "operands of different types need a conversion"
         end
@@ -222,7 +306,8 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
             return "a shader cannot trap: prove this cannot overflow or use the wrapping operation"
         end
     elseif kind == NEG then
-        if typeOf(op.x) ~= typeOf(op.result) or typeOf(op.x) == U32 or typeOf(op.x) == BOOL then
+        local from = typeOf(op.x)
+        if from ~= typeOf(op.result) or from == U32 or from == BOOL or from == F32X4X4 then
             return "negation needs i32, f32 or a vector"
         end
         if traps(kind, typeOf(op.x), typeOf(op.x)) and not k.proved[i] then
@@ -251,18 +336,58 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
         if typeOf(op.x) ~= typeOf(op.y) or typeOf(op.result) ~= BOOL then
             return "a comparison needs two values of one type"
         end
+        if typeOf(op.x) == F32X4X4 then
+            return "matrices are not compared"
+        end
         if (typeOf(op.x) == BOOL or lanes(typeOf(op.x)) > 0) and name ~= "eq" and name ~= "ne" then
             return "booleans and vectors are not ordered"
         end
     elseif kind == VECTOR then
         local list = k.operands[i] or {}
-        if lanes(typeOf(op.result)) == 0 or #list ~= lanes(typeOf(op.result)) then
-            return "a vector is built from one f32 for each lane"
+        local t = typeOf(op.result)
+        local part = t == F32X4X4 and F32X4 or F32
+        if lanes(t) == 0 and t ~= F32X4X4 or #list ~= (t == F32X4X4 and 4 or lanes(t)) then
+            return "a vector is built from one f32 for each lane, a matrix from four columns"
         end
         for _, v in ipairs(list) do
-            if typeOf(v) ~= F32 then
-                return "a vector is built from one f32 for each lane"
+            if typeOf(v) ~= part then
+                return "a vector is built from one f32 for each lane, a matrix from four columns"
             end
+        end
+    elseif kind == CALL then
+        local name = k.names[i] or ""
+        local list = k.operands[i] or {}
+        local arity = ARITY[name]
+        if arity == nil then
+            return "function " .. name .. " is outside the GPU subset"
+        end
+        if #list ~= arity then
+            return name .. " takes " .. tostring(arity) .. " values"
+        end
+        local t = typeOf(list[1])
+        if t ~= F32 and lanes(t) == 0 then
+            return name .. " takes f32 values or vectors"
+        end
+        for _, v in ipairs(list) do
+            if typeOf(v) ~= t then
+                return name .. " takes values of one type"
+            end
+        end
+        local whole = name == "dot" or name == "length" or name == "normalize" or name == "cross"
+        if whole and lanes(t) == 0 or name == "cross" and t ~= F32X3 then
+            return name .. " takes vectors" .. (name == "cross" and " of three lanes" or "")
+        end
+        if typeOf(op.result) ~= ((name == "dot" or name == "length") and F32 or t) then
+            return name .. " gives a value of another type"
+        end
+    elseif kind == SAMPLE then
+        local texture = k.parameters[math.tointeger(k.numbers[i] or 0) or 0]
+        local sampler = k.parameters[op.y]
+        if texture == nil or texture.type ~= TEXTURE or sampler == nil or sampler.type ~= SAMPLER then
+            return "a sample needs a texture and a sampler parameter"
+        end
+        if typeOf(op.x) ~= F32X2 or typeOf(op.result) ~= F32X4 then
+            return "a sample reads an f32x4 at an f32x2"
         end
     elseif kind == EXTRACT then
         if typeOf(op.result) ~= F32 or op.y < 0 or op.y >= lanes(typeOf(op.x)) then
@@ -275,6 +400,9 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
     elseif kind == LOAD or kind == STORE or kind == LENGTH then
         local position = math.tointeger(k.numbers[i] or 0) or 0
         local p = k.parameters[position]
+        if k.stage ~= COMPUTE then
+            return "a shader function has no spans yet"
+        end
         if p == nil or not p.span then
             return "an element access needs a span parameter"
         end
@@ -309,8 +437,50 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
         if typeOf(op.x) ~= BOOL then
             return "a branch needs a boolean"
         end
+    elseif kind == RETURN and k.stage ~= COMPUTE then
+        local list = k.operands[i] or {}
+        if #list ~= #k.outputs then
+            return "a shader function returns one value for each output"
+        end
+        for j, v in ipairs(list) do
+            if typeOf(v) ~= k.outputs[j].type then
+                return "output " .. k.outputs[j].name .. " has another type"
+            end
+        end
     elseif kind ~= JUMP and kind ~= RETURN then
         return "operation " .. tostring(kind) .. " is outside the GPU subset"
+    end
+
+    return nil
+end
+
+-- What is wrong with a vertex or fragment lane's inputs and outputs.
+local function signature(k: Lane): string?
+    local position = false
+    for _, list in ipairs({k.inputs, k.outputs}) do
+        for _, f in ipairs(list) do
+            if not numeric(f.type) and lanes(f.type) == 0 then
+                return "field " .. f.name .. " is not i32, u32, f32 or a vector"
+            end
+        end
+    end
+    for j, f in ipairs(k.inputs) do
+        if k.types[j] ~= f.type then
+            return "input " .. f.name .. " has another type"
+        end
+    end
+    for _, f in ipairs(k.outputs) do
+        if f.builtin == "position" then
+            position = f.type == F32X4
+        elseif k.stage == FRAGMENT and f.type ~= F32X4 then
+            return "a fragment function's outputs are f32x4 colors"
+        end
+    end
+    if k.stage == VERTEX and not position then
+        return "a vertex function returns an f32x4 position"
+    end
+    if #k.outputs == 0 then
+        return "a shader function needs an output"
     end
 
     return nil
@@ -319,24 +489,34 @@ end
 -- The first reason the lane is outside the GPU subset, or nil. The
 -- answer names the operation's position so a caller can place it.
 export function verify(k: Lane): (string?, integer?)
-    local primary = output(k)
-    if primary == nil then
-        return "a kernel needs a writable span", nil
+    local primary = output(k) or 0
+    if k.stage == COMPUTE then
+        if primary == 0 then
+            return "a kernel needs a writable span", nil
+        end
+        if k.types[1] ~= U32 then
+            return "the element index is u32", nil
+        end
+    else
+        local problem = signature(k)
+        if problem then
+            return problem, nil
+        end
     end
     for _, p in ipairs(k.parameters) do
-        local known = numeric(p.type) or p.type == BOOL and not p.span or lanes(p.type) > 0 and p.span
+        local known = numeric(p.type) or lanes(p.type) > 0 or p.type == BOOL and not p.span
+        if k.stage ~= COMPUTE then
+            known = not p.span and (known or p.type == F32X4X4 or p.type == TEXTURE or p.type == SAMPLER)
+        end
         if not known then
-            return "parameter " .. p.name .. " is not i32, u32, f32 or a span of vectors", nil
+            return "parameter " .. p.name .. " has a type this stage cannot bind", nil
         end
     end
     for v = 1, #k.types do
         local t = k.types[v]
-        if t ~= BOOL and not numeric(t) and lanes(t) == 0 then
+        if t ~= BOOL and not numeric(t) and not float(t) then
             return "a value's type is outside the GPU subset", nil
         end
-    end
-    if k.types[1] ~= U32 then
-        return "the element index is u32", nil
     end
     for b, block in ipairs(k.blocks) do
         if loopDepth(k, b) > MAX_LOOP_DEPTH then
