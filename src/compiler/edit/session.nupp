@@ -341,6 +341,13 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
         local callee = action.callee
         if callee then
             local signature = assert(known[callee.text])
+            if (index.masks[callee.text] or 0) >> callabi.TYPED ~= 0 then
+                tokens.reject(
+                    d.source,
+                    callee.at,
+                    "a call to a function with i32 or u32 in its signature is not supported yet"
+                )
+            end
             leaves[callee.text] = action.byteCall
                 and signature == 2
                 and index.masks[callee.text] == callabi.FIRST_BYTE_ARRAY

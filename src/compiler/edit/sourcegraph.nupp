@@ -16,6 +16,7 @@ import compiler.edit.statements
 import compiler.edit.infix
 import compiler.edit.textslice
 import compiler.edit.tokens
+import compiler.edit.widths
 import compiler.edit.widecall
 import compiler.edit.emptiness
 
@@ -98,6 +99,7 @@ export function lower(
         byteArrays = byteArrays,
         immutable = immutable,
         literals = literals,
+        untyped = {},
         constants = constants,
         counts = counts,
         offsets = offsets
@@ -153,6 +155,9 @@ export function lower(
             kind = "arrayCall"
         end
         local frozen = a.immutable == true or bytesPair
+        if a.width and callee then
+            tokens.reject(d.source, callee.at, "a call gives an i64; convert it to bind it as " .. widths.name(a.width))
+        end
         if booleans[key] ~= nil then
             tokens.reject(d.source, a.key.at, "cannot shadow or assign a boolean parameter")
         end
@@ -245,11 +250,15 @@ export function lower(
                 tokens.reject(d.source, at, "cannot call a local value")
             end
             for _, test in ipairs(a.args) do
-                local name, x, y, flip = ir.comparison(
-                    test.op,
-                    sourceoperands.read(operandContext, at, s, test.left),
-                    sourceoperands.read(operandContext, at, s, test.right)
+                local left, right = sourceoperands.compare(
+                    operandContext,
+                    at,
+                    s,
+                    test.left,
+                    test.right,
+                    test.operatorAt or at
                 )
+                local name, x, y, flip = ir.comparison(test.op, left, right)
                 local predicate = flip and (name == "lt" and "ge" or "ne") or name
                 emit(flow.ASSERT, x, y, predicate, at, -1)
             end
@@ -424,10 +433,14 @@ export function lower(
                 s.arrays[key] = alias
             elseif kind == "alias" then
                 tokens.reject(d.source, e.left.at, "expected an array alias")
-            else
+            elseif callee then
                 local x = sourceoperands.evaluate(operandContext, at, s, e)
                 s.order[#s.order + 1] = key
-                s.values[key] = callee and call(s, callee, x) or x
+                s.values[key] = call(s, callee, x)
+            else
+                local x = sourceoperands.bind(operandContext, at, s, e, a.width, a.scalar == true)
+                s.order[#s.order + 1] = key
+                s.values[key] = x
             end
         elseif kind == "write" then
             local bracket, callee = a.key.bracket, a.callee
@@ -473,8 +486,17 @@ export function lower(
                 sourceoperands.bounds(operandContext, owner, index, bracket)
                 sourceoperands.arrayOp(operandContext, flow.STORE, owner, index, item, bracket)
             elseif s.values[key] ~= nil then
-                local x = sourceoperands.evaluate(operandContext, at, s, a.args[1])
-                s.values[key] = callee and call(s, callee, x) or x
+                local old = assert(s.values[key])
+                if callee then
+                    local x = sourceoperands.evaluate(operandContext, at, s, a.args[1])
+                    local item = call(s, callee, x)
+                    if sourceoperands.kindOf(operandContext, old) ~= widths.I64 then
+                        tokens.reject(d.source, callee.at, "a call gives an i64; convert it to assign it here")
+                    end
+                    s.values[key] = item
+                else
+                    s.values[key] = sourceoperands.assign(operandContext, at, s, a.args[1], old)
+                end
             else
                 tokens.reject(d.source, at, "expected a scalar assignment")
             end
@@ -570,7 +592,7 @@ export function lower(
         local tag = d.optionalResult and ir.PRESENT or 0
         local first: integer
         if e then
-            first = sourceoperands.evaluate(operandContext, at, s, e)
+            first = sourceoperands.returned(operandContext, at, s, e, d.scalarResult)
         else
             if not d.optionalResult and not d.nilResult then
                 tokens.reject(d.source, at, "nil requires an optional result")
@@ -757,6 +779,7 @@ export function lower(
                         local j = #params + 1
                         carried[j], g.arguments[incoming][j] = key, assert(s.values[key])
                         params[j] = value(ir.I64)
+                        sourceoperands.inherit(operandContext, params[j], assert(s.values[key]))
                         s.values[key] = params[j]
                     end
                 end
@@ -835,6 +858,12 @@ export function lower(
             booleans[key] = args[word]
         elseif not recordWidths or not recordWidths[i] then
             scope.order[#scope.order + 1], scope.values[key] = key, args[word]
+            local kind = d.scalarTypes and d.scalarTypes[i]
+            if kind then
+                local scalars = b.scalars or {}
+                b.scalars = scalars
+                scalars[args[word]] = kind
+            end
         end
     end
     local arrayFields: {[integer]: integer} = {}

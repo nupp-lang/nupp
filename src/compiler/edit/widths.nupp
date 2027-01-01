@@ -1,0 +1,57 @@
+-- The 32-bit integer types. A value of one rides in a 64-bit word, an
+-- i32 sign-extended and a u32 zero-extended, so comparisons and the
+-- bitwise operations are the word's own. Checked arithmetic runs on the
+-- word and then tests the result against the type's range.
+-- The numbers are the kernel lane's, so a body names one type everywhere.
+export const I64: integer = 0
+export const I32: integer = 6
+export const U32: integer = 7
+
+export function named(word: string): integer?
+    if word == "i32" then
+        return I32
+    elseif word == "u32" then
+        return U32
+    end
+
+    return nil
+end
+
+export function name(kind: integer): string
+    if kind == I32 then
+        return "i32"
+    elseif kind == U32 then
+        return "u32"
+    end
+
+    return "i64"
+end
+
+export function low(kind: integer): integer
+    return kind == I32 and -2147483648 or 0
+end
+
+-- One past the largest value.
+export function limit(kind: integer): integer
+    return kind == I32 and 2147483648 or 4294967296
+end
+
+export function fits(kind: integer, n: integer): boolean
+    return kind == I64 or n >= low(kind) and n < limit(kind)
+end
+
+-- Two bits for each of five parameters, then two for the result.
+export function code(kind: integer?): integer
+    return kind == I32 and 1 or kind == U32 and 2 or 0
+end
+
+export function signature(parameters: {[integer]: integer}?, result: integer?): integer
+    local bits = code(result) << 10
+    if parameters then
+        for i = 1, 5 do
+            bits = bits | code(parameters[i]) << (2 * (i - 1))
+        end
+    end
+
+    return bits
+end
