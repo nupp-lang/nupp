@@ -16,16 +16,26 @@ const CLIENT = [[import compiler.edit.tokenrows
 
 export function lookahead(id: i64): i64
     local rows = tokenrows.new()
+    local empty = tokenrows.position(rows, 0, 1)
+    local origin = tokenrows.stopAt(rows, empty)
     local one = tokenrows.append(rows, tokenrows.WORD, 0, 4, id)
-    local missing = tokenrows.lookup(rows, 2)
-    local last = tokenrows.append(rows, tokenrows.EOF, 4, 4, 0)
+    local missing = tokenrows.position(rows, one, 1)
+    local restart = tokenrows.stopAt(rows, one)
+    assert(empty == 0 and missing == 0 and origin == 0 and restart == 4)
+    local middle = tokenrows.append(rows, tokenrows.NUMBER, 5, 6, 0)
+    local last = tokenrows.append(rows, tokenrows.EOF, 6, 6, 0)
+    local pending = tokenrows.converge(rows, one, 7, 2)
+    local hit = tokenrows.converge(rows, one, 5, -1)
+    local exhausted = tokenrows.converge(rows, middle, 7, 0)
+    assert(pending == -2 and hit == middle and exhausted == 0)
     local removed = tokenrows.missingName(rows, 0, last, 0)
     local repeated = tokenrows.missingName(rows, 0, last, id)
     local tail = tokenrows.missingName(rows, one, last, 0)
     assert(removed == id and repeated == 0 and tail == 0)
-    local after = tokenrows.lookup(rows, 300)
-    local earlier = tokenrows.lookup(rows, 1)
-    return one + missing + last + after + earlier
+    local after = tokenrows.position(rows, 300, 0)
+    local earlier = tokenrows.position(rows, 0, 1)
+    assert(after == last and earlier == one)
+    return one + middle + last
 end]]
 
 export function sources(): modules.Sources
@@ -40,7 +50,7 @@ end
 
 local function columns(): nil
     local rows = tokenrows.new()
-    assert(tokenrows.lookup(rows, 1) == 0)
+    assert(tokenrows.position(rows, 0, 1) == 0)
     assert(tokenrows.append(rows, tokenrows.WORD, 0, 4, 17) == 1)
     assert.raises(function()
         tokenrows.append(rows, tokenrows.NUMBER, 3, 4, 0)
@@ -48,9 +58,9 @@ local function columns(): nil
     assert.raises(function()
         tokenrows.append(rows, tokenrows.WORD, 4, 5, 0)
     end)
-    assert(tokenrows.lookup(rows, 2) == 0)
+    assert(tokenrows.position(rows, 1, 1) == 0)
     assert(tokenrows.append(rows, tokenrows.COMMENT_ERROR, 8, 8, 0) == 2)
-    assert(tokenrows.lookup(rows, 300) == 2 and tokenrows.lookup(rows, 1) == 1)
+    assert(tokenrows.position(rows, 300, 0) == 2 and tokenrows.position(rows, 0, 1) == 1)
     assert.raises(function()
         tokenrows.append(rows, tokenrows.EOF, 8, 8, 0)
     end)
@@ -167,6 +177,12 @@ local function cursors(): nil
     tokens.skip(c)
     assert(c.ordinal == 3 and #c.arena.rows.kinds == 3)
 
+    tokens.position(c, 300)
+    assert(c.ordinal == 3 and c.text == "")
+    local ahead = tokens.cursor(c.source)
+    tokens.position(ahead, 0, 300)
+    assert(ahead.ordinal == c.ordinal and ahead.at == c.at)
+
     local quoted = tokens.cursor([["a" name "b"]])
     tokens.skip(quoted)
     local saved = tokens.advance(quoted)
@@ -214,6 +230,13 @@ local function edits(): nil
     assert(table.concat(swapped.rows.nameIds, ",") == "1,2,1,1,2,0")
     assert(swapped.values[1] == "apple" and original.values[1] == "alpha")
     assert(next(original.recent) == nil and next(swapped.recent) == nil)
+
+    -- Turning a minus into a comment skips several old candidate
+    -- boundaries before the first shared token end on the next line.
+    local line = " 1 + 2 + 3 + 4\n + b"
+    local before = compare(tokenarena.new(""), "a -" .. line)
+    local after = compare(before, "a --" .. line)
+    assert(after.pool == before.pool and after.reused > after.prefix)
 
     local text = [[a + b - 1 + "é" + b + a]]
     local first = compare(tokenarena.new(""), text)

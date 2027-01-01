@@ -246,10 +246,13 @@ export function edit(old: Arena, text: string): Arena
             prefixNames = rows.nameIds[i]
         end
     end
-    local at: integer = prefix > 0 and rows.stops[prefix] or 0
+    local at = tokenrows.stopAt(rows, prefix)
     while suffix < count do
-        local nextAt = rows.stops[suffix] + delta
-        if at == nextAt then
+        local match = tokenrows.converge(rows, suffix, at, delta)
+        if match == 0 then
+            break
+        elseif match > 0 then
+            suffix = match
             -- Convergence proves the suffix is identical, including EOF.
             -- A deleted first use could renumber the whole suffix.
             if not private and tokenrows.missingName(rows, prefix, suffix, prefixNames) ~= 0 then
@@ -263,7 +266,8 @@ export function edit(old: Arena, text: string): Arena
             end
             a.recent = {}
             return a
-        elseif at < nextAt then
+        else
+            suffix = -match
             local kind, start, stop, literal = scan(text, at)
             if kind == tokenrows.WORD and not private then
                 local word = nametext.range(text, start, stop)
@@ -289,8 +293,6 @@ export function edit(old: Arena, text: string): Arena
                 end
             end
             at = stop
-        else
-            suffix += 1
         end
     end
 
@@ -302,29 +304,31 @@ end
 
 -- Ordinal 1 is the first real token, with no row for the cursor's
 -- initial placeholder. Reads past EOF or a lexical error repeat that row.
-export function read(a: Arena, ordinal: integer): (string, integer, string?, integer, string?)
+export function read(
+    a: Arena,
+    ordinal: integer,
+    distance: integer?
+): (string, integer, string?, integer, string?, integer)
     local rows = a.rows
-    local found = tokenrows.lookup(rows, ordinal)
-    if found == 0 then
-        local count = #rows.kinds
-        repeat
-            local at = count == 0 and 0 or rows.stops[count]
-            local kind, start, stop, literal = scan(a.text, at)
-            count = append(a, kind, start, stop, literal)
-        until count >= ordinal or rows.kinds[count] >= tokenrows.EOF
-        found = count
+    local step = distance or 0
+    local found = tokenrows.position(rows, ordinal, step)
+    while found == 0 do
+        local at = tokenrows.stopAt(rows, #rows.kinds)
+        local kind, start, stop, literal = scan(a.text, at)
+        append(a, kind, start, stop, literal)
+        found = tokenrows.position(rows, ordinal, step)
     end
     local kind, start, stop, name = rows.kinds[found], rows.starts[found], rows.stops[found], rows.nameIds[found]
     local first, nextAt = start + 1, stop + 1
     if kind == tokenrows.COMMENT_ERROR then
-        return "", first, nil, nextAt, "unterminated block comment"
+        return "", first, nil, nextAt, "unterminated block comment", found
     elseif kind == tokenrows.STRING_ERROR then
-        return "", first, nil, nextAt, "invalid string literal"
+        return "", first, nil, nextAt, "invalid string literal", found
     elseif kind == tokenrows.EOF then
-        return "", first, nil, nextAt, nil
+        return "", first, nil, nextAt, nil, found
     elseif name ~= 0 then
-        return a.values[name], first, nil, nextAt, nil
+        return a.values[name], first, nil, nextAt, nil, found
     end
 
-    return nametext.range(a.text, first - 1, stop), first, a.literals[found], nextAt, nil
+    return nametext.range(a.text, first - 1, stop), first, a.literals[found], nextAt, nil, found
 end

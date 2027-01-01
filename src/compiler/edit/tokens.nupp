@@ -171,12 +171,12 @@ export function accept(c: Cursor, look: Cursor): nil
     c.ordinal, c.text, c.at, c.literal = look.ordinal, look.text, look.at, look.literal
 end
 
-export function position(c: Cursor, ordinal: integer): nil
-    local text, at, literal, _, message = tokenarena.read(c.arena, ordinal)
+export function position(c: Cursor, ordinal: integer, distance: integer?): nil
+    local text, at, literal, _, message, found = tokenarena.read(c.arena, ordinal, distance)
     if message then
         reject(c.source, at, message)
     end
-    c.text, c.at, c.literal, c.ordinal = text, at, literal, ordinal
+    c.text, c.at, c.literal, c.ordinal = text, at, literal, found
 end
 
 -- Materialize a token only when syntax needs to outlive the cursor.
@@ -185,9 +185,7 @@ export function current(c: Cursor): Token
 end
 
 export function skip(c: Cursor): nil
-    if c.ordinal == 0 or c.text ~= "" then
-        position(c, c.ordinal + 1)
-    end
+    position(c, c.ordinal, 1)
 end
 
 export function advance(c: Cursor): Token
