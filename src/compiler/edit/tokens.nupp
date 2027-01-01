@@ -1,5 +1,6 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
+import compiler.edit.declarationprefix
 import compiler.edit.digitspan
 import compiler.edit.importrows
 import compiler.edit.nameguards
@@ -382,14 +383,6 @@ export function readImports(c: Cursor, known: {[string]: boolean}, prior: {Impor
     return imports
 end
 
--- Privacy is the absence of export. No attribute spells it.
-local function attribute(c: Cursor): nil
-    if c.text == "private" then
-        reject(c.source, c.at, "@private does not exist in Nupp: a declaration without export is private")
-    end
-    expect(c, "noraise")
-end
-
 -- Reject a removed name at the cursor, whether bare or `module.name`.
 local function removedName(c: Cursor, kind: string): nil
     local text = c.text
@@ -419,28 +412,37 @@ local function removedBinding(c: Cursor): nil
     end
 end
 
--- The four legal starters cannot name a removed function. Inspect a
--- possible qualified path only when diagnosing another starter.
 export function declarationPrefix(c: Cursor): (boolean, boolean, boolean)
-    if c.text ~= "export" and c.text ~= "local" and c.text ~= "@" and c.text ~= "const" then
-        removedName(c, "declaration")
-    end
-    local noraise = take(c, "@")
-    if noraise then
-        attribute(c)
-    end
-    local public = take(c, "export")
-    if not noraise and take(c, "@") then
-        attribute(c)
-        noraise = true
-    end
-    local constant = take(c, "const")
-    if not public and not constant then
-        expect(c, "local")
-        removedBinding(c)
+    local state: integer = 0
+    while true do
+        local token = declarationprefix.classify(c.text) or 0
+        local after = declarationprefix.step(state, token)
+        if after == state then
+            break
+        elseif after == declarationprefix.NEED_LOCAL then
+            if state == 0 then
+                removedName(c, "declaration")
+            end
+            expected(c, "local")
+        elseif after == declarationprefix.NEED_NORAISE then
+            expected(c, "noraise")
+        elseif after == declarationprefix.NO_PRIVATE then
+            reject(c.source, c.at, "@private does not exist in Nupp: a declaration without export is private")
+        end
+        state = after
+        skip(c)
+        if state & declarationprefix.LOCAL ~= 0 then
+            removedBinding(c)
+            break
+        elseif state & declarationprefix.CONSTANT ~= 0 then
+            break
+        end
     end
 
-    return noraise, public, constant
+    local noraise = state & declarationprefix.NORAISE ~= 0
+    local public = state & declarationprefix.PUBLIC ~= 0
+
+    return noraise, public, state & declarationprefix.CONSTANT ~= 0
 end
 
 local function scalarOperand(c: Cursor): Token

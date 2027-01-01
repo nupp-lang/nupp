@@ -1,0 +1,59 @@
+-- Each accepted token contributes a bit. The attribute marker lasts
+-- only until its name is checked. Local and const finish the prefix.
+export const PUBLIC: integer = 1
+export const NORAISE: integer = 2
+export const CONSTANT: integer = 4
+export const LOCAL: integer = 8
+const ATTRIBUTE = 16
+const PRIVATE = 32
+
+const TOKENS = {
+    ["export"] = PUBLIC,
+    ["noraise"] = NORAISE,
+    ["const"] = CONSTANT,
+    ["local"] = LOCAL,
+    ["@"] = ATTRIBUTE,
+    ["private"] = PRIVATE
+}
+
+export function classify(text: string): integer?
+    return TOKENS[text]
+end
+
+export const NEED_LOCAL: integer = -1
+export const NEED_NORAISE: integer = -2
+export const NO_PRIVATE: integer = -3
+
+-- A repeated state leaves the declaration's first token untouched.
+-- Errors also leave the offending token in place for the diagnostic.
+export function step(state: integer, token: integer): integer
+    local public = state & PUBLIC
+    local attribute = state & ATTRIBUTE
+    local noraise = state & NORAISE
+    if attribute ~= 0 then
+        if token == PRIVATE then
+            return NO_PRIVATE
+        end
+        if token ~= NORAISE then
+            return NEED_NORAISE
+        end
+        return public | NORAISE
+    end
+    if token == ATTRIBUTE and noraise == 0 then
+        return state | ATTRIBUTE
+    end
+    if token == PUBLIC and public == 0 then
+        return state | PUBLIC
+    end
+    if token == CONSTANT then
+        return state | CONSTANT
+    end
+    if public ~= 0 then
+        return state
+    end
+    if token == LOCAL then
+        return state | LOCAL
+    end
+
+    return NEED_LOCAL
+end
