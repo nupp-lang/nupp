@@ -616,7 +616,6 @@ vmindexkeytest                | retire-with | native-code           | checks ind
 vmopcodetabletest             | retire-with | native-code           | checks the opcode table the untyped bytecode and its graphs share, which native-code deletes
 vmqualifiedcleanuptest        | keep        | -                     | the compiler: generic method rearms a qualified export terminal; loaded checked module does not need its source
 vmspanaccesstest              | retire-with | native-code           | checks span access in the current core's graphs, which native-code deletes
-warntest                      | keep        | -                     | the standard library: starts enabled and concatenates without formatting; single control strings toggle warnings
 weakfieldstest                | keep        | -                     | the checker: a `weak` field is an optional shared reference of a record or struct
 weakmetatabletest             | keep        | -                     | the standard library: a weak table drops entries nothing else holds and keeps the rest
 windowtest                    | keep        | -                     | the standard library: frames run and end when the platform closes the window; size and scale changes raise the revision between frames

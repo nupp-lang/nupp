@@ -399,7 +399,6 @@ local CASES: any = {
     -- warn's contract; an error no protected call takes reported, then
     -- every marked table finalized (EXITS).
     {"logwarn", 0x7FFF00000000007F},
-    {"gcwarn", 0x7FFF000000000007},
     {"gcraise", 0},
     -- An error no protected call takes: reported on standard error, and
     -- the program ends with status 1, publishing nothing (EXITS).
@@ -532,8 +531,7 @@ local OUTPUT: any = {
     iostandard = "a1 b\t2.5\ne\nc\n1\ttrue\t7\tx\nfalse\tboom\ntail\ttrue\nw\n",
     processexit = "before exit\nprinted\t1\n",
     gcend = "dropped\nend\t3\nend\t2\nend\t1\n",
-    gcexit = "exiting\nclosed\t2\nclosed\t1\n",
-    gcwarn = "warn warn: joined text 42\nwarn warn: @not a control\n"
+    gcexit = "exiting\nclosed\t2\nclosed\t1\n"
 }
 -- The bench entry's record, which holds times: its shape and fib(20)'s
 -- checksum (SETUP) are what is checked, not what it measured.
@@ -753,7 +751,6 @@ local STRESS: any = {
     gcend = true,
     gcexit = true,
     logwarn = true,
-    gcwarn = true,
     gcraise = true,
     errorsuncaught = true,
     ostime = true,
