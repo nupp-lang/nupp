@@ -215,6 +215,25 @@ local function arithmeticFact(s: State, op: rows.Operation): boolean
     return left ~= nil and right ~= nil
 end
 
+-- Query the incoming facts before the assertion refines its own operands.
+local function implied(s: State, name: string, x: integer, y: integer): boolean
+    if x == y then
+        return name == "eq" or name == "ge"
+    end
+    local xl, xh = s.lo[x] or MIN, s.hi[x] or MAX
+    local yl, yh = s.lo[y] or MIN, s.hi[y] or MAX
+    if name == "lt" then
+        local owner = s.length[y]
+        return xh < yl or owner ~= nil and ((s.below[x] or 0) & (1 << (owner - 1))) ~= 0
+    elseif name == "ge" then
+        return xl >= yh
+    elseif name == "eq" then
+        return xl == xh and xl == yl and yl == yh
+    end
+
+    return name == "ne" and (xh < yl or yh < xl)
+end
+
 local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     local b = g.body
     local op = b.operations[i]
@@ -314,6 +333,9 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
             end
         end
     elseif k == flow.ASSERT then
+        if facts and implied(s, b.names[i], x, y) then
+            facts.safe[i] = true
+        end
         refine(s, b.names[i], x, y)
     elseif k == flow.BOUNDS then
         local low, high = s.lo[x] or MIN, s.hi[x] or MAX
@@ -442,7 +464,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
         if k == flow.BOUNDS and not facts.removed[i]
             or k == flow.TEXT_RECORD
             or k == flow.SPAN_PROVIDER
-            or k == flow.ASSERT
+            or k == flow.ASSERT and not facts.safe[i]
             or (
                 k == flow.BORROW
                 or k == flow.PAIR_CALL
@@ -521,7 +543,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
                     j
                 ], out.numbers[j], out.positions[j], out.names[j] = op, b.numbers[i], b.positions[i], b.names[i]
                 if facts.safe[i] then
-                    assert(op.kind == arithmetic.ADD or op.kind == arithmetic.SUB)
+                    assert(op.kind == arithmetic.ADD or op.kind == arithmetic.SUB or op.kind == flow.ASSERT)
                     safe[j] = true
                 end
             end

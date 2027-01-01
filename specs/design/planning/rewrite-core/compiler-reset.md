@@ -464,6 +464,8 @@ Use the typed graph for source loops and variable indexing. Follow
 | Acceptance case | Required result |
 | --- | --- |
 | Iterate from zero while `i < #xs` with stable length | No bounds check in the loop body |
+| Assert a comparison already established by the incoming facts | Omit the comparison and failure edge. Keep any failures in the operands |
+| Assert the same index bound after clearing the array | Check it against the new length |
 | Read `xs[i]` after `assert(i >= 0 and i < #xs)` | Use both successful comparisons to discharge the check. Report a failed comparison at the assertion |
 | Test `i >= 0 and i < #xs and xs[i] > 0` | Use the first two branch edges to discharge the check on the third term |
 | Change the second `and` to `or` | Keep the check on the path that reaches the read without both bounds |
@@ -641,7 +643,19 @@ now unpacks that pair and appends the bytes to a
   accept chains of signed comparisons. For `assert(a or b and c)`,
   success of `a` skips both remaining comparisons. Otherwise `b` and
   `c` must pass in that order. A false assertion reports the call site.
-  A trapping operand keeps its own source location. A literal
+  The [bounds pass](../../../../src/compiler/edit/bounds.nupp)
+  tests each integer assertion before adding its success facts.
+  The typed operation stays available for byte narrowing. The evaluator
+  and native selector skip the proved comparison. A failing operand
+  still runs and reports its own source location. The [independent checker](../../../../tests/compiler/ir/boundscheck.nupp)
+  reconstructs the incoming ranges and current length identities.
+  The four comparisons in the branch example in
+  [the assertion tests](../../../../tests/compiler/ir/assertionchains.nupp)
+  all discharge. On the M5 Pro, turning optimization on reduced that
+  function from 120 to 44 bytes on ARM64 and from 107 to 42 on x64.
+  Signed runs checked the minimum integer, zero and the maximum integer
+  on both targets. The x64 run used Rosetta.
+  A literal
   [assertion message](../../../todo/language/error-handling.md)
   lives in the revision's diagnostic data, keyed by the call's byte
   offset within its function. Relocating the function changes the
