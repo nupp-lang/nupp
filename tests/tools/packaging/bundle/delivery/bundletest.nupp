@@ -1109,7 +1109,7 @@ end
 function M.packagedCheckpointDistinguishesSameNamedRecords(): nil
     local dir = snapshotProject(
         [[
-const snapshots = require("nupp.vm.snapshot")
+import nupp.vm.snapshot
 const first = require("nupp.internal.recordsone")
 const second = require("nupp.internal.recordstwo")
 
@@ -1124,13 +1124,13 @@ if input == nil then
     local thread = coroutine.create(body, first.Source(name = "one"), second.Source(count = 2))
     assert(coroutine.resume(thread))
     local output = assert(io.open("records.bin", "wb"))
-    output:write(snapshots.saveThread(thread))
+    output:write(snapshot.saveThread(thread))
     output:close()
     print("saved two record declarations")
 else
     local bytes = input:read("*a") as string
     input:close()
-    local thread = snapshots.loadThread(bytes)
+    local thread = snapshot.loadThread(bytes)
     local ok, label = coroutine.resume(thread)
     assert(ok and label == "one2", label)
     print("restored two record declarations")

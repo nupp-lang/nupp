@@ -268,7 +268,7 @@ return {
    build = {outDir = "out", entries = {"main"}},
 }
 ]],
-        ["src/main.nupp"] = table.concat({"local lib = require(\"lib\")", "return lib.answer()",}, "\n"),
+        ["src/main.nupp"] = table.concat({"import lib", "return lib.answer()",}, "\n"),
         ["src/lib.nupp"] = lib,
     })
 

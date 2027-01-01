@@ -69,7 +69,7 @@ function M.workspaceBinaryUsesItsTransitiveDependencyAndPicksUpPrivateEdits(): n
 }]],
         ["model/native/physics.c"] = "",
         ["app/src/main.nupp"] = [[
-const bridge = require("bridge")
+import bridge
 print(bridge.answer())
 ]],
         ["bridge/src/bridge.nupp"] = [[

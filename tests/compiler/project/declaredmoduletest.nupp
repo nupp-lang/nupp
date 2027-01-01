@@ -935,8 +935,8 @@ export const Token = implementation.Token
                 "src/app.nupp"
             ] = [[
 import library.facade
-local process = require("library.model.child")
-export const token: facade.Token = facade.Token(value = process.answer)
+import library.model.child
+export const token: facade.Token = facade.Token(value = child.answer)
 ]],
         },
         function(dir)

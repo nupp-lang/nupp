@@ -226,7 +226,7 @@ function M.aComputedRequireArgumentIsChecked(): nil
             diagsOf(
                 table.concat(
                     {
-                        "local registry = require(\"serde.json\")",
+                        "import serde.json",
                         "return require(registry.encodevalue(\"module.name\"))",
                     },
                     "\n"
@@ -240,7 +240,7 @@ function M.aComputedRequireArgumentIsChecked(): nil
         (
             diagsOf(
                 table.concat(
-                    {"local registry = require(\"serde.json\")", "return require(registry.absent(\"data.json\"))",},
+                    {"import serde.json", "return require(registry.absent(\"data.json\"))",},
                     "\n"
                 )
             )
@@ -455,7 +455,7 @@ function M.nativeFeatureOverridesAreTriState(): nil
     assert(resolved["native.json"], "an absent override remains automatic")
     assert(resolved["runtime.path"], "true adds an undetected feature")
 
-    local external = buildNative.sourceEffects("local json = require(\"serde.json\")", "rock.lua", sharedEnv)
+    local external = buildNative.sourceEffects("import serde.json", "rock.lua", sharedEnv)
     assert(external["native.json"], "bundled Lua contributes its native effects")
 end
 

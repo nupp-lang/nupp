@@ -1198,7 +1198,7 @@ function M.theLaunchRootAndTheClientFolderAreOneFolder(): nil
     local dir = real:read("*l")
     real:close()
     writeInto(dir, "nupp.lua", "return {include = {\".\"}}\n")
-    writeInto(dir, "a.nupp", "local b = require(\"b\")\nreturn b + 1\n")
+    writeInto(dir, "a.nupp", "import b\nreturn b + 1\n")
     writeInto(dir, "b.nupp", "return 1\n")
     local uri = fileUri(dir .. "/a.nupp")
     local input = {}
@@ -5265,7 +5265,7 @@ function M.artifactDiscoveryNamesGpuKernel(): nil
         projectDir,
         "kernel.nupp",
         [[
-local i32 = require("math.i32")
+import math.i32
 @gpu
 local function double(value: int32): int32
     return i32.rotateleft(value, 1)

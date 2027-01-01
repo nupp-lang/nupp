@@ -55,7 +55,7 @@ function M.cliRunChecksCycleModulesAgainInEitherRequireOrder(): nil
             [
                 "src/m.nupp"
             ] = [[
-const d = require("d")
+import d
 export const K: integer = 7
 export function f(): integer
     return K + d.one()
@@ -126,8 +126,8 @@ function M.cliRunCompilesAModuleClaimingAnInterfaceItDeclares(): nil
         {
             ["nupp.lua"] = "return { include = { \"src\" } }\n",
             ["main.nupp"] = [[
-local claims = require("runtimeclaims")
-print(claims.make():label())
+import runtimeclaims
+print(runtimeclaims.make():label())
 ]],
             [
                 "src/runtimeclaims.nupp"

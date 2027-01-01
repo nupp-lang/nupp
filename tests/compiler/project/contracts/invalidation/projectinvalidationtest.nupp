@@ -198,7 +198,7 @@ return {
    build = {outDir = "out", entries = {"main"}},
 }
 ]],
-        ["src/main.nupp"] = "local lib = require(\"lib\")\nreturn lib\n",
+        ["src/main.nupp"] = "import lib\nreturn lib\n",
         ["src/lib.nupp"] = library("borrows", "first_cleanup"),
     })
 

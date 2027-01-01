@@ -116,7 +116,7 @@ return {value = value}
         [
             "src/cycle_a.nupp"
         ] = [[
-local cycleB = require("cycle_b")
+import cycle_b
 local cycleA = {}
 
 function cycleA.base(): number
@@ -124,7 +124,7 @@ function cycleA.base(): number
 end
 
 function cycleA.value(): number
-    return cycleB.value() + 1
+    return cycle_b.value() + 1
 end
 
 return cycleA
@@ -132,11 +132,11 @@ return cycleA
         [
             "src/cycle_b.nupp"
         ] = [[
-local cycleA = require("cycle_a")
+import cycle_a
 local cycleB = {}
 
 function cycleB.value(): number
-    return cycleA.base() + 1
+    return cycle_a.base() + 1
 end
 
 return cycleB
@@ -194,9 +194,9 @@ local function checkState(directory: any): ...any
         write(
             reader,
             [[
-local cache = require("nupp.tools.build.cache")
-local checkstate = require("nupp.tools.build.checkstate")
-local fingerprint = require("nupp.compiler.project.fingerprint")
+import nupp.tools.build.cache
+import nupp.tools.build.checkstate
+import nupp.compiler.project.fingerprint
 import nupp.compiler.project.store
 import nupp.compiler.stable
 local directory = assert(arg[1])

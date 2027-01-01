@@ -879,7 +879,7 @@ function M.runGivesTheProgramItsOwnArgTable(): nil
         ] = "local args = io.cli.args\n"
         .. "local library = require(\"io.cli\")\n"
         .. "assert(library.args == args and library ~= args)\n"
-        .. "local later = require(\"later\")\n"
+        .. "import later\n"
         .. "assert(require(\"io.cli\").args == args)\n"
         .. "print(args[0], args[1], args[2], #args, later)\n",
         ["later.nupp"] = "local answer = comptime do\n    return 6 * 7\nend\n\nreturn answer\n",

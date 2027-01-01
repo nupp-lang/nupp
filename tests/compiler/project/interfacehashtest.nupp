@@ -96,7 +96,7 @@ local function rechecked(before: string, edited: string): string
         m = "" .. before,
         callsf = "import m\n\nexport function a(): nil\n    m.f(\"x\")\nend\n",
         readsp = "import m\n\n" .. "export function b(p: m.P): integer\n    return m.g(p)\nend\n",
-        beyond = "local r = require(\"readsp\")\n\nlocal b = r.b\n\nexport function c(): unknown\n    return b\nend\n",
+        beyond = "import readsp\n\nlocal b = readsp.b\n\nexport function c(): unknown\n    return b\nend\n",
         whole = "import m\n\nexport function all(): unknown\n    return m\nend\n",
     }
     local names = {"m", "callsf", "readsp", "beyond", "whole"}

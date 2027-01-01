@@ -83,7 +83,7 @@ function M.cliWatchCommitsAndKeepsTheLastGoodGeneration(): nil
                 "main.nupp"
             ] = table.concat(
                 {
-                    "local watched = require(\"watched\")",
+                    "import watched",
                     "local write = require(\"writer\")",
                     "debug.reload.poll()",
                     "print(watched.value())",

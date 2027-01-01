@@ -12,7 +12,7 @@ function M.moduleChecksAgainstPartialCycleInterfacesAreCheckedAgain(): nil
         [
             "m.nupp"
         ] = [[
-const d = require("d")
+import d
 export const K: integer = 7
 export function f(): integer
     return K + d.one()
@@ -74,7 +74,7 @@ function M.recheckingACarriedModuleKeepsItsTypes(): nil
         ["nupp.lua"] = "return {include = {\".\"}}\n",
         [
             "latebus.nupp"
-        ] = "const events = require(\"events\")\n\n"
+        ] = "import events\n\n"
         .. "export function make(bus: events.MessageBus<integer>): string\n"
         .. "    return bus:count() == 0 and \"empty\" or \"full\"\nend\n",
         [

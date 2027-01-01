@@ -72,7 +72,7 @@ local LIB = table.concat(
     "\n"
 )
 
-local MAIN = table.concat({"local lib = require(\"lib\")", "local answer = lib.double(21)", "print(answer)", "",}, "\n")
+local MAIN = table.concat({"import lib", "local answer = lib.double(21)", "print(answer)", "",}, "\n")
 
 local function project(): any
     return tempProject({["nupp.lua"] = "return {include = {\".\"}}\n", ["lib.nupp"] = LIB, ["main.nupp"] = MAIN,})

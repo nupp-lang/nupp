@@ -239,11 +239,11 @@ local lintFixtures = {
     },
     NUPP2522 = {
         reports = source(
-            [[local snapshot = require("nupp.snapshot")]],
+            [[import nupp.snapshot]],
             [[return snapshot.save({}, {policies = {{shape = "Cache", transient = {"scratch"}}}})]]
         ),
         quiet = source(
-            [[local snapshot = require("nupp.snapshot")]],
+            [[import nupp.snapshot]],
             [[return snapshot.save({}, {policies = {{shape = "Cache"}}})]]
         ),
     },

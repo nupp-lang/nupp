@@ -208,7 +208,7 @@ return {include = {"lib", "src"}, build = {outDir = "out"}}
         ["lib/util.nupp"] = "export function v(): integer\n    return 42\nend\n",
         ["src/util.nupp"] = "export function v(): string\n    return \"from-src\"\nend\n",
         ["src/b.nupp"] = [[
-const util = require("util")
+import util
 
 export function run(): string
     return util.v()
@@ -406,7 +406,7 @@ function M.checkOfACycleAnswersAlikeInEveryOrderAndFromTheCache(): nil
             ["nupp.lua"] = "return {include = {\"src\"}}\n",
             [
                 "src/calls.nupp"
-            ] = "const native = require(\"native\")\nexport const MAX: integer = "
+            ] = "import native\nexport const MAX: integer = "
             .. limit
             .. "\nexport function omits(given: integer): boolean\n"
             .. "    return given > MAX and native.ready()\nend\n",
@@ -527,7 +527,7 @@ return {
    build = {outDir = "out", entries = {"main"}},
 }
 ]],
-        ["src/main.nupp"] = "local reader = require(\"reader\")\nreturn reader.value()\n",
+        ["src/main.nupp"] = "import reader\nreturn reader.value()\n",
         [
             "src/reader.nupp"
         ] = table.concat(
@@ -561,7 +561,7 @@ return {
    build = {outDir = "out", entries = {"main"}},
 }
 ]]
-    files["src/main.nupp"] = "local reader = require(\"reader\")\nreturn reader.value()\n"
+    files["src/main.nupp"] = "import reader\nreturn reader.value()\n"
     files[
         "src/reader.nupp"
     ] = table.concat(

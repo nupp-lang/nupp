@@ -384,7 +384,7 @@ request:close()
 ]]
     )
     local diagnostics = diagsOf(
-        [[const gpu = require("io.gpu")
+        [[import io.gpu
 local function expose(borrows context: gpu.Context): nil
     local hook = context.compilegenerated
 end

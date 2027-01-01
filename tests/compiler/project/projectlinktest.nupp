@@ -540,9 +540,9 @@ function M.cliRunsRequiredModulesAndTheirStructs(): nil
             [
                 "main.nupp"
             ] = [[
-local geometry = require("geometry")
-local mathutil = require("mathutil")
-local origins = require("origins")
+import geometry
+import mathutil
+import origins
 
 local doubled: number = mathutil.double(21)
 local point: geometry.Point = geometry.Point(3, 4)
@@ -607,7 +607,7 @@ function M.cliConstructsRecordsFromAnotherModule(): nil
             [
                 "main.nupp"
             ] = [[
-local shapes = require("geom.shapes")
+import geom.shapes
 
 local p: shapes.Point = shapes.Point(3, 4)
 local named: shapes.Named = shapes.Named(label = "origin", at = shapes.origin())
@@ -655,7 +655,7 @@ function M.cleanupIdentitySurvivesRepeatedModuleChecks(): nil
         {
             ["nupp.lua"] = "return { include = { \"src\" } }\n",
             ["main.nupp"] = [[
-local res = require("res")
+import res
 
 do
     local file = res.open()
@@ -715,8 +715,8 @@ function M.aPrivateCleanupCrossesIntoAConsumersDischarge(): nil
             [
                 "main.nupp"
             ] = [[
-local res = require("res")
-local use = require("use")
+import res
+import use
 
 print(use.slurp("input.txt"), res.closed)
 use.touch("input.txt")
@@ -1245,10 +1245,10 @@ end
             [
                 "src/hall.nupp"
             ] = [[
-const turnstile = require("gate")
+import gate
 
 export function admit(): nil
-    local ticket: affine(turnstile.Ticket, turnstile.release) = turnstile.issue()
+    local ticket: affine(gate.Ticket, gate.release) = gate.issue()
     print(ticket.id)
 end
 ]],

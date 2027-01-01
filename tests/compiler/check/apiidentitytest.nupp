@@ -178,12 +178,12 @@ end
 function M.aProgramsOwnFunctionIsNotTheLibrarys(): nil
     local source = [[
 import assert
-local handles = require("own")
+import own
 local {range} = require("bytes.span")
 export function count(value: integer?): integer
     assert.that(value)
-    handles.drop(3)
-    handles.drop(3)
+    own.drop(3)
+    own.drop(3)
     return range(1, 2)
 end
 ]]
@@ -328,10 +328,10 @@ function M.aProgramsOwnTableOfFunctionsIsNotTheLibrarys(): nil
         files[
             "src/main.nupp"
         ] = [[
-local handles = require("own")
+import own
 export function twice(count: integer): nil
-    handles.drop(count)
-    handles.drop(count)
+    own.drop(count)
+    own.drop(count)
 end
 ]]
         inProject(files, function(errors, env)
@@ -392,10 +392,10 @@ function M.aManifestIsNotAModuleOfTheProgram(): nil
         files[
             "src/main.nupp"
         ] = [[
-local spans = require("bytes.span")
+import bytes.span
 
 export function filled(text: string): boolean
-    return #spans.fromstring(text) > 0
+    return #span.fromstring(text) > 0
 end
 ]]
         local dir = projects.create(files)

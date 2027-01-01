@@ -963,8 +963,8 @@ function M.stringBufferKeepsItsMembersUnderStrict(): nil
     local env = strictEnv()
     local result = parser.parse(
         [[
-const sb = require("bytes")
-const b = sb.Buffer.create()
+import bytes
+const b = bytes.Buffer.create()
 b:put("x")
 return b:tostring()
 ]],

@@ -39,7 +39,7 @@ local LIB = table.concat(
 local LIB_LINE, LIB_CHARACTER = 2, 16
 
 local MAIN = table.concat(
-    {"local lib = require(\"lib\")", "local answer = lib.double(21)", "print(answer + lib.point().x)", "",},
+    {"import lib", "local answer = lib.double(21)", "print(answer + lib.point().x)", "",},
     "\n"
 )
 

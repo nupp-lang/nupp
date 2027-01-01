@@ -432,7 +432,7 @@ end
 
 function M.aReExportChainKeepsTheFactAcrossTwoBoundaries(): nil
     local _, result = moduleTypeOf(
-        "local F = require(\"fixtures.effectsfacade\")\nlocal f = F.safe\nreturn f",
+        "import fixtures.effectsfacade\nlocal f = effectsfacade.safe\nreturn f",
         "consumer"
     )
     local t = localType(result, "f")

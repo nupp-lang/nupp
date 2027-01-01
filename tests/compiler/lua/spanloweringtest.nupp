@@ -20,7 +20,7 @@ end
 
 local HEADER = [[
 import bytes.span
-local indexed = require("bytes.span")
+import bytes.span
 local struct Cell
     value: int32
 end
@@ -40,12 +40,12 @@ end
 function M.aLookalikeIndexedTypeCannotEnterTheTrustedRange(): nil
     local _, diagnostics = checked(
         [[
-local indexed = require("bytes.span")
+import bytes.span
 local record Fake
     @readonly count: integer
 end
 const fake = Fake(count = 1)
-const range = indexed.range(1, 1, fake)
+const range = span.range(1, 1, fake)
 print(range)
 ]]
     )
