@@ -2233,6 +2233,9 @@ export function install(c: Checker): ExprHandlers
             node.valuePack = pack or (rets and types.pack(rets) or types.pack({}, {kind = "unknown", type = types.any}))
             return first
         end
+        if os.getenv("NUPP_TRACE_ANY") and (types.unwrapOwnership(ot) as any).tag == "any" then
+            print(("ANYREAD\t%s\t%s\t%s\t%s"):format(c.filename, tostring((member as any).line), tostring((member as any).col), member.text))
+        end
         local mt, fieldDef, fieldDefs = c.fieldType(ot, member.text)
         if mt then
             privatenames.refuse(c, ot, member.text, fieldDef, member, node)
