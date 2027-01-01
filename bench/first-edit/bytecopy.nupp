@@ -24,6 +24,14 @@ export function retained(output: Array<u8>): i64
     output[0] = 42
     assert(#data > 1)
     return i64(data[0])
+end
+
+export function snapshots(output: Array<u8>): i64
+    local data, invalid = literalbytes.checked(output)
+    output[0] = 255
+    local after, current = literalbytes.checked(output)
+    assert(invalid > current)
+    return i64(data[0]) | (invalid << 8) | (i64(after[0]) << 16)
 end]]
 
 local function probe(data: {integer}, caller: string?): macho.Probe
@@ -88,12 +96,23 @@ local function run(target: native.Target): nil
         {probe({0, 195, 169, 240, 159, 140, 141}, "scan"), probe({65, 0, 255}, "scan")},
         report(7, task.DONE, 1, 0) .. report(2, task.DONE, 1, 0)
     )
-    local first = assert(CLIENT:find("export function retained", 1, true))
-    local site = assert(CLIENT:find("assert(", first, true)) - first + 1
+
+    local function assertionSite(name: string): integer
+        local first = assert(CLIENT:find("export function " .. name, 1, true))
+        return assert(CLIENT:find("assert(", first, true)) - first + 1
+    end
+
     check(
         "_retained",
         {probe({255, 0}, "retained"), probe({255}, "retained")},
-        report(255, task.DONE, 1, 0) .. report(0, task.ASSERTION, 1, site)
+        report(255, task.DONE, 1, 0) .. report(0, task.ASSERTION, 1, assertionSite("retained"))
+    )
+    -- The second call overwrites the shared frame's offset with zero.
+    -- Both snapshots still own their storage on either exit.
+    check(
+        "_snapshots",
+        {probe({65, 0, 255}, "snapshots"), probe({128, 0}, "snapshots")},
+        report(0xff0241, task.DONE, 2, 0) .. report(0, task.ASSERTION, 2, assertionSite("snapshots"))
     )
 
     local wrong = probe({255})

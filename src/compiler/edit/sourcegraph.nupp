@@ -369,6 +369,16 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
 
     local function statement(s: Scope, a: statements.Action, top: boolean): nil
         local key, kind = a.key.text, a.kind
+        local callee, extra = a.callee, a.unpack
+        local bytesPair = extra ~= nil
+            and callee ~= nil
+            and not a.scan
+            and (a.immutable == true or leaves ~= nil and leaves[callee.text] == control.BYTES_PAIR)
+        if bytesPair then
+            assert(#a.args == 1 and (kind == "bind" or kind == "arrayCall"))
+            kind = "arrayCall"
+        end
+        local frozen = a.immutable == true or bytesPair
         if booleans[key] ~= nil then
             tokens.reject(d.source, a.key.at, "cannot shadow or assign a boolean parameter")
         end
@@ -391,7 +401,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             end
             local argument: integer? = nil
             local input: integer? = nil
-            local resultBytes = a.byteArray == true
+            local resultBytes = a.byteArray == true or frozen
             if kind == "arrayCall" and #a.args == 0 then
                 argument = -1
                 local callee = assert(a.callee)
@@ -423,12 +433,12 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                     argument = evaluate(s, e)
                 end
                 local callee = assert(a.callee)
-                local signature = control.producerSignature(a.byteArray == true, inputBytes)
-                if a.immutable then
+                local signature = control.producerSignature(resultBytes, inputBytes)
+                if frozen then
                     if inputBytes ~= true then
                         tokens.reject(d.source, e.left.at, "expected an Array<u8> argument for a bytes producer")
                     end
-                    signature = control.BYTES_RESULT
+                    signature = bytesPair and control.BYTES_PAIR or control.BYTES_RESULT
                 end
                 if leaves and leaves[callee.text] ~= signature then
                     tokens.reject(d.source, e.left.at, "array producer argument type mismatch")
@@ -440,13 +450,24 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                 byteArrays[owner] = true
             end
             arrayOp(flow.LIST, owner, -1, -1, at)
-            if a.immutable then
+            if frozen then
                 immutable[owner] = true
             end
             if argument then
                 call(s, assert(a.callee), argument, input and flow.ARRAY_PRODUCER or flow.RESULT_CALL)
                 b.numbers[#b.operations] = owner
                 growing[owner] = true
+                if extra then
+                    if extra.text == key
+                        or s.values[extra.text] ~= nil
+                        or s.arrays[extra.text] ~= nil
+                        or booleans[extra.text] ~= nil
+                    then
+                        tokens.reject(d.source, extra.at, "duplicate local " .. extra.text)
+                    end
+                    local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
+                    s.order[#s.order + 1], s.values[extra.text] = extra.text, second
+                end
             else
                 for i, expression in ipairs(a.args) do
                     local index = readScalar(s, {text = tostring(i - 1), at = expression.left.at})

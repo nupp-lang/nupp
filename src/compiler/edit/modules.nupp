@@ -24,7 +24,7 @@ local type Scope = {
     maps: {[string]: ConstantMap},
     constants: {[string]: string},
     functions: {[string]: string},
-    nullaryArrays: Sources,
+    arrayProducers: Sources,
     generics: {[string]: string}
 }
 
@@ -60,7 +60,7 @@ export function equal(a: Sources, b: Sources): boolean
 end
 
 local function scope(): Scope
-    return {strings = {}, types = {}, maps = {}, constants = {}, functions = {}, nullaryArrays = {}, generics = {}}
+    return {strings = {}, types = {}, maps = {}, constants = {}, functions = {}, arrayProducers = {}, generics = {}}
 end
 
 -- Only a typed constant literal enters Scope.maps. The subset exposes
@@ -306,8 +306,13 @@ local function bind(
             tokens.reject(d.source, t.at, "unknown function " .. t.text)
         end
 
-        if action and action.kind == "arrayCall" and #action.args == 0 then
-            local result = names.nullaryArrays[fn]
+        local result = names.arrayProducers[fn]
+        if result == "bytes-pair" then
+            if not action or action.kind ~= "bind" or not action.unpack or action.scan or #action.args ~= 1 then
+                tokens.reject(d.source, t.at, "expected a two-local binding for the bytes pair")
+            end
+            action.kind, action.byteArray, action.immutable = "arrayCall", true, true
+        elseif action and action.kind == "arrayCall" and #action.args == 0 then
             if not result or action.byteArray ~= nil and action.byteArray ~= (result == "u8") then
                 tokens.reject(d.source, t.at, "expected a nullary producer of the declared array type")
             end
@@ -421,6 +426,9 @@ local function bind(
                 if kind == "bind" or kind == "alias" or ownedArray or kind == "struct" or kind == "record" then
                     if records[action.key.text] then
                         tokens.reject(d.source, action.key.at, "cannot shadow a borrowed record parameter")
+                    end
+                    if kind == "arrayCall" and extra and (parameters[action.key.text] or locals[action.key.text]) then
+                        tokens.reject(d.source, action.key.at, "duplicate local " .. action.key.text)
                     end
                     added[#added + 1] = action.key.text
                     local alias = (kind == "bind" or kind == "alias")
@@ -629,8 +637,8 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         for name, fn in pairs(api.functions) do
             names.functions[prefix .. name] = fn
         end
-        for fn, result in pairs(api.nullaryArrays) do
-            names.nullaryArrays[fn] = result
+        for fn, result in pairs(api.arrayProducers) do
+            names.arrayProducers[fn] = result
         end
         for name, fn in pairs(api.generics) do
             names.generics[prefix .. name] = fn
@@ -659,10 +667,11 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         local visible = raw.generic and names.generics or names.functions
         visible[raw.name] = d.name
         local result = d.arrayResult
-        if #d.parameters == 0 and result then
-            names.nullaryArrays[d.name] = result
+        local producer = d.pairResult and result == "bytes" and "bytes-pair" or #d.parameters == 0 and result or nil
+        if producer then
+            names.arrayProducers[d.name] = producer
             if raw.public then
-                public.nullaryArrays[d.name] = result
+                public.arrayProducers[d.name] = producer
             end
         end
         if raw.public then
@@ -679,7 +688,7 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         and sameMaps(old.public, public)
         and equal(old.public.constants, public.constants)
         and equal(old.public.functions, public.functions)
-        and equal(old.public.nullaryArrays, public.nullaryArrays)
+        and equal(old.public.arrayProducers, public.arrayProducers)
         and equal(old.public.generics, public.generics)
     then
         public = old.public

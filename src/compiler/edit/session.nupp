@@ -11,6 +11,7 @@ import compiler.edit.limits
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.source
+import compiler.edit.statements
 import compiler.edit.tokens
 import compiler.edit.store
 
@@ -140,6 +141,11 @@ local function mayFail(t: tokens.Token?): boolean
     return t.bracket ~= nil
 end
 
+local function callsBytesPair(action: statements.Action, known: ir.Signatures): boolean
+    local callee = action.callee
+    return callee ~= nil and action.unpack ~= nil and not action.scan and known[callee.text] == control.BYTES_PAIR
+end
+
 local function summary(
     d: source.Declaration,
     effects: {[string]: integer},
@@ -161,11 +167,13 @@ local function summary(
             local name = callee.text
             local called = effects[name] or 0
             local synchronous = called & (FRAMED | SUSPENDS) == FRAMED
-            if a.kind == "arrayCall" then
+            local bytesPair = callsBytesPair(a, known)
+            if a.kind == "arrayCall" or bytesPair then
                 local signature = known[name]
                 local bytes = a.byteArray == true
-                if a.immutable then
-                    if d.suspended or not synchronous or signature ~= control.BYTES_RESULT then
+                if a.immutable or bytesPair then
+                    local expected = a.unpack and control.BYTES_PAIR or control.BYTES_RESULT
+                    if d.suspended or not synchronous or signature ~= expected or #a.args ~= 1 then
                         tokens.reject(d.source, callee.at, "expected a synchronous bytes producer")
                     end
                 elseif #a.args == 0 then
@@ -353,7 +361,11 @@ local function identity(
     if d.structured then
         for _, action in ipairs(d.actions) do
             -- Array runtime entries have fixed addresses before slot zero.
-            if action.kind == "push" or action.kind == "arrayCall" or action.byteCall then
+            if action.kind == "push"
+                or action.kind == "arrayCall"
+                or action.byteCall
+                or callsBytesPair(action, known)
+            then
                 parts[#parts + 1] = "runtime:" .. tostring(base)
             end
             local callee = action.callee
@@ -721,7 +733,7 @@ local function compileBodies(
         end
         for _, action in ipairs(d.actions) do
             local called = action.callee
-            if called and action.kind ~= "arrayCall" then
+            if called and action.kind ~= "arrayCall" and not callsBytesPair(action, known) then
                 if action.unpack or action.scan or action.byteView then
                     checkArrayCall(index, d.source, called)
                 else

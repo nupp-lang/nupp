@@ -213,7 +213,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 if ins.kind == flow.PRESENCE then
                     assert(previous == flow.SCAN)
                 else
-                    assert(previous == flow.PAIR_CALL or previous == flow.PRESENCE)
+                    assert(previous == flow.PAIR_CALL or previous == flow.PRESENCE or previous == flow.ARRAY_PRODUCER)
                 end
                 assert(ins.x == -1 and ins.y == -1 and ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
             end
@@ -227,6 +227,13 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(
                     op.kind == ins.kind and op.x == input and op.result == ins.result and ins.name == g.body.names[at]
                 )
+                local paired = g.body.operations[at + 1].kind == flow.UNPACK
+                -- A dead companion needs no frame read.
+                if j < #block and block[j + 1].kind == flow.UNPACK then
+                    assert(paired, "wrong array result arity")
+                    assert(ins.kind == flow.ARRAY_PRODUCER and assert(g.immutable)[owner])
+                    assert(block[j + 1].result == g.body.operations[at + 1].result)
+                end
                 results[owner] = nil
             end
             if machine.scalarCall(ins.kind) and ins.x >= 0 or ins.kind == ir.RETURN then

@@ -213,14 +213,17 @@ local function interpret(
                 end
                 local bytes = g.byteArrays and g.byteArrays[owner]
                 local frozen = g.immutable and g.immutable[owner]
-                assert(not child.pairResult and child.arrayResult == (frozen and "bytes" or bytes and "u8" or "i64"))
+                local paired = b.operations[i + 1].kind == flow.UNPACK
+                assert(paired == (child.pairResult == true))
+                assert(not paired or frozen and control.bytesPair(child))
+                assert(child.arrayResult == (frozen and "bytes" or bytes and "u8" or "i64"))
                 local result: {{integer}} = {}
-                local length, site = interpret(child, input, 0, leaf, data, helpers, nil, nil, nil, result)
+                local length, site, _, extra = interpret(child, input, 0, leaf, data, helpers, nil, nil, nil, result)
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
                 end
                 assert(#result == 1 and #result[1] == length and #arrays[owner] == 0)
-                arrays[owner], values[v] = result[1], length
+                arrays[owner], values[v], pending = result[1], length, extra
             elseif k == flow.BORROW
                 or k == flow.PAIR_CALL
                 or k == flow.BYTE_CALL

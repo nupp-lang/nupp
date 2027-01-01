@@ -663,7 +663,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 local signature = op.x == -1 and nullaryProducerSignature(bytes) or producerSignature(bytes, inputBytes)
                 if immutable[owner] then
                     assert(k == flow.ARRAY_PRODUCER and inputBytes, "bytes must be copied from packed input")
-                    signature = BYTES_RESULT
+                    local pair = j < block.count and b.operations[cursor + 1].kind == flow.UNPACK
+                    signature = pair and BYTES_PAIR or BYTES_RESULT
                 end
                 assert(leaves[b.names[cursor]] == signature, "wrong producer result type")
                 pushed[owner], calls = true, true
@@ -675,7 +676,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             elseif k == flow.UNPACK then
                 assert(op.x == -1 and op.y == -1 and j > 1)
                 local previous = b.operations[cursor - 1].kind
-                assert(previous == flow.PAIR_CALL or previous == flow.PRESENCE)
+                assert(
+                    previous == flow.PAIR_CALL
+                    or previous == flow.PRESENCE
+                    or previous == flow.ARRAY_PRODUCER and immutable[b.numbers[cursor - 1]]
+                )
             elseif k == ir.CALL then
                 use(op.x)
                 assert(op.y == 1 and leaves[b.names[cursor]] == 1, "expected a unary leaf")

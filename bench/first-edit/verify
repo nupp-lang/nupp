@@ -9,7 +9,7 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     tests/compiler/ir/bytearrays.nupp tests/compiler/ir/byteparameters.nupp tests/compiler/ir/byteviews.nupp \
     tests/compiler/ir/decoderbuffers.nupp tests/compiler/ir/growthcases.nupp \
     tests/compiler/ir/growthproofs.nupp tests/compiler/ir/boundstestcases.nupp \
-    tests/compiler/ir/literalbounds.nupp tests/compiler/ir/arrayproducers.nupp \
+    tests/compiler/ir/literalbounds.nupp tests/compiler/ir/immutablebytes.nupp tests/compiler/ir/arrayproducers.nupp \
     bench/first-edit/arrayproducers.nupp bench/first-edit/bytecopy.nupp bench/first-edit/valuewords.nupp \
     tests/compiler/ir/wordpredicates.nupp bench/first-edit/wordpredicates.nupp \
     tests/compiler/ir/arraycallers.nupp bench/first-edit/arraycallers.nupp \
