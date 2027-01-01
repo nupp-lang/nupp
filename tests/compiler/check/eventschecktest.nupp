@@ -87,7 +87,7 @@ function M.busStateIsPrivate(): nil
             [[
 local events = require("events")
 local bus: events.MessageBus<integer> = events.MessageBus()
-print(bus.state)
+print(bus._state)
 ]]
         ),
         "NUPP2209",

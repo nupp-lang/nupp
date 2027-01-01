@@ -397,7 +397,7 @@ end
     diagnostics = diagsOf(
         [[const process = require("io")
 local function expose(borrows child: process.Process): nil
-    local state = child.state
+    local state = child._state
 end
 ]]
     )

@@ -2654,7 +2654,7 @@ function M.floatingReducerStateIsPrivateToTheSimdModule(): nil
         codes([[
 local simd = require("simd")
 local sum = simd.reducer.orderedsum(0.0)
-local total = sum.total
+local total = sum._total
 ]]),
         "NUPP2209"
     )
@@ -2663,7 +2663,7 @@ local total = sum.total
             [[
 local simd = require("simd")
 local sum = simd.reducer.compensatedsum(0.0)
-sum.compensation = 1.0
+sum._compensation = 1.0
 return sum:value()
 ]]
         ),
