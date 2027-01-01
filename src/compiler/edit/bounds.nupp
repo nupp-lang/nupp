@@ -231,6 +231,7 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         or k == flow.PAIR_CALL
         or k == flow.WORD_PAIR_CALL
         or k == flow.RECORD_CALL
+        or k == flow.OWNED_RECORD_CALL
         or k == flow.SCALAR_CALL and b.numbers[i] == 5
         or k == flow.BYTE_CALL
         or k == flow.BUFFER_CALL
@@ -387,6 +388,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
                 or k == flow.WORD_PAIR_CALL
                 or k == flow.SCALAR_CALL
                 or k == flow.RECORD_CALL
+                or k == flow.OWNED_RECORD_CALL
                 or k == flow.RESULT_CALL
                 or k == flow.ARRAY_PRODUCER
                 or k == flow.WORD_UPDATE
@@ -484,6 +486,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         recordWidths = g.recordWidths,
         recordKeys = g.recordKeys,
         recordInputs = g.recordInputs,
+        ownedRecords = g.ownedRecords,
         optionalResult = g.optionalResult,
         pairResult = g.pairResult,
         parameters = g.parameters,

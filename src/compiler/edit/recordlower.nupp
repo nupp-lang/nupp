@@ -61,6 +61,12 @@ export function arrayBorrows(d: source.Declaration): {ArrayBorrow}
     return borrows
 end
 
+export function register(g: control.Graph, name: string, key: string): nil
+    local inputs: {[string]: string} = g.recordInputs or {}
+    inputs[name] = key
+    g.recordInputs = inputs
+end
+
 export function input(
     g: control.Graph,
     d: source.Declaration,
@@ -95,9 +101,7 @@ export function input(
         end
     end
 
-    local inputs: {[string]: string} = g.recordInputs or {}
-    inputs[callee.text] = expected
-    g.recordInputs = inputs
+    register(g, callee.text, expected)
 
     return parameter - 1, link or 0
 end

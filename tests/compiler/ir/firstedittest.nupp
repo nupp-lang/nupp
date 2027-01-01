@@ -11,6 +11,7 @@ import tests.compiler.ir.recordlinks
 import tests.compiler.ir.recordflags
 import tests.compiler.ir.recordcalls
 import tests.compiler.ir.recordresults
+import tests.compiler.ir.recordclients
 import tests.compiler.ir.recordarrays
 import tests.compiler.ir.recordmaps
 import tests.compiler.ir.fiveinputs
@@ -1229,6 +1230,7 @@ M.recordReferences = recordlinks.adoption
 M.recordFlags = recordflags.adoption
 M.borrowedRecordCalls = recordcalls.adoption
 M.ownedRecordResults = recordresults.adoption
+M.ownedRecordClients = recordclients.adoption
 M.borrowedRecordArrays = recordarrays.adoption
 M.borrowedRecordMaps = recordmaps.adoption
 M.fiveInputs = fiveinputs.adoption

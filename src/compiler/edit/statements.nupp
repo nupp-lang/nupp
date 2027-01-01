@@ -35,6 +35,8 @@ export type Action = {
     wordPair: boolean?,
     mapHelper: boolean?,
     recordCall: boolean?,
+    ownedRecordCall: boolean?,
+    recordResult: string?,
     byteView: boolean?,
     byteArray: boolean?,
     immutable: boolean?,

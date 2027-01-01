@@ -71,6 +71,7 @@ end
 
 export function arrayCall(kind: integer): boolean
     return kind == flow.BORROW
+        or kind == flow.OWNED_RECORD_CALL
         or kind == flow.VIEW
         or kind == flow.WORD_PAIR_CALL
         or kind == flow.BYTE_CALL
@@ -178,7 +179,9 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif arrayCall(k) then
                     ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
-                    if k == flow.WORD_PAIR_CALL then
+                    if k == flow.OWNED_RECORD_CALL then
+                        ins.owner, ins.x = op.x, -1
+                    elseif k == flow.WORD_PAIR_CALL then
                         -- Only the second input is SSA. Keep it tied to B
                         -- just like a staged scalar call.
                         ins.owner, ins.x, ins.arity = op.x, -1, b.numbers[i]
@@ -370,6 +373,8 @@ export function listing(f: Function): string
                 s ..= "call.words.pair " .. ins.name .. "/" .. tostring(
                     ins.arity
                 ) .. "(array" .. tostring(ins.owner) .. ", " .. y .. ")"
+            elseif ins.kind == flow.OWNED_RECORD_CALL then
+                s ..= "call.record " .. ins.name .. "(owned" .. tostring(ins.owner) .. ")"
             elseif arrayCall(ins.kind) then
                 local action = ins.kind == flow.BORROW and "borrow "
                     or ins.kind == flow.VIEW and "view "

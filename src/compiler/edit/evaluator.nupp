@@ -343,7 +343,11 @@ local function interpret(
                 local paired = b.operations[i + 1].kind == flow.UNPACK
                 assert(paired == (child.pairResult == true))
                 assert(not paired or frozen and control.bytesPair(child))
-                assert(not child.recordResult, "a record is not an array")
+                local key = g.ownedRecords and g.ownedRecords[owner]
+                assert(child.recordResult == key, "wrong owned record result")
+                if key then
+                    assert(k == flow.RESULT_CALL and not nullary and assert(g.recordInputs)[b.names[i]] == key)
+                end
                 assert(not child.aliasResult, "a borrowed result is not a fresh allocation")
                 assert(child.arrayResult == (frozen and "bytes" or bytes and "u8" or "i64"))
                 local result: {{integer}} = {}
@@ -363,8 +367,10 @@ local function interpret(
                     return 0, helperSite(g, child, site), false, 0
                 end
                 assert(#result == 1 and #result[1] == length and #arrays[owner] == 0)
+                assert(not key or length == child.recordSize)
                 arrays[owner], values[v], pending = result[1], length, extra
             elseif k == flow.BORROW
+                or k == flow.OWNED_RECORD_CALL
                 or k == flow.PAIR_CALL
                 or k == flow.BYTE_CALL
                 or k == flow.BUFFER_CALL
@@ -374,6 +380,12 @@ local function interpret(
                 local pair = k == flow.PAIR_CALL
                 if pair then
                     assert(scalarPair(child) and child.body.arity == 1)
+                elseif k == flow.OWNED_RECORD_CALL then
+                    local key = assert(assert(g.ownedRecords)[op.x])
+                    assert(key == assert(g.recordInputs)[b.names[i]] and key == assert(child.recordKeys)[1])
+                    assert(child.body.arity == 1 and not child.optionalResult and not child.pairResult)
+                    assert(not child.boolResult and not child.arrayResult)
+                    owner = op.x
                 elseif k == flow.BYTE_CALL then
                     assert(child.byteMask == 1 and child.body.arity == 2 and not assert(child.arrayParams)[2])
                 elseif k == flow.BUFFER_CALL then

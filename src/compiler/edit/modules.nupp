@@ -48,7 +48,16 @@ export function equal(a: Sources, b: Sources): boolean
 end
 
 local function scope(): Scope
-    return {strings = {}, types = {}, maps = {}, constants = {}, functions = {}, arrayProducers = {}, generics = {}}
+    return {
+        strings = {},
+        types = {},
+        maps = {},
+        constants = {},
+        functions = {},
+        arrayProducers = {},
+        recordProducers = {},
+        generics = {}
+    }
 end
 
 -- Only a typed constant literal enters Scope.maps. The subset exposes
@@ -184,13 +193,18 @@ local function bind(
                 d.inputs[#d.inputs + 1] = t.text .. "=" .. size
                 return size
             end
-            if not locals[length] and not arrayParameter(length) and not (d.generic and length == d.parameters[1]) then
+            if locals[length] == "ownedRecord"
+                or not locals[length] and not arrayParameter(length) and not (d.generic and length == d.parameters[1])
+            then
                 tokens.reject(d.source, t.at, "unknown array " .. length)
             end
 
             return t.text
         end
         local root = t.text:match("^[%a_][%w_]*") or ""
+        if locals[root] == "ownedRecord" then
+            tokens.reject(d.source, t.at, "owned records may only be passed to unary record helpers")
+        end
         if records[root] then
             if not recordFields or not recordFields[t.text] then
                 tokens.reject(d.source, t.at, "expected a declared record field, got " .. t.text)
@@ -239,7 +253,7 @@ local function bind(
         local index = t.index
         if index then
             local root = assert(t.text:match("^([%a_][%w_]*)"))
-            if not locals[root] and not arrayParameter(root) then
+            if locals[root] == "ownedRecord" or not locals[root] and not arrayParameter(root) then
                 tokens.reject(d.source, t.at, "unknown array " .. root)
             end
             local copy: tokens.Token = table.clone(t)
@@ -354,7 +368,21 @@ local function bind(
         end
 
         local result = names.arrayProducers[fn]
-        if result == "bytes-pair" then
+        local record = names.recordProducers[fn]
+        if record then
+            if not action
+                or action.kind ~= "bind"
+                or action.scalar
+                or action.unpack
+                or action.scan
+                or action.byteView
+                or #action.args ~= 1
+            then
+                tokens.reject(d.source, t.at, "expected an inferred local binding for the owned record")
+            end
+            action.kind, action.recordResult = "arrayCall", record
+            d.structured = true
+        elseif result == "bytes-pair" then
             if not action or action.kind ~= "bind" or not action.unpack or action.scan or #action.args ~= 1 then
                 tokens.reject(d.source, t.at, "expected a two-local binding for the bytes pair")
             end
@@ -470,7 +498,19 @@ local function bind(
                         checkConversion("u8", arg.narrowAt)
                     end
                     local borrowed = d.recordArguments
-                    if borrowed
+                    if action.kind == "bind"
+                        and j == 1
+                        and callee
+                        and not action.unpack
+                        and #actions[i].args == 1
+                        and arg.op == ""
+                        and not arg.left.index
+                        and not arg.left.infix
+                        and not arg.left.widenByte
+                        and locals[arg.left.text] == "ownedRecord"
+                    then
+                        action.recordCall, action.ownedRecordCall = true, true
+                    elseif borrowed
                         and action.kind == "bind"
                         and callee
                         and not action.unpack
@@ -526,7 +566,8 @@ local function bind(
                         and not action.scalar
                         and action.args[1].op == ""
                         and (array(action.args[1].left.text) or source.recordArrayField(d, action.args[1].left) ~= nil)
-                    locals[action.key.text] = (ownedArray or alias) and "array"
+                    locals[action.key.text] = action.recordResult and "ownedRecord"
+                        or (ownedArray or alias) and "array"
                         or action.decode and not miss and "presence"
                         or "value"
                     if ownedArray and action.byteArray or alias and bytes[action.args[1].left.text] then
@@ -624,6 +665,9 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         for fn, result in pairs(api.arrayProducers) do
             names.arrayProducers[fn] = result
         end
+        for fn, result in pairs(api.recordProducers) do
+            names.recordProducers[fn] = result
+        end
         for name, fn in pairs(api.generics) do
             names.generics[prefix .. name] = fn
         end
@@ -660,6 +704,13 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
                 public.arrayProducers[d.name] = producer
             end
         end
+        local record = d.recordResult
+        if record then
+            names.recordProducers[d.name] = record
+            if raw.public then
+                public.recordProducers[d.name] = record
+            end
+        end
         if raw.public then
             local exported = raw.generic and public.generics or public.functions
             exported[raw.name] = d.name
@@ -675,6 +726,7 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         and equal(old.public.constants, public.constants)
         and equal(old.public.functions, public.functions)
         and equal(old.public.arrayProducers, public.arrayProducers)
+        and equal(old.public.recordProducers, public.recordProducers)
         and equal(old.public.generics, public.generics)
     then
         public = old.public

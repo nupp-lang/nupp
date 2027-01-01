@@ -183,8 +183,8 @@ local function summary(
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and known[callee.text] == control.RECORD_RESULT then
-            tokens.reject(d.source, callee.at, "calls returning owned records are unsupported")
+        if callee and known[callee.text] == control.RECORD_RESULT and not a.recordResult then
+            tokens.reject(d.source, callee.at, "owned records require an inferred local binding")
         elseif callee and known[callee.text] == control.SPAN_BYTES then
             tokens.reject(d.source, callee.at, "calls returning bytes from a span are unsupported")
         elseif callee and a.region then
@@ -210,7 +210,8 @@ local function summary(
             local signature = wideRecord and control.WIDE_RECORD_CALL or control.RECORD_CALL
             if not a.recordCall
                 or known[callee.text] ~= signature
-                or not d.recordKeys
+                or not a.ownedRecordCall and not d.recordKeys
+                or a.ownedRecordCall and wideRecord
                 or a.kind ~= "bind"
                 or a.unpack
                 or not wideRecord and #a.args ~= 1
@@ -235,7 +236,16 @@ local function summary(
             if a.kind == "arrayCall" or bytesPair then
                 local signature = known[name]
                 local bytes = a.byteArray == true
-                if a.immutable or bytesPair then
+                if a.recordResult then
+                    if d.suspended
+                        or not synchronous
+                        or #a.args ~= 1
+                        or a.unpack
+                        or signature ~= control.RECORD_RESULT
+                    then
+                        tokens.reject(d.source, callee.at, "expected a synchronous unary owned record producer")
+                    end
+                elseif a.immutable or bytesPair then
                     local snapshot = signature == control.BYTES_RESULT
                         or signature == control.WORD_BYTES
                         or signature == control.SCALAR_BYTES
@@ -641,7 +651,7 @@ end
 -- single-field struct cannot accept a caller passing a bare integer.
 local function checkArrayCall(index: Index, text: string, target: tokens.Token): nil
     if index.known[target.text] == control.RECORD_RESULT then
-        tokens.reject(text, target.at, "calls returning owned records are unsupported")
+        tokens.reject(text, target.at, "owned records require an inferred local binding")
     elseif index.arrayResults[target.text] then
         tokens.reject(text, target.at, "calls returning owned arrays are unsupported")
     end
@@ -709,7 +719,7 @@ local function compileBodies(
             checkpoint()
         end
         local signature, trackFailure = callabi.classify(d)
-        local recordInput: string? = nil
+        local recordInput = d.recordResult
         if signature == control.RECORD_CALL or signature == control.WIDE_RECORD_CALL then
             recordInput = assert(assert(d.recordKeys)[1])
         end

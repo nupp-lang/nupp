@@ -462,7 +462,12 @@ export function encode(
         local input = machine.arrayProducer(ins.kind) and assert(ins.secondOwner) or ins.owner
         local slot = p.arrays[input]
         local fromArgument = borrowed(f, input)
-        if ins.kind == flow.VIEW then
+        if ins.kind == flow.OWNED_RECORD_CALL then
+            -- The callee mutates the payload. Ownership and the descriptor
+            -- stay in this frame for the common success and failure cleanup.
+            put(stack(arm, slot + arrayabi.DATA, arm and 0 or 7, true))
+            return
+        elseif ins.kind == flow.VIEW then
             local growing = f.graph.growing
             put(arraycode.view(arm, slot, fromArgument, growing ~= nil and growing[ins.owner] == true))
             return

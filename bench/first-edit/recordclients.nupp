@@ -1,0 +1,59 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.session
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.recordcalls
+import tests.compiler.ir.recordclients
+
+local function report(value: integer, status: integer, site: integer): string
+    return packedfields.wide(
+        value
+    ) .. packedfields.wide(status) .. packedfields.wide(1) .. packedfields.wide(0) .. packedfields.wide(site)
+end
+
+export function run(target: native.Target): nil
+    local edition = recordclients.sources()
+    local work = workspace.open(recordclients.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, edition))
+    local path = ".nupp/recordclients_" .. target
+
+    local function check(current: session.Revision, group: string, inputs: {integer}, expected: string): nil
+        local probes: {macho.Probe} = {}
+        for i, units in ipairs(inputs) do
+            probes[
+                i
+            ] = {name = recordclients.TWICE, x = units, y = 0, mode = "finish", report = true, countFrees = true}
+        end
+        local image = link.update(path .. group, current, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    check(revision, "_success", {0, 19}, report(-2, task.DONE, 0) .. report(17, task.DONE, 0))
+    local program = assert(edition[recordcalls.PROVIDER])
+    local routed = arrayprobes.routedSite(
+        revision,
+        recordclients.TWICE,
+        recordcalls.CONSUME,
+        recordcalls.failureSite(program)
+    )
+    check(
+        revision,
+        "_underflow",
+        {math.mininteger, math.mininteger + 1},
+        report(0, task.OVERFLOW, routed) .. report(0, task.OVERFLOW, routed)
+    )
+
+    local edited = assert(workspace.edit(work, recordcalls.PROVIDER, recordcalls.edited(program)))
+    check(edited, "_edited", {19}, report(15, task.DONE, 0))
+    local restored = assert(workspace.edit(work, recordcalls.PROVIDER, program))
+    check(restored, "_restored", {19}, report(17, task.DONE, 0))
+    workspace.close(work)
+end
+
+run("arm64")
+run("x86_64")
