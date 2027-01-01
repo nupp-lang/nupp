@@ -19,7 +19,7 @@ end
 
 -- The error codes a check of `main` reports in a project holding `files`.
 local function codesOf(files: {[string]: string}, main: string): string
-    files["package.nupp"] = "return Manifest(name = \"game\", include = {\"src\"})\n"
+    files["package.nupp"] = "return Manifest(name = \"game\", edition = 1, include = {\"src\"})\n"
     local dir = projects.create(files)
     local inc = incremental.new(dir, {cache = false})
     local found: {string} = {}
@@ -40,7 +40,9 @@ function M.aFileBesideTheDeclarationUsesTheMember(): nil
         codesOf(
             {
                 ["src/shapes/box.nupp"] = BOX,
-                ["src/shapes/reader.nupp"] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n\nexport function build(): box.Box\n    return box.Box(_value = 1, label = \"made\")\nend\n",
+                [
+                    "src/shapes/reader.nupp"
+                ] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n\nexport function build(): box.Box\n    return box.Box(_value = 1, label = \"made\")\nend\n",
             },
             "src/shapes/reader.nupp"
         ),
@@ -53,7 +55,9 @@ function M.aFoldersInitIsOneOfItsFiles(): nil
         codesOf(
             {
                 ["src/shapes/box.nupp"] = BOX,
-                ["src/shapes/init.nupp"] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n",
+                [
+                    "src/shapes/init.nupp"
+                ] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n",
             },
             "src/shapes/init.nupp"
         ),
@@ -65,7 +69,9 @@ function M.theFolderAboveIsRefused(): nil
     local errors = codesOf(
         {
             ["src/shapes/box.nupp"] = BOX,
-            ["src/main.nupp"] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n",
+            [
+                "src/main.nupp"
+            ] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n",
         },
         "src/main.nupp"
     )
@@ -77,7 +83,9 @@ function M.theFolderBelowIsRefused(): nil
     local errors = codesOf(
         {
             ["src/shapes/box.nupp"] = BOX,
-            ["src/shapes/inner/deep.nupp"] = "import shapes.box\n\nexport function build(): box.Box\n    return box.Box(_value = 1, label = \"made\")\nend\n",
+            [
+                "src/shapes/inner/deep.nupp"
+            ] = "import shapes.box\n\nexport function build(): box.Box\n    return box.Box(_value = 1, label = \"made\")\nend\n",
         },
         "src/shapes/inner/deep.nupp"
     )
@@ -88,7 +96,9 @@ function M.aModuleBesideAFolderOfItsNameIsAnotherFolder(): nil
     local errors = codesOf(
         {
             ["src/shapes/box.nupp"] = BOX,
-            ["src/shapes.nupp"] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n",
+            [
+                "src/shapes.nupp"
+            ] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n",
         },
         "src/shapes.nupp"
     )
@@ -99,7 +109,9 @@ function M.aRecordWithPrivateFieldsIsBuiltOnlyInItsFolder(): nil
     local errors = codesOf(
         {
             ["src/shapes/box.nupp"] = BOX,
-            ["src/shapes.nupp"] = "import shapes.box\n\nexport function build(): box.Box\n    return box.Box(_value = 1, label = \"made\")\nend\n",
+            [
+                "src/shapes.nupp"
+            ] = "import shapes.box\n\nexport function build(): box.Box\n    return box.Box(_value = 1, label = \"made\")\nend\n",
         },
         "src/shapes.nupp"
     )

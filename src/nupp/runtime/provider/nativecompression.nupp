@@ -145,7 +145,7 @@ function Encoder.finish(exclusive self, exclusive output: span.ByteWriteSpan): (
     return written, status, reason
 end
 
-function Encoder.deliver(exclusive self: Encoder, exclusive output: span.ByteWriteSpan): (integer, boolean)
+function Encoder._deliver(exclusive self: Encoder, exclusive output: span.ByteWriteSpan): (integer, boolean)
     local remaining = #self._staged - self._delivered
     if remaining == 0 then
         return 0, false
@@ -162,7 +162,7 @@ function Encoder.deliver(exclusive self: Encoder, exclusive output: span.ByteWri
     return count, true
 end
 
-function Encoder.run(
+function Encoder._run(
     exclusive self: Encoder,
     borrows input: span.Span<uint8>,
     exclusive output: span.ByteWriteSpan,

@@ -486,7 +486,9 @@ function M.suspensionRecordsHideProviderState(): nil
                 ):format(module, record, spelling)
             )
             assert(
-                diagnostics:find("NUPP2004", 1, true) or diagnostics:find("NUPP2006", 1, true),
+                diagnostics:find("NUPP2004", 1, true)
+                or diagnostics:find("NUPP2006", 1, true)
+                or diagnostics:find("NUPP2209", 1, true),
                 module .. "." .. record .. "." .. spelling .. " must not be reachable: " .. diagnostics
             )
         end

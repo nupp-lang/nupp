@@ -540,7 +540,7 @@ function http.Body._next(self: http.Body, count: integer): (string?, string?)
     end
 end
 
-function http.Body.release(self: http.Body): nil
+function http.Body._release(self: http.Body): nil
     if self._closed then
         return
     end

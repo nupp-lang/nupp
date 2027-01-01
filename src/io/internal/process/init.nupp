@@ -548,7 +548,7 @@ end
 
 internal.bytes.readercompat(Reader as table)
 
-function Reader.unread(self: Reader, bytes: string): nil
+function Reader._unread(self: Reader, bytes: string): nil
     self._pending = bytes .. self._pending
     self._eof = false
 end

@@ -35,6 +35,13 @@ local function folderOf(filename: string): string
     return filename:gsub("\\", "/"):match("^(.*)/[^/]*$") or ""
 end
 
+-- Whether `name` is a source file's path. A declaration read from the bundled
+-- library is filed under its module's name instead, which says nothing about a
+-- folder.
+local function isPath(name: string): boolean
+    return name:find("[/\\]") ~= nil or name:match("%.nupp$") ~= nil or name:match("%.lua$") ~= nil
+end
+
 -- The name of the module above `name`, or the empty name at the top.
 local function above(name: string): string
     return name:match("^(.*)%.[^.]*$") or ""
@@ -63,7 +70,8 @@ export function hidden(c: any, t: any, name: string, definition: any, node: any)
     if not is(name) and not (declaration.privateFields and declaration.privateFields[name]) then
         return false, nil
     end
-    if type(definition) == "table" and definition.filename ~= nil and c.filename ~= nil then
+    local known = type(definition) == "table" and definition.filename ~= nil and c.filename ~= nil
+    if known and isPath(definition.filename) and isPath(c.filename) then
         return folderOf(definition.filename) ~= folderOf(c.filename), declaration
     end
 
@@ -81,6 +89,7 @@ export function outside(c: any, declaration: any): boolean
     -- The file being checked is known, so a module that only sits beside the
     -- folder, rather than being its `init`, is told apart here.
     local beside = owner ~= nil and here ~= nil and owner ~= here and above(owner as string) == here
+
     return beside and c.filename ~= nil and c.filename:gsub("\\", "/"):match("([^/]*)%.[^./]*$") ~= "init"
 end
 
@@ -91,7 +100,11 @@ export function refuse(c: any, t: any, name: string, definition: any, at: any, n
     if not out then
         return false
     end
-    local file = type(definition) == "table" and definition.filename or nil
+    local file = type(definition) == "table"
+        and definition.filename ~= nil
+        and isPath(definition.filename)
+        and definition.filename
+        or nil
     c.diag(
         "NUPP2209",
         at,

@@ -126,7 +126,7 @@ function M.memAndUtilRefusalsCarryTheLibraryPrefix(): nil
             loader("nupp.runtime.standardtable").Array.bytes(-1)
         end,
         span = function()
-            spans.fromcarray(array.scalar(array.int32, 1).pointer, -1)
+            spans.fromcarray(array.scalar(array.int32, 1)._pointer, -1)
         end,
         indexed = function()
             loader("bytes.span").range(0, 1)
