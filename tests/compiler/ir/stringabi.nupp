@@ -1,5 +1,4 @@
 import assert
-import bench.realmodules
 import compiler.edit.decisions
 import bench.escapes
 import compiler.edit.ir
@@ -14,6 +13,7 @@ const CLASSIFY = [[export function classify(value: string): i64
     if "" == value then return 1
     elseif value == "café" then return 2 end
     if "a\0b" == value then return 3 end
+    if value == "Q\0é" then return 7 end
     if value == "prefix-one" then return 4 end
     if "prefix-two" ~= value then return 6 end
     return 5
@@ -42,6 +42,8 @@ export function comparisons(): nil
         [""] = 1,
         ["café"] = 2,
         ["a\0b"] = 3,
+        ["Q\0é"] = 7,
+        ["Q\0è"] = 6,
         ["prefix-one"] = 4,
         ["prefix-two"] = 5,
         ["cafe"] = 6,
@@ -236,7 +238,7 @@ end
 
 export function simpleEscapes(): nil
     local root = "escapes"
-    local declarations = modules.resolve(root, {escapes = realmodules.migrate(link.read("bench/escapes.nupp"))})
+    local declarations = modules.resolve(root, {escapes = link.read("bench/escapes.nupp")})
     local d = declarations[1]
     assert(d.name == root .. ".simple" and d.textResult and d.optionalResult)
     local body = ir.check(d.source, d, {})

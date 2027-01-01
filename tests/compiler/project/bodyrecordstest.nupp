@@ -139,7 +139,7 @@ function M.aFactRerunsOnlyItsReaders(): nil
     assert.eq(counts.body, 2, "the edited function and the reader of `allocates`")
     assert.eq(counts.signature, 0, "signatures changed")
     assert(counts.facts > 0, "no fact changed")
-    assert(said(result):find("NUPP2710", 1, true) ~= nil, "the reader does not report the allocation")
+    assert.contains(said(result), "NUPP2710", "the reader does not report the allocation")
 end
 
 function M.aSignatureEditWalksItsCallers(): nil
@@ -382,7 +382,7 @@ end
         local again = said(inc.checkFile(MAIN))
         assert.eq(again, said(session({[MAIN] = to}, false).checkFile(MAIN)), what)
         if to == keeps then
-            assert(again:find("NUPP2603", 1, true) ~= nil, "a borrow handed to a function that keeps it is reported")
+            assert.contains(again, "NUPP2603", "a borrow handed to a function that keeps it is reported")
         end
     end
 end
@@ -641,7 +641,7 @@ function M.whatAStatementReadsReachesEveryFunction(): nil
         later.bodies.offer(main, text)
         local again = said(later.checkFile(main))
         assert.eq(again, said(open(texts, false).checkFile(main)), "after the edit")
-        assert(again:find(case.code, 1, true), "the edit is refused")
+        assert.contains(again, case.code, "the edit is refused")
     end
     fixture.remove(dir)
 end
@@ -658,7 +658,7 @@ function M.aSessionToldOfAHeaderByAnotherPathReadsItAgain(): nil
     assert.eq(said(inc.checkFile(main)), "", "the project checks")
     fixture.write(dir .. "/src/probe.h", "int probe_sum(int a, int b);\n")
     inc.diskChanged(dir .. "/src/../src/probe.h", 2)
-    assert(said(inc.checkFile(main)):find("NUPP2004", 1, true), "the old name is refused")
+    assert.contains(said(inc.checkFile(main)), "NUPP2004", "the old name is refused")
     fixture.remove(dir)
 end
 

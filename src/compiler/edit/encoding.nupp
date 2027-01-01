@@ -6,6 +6,7 @@ import compiler.edit.allocation
 import compiler.edit.armfields
 import compiler.edit.graphinputs
 import compiler.edit.arrayabi
+import compiler.edit.digestrange
 import compiler.edit.arraycode
 import compiler.edit.packedfields
 import compiler.edit.registerbytes
@@ -27,6 +28,7 @@ import compiler.edit.textrecord
 import compiler.edit.resumecode
 import compiler.edit.x64fields
 import compiler.edit.valuepredicates
+import compiler.edit.emptiness
 
 const word = packedfields.word
 const byte = string.char
@@ -155,7 +157,7 @@ end
 local function multiply(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
     local dst = register(arm, step.dst)
     local left = register(arm, step.left)
-    assert(ins.site > 0 and (arm or dst == left))
+    assert(arm or dst == left)
     local n = ins.immediate
     if n ~= nil then
         assert(not arm and n >= -128 and n <= 127)
@@ -167,6 +169,9 @@ local function multiply(arm: boolean, ins: machine.Instruction, step: allocation
     end
     local operands = (right << 16) | (left << 5)
     local low = word(0x9b007c00 | operands | dst)
+    if ins.site == 0 then
+        return low
+    end
     -- x9 is outside the color set. Compute the high half first because
     -- the low product may overwrite either input. A signed product fits
     -- exactly when the high half equals the low half's sign extension.
@@ -396,7 +401,7 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 size += arm and 4 or 3
             elseif ins.kind == arithmetic.MUL then
                 -- ARM64 needs two extra instructions to detect overflow.
-                size += arm and 20 or 11
+                size += ins.site > 0 and (arm and 20 or 11) or 4
             elseif ins.kind == arithmetic.ADD or ins.kind == arithmetic.SUB then
                 -- Arithmetic, overflow branch and a distinct cold site.
                 size += ins.site > 0 and (arm and 12 or 10) or (arm and 4 or 3)
@@ -469,7 +474,7 @@ local function fallthrough(parts: {string}, labels: {[integer]: integer}, patche
             targets[p.index] = assert(labels[p.to])
         end
     end
-    if next(targets) == nil then
+    if emptiness.none(targets) then
         return patches
     end
 
@@ -515,14 +520,24 @@ export function encode(
         -- The verifier proves a single tail transfer with the incoming
         -- span and task frame unchanged. No frame or spills survive it.
         assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.SPAN_PROVIDER)
-        local symbol = f.graph.digest and transfers.DIGEST or transfers.FILE_READ
+        local ranged = f.graph.digest and f.graph.body.arity == 4
+        local symbol = ranged and transfers.DIGEST_RANGE or f.graph.digest and transfers.DIGEST or transfers.FILE_READ
+        local prefix = ranged and digestrange.fromSlice(arm and 1 or 0) or ""
         local jump = native.branchSpace(arm, true)
         if fixups then
-            transfers.add(fixups, 0, symbol, false)
+            transfers.add(fixups, #prefix, symbol, false)
         else
-            jump = native.jump(f.target, assert(transfers.runtime[symbol]) - base, false)
+            jump = native.jump(f.target, assert(transfers.runtime[symbol]) - base - #prefix, false)
         end
-        return {code = jump, fixups = fixups, nodes = 1, tests = 0, comparisons = 0, branches = 1, exhausted = false}
+        return {
+            code = prefix .. jump,
+            fixups = fixups,
+            nodes = 1,
+            tests = 0,
+            comparisons = 0,
+            branches = 1,
+            exhausted = false
+        }
     end
     local enter, leave = stackFrame(arm, p.bytes, f.facts.calls, f.graph.body.arity > 0)
     local saved: integer = 1

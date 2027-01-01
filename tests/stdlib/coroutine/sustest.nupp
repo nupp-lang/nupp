@@ -43,7 +43,7 @@ function M.cancellationHelpersShareTheTaskAndProviderIdentity(): nil
     assert(suspension.iscancellation(private.create("write")))
     assert(not suspension.iscancellation({operation = "read", reason = "closed"}))
     assert(not suspension.iscancellation(nil))
-    assert(tostring(value):find("read was cancelled: closed", 1, true))
+    assert.contains(tostring(value), "read was cancelled: closed")
 end
 
 function M.publicSurfaceKeepsSchedulingOnHost(): nil
@@ -214,7 +214,7 @@ function M.wrapWaitsBelongToTheCreatingInstallation(): nil
     wrapped()
     installation:close()
     assert.eq(cancels, 1)
-    assert(tostring(raised):find("cancelled", 1, true), tostring(raised))
+    assert.contains(tostring(raised), "cancelled")
     assert.eq(coroutine.status(parked), "dead")
 end
 
@@ -415,7 +415,7 @@ function M.requiresACancellationForARealPark(): nil
         return nil
     end)
     assert.eq(ok, false, "an uncancellable park is refused")
-    assert(tostring(err):find("no cancellation", 1, true) ~= nil, "and says why: " .. tostring(err))
+    assert.contains(tostring(err), "no cancellation", "and says why: " .. tostring(err))
 end
 
 function M.refusesToParkWhereTheHandlerForbidsIt(): nil
@@ -436,7 +436,7 @@ function M.refusesToParkWhereTheHandlerForbidsIt(): nil
     end)
     assert.eq(ok, false, "a barrier refuses the park")
     assert.eq(cancelled, true, "and the subscription is cancelled rather than left live")
-    assert(tostring(err):find("cannot suspend here", 1, true) ~= nil, "and says so: " .. tostring(err))
+    assert.contains(tostring(err), "cannot suspend here", "and says so: " .. tostring(err))
 end
 
 function M.tellsAHandlerItsExtentEnded(): nil
@@ -495,7 +495,7 @@ function M.refusesASecondResume(): nil
         return nil
     end)
     assert.eq(ok, false, "a one-shot resumption is one-shot")
-    assert(tostring(err):find("resumed twice", 1, true) ~= nil, "and says so: " .. tostring(err))
+    assert.contains(tostring(err), "resumed twice", "and says so: " .. tostring(err))
 end
 
 function M.reportsAHandlerThatReturnsWithoutResuming(): nil
@@ -917,8 +917,8 @@ function M.releaseRefusesToSucceedWithAParkStillUnfinished(): nil
     coroutine.resume(parked)
     local ok, err = pcall(installation.close, installation)
     assert.eq(ok, false, "closing the scope on an unfinished park would be a lie")
-    assert(tostring(err):find("unfinished", 1, true) ~= nil, "and it names them: " .. tostring(err))
-    assert(tostring(err):find("stuck", 1, true) ~= nil, "by operation: " .. tostring(err))
+    assert.contains(tostring(err), "unfinished", "and it names them: " .. tostring(err))
+    assert.contains(tostring(err), "stuck", "by operation: " .. tostring(err))
 end
 
 function M.releaseAttemptsEveryCleanupBeforeReporting(): nil
@@ -952,7 +952,7 @@ function M.releaseAttemptsEveryCleanupBeforeReporting(): nil
     assert.eq(cancelled, 2, "each suspend took its own subscription down")
     local ok, err = pcall(installation.close, installation)
     assert.eq(ok, false, "the shutdown failure is reported rather than swallowed")
-    assert(tostring(err):find("shutdown blew up", 1, true) ~= nil, "and it is the one that failed: " .. tostring(err))
+    assert.contains(tostring(err), "shutdown blew up", "and it is the one that failed: " .. tostring(err))
 end
 
 function M.aFailingParkStillUnsubscribes(): nil

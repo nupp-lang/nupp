@@ -1,5 +1,7 @@
 -- Parse frozen string-keyed map literals. Binding resolves their values.
 import compiler.edit.tokens
+import compiler.edit.names
+import compiler.edit.statementrows
 
 const take = tokens.take
 const expect = tokens.expect
@@ -11,7 +13,7 @@ export type Pair = {
     key: tokens.Token,
     value: tokens.Token
 }
-export function parse(c: tokens.Cursor): ({Pair}, boolean)
+export function annotation(c: tokens.Cursor): boolean
     expect(c, "Map")
     expect(c, "<")
     expect(c, "string")
@@ -21,7 +23,11 @@ export function parse(c: tokens.Cursor): ({Pair}, boolean)
         expect(c, "i64")
     end
     expect(c, ">")
-    expect(c, "=")
+
+    return stringValues
+end
+
+export function parse(c: tokens.Cursor, typed: boolean): {Pair}
     expect(c, "{")
     local entries: {Pair} = {}
     local seen: {[string]: boolean} = {}
@@ -36,11 +42,73 @@ export function parse(c: tokens.Cursor): ({Pair}, boolean)
             seen[decoded] = true
             expect(c, "]")
             expect(c, "=")
-            local value = stringValues and c.token.literal ~= nil and advance(c) or operand(c)
+            local value = c.literal ~= nil and advance(c) or operand(c)
             entries[#entries + 1] = {key = key, value = value}
-        until not take(c, ",")
+        until not take(c, ",") or c.text == "}"
         expect(c, "}")
     end
 
-    return entries, stringValues
+    if not typed and #entries == 0 then
+        reject(c.source, c.at, "an empty map needs a type")
+    end
+
+    return entries
+end
+
+export type ConstantMap = {
+    stringValues: boolean?,
+    keys: {string},
+    values: {[string]: string}
+}
+export function expand(
+    text: string,
+    map: ConstantMap,
+    read: tokens.Statement,
+    body: {tokens.Statement},
+    edges: statementrows.Columns
+): string
+    local path, at = read.left.text, read.left.at
+    -- Keep all tests ahead of their exits. Equal values then share one
+    -- forward target even when the decision planner has no budget left.
+    local count = #map.keys
+    local remainingKeys, remainingValues = 512, 512
+    local outcomes = names.new()
+    local parts = {map.stringValues and "string-map:" or "map:", path, ":"}
+    local last = count
+    for i, key in ipairs(map.keys) do
+        local value = assert(map.values[key])
+        remainingKeys -= #key
+        if count > 32 or remainingKeys < 0 then
+            tokens.reject(text, at, "map lookup exceeds 32 entries or 512 key bytes")
+        end
+        if map.stringValues and #value > 512 then
+            tokens.reject(text, at, "map lookup exceeds 512 distinct value bytes")
+        end
+        local target = count + names.intern(value, outcomes)
+        assert(target > count and target <= last + 1)
+        if target > last then
+            last = target
+            local hit: tokens.Token = {text = value, at = at}
+            if map.stringValues then
+                remainingValues -= #value
+                if remainingValues < 0 then
+                    tokens.reject(text, at, "map lookup exceeds 512 distinct value bytes")
+                end
+                hit.text, hit.literal = path, value
+            end
+            body[last] = {op = "return", left = hit, right = hit, arguments = {}}
+        end
+        -- Keep the association with every key in the edit identity.
+        local encoded = map.stringValues and tostring(#value) .. ":" .. value or value
+        parts[#parts + 1] = tostring(#key) .. ":" .. key .. encoded .. ";"
+        statementrows.append(edges, 0, target, i < count and i + 1 or last + 1)
+        body[i] = {op = "==", left = read.right, right = {text = key, literal = key, at = at}, arguments = {}}
+    end
+    for _ = count + 1, last + 1 do
+        statementrows.append(edges, 0, 0, 0)
+    end
+    local miss: tokens.Token = {text = "nil", at = at}
+    body[last + 1] = {op = "return", left = miss, right = miss, arguments = {}}
+
+    return table.concat(parts)
 end

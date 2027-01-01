@@ -86,7 +86,7 @@ function M.aSealedLineThatChangesIsRefused(): nil
     assert.eq(numbering.read("opcodes.list", sealedValue .. "A\nB\nC\n").byName.C.number, 2)
     local ok, problem = pcall(numbering.read, "opcodes.list", sealedValue .. "B\nA\nC\n")
     assert.eq(ok, false)
-    assert(tostring(problem):find("sealed its first 2 opcodes", 1, true) ~= nil)
+    assert.contains(tostring(problem), "sealed its first 2 opcodes")
 end
 
 function M.generatingTwiceGivesTheSameBytes(): nil
@@ -100,12 +100,12 @@ function M.generatingTwiceGivesTheSameBytes(): nil
     assert.eq(alone[declarations.TABLE_PATH], nil)
     local step = first[declarations.STEP_PATH]
     assert(step:find("if opcode == 0 then -- NOP", 1, true) ~= nil)
-    assert(step:find("export const OPCODES = \"NOP=0\"", 1, true) ~= nil, step)
+    assert.contains(step, "export const OPCODES = \"NOP=0\"")
     -- A helper that returns one expression is written in place; another is
     -- the step module's own function, ahead of the arms.
-    assert(step:find("intrinsics.dispatch((pc), regs", 1, true) ~= nil)
+    assert.contains(step, "intrinsics.dispatch((pc), regs")
     assert(step:find("local function nextWord", 1, true) == nil)
-    assert(step:find("export function chosen", 1, true) ~= nil)
+    assert.contains(step, "export function chosen")
     -- `Static<T>` is the generator's to check; the step holds `T`.
     assert(step:find("Static<", 1, true) == nil)
 end
@@ -143,8 +143,8 @@ function M.aHandlerMayEndByEnteringNativeCode(): nil
     end)
     local sources: any = {list = HEADER .. "NOP\n", families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = entering}}
     local step = declarations.generate(sources, {declarations.STEP_PATH})[declarations.STEP_PATH]
-    assert(step:find("return intrinsics.enter(regs, (pc), regs", 1, true) ~= nil)
-    assert(declarations.buildersFor(sources):find("builder.leave(b, ", 1, true) ~= nil)
+    assert.contains(step, "return intrinsics.enter(regs, (pc), regs")
+    assert.contains(declarations.buildersFor(sources), "builder.leave(b, ")
 end
 
 -- What `generate` raises when the sample handler's body is `body`, its
@@ -182,8 +182,8 @@ function M.handlersKeepTheBindingTimeRules(): nil
     for _, case in ipairs(refusals) do
         local problem = handlerRefusal(case[1])
         assert(problem:find(case[2], 1, true) ~= nil, ("%q gave %q"):format(case[1], problem))
-        assert(problem:find("sample.nupp:", 1, true) ~= nil, problem)
-        assert(problem:find("handler nop", 1, true) ~= nil, problem)
+        assert.contains(problem, "sample.nupp:")
+        assert.contains(problem, "handler nop")
     end
 
     -- What the instruction decides stays static through locals and pure
@@ -199,7 +199,7 @@ end
 
 function M.disagreementsBetweenTheListAndTheFamiliesAreRefused(): nil
     local families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = FAMILY}
-    assert((refusal({list = HEADER, families = families}) or ""):find("NOP has no line", 1, true) ~= nil)
+    assert.contains((refusal({list = HEADER, families = families}) or ""), "NOP has no line")
     assert(
         (refusal({
             list = HEADER .. "NOP\nGONE\n",
@@ -218,8 +218,8 @@ end
 function M.theRepositorysFamiliesGenerate(): nil
     local outputs = declarations.generate(repository())
     local step = assert(outputs[declarations.STEP_PATH])
-    assert(step:find("export function step", 1, true) ~= nil)
-    assert(outputs[declarations.TABLE_PATH]:find("\"ADD.I64\"", 1, true) ~= nil)
+    assert.contains(step, "export function step")
+    assert.contains(outputs[declarations.TABLE_PATH], "\"ADD.I64\"")
 end
 
 function M.theCheckedInTableIsTheGenerators(): nil
@@ -278,9 +278,9 @@ function M.vectorTypesNameVectorRegisters(): nil
         families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = vector}
     })
     local written = outputs[declarations.TABLE_PATH] as string
-    assert(written:find("{class = \"x\", mode = \"def\", offset = 1, bytes = 1}", 1, true) ~= nil, written)
-    assert(written:find("{class = \"x\", mode = \"use\", offset = 2, bytes = 1}", 1, true) ~= nil, written)
-    assert(written:find("{class = \"i\", mode = \"use\", offset = 3, bytes = 1}", 1, true) ~= nil, written)
+    assert.contains(written, "{class = \"x\", mode = \"def\", offset = 1, bytes = 1}")
+    assert.contains(written, "{class = \"x\", mode = \"use\", offset = 2, bytes = 1}")
+    assert.contains(written, "{class = \"i\", mode = \"use\", offset = 3, bytes = 1}")
 end
 
 function M.vectorRegistersAreDeclaredUnderVectorsAlone(): nil
@@ -293,7 +293,7 @@ function M.vectorRegistersAreDeclaredUnderVectorsAlone(): nil
             list = HEADER .. "NOP.I32X4\n",
             families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = vectorFamily(case[1])}
         }) or ""
-        assert(problem:find(case[2], 1, true) ~= nil, problem)
+        assert.contains(problem, case[2])
     end
 end
 
@@ -304,8 +304,8 @@ function M.rolesAndPoolKindsAreTheVerifiersToRead(): nil
         list = HEADER .. "NOP\n",
         families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = calling}
     })[declarations.TABLE_PATH]
-    assert(written:find("role = \"callc\"", 1, true) ~= nil, written)
-    assert(written:find("pool = \"csig\"", 1, true) ~= nil, written)
+    assert.contains(written, "role = \"callc\"")
+    assert.contains(written, "pool = \"csig\"")
     -- An unknown role, a constant of no kind, and a C call through a constant
     -- that is not a C signature are refused.
     local cases = {

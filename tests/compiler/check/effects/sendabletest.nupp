@@ -165,7 +165,7 @@ function M.composesWithNosuspend(): nil
     -- neither refuses it for its address: the modifiers parsed in either order.
     assert.eq(#errors, 2, "two suspension refusals")
     for _, diag in ipairs(errors) do
-        assert(diag.message:find("may suspend", 1, true) ~= nil, "refused for suspension only: " .. diag.message)
+        assert.contains(diag.message, "may suspend", "refused for suspension only: " .. diag.message)
     end
 end
 

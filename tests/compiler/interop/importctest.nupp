@@ -363,7 +363,7 @@ end
 
 function M.libraryClauseIsEmitted(): nil
     local text = importc.import(HERE .. "/fixtures/mini.h", {module = "mini", lib = "mini"})
-    assert(text:find("from \"mini\"", 1, true), "every function carries the library clause:\n" .. text:sub(1, 400))
+    assert.contains(text, "from \"mini\"", "every function carries the library clause:\n" .. text:sub(1, 400))
     local parser = loader("nupp.compiler.syntax.parser")
     local result = parser.parse(text, "mini.nupp")
     assert(#result.errors == 0, "output with library clauses parses")
@@ -518,7 +518,7 @@ static inline int nupp_inline_identity(int value) { return value; }
     local warning = "declarations skipped"
     local _, count = output:gsub(warning, "")
     assert(count == 1, "the import warning is printed once rather than replayed as an error: " .. output)
-    assert(output:find("nupp: warning:", 1, true), "the original warning keeps warning severity: " .. output)
+    assert.contains(output, "nupp: warning:", "the original warning keeps warning severity: " .. output)
     assert(filesystem.chmod(dir .. "/locked", WRITABLE_MODE))
     loader("tests.helpers.scratchdir").remove(dir)
 end

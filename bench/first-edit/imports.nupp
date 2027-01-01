@@ -1,0 +1,78 @@
+-- Sign the production import parser on both Darwin targets. The reader
+-- borrows a real file snapshot and returns the number of imports.
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.source
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.importcases
+
+const ROOT = importcases.ROOT
+const INPUT = "src/compiler/edit/control.nupp"
+const DRIVER = [[
+export function read(path: Span<u8>, rows: Array<i64>): i64
+    local snapshot: bytes = sourceinput.read(path)
+    local n = scan(snapshot, rows)
+    return n
+end
+
+export function verify(text: Span<u8>, rows: Array<i64>): i64
+    local n = scan(text, rows)
+    assert(n == 1 and #rows == 33)
+    assert(rows[0] == START and rows[1] == 0 and rows[2] == 6)
+    assert(rows[9] == PART and rows[10] == 9 and rows[11] == 10)
+    assert(rows[18] == TYPE and rows[19] == 12 and rows[20] == 13)
+    assert(rows[24] == TYPE and rows[25] == 15 and rows[26] == 16)
+    assert(rows[30] == CLOSE and rows[32] == 18)
+    return n
+end]]
+
+local function probe(name: string, text: string): macho.Probe
+    return {name = ROOT .. "." .. name, x = 0, y = 0, byteSpan = text, ys = {}, mode = "finish", report = true}
+end
+
+local function run(target: native.Target, base: string, count: integer): nil
+    local w = workspace.open(ROOT, target, 1)
+    local input = "compiler.edit.sourceinput"
+    local files = realmodules.captureAll({ROOT, input})
+    local original = assert(files[ROOT])
+    local start = os.monotonic()
+    local r = assert(workspace.refresh(w, files))
+    local elapsed = os.monotonic() - start
+    local size: integer = 0
+    for _, entry in ipairs(r.entries) do
+        size += #entry.code
+    end
+    files[ROOT] = "import " .. input .. "\n" .. original .. DRIVER
+    local full = assert(workspace.refresh(w, files))
+    local probes = {
+        probe("verify", "import a.b.{X, Y,} export function unfinished("),
+        probe("scan", "import foo.{A B}"),
+        probe("scan", "import foo."),
+        probe("read", INPUT)
+    }
+    local image = link.update(base .. "/" .. target, full, probes, nil)
+    link.verify(image)
+    local expected = arrayprobes.record(
+        1,
+        task.DONE,
+        0
+    ) .. arrayprobes.record(
+        -2,
+        task.DONE,
+        0
+    ) .. arrayprobes.record(-1, task.DONE, 0) .. arrayprobes.record(count, task.DONE, 0)
+    local launched = arrayprobes.launch(image.path, expected)
+    print("imports", target, count, #r.entries, size, elapsed, launched)
+    workspace.close(w)
+end
+
+local scratch = assert(os.mktempdir("imports", nil, ".nupp"))
+local base = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$"))
+local count = #source.dependencies(link.read(INPUT))
+run("arm64", base, count)
+run("x86_64", base, count)
+scratch:close()

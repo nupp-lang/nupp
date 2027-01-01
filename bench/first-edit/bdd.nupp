@@ -1,0 +1,99 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.session
+import compiler.edit.store
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.bddcases
+
+local function construct(target: native.Target, path: string): nil
+    local work = workspace.open(bddcases.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, bddcases.sources()))
+    for i, y in ipairs({0, math.maxinteger, math.mininteger}) do
+        local probe: macho.Probe = {
+            name = bddcases.KEYS,
+            x = 0,
+            y = 0,
+            z = math.mininteger,
+            w = y,
+            recordX = {0, 0},
+            recordY = {0, 0},
+            arraysX = {[1] = {}},
+            arraysY = {[1] = {}},
+            mode = "finish",
+            report = true
+        }
+        local exe = link.update(path .. "_keys" .. tostring(i), revision, {probe}, nil)
+        link.verify(exe)
+        arrayprobes.launch(exe.path, arrayprobes.record(y == math.mininteger and 7778 or 7879, task.DONE, 0))
+    end
+    for _, collide in ipairs({false, true}) do
+        local cost: integer = collide and 67 or 22
+        for limit = cost - 1, cost do
+            local probe: macho.Probe = {
+                name = bddcases.RUN,
+                x = 0,
+                y = 0,
+                recordX = {0, 0, 0, 0, 0, 0, 0},
+                recordY = {0, 0, 0, collide and 1 or 0, 0},
+                arraysX = bddcases.columns(),
+                arraysY = {[1] = {}, [2] = {}},
+                childrenY = {[5] = {limit}},
+                mode = "finish",
+                report = true
+            }
+            local exe = link.update(path .. tostring(limit), revision, {probe}, nil)
+            link.verify(exe)
+            arrayprobes.launch(exe.path, arrayprobes.record(limit == cost and bddcases.SHAPE or -1, task.DONE, 0))
+        end
+    end
+    workspace.close(work)
+end
+
+-- Compare both emitted candidates at the selector's actual call site.
+-- The first favors the source order. The second ties on ARM64. The
+-- last has a redundant predicate and shrinks on both targets.
+local function compare(target: native.Target, path: string): nil
+    local declarations = modules.resolve("choices", {choices = bddcases.PROGRAM})
+    local raw = session.compileDeclarations(declarations, target, store.new(), nil, false, 1)
+    local chosen = session.compileDeclarations(declarations, target, store.new(), nil, true, 1)
+    local probes: {macho.Probe} = {}
+    local expected = ""
+    for i, item in ipairs(chosen.entries) do
+        local original = raw.entries[i]
+        assert(item.name == original.name and #item.code <= #original.code)
+        local reduced = item.name == "choices.shared" or item.name == "choices.tied" and target == "x86_64"
+        if reduced then
+            assert(#item.code < #original.code)
+        else
+            assert(item.code == original.code)
+        end
+        print("decision", target, item.name, #original.code, #item.code)
+        for _, x in ipairs({-1, 0, 1}) do
+            probes[#probes + 1] = {name = item.name, x = x, y = 0}
+            local value: integer = x == 0 and 1 or x < 0 and 2 or 3
+            if item.name == "choices.shared" then
+                value = x < 0 and 0 or 5
+            end
+            expected ..= packedfields.wide(value)
+        end
+    end
+    for i, revision in ipairs({raw, chosen}) do
+        local exe = link.update(path .. "_choices" .. tostring(i), revision, probes, nil)
+        link.verify(exe)
+        arrayprobes.launch(exe.path, expected)
+    end
+end
+
+export function run(target: native.Target): nil
+    local path = ".nupp/bdd_" .. target
+    construct(target, path)
+    compare(target, path)
+end
+
+run("arm64")
+run("x86_64")

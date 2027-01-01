@@ -2,6 +2,11 @@
 -- x0 or rax. Literals use x9/x10 or rax/r8 to preserve incoming arguments.
 import compiler.edit.transfers
 import compiler.edit.branchlayout
+import compiler.edit.branchabi
+import compiler.edit.branchpatch
+import compiler.edit.branchsplice
+import compiler.edit.branchslots
+import compiler.edit.fieldreader
 import compiler.edit.padding
 import compiler.edit.immediates
 import compiler.edit.packedfields
@@ -80,12 +85,20 @@ local function compare(target: Target, n: decisions.Node): (string, string)
     return a .. b .. registerbytes.x64Compare(left, right), order
 end
 
+local function textWord(target: Target, offset: integer, value: integer): string
+    if target == "arm64" then
+        return registerbytes.armTextWord(offset, value)
+    else
+        return registerbytes.x64TextWord(offset, value)
+    end
+end
+
 local function textByte(target: Target, offset: integer, value: integer): string
     if target == "arm64" then
         return registerbytes.armTextByte(offset, value)
+    else
+        return registerbytes.x64TextByte(offset, value)
     end
-
-    return registerbytes.x64TextByte(offset, value)
 end
 
 -- Keep each literal immediately after its RET so branch relaxation moves
@@ -145,33 +158,14 @@ export function jump(target: Target, distance: integer, call: boolean): string
     end
 end
 
-local function condition(arm: boolean, order: string): integer
-    if order == "eq" then
-        return arm and 0 or 4
-    elseif order == "ne" then
-        return arm and 1 or 5
-    elseif order == "ge" then
-        return arm and 10 or 13
-    elseif order == "lt" then
-        return arm and 11 or 12
-    elseif order == "gt" then
-        return arm and 12 or 15
-    elseif order == "uge" then
-        return arm and 2 or 3
-    end
-    assert(order == "overflow")
+-- ARM conditions are the canonical patch codes on both targets.
+const CONDITIONS: {[string]: integer} = {eq = 0, ne = 1, uge = 2, overflow = 6, ge = 10, lt = 11, gt = 12}
 
-    return arm and 6 or 0
-end
-
-local function branch(target: Target, distance: integer, order: string, invert: boolean): string
-    local arm = target == "arm64"
-    local cc = condition(arm, order) ~ (invert and 1 or 0)
-    if arm then
-        return branchbytes.armConditional(distance, cc)
-    end
-
-    return branchbytes.x64Conditional(distance, cc)
+local function row(values: {integer}, source: integer, destination: integer, width: integer, op: integer): nil
+    values[#values + 1] = source
+    values[#values + 1] = destination
+    values[#values + 1] = width
+    values[#values + 1] = op
 end
 
 -- Layout needs a width until the displacement is known. Every patch
@@ -196,12 +190,6 @@ export type Patch = {
     callee: string,
     call: boolean?
 }
-
-local function shortBranch(p: Patch, distance: integer): string
-    local op = p.order == "" and 0xeb or (0x70 + (condition(false, p.order) ~ (p.invert and 1 or 0)))
-
-    return branchbytes.x64Short(distance, op)
-end
 
 -- Only x64 branches between local labels can widen. Slot transfers and
 -- the digest stub reserve their full width from the start.
@@ -253,26 +241,35 @@ export function resolve(
         end
     end
 
+    local values: {integer} = {}
     for _, p in ipairs(patches) do
         local at = positions[p.index]
-        if p.callee ~= "" then
-            if fixups then
-                parts[p.index] = branchSpace(fixups.arm, true)
-                transfers.add(fixups, at, p.callee, p.call == true)
-            else
-                local dest = assert(slots[p.callee] or transfers.runtime[p.callee])
-                parts[p.index] = jump(target, dest - base - at, p.call == true)
+        local width = widths and widths[p.index] or #parts[p.index]
+        if p.callee == "" then
+            local op = branchabi.JUMP
+            if p.order ~= "" then
+                op = assert(CONDITIONS[p.order]) ~ (p.invert and 1 or 0)
             end
+            row(values, at, positions[assert(labels[p.to])], width, op)
+        elseif fixups then
+            parts[p.index] = branchSpace(fixups.arm, true)
+            transfers.add(fixups, at, p.callee, p.call == true)
         else
-            local distance = positions[assert(labels[p.to])] - at
-            local width = widths and widths[p.index] or #parts[p.index]
-            if width == 2 then
-                parts[p.index] = shortBranch(p, distance)
-            else
-                parts[p.index] = p.order == "" and jump(target, distance, false)
-                    or branch(target, distance, p.order, p.invert)
+            local dest = assert(slots[p.callee] or transfers.runtime[p.callee])
+            row(values, base + at, dest, width, p.call and branchabi.CALL or branchabi.JUMP)
+        end
+    end
+    if #values ~= 0 then
+        local bytes_ = branchpatch.encode(values)
+        local cursor = 0
+        for _, p in ipairs(patches) do
+            if p.callee == "" or not fixups then
+                local width = widths and widths[p.index] or #parts[p.index]
+                parts[p.index] = bytes_:sub(cursor + 1, cursor + width)
+                cursor += width
             end
         end
+        assert(cursor == #bytes_)
     end
 
     return table.concat(parts)
@@ -280,20 +277,28 @@ end
 
 -- Resolve a template in one forward copy. The immutable cache bytes can
 -- serve several revisions with different slot layouts at the same time.
-export function relocate(target: Target, code: string, fixups: transfers.List, base: integer, slots: Slots): string
+export function relocate(
+    target: Target,
+    code: string,
+    fixups: transfers.List,
+    caller: integer,
+    ordinals: {[string]: integer},
+    addresses: {integer}
+): string
     assert(fixups.arm == (target == "arm64"))
-    local parts: {string} = {}
-    local cursor = 0
+    local width = fixups.arm and 4 or 5
+    local values: {integer} = {caller, width}
     for _, item in ipairs(fixups.items) do
-        local dest = item.runtime and assert(transfers.runtime[item.callee]) or assert(slots[item.callee])
-        parts[#parts + 1] = code:sub(cursor + 1, item.at)
-        local branch = jump(target, dest - base - item.at, item.call)
-        parts[#parts + 1] = branch
-        cursor = item.at + #branch
+        local symbol = item.runtime and assert(transfers.symbols[item.callee]) or assert(ordinals[item.callee])
+        values[#values + 1] = item.at
+        values[#values + 1] = symbol
+        values[#values + 1] = item.call and 1 or 0
     end
-    parts[#parts + 1] = code:sub(cursor + 1)
 
-    return table.concat(parts)
+    local bound = branchslots.bind(values, addresses)
+    assert(bound == #fixups.items)
+
+    return branchsplice.place(code, values)
 end
 
 -- Emit reachable nodes once. Visit the false edge first and invert when
@@ -364,7 +369,7 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
             local length = #n.target
             assert(length <= 4096, "text comparison exceeds native byte displacement")
             tests += 1
-            comparisons += length + 1
+            comparisons += 1
             parts[#parts + 1] = compare(target, {
                 order = "eq",
                 left = n.right,
@@ -375,9 +380,19 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
             })
             local yes, no = exits[n.yes] or n.yes, exits[n.no] or n.no
             patch(no, "ne", false, "")
-            for offset = 0, length - 1 do
+            -- A matching length makes each complete word and trailing byte safe.
+            local offset: integer = 0
+            while offset <= length - 4 do
+                parts[#parts + 1] = textWord(target, offset, fieldreader.little(n.target, offset))
+                patch(no, "ne", false, "")
+                comparisons += 1
+                offset += 4
+            end
+            while offset < length do
                 parts[#parts + 1] = textByte(target, offset, assert(n.target:byte(offset + 1)))
                 patch(no, "ne", false, "")
+                comparisons += 1
+                offset += 1
             end
             place(yes)
             if labels[no] == nil then

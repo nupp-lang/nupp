@@ -1,0 +1,65 @@
+-- Separate indexes for full-width literal payloads and packed atom keys.
+-- Ordinals are local to one selector job and start at one.
+import compiler.edit.nodekey
+
+export type Index = {
+    ids: {[integer]: integer},
+    count: integer
+}
+
+-- The first four tags also establish the selector's predicate order.
+export const LESS: integer = 1
+export const BOOL_EQUAL: integer = 2
+export const EQUAL: integer = 3
+export const TEXT_EQUAL: integer = 4
+export const CALL: integer = 5
+export const RETURN: integer = 6
+export const BOOL_RETURN: integer = 7
+export const TEXT_RETURN: integer = 8
+
+export const PARAMETER: integer = 1
+export const TEXT: integer = 2
+
+export function new(): Index
+    return {ids = {}, count = 0}
+end
+
+local function intern(index: Index, key: integer): integer
+    local ids = index.ids
+    local prior = ids[key]
+    if prior ~= nil then
+        return prior
+    end
+    local id = index.count + 1
+    ids[key] = id
+    index.count = id
+
+    return id
+end
+
+-- No tag steals a bit of the literal. Only dense IDs enter an atom.
+export function literal(index: Index, payload: integer): integer
+    local id = intern(index, payload)
+    return id * 4
+end
+
+export function operand(kind: integer, id: integer): integer
+    assert(kind >= PARAMETER)
+    assert(kind <= TEXT)
+    assert(id >= 0)
+    return id * 4 + kind
+end
+
+-- At most two text IDs per source row, with at most 8192 rows. The
+-- high field reserves four bits for the predicate or terminal kind.
+export function atom(index: Index, kind: integer, target: integer, left: integer, right: integer): integer
+    assert(kind >= LESS)
+    assert(kind <= TEXT_RETURN)
+    assert(target >= 0)
+    assert(target < 65536)
+    local tag = target * 16 + kind
+    local key = nodekey.triple(tag, left, right)
+    local id = intern(index, key)
+
+    return id
+end

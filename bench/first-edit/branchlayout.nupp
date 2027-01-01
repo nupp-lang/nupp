@@ -1,12 +1,15 @@
 -- Read all final positions inside the signed image, including the end offset.
 import bench.arrayprobes
 import bench.realmodules
+import compiler.edit.arrayabi
+import compiler.edit.branchslots
 import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.task
 import compiler.edit.workspace
 import tests.compiler.ir.branchlayoutcases
+import tests.compiler.ir.slotcases
 
 const CLIENT = [[import compiler.edit.branchlayout
 export function check(widths: Array<i64>, edges: Array<i64>): i64
@@ -27,7 +30,36 @@ export function check(widths: Array<i64>, edges: Array<i64>): i64
     return sum
 end]]
 
+local function placement(target: native.Target): nil
+    local files = realmodules.capture(slotcases.ROOT)
+    local work = workspace.open(slotcases.ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    local span = macho.SLOT
+
+    local function check(name: string, x: integer, xs: {integer}?, ys: {integer}?, result: integer): nil
+        local probe: macho.Probe = {
+            name = slotcases.ROOT .. "." .. name,
+            x = x,
+            y = 0,
+            xs = xs,
+            ys = ys,
+            mode = "finish",
+            report = true
+        }
+        local path = ".nupp/branchslots_" .. target .. "_" .. name
+        local image = link.update(path, revision, {probe}, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, arrayprobes.record(result, task.DONE, 0))
+    end
+
+    check("layout", 0, {0, span, span + 1, 2 * span}, nil, 7 * span)
+    check("bind", 0, {3, 4, 0, 2, 1, 4, branchslots.DIGEST_RANGE, 0}, {span, 3 * span, 4 * span}, 2)
+    check("runtime", branchslots.DIGEST_RANGE, nil, nil, arrayabi.DIGEST_RANGE)
+    workspace.close(work)
+end
+
 local function run(target: native.Target): nil
+    placement(target)
     local files = realmodules.capture(branchlayoutcases.ROOT)
     files.client = CLIENT
     local work = workspace.open("client", target, 1)

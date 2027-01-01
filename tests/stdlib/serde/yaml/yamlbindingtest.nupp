@@ -41,11 +41,11 @@ function M.aMismatchNamesItsPathLineAndColumn(): nil
     local problem = failure("name: x\ntags:\n  - a\n  - 7\n")
     assert(problem.path == "$[\"tags\"][2]", problem.path)
     assert(problem.line == 4 and problem.column == 5 and problem.byte == 24, tostring(problem))
-    assert(problem.message:find("expected a string", 1, true) ~= nil, problem.message)
+    assert.contains(problem.message, "expected a string")
 end
 
 function M.strictnessAppliesAsFromAnyCodec(): nil
-    assert(failure("port: 1\n").message:find("name", 1, true) ~= nil)
+    assert.contains(failure("port: 1\n").message, "name")
     assert(failure("name: x\nport: 1.5\n").path == "$[\"port\"]")
     assert(failure("name: x\nport: 9223372036854775808\n").code == "syntax")
     local unknown = failure("name: x\nextra: 1\n")

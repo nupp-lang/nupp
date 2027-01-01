@@ -99,7 +99,7 @@ function M.withoutTheOptionNamesStayRawAndUnchecked(): nil
     local err = raised(function(): any
         return r:space()
     end)
-    assert(tostring(err):find("namespaces = true", 1, true) ~= nil)
+    assert.contains(tostring(err), "namespaces = true")
     assert(
         not pcall(function(): any
             return r:nameis("a", "urn:x")

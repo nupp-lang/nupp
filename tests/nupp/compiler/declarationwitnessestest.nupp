@@ -51,7 +51,7 @@ function M.annotationSourcesNormalizeEquivalentPaths(): nil
     assert(define("./src/example.nupp"), "an equivalent path is the same source")
     local other, reason = define("other/example.nupp")
     assert.eq(other, nil)
-    assert(tostring(reason):find("already defined", 1, true) ~= nil, tostring(reason))
+    assert.contains(tostring(reason), "already defined")
     registry:removeSource("src/./example.nupp")
     assert.eq(registry:get("ecsname"), nil)
 end

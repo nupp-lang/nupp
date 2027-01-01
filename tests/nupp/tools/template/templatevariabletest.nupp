@@ -48,13 +48,13 @@ end
 -- base-passes: moved from `templatevariabletest.lua`, with this suite's helpers.
 function M.settingADerivedNameIsRefusedRatherThanIgnored(): nil
     local err = refusal(manifest("return {}"), {name = "other"})
-    assert(err:find("derived from the project name", 1, true) ~= nil, err)
+    assert.contains(err, "derived from the project name")
 end
 
 -- base-passes: moved from `templatevariabletest.lua`, with this suite's helpers.
 function M.aRequiredVariableWithNoValueSaysWhatItIsFor(): nil
     local err = refusal(manifest("return {variables = {author = {required = true, description = \"who wrote it\"}}}"))
-    assert(err:find("who wrote it", 1, true) ~= nil, err)
+    assert.contains(err, "who wrote it")
     assert(err:find("--set author=", 1, true) ~= nil, err)
 end
 

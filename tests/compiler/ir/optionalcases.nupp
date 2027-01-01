@@ -9,6 +9,8 @@ import tests.compiler.ir.boundscheck
 import compiler.edit.ir
 import compiler.edit.image
 import compiler.edit.modules
+import compiler.edit.link
+import compiler.edit.removedhints
 import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.store
@@ -175,9 +177,79 @@ local function lookup(declaration: source.Declaration, key: string): integer?
     return ir.evaluateOptionalText(body, key)
 end
 
+-- The actual compiler dictionary, without capture or annotation migration.
+local function hintMap(): nil
+    local root = "compiler.edit.removedhints"
+    local text = link.read("src/compiler/edit/removedhints.nupp")
+    local files: modules.Sources = {[root] = text}
+    local d = modules.resolve(root, files)[1]
+    local body = ir.check(text, d, {})
+    ir.verify(body, {})
+    local entries = assert(source.parseModule(text).constants[1].entries)
+    local distinct: {[string]: boolean} = {}
+    local count = 0
+    for _, entry in ipairs(entries) do
+        local key, value = assert(entry.key.literal), assert(entry.value.literal)
+        assert(removedhints.lookup(key) == value)
+        assert(ir.evaluateString(body, key, true) == value)
+        if not distinct[value] then
+            count += 1
+            distinct[value] = true
+        end
+    end
+    assert(count < #entries and #body.blocks == #entries + count + 1)
+    assert(ir.evaluateString(body, "warn", true) == "")
+    assert(ir.evaluateString(body, "warning", true) == nil)
+    assert(ir.evaluateString(body, "string.packx", true) == nil)
+end
+
+local function inferredMaps(): nil
+    local reader = [[export function get(s: string): string? return values[s] end]]
+    local input = [[const value = "hi"
+const values = {["x"] = value, ["y"] = "hi", ["z"] = "",}
+]] .. reader
+    local work = workspace.open("app", "arm64", 1)
+    local first = assert(workspace.refresh(work, {app = input}))
+    local edited = input:gsub([[= "hi"]], [[= "bye"]], 1)
+    local second = assert(workspace.edit(work, "app", edited))
+    local clean = session.compileDeclarations(
+        modules.resolve("app", {
+            app = edited
+        }),
+        "arm64",
+        store.new(),
+        nil,
+        true,
+        1
+    )
+    assert(#second.selected == 1 and second.entries[1].key ~= first.entries[1].key)
+    assert(second.entries[1].code == clean.entries[1].code and second.entries[1].key == clean.entries[1].key)
+    assert(#assert(workspace.edit(work, "app", input)).selected == 0)
+    workspace.close(work)
+    local prefix = [[const values = {["a"] = "]] .. string.rep("v", 512) .. [["]]
+    local shared = prefix .. [[, ["b"] = "]] .. string.rep("v", 512) .. [["}]]
+    assert(#modules.resolve("app", {app = shared .. reader})[1].body == 4)
+    for _, bad in ipairs({
+        [[const values = {}]],
+        [[const values = {["x"] = 0, ["y"] = "1"}]],
+        [[const values = {["x"] = "1", ["y"] = 0}]],
+        [[const values = {["x"] = "ok", ["x"] = "again"}]],
+        [[export const values = {["x"] = "untyped export"}]],
+        prefix .. [[, ["b"] = "v"}]] .. reader
+    }) do
+        assert.raises(function()
+            modules.resolve("app", {app = bad})
+        end)
+    end
+end
+
 export function mapLookup(): nil
+    hintMap()
+    inferredMaps()
     local reader = [[export function get(s: string): i64? return values[s] end]]
     local localData = MAP_DATA:gsub("export const", "const")
+    local bare = localData:gsub(": Map<string, i64>", "", 1)
+    local inferred = modules.resolve("app", {app = bare .. "\n" .. reader})[1]
     local localGet = modules.resolve("app", {app = localData .. "\n" .. reader})[1]
     local app = [[import data
 export function get(s: string): i64? return data.values[s] end
@@ -185,7 +257,7 @@ export function unrelated(s: string): i64? return data.other[s] end
 export function empty(s: string): i64? return data.empty[s] end]]
     local files: modules.Sources = {app = app, data = MAP_DATA}
     local imported = modules.resolve("app", files)
-    for _, d in ipairs({localGet, imported[1]}) do
+    for _, d in ipairs({inferred, localGet, imported[1]}) do
         assert(lookup(d, "") == 0)
         assert(lookup(d, "a\0b") == math.mininteger)
         assert(lookup(d, "café") == 7)

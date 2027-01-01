@@ -945,6 +945,44 @@ local record Globals
         mininteger: integer,
         maxinteger: integer,
 
+        --- Converts an angle in radians to degrees.
+        ---
+        --- @param x the angle in radians
+        --- @return the angle in degrees
+        deg: @nosuspend function(x: number): float,
+
+        --- Converts an angle in degrees to radians.
+        ---
+        --- @param x the angle in degrees
+        --- @return the angle in radians
+        rad: @nosuspend function(x: number): float,
+
+        --- Splits `x` into its whole part, rounded toward zero, and its fraction.
+        --- Both carry the sign of `x`. An infinity has the fraction 0, and NaN
+        --- gives NaN twice.
+        ---
+        --- @param x the number to split
+        --- @return the whole part
+        --- @return the fraction
+        modf: @nosuspend function(x: number): (float, float),
+
+        --- Splits `x` into `m` and `e` with `x == m * 2 ^ e` and the magnitude of
+        --- `m` at least 0.5 and below 1. Zero, an infinity and NaN come back
+        --- unchanged with the exponent 0.
+        ---
+        --- @param x the number to split
+        --- @return the significand
+        --- @return the exponent
+        frexp: @nosuspend function(x: number): (float, integer),
+
+        --- Returns `m * 2 ^ e`, rounded once. A result too large is an infinity
+        --- and one too small is zero.
+        ---
+        --- @param m the significand
+        --- @param e the power of two to scale it by
+        --- @return the scaled number
+        ldexp: @nosuspend function(m: number, e: integer): float,
+
         --- Converts an exact, in-range numeric value to an integer.
         tointeger: @nosuspend function(value: any): integer?,
 

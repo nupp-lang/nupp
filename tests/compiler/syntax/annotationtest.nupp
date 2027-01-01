@@ -331,7 +331,7 @@ end
 
 function M.constDeclarationBindingsCannotBeReassigned(): nil
     local codes = checked(table.concat({"ipairs = function(values)", "    return next, values, nil", "end",}, "\n"))
-    assert(codes:find("NUPP2008", 1, true), codes)
+    assert.contains(codes, "NUPP2008")
 end
 
 function M.unknownAnnotationsAreErrors(): nil
@@ -395,7 +395,7 @@ function M.definitionTargetsAreValidated(): nil
     local registry = annotations.new()
     local definition, err = registry:define({name = "bad", arguments = "none", targets = {"expression"},})
     assert.eq(definition, nil)
-    assert(err:find("expression annotations must be compiler-registered", 1, true), err)
+    assert.contains(err, "expression annotations must be compiler-registered")
 end
 
 function M.reservedAnnotationsAreNotSilentlyErased(): nil
@@ -474,7 +474,7 @@ function M.deprecatedUsesReportAcrossApiKinds(): nil
     assert.eq(codes, "NUPP2513 NUPP2513 NUPP2513 NUPP2513")
     assert.eq(diagnostics[1].help, "use Box instead")
     assert.eq(diagnostics[3].help, "use current instead")
-    assert(diagnostics[2].message:find("old field", 1, true), diagnostics[2].message)
+    assert.contains(diagnostics[2].message, "old field")
 end
 
 function M.deprecatedLintCanBeAllowed(): nil
@@ -744,7 +744,7 @@ function M.formatterPrefersTheSingleValueSpelling(): nil
     )
     local formatted, errors = fmt.format(src, "test")
     assert.eq(#errors, 0, "format diagnostics")
-    assert(formatted:find("@documentation(\"A user\")", 1, true), formatted)
+    assert.contains(formatted, "@documentation(\"A user\")")
     assert(not formatted:find("@documentation(text", 1, true), formatted)
     assert.eq(fmt.format(formatted, "test"), formatted, "format idempotency")
 end
@@ -966,7 +966,7 @@ function M.unsafeRejectsUnsupportedTargetsAndCannotBeRedefined(): nil
     local registry = annotations.new()
     local defined, problem = registry:define({name = "unsafe", arguments = "none", targets = {"statement"}})
     assert.eq(defined, nil)
-    assert(problem:find("already defined", 1, true))
+    assert.contains(problem, "already defined")
     assert.eq(checked([[
 @annotation(targets = {"statement"})
 record unsafe end
@@ -1087,10 +1087,10 @@ end
 function M.unsafeCannotBypassGpuOrComptimeAdmission(): nil
     for _, body in ipairs({"@unsafe do end", "return @unsafe 1", "@unsafe local value = 1"}) do
         local codes_ = checked("@gpu local function f(): number " .. body .. " end")
-        assert(codes_:find("NUPP2903", 1, true), codes_)
+        assert.contains(codes_, "NUPP2903")
     end
     local codes_ = checked("local x = comptime do return @unsafe ffi.new(\"int[1]\") end")
-    assert(codes_:find("NUPP2410", 1, true), codes_)
+    assert.contains(codes_, "NUPP2410")
 end
 
 function M.unsafePreservesValuesOrderLazinessAndResultCounts(): nil

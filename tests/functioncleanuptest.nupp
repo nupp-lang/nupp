@@ -30,7 +30,7 @@ end
 local function refuses(action: any, text: any)
     local ok, message = pcall(action)
     assert(not ok, "accepted unsupported cleanup")
-    assert(tostring(message):find(text, 1, true), tostring(message))
+    assert.contains(tostring(message), text)
 end
 
 -- `release`, `acquire` and the rest note what they do, and raise where the

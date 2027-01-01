@@ -169,8 +169,8 @@ function M.assembledExportsMatchTheRetainedInventory(): nil
     assert.eq(joined(found), "")
     found = check(c, context({{"git grep", "abc:src/b.nupp\n"}})) as any
     assert.eq(#found.problems, 2)
-    assert(joined(found):find("still lists src/a.nupp", 1, true) ~= nil)
-    assert(joined(found):find("src/b.nupp returns its module value", 1, true) ~= nil)
+    assert.contains(joined(found), "still lists src/a.nupp")
+    assert.contains(joined(found), "src/b.nupp returns its module value")
     assert.eq(runner.result(check(c, context({{"git grep", "", false}}))), "fail")
     assert.eq(runner.result(check(fixture({}, {}), context())), "fail")
     assert.eq(runner.result(check(fixture({}, {[inventory] = "# No exceptions"}), context())), "pass")
@@ -217,7 +217,7 @@ function M.aReservedWordIsRefusedAsANameOnly(): nil
     }) do
         local problems = (found(nil, "local a = 1\n" .. line .. "\n") as any).problems
         assert.eq(#problems, 1, line)
-        assert(problems[1]:find("src/a.nupp:2: ", 1, true) ~= nil, problems[1])
+        assert.contains(problems[1], "src/a.nupp:2: ")
     end
 
     -- One the base already has is not this change's.
@@ -256,7 +256,7 @@ function M.runtimeConstantsAreNumbersTheGeneratedCCanHold(): nil
         "7: write constant LOWEST",
         "8: write constant LONG"
     }) do
-        assert(found.problems[index]:find(path .. ":" .. constant, 1, true) ~= nil, found.problems[index])
+        assert.contains(found.problems[index], path .. ":" .. constant)
     end
     assert.eq(#(check(c, context({{"git grep", table.concat(out, "\n", 1, 4) .. "\n"}})) as any).problems, 0)
     assert.eq(runner.result(check(c, context({{"git grep", "", false}}))), "fail")
@@ -353,11 +353,11 @@ function M.fileSizeWarnsPastOneThousandAndFailsAcrossTwoThousand(): nil
     )
     local found: any = size.check(c, context())
     assert.eq(#found.problems, 2, joined(found))
-    assert(joined(found):find("src/crossed.nupp: 2010 lines (1990 on the base)", 1, true))
-    assert(joined(found):find("src/added.lua: 2100 lines (0 on the base)", 1, true))
+    assert.contains(joined(found), "src/crossed.nupp: 2010 lines (1990 on the base)")
+    assert.contains(joined(found), "src/added.lua: 2100 lines (0 on the base)")
     assert.eq(#found.warnings, 2, table.concat(found.warnings, "\n"))
     assert(found.warnings[1]:find("src/big.nupp", 1, true) and found.warnings[1]:find("already past", 1, true))
-    assert(found.warnings[2]:find("src/grown.nupp", 1, true))
+    assert.contains(found.warnings[2], "src/grown.nupp")
 end
 
 function M.aCheckPastItsBoundIsNotRunAndNamesWhatItSkipped(): nil
@@ -409,15 +409,15 @@ function M.aCheckPastItsBoundIsNotRunAndNamesWhatItSkipped(): nil
         clock
     )
     assert.eq(rows[1].result, "not run")
-    assert(rows[1].found.notes[1]:find("not reached: the rest", 1, true))
+    assert.contains(rows[1].found.notes[1], "not reached: the rest")
     assert.eq(rows[2].result, "fail")
     assert.eq(rows[3].result, "fail")
-    assert(rows[3].found.problems[1]:find("boom", 1, true))
+    assert.contains(rows[3].found.problems[1], "boom")
     assert.eq(rows[4].result, "warn")
     assert(runner.failed(rows))
     local rendered = runner.render(rows)
-    assert(rendered:find("| slow | not run | 0.0 |", 1, true), rendered)
-    assert(rendered:find("- fail: broken", 1, true), rendered)
+    assert.contains(rendered, "| slow | not run | 0.0 |")
+    assert.contains(rendered, "- fail: broken")
 end
 
 function M.headingAnchorsFollowGitHub(): nil
@@ -464,8 +464,8 @@ function M.anAddedLinkNamesAFileAndAHeadingThatExist(): nil
     })
     local found: any = text.links(c, context())
     assert.eq(#found.problems, 2, joined(found))
-    assert(joined(found):find("docs/new.md:2: links nothere.md", 1, true))
-    assert(joined(found):find("docs/new.md:3: links guide.md#walking", 1, true))
+    assert.contains(joined(found), "docs/new.md:2: links nothere.md")
+    assert.contains(joined(found), "docs/new.md:3: links guide.md#walking")
 end
 
 function M.aLinkElsewhereToARemovedFileOrHeadingFails(): nil
@@ -480,8 +480,8 @@ function M.aLinkElsewhereToARemovedFileOrHeadingFails(): nil
     local listing = "docs/c.md:1:[a](a.md#dropped) [k](a.md#kept) [b](b.md)\n"
     local found: any = text.links(c, context({{"git grep", listing}}))
     assert.eq(#found.problems, 2, joined(found))
-    assert(joined(found):find("links a.md#dropped, a heading this change removes", 1, true))
-    assert(joined(found):find("links b.md, which this change removes", 1, true))
+    assert.contains(joined(found), "links a.md#dropped, a heading this change removes")
+    assert.contains(joined(found), "links b.md, which this change removes")
 
     -- An anchor already missing on the base is not this change's.
     c = fixture({["docs/a.md"] = "# A\n\none\ntwo\n", ["docs/c.md"] = "[a](a.md#never)\n"}, {
@@ -578,7 +578,7 @@ function M.aBacktickedPathOnAnAddedLineExists(): nil
     })
     local found: any = text.paths(c, context())
     assert.eq(#found.problems, 1, joined(found))
-    assert(joined(found):find("docs/x.md:1: names `scripts/missing`", 1, true))
+    assert.contains(joined(found), "docs/x.md:1: names `scripts/missing`")
 end
 
 function M.aPathTheChangeRemovesIsNamedNowhereButInTickedTasks(): nil
@@ -602,7 +602,7 @@ function M.aPathTheChangeRemovesIsNamedNowhereButInTickedTasks(): nil
     )
     local found: any = text.paths(c, context({{"git grep", listing}}))
     assert.eq(#found.problems, 1, joined(found))
-    assert(joined(found):find("specs/todo/t/s.md:3: names `scripts/old`, which this change removes", 1, true))
+    assert.contains(joined(found), "specs/todo/t/s.md:3: names `scripts/old`, which this change removes")
 end
 
 function M.aRemovedExportStillNamedInTheDocsFails(): nil
@@ -623,7 +623,7 @@ function M.aRemovedExportStillNamedInTheDocsFails(): nil
     })
     local found: any = text.exportsInDocs(c, ctx)
     assert.eq(#found.problems, 1, joined(found))
-    assert(joined(found):find("docs/w.md:4: names `widget.draw`", 1, true))
+    assert.contains(joined(found), "docs/w.md:4: names `widget.draw`")
 end
 
 function M.aContractSectionOrMemberSpecNeedsItsConformanceCase(): nil
@@ -678,7 +678,7 @@ function M.anAddedSpecLineHoldsNoHistoryNote(): nil
     })
     local found: any = text.history(c)
     assert.eq(#found.problems, 1, joined(found))
-    assert(joined(found):find("specs/todo/t/s.md:2:", 1, true))
+    assert.contains(joined(found), "specs/todo/t/s.md:2:")
 end
 
 local SPEC = table.concat(
@@ -705,7 +705,7 @@ function M.aTickedTaskKeepsItsLinesAndMayMove(): nil
     local c = fixture({["specs/todo/t/s.md"] = SPEC}, {["specs/todo/t/s.md"] = reworded})
     local found: any = text.ticked(c, context())
     assert.eq(#found.problems, 1, joined(found))
-    assert(joined(found):find("changes ticked task `a`", 1, true))
+    assert.contains(joined(found), "changes ticked task `a`")
 
     local unticked = SPEC:gsub("%[x%] `a`", "[ ] `a`")
     found = text.ticked(fixture({["specs/todo/t/s.md"] = SPEC}, {["specs/todo/t/s.md"] = unticked}), context()) as any
@@ -731,7 +731,7 @@ function M.aDeletedSpecTakesItsTickedTasksWithIt(): nil
         context()
     )
     assert.eq(#found.problems, 1, joined(found))
-    assert(joined(found):find("removes ticked task `a`", 1, true))
+    assert.contains(joined(found), "removes ticked task `a`")
 end
 
 function M.aTickedTaskDropsItsWaitOnlyOnADeletedSpec(): nil
@@ -768,7 +768,7 @@ function M.aPhasePrChangesItsSpecOnlyByTicks(): nil
     c.body = "<!-- spec-phase:specs/todo/t/s.md phase:p -->"
     local found: any = text.ticked(c, context())
     assert.eq(#found.problems, 1, joined(found))
-    assert(joined(found):find("only by ticks", 1, true))
+    assert.contains(joined(found), "only by ticks")
 end
 
 function M.provisioningKeepsTheCheckTimeAvailable(): nil
@@ -893,9 +893,9 @@ function M.graphFailsOnlyARefusalTheBaseDidNotHave(): nil
         })
         local found: any = text.graph(c, ctx)
         assert.eq(#found.problems, 1, joined(found))
-        assert(joined(found):find("new.md:1: no tasks", 1, true))
+        assert.contains(joined(found), "new.md:1: no tasks")
         assert.eq(#found.notes, 1)
-        assert(found.notes[1]:find("old.md:1: no tasks", 1, true))
+        assert.contains(found.notes[1], "old.md:1: no tasks")
     end)
     local none = text.graph(fixture({}, {["docs/x.md"] = "x\n"}), context())
     assert.eq(#(none.problems or {}), 0)
@@ -909,7 +909,7 @@ function M.aPrBodyCarriesItsSpecSectionOrPhaseChecklist(): nil
         local fresh = "Adds s.\n\n<!-- task-graph -->\nnew\n<!-- /task-graph -->\n"
         local found: any = text.body(c, context({{"--spec", fresh}}))
         assert.eq(#found.problems, 1, joined(found))
-        assert(joined(found):find("task graph section is stale", 1, true))
+        assert.contains(joined(found), "task graph section is stale")
         c.body = fresh .. "\n<!-- code-agent -->\n"
         assert.eq(#(text.body(c, context({{"--spec", fresh}})) as any).problems, 0)
 
@@ -1078,7 +1078,7 @@ function M.aFlaggedChangePassesOnTheHeadingOrASpecBullet(): nil
     local bullet = context({{"Door:", "  - Door: one-way: opcode `DataSet` (245) ships in images.\n"}})
     local found: any = doors.check(c, bullet)
     assert.eq(#found.problems, 0)
-    assert(found.notes[1]:find("a spec's Door: bullet names it", 1, true))
+    assert.contains(found.notes[1], "a spec's Door: bullet names it")
     -- A bullet holds a name only as a word of its own.
     local inside = context({{"Door:", "  - Door: one-way: opcode `DataSetter` ships.\n"}})
     c.body = "Adds an opcode."
@@ -1122,7 +1122,7 @@ function M.newCasesAreFoundAndAMarkedOneIsNoted(): nil
     assert.eq(marked[1].case, "thingtest/pinned")
     assert.eq(marked[1].reason, "it pins today's answer before the rewrite")
     local found: any = strength.check(c, context())
-    assert(found.notRun:find("scripts/test-strength", 1, true))
+    assert.contains(found.notRun, "scripts/test-strength")
     -- A case put in another suite with the same claims moved, however its
     -- helpers and quotes are written. One that claims something else is new.
     local was = table.concat(
@@ -1168,8 +1168,8 @@ function M.newCasesAreFoundAndAMarkedOneIsNoted(): nil
     local only = fixture({["tests/a/thingtest.lua"] = suite}, {["tests/a/thingtest.lua"] = grown})
     found = strength.check(only, context()) as any
     assert.eq(found.notRun, nil)
-    assert(found.notes[#found.notes]:find("touches only tests", 1, true))
-    assert((strength.coverage() as any).notRun:find("no diff coverage yet", 1, true))
+    assert.contains(found.notes[#found.notes], "touches only tests")
+    assert.contains((strength.coverage() as any).notRun, "no diff coverage yet")
 end
 
 -- A context whose runs come from `outputs`, one per example in order: a
@@ -1216,9 +1216,9 @@ function M.aDocExampleClaimMatchesWhatTheCorePrints(): nil
     assert.eq(joined(found), "docs/page.md:3: line 4 claims `2`, and the core printed `3`")
     -- An output line no claim names fails, and so does a claim nothing printed.
     found = docexamples.check(c, docContext({"2\nextra\n"})) as any
-    assert(joined(found):find("printed `extra`, which no claim names", 1, true), joined(found))
+    assert.contains(joined(found), "printed `extra`, which no claim names")
     found = docexamples.check(c, docContext({""})) as any
-    assert(joined(found):find("nothing more was printed", 1, true), joined(found))
+    assert.contains(joined(found), "nothing more was printed")
     -- A run that raises fails with its first line of standard error.
     found = docexamples.check(c, docContext({{status = 1, out = "", err = "nupp: x.lua:1: boom\nstack\n"}})) as any
     assert.eq(joined(found), "docs/page.md:3: exited 1: nupp: x.lua:1: boom")
@@ -1274,14 +1274,14 @@ function M.aMarkedDocBlockDoesNotRunAndAnUnmarkedOneDoes(): nil
     assert.eq(joined(found), "")
     assert.eq(#ctx.examples, 1)
     assert.eq(ctx.examples[1].block.line, 15)
-    assert(found.notes[#found.notes]:find("1 blocks run, 3 marked blocks skipped", 1, true), found.notes[#found.notes])
+    assert.contains(found.notes[#found.notes], "1 blocks run, 3 marked blocks skipped")
     -- A page the change does not touch is not run, and nothing is not a pass
     -- of a run.
     local other = fixture({["docs/page.md"] = doc, ["src/a.nupp"] = "x\n"}, {
         ["docs/page.md"] = doc,
         ["src/a.nupp"] = "y\n"
     })
-    assert((docexamples.check(other, docContext({})) as any).notes[1]:find("no Lua example", 1, true))
+    assert.contains((docexamples.check(other, docContext({})) as any).notes[1], "no Lua example")
 end
 
 function M.anUntouchedFailingDocBlockWarnsUnlessEveryPageRuns(): nil
@@ -1291,7 +1291,7 @@ function M.anUntouchedFailingDocBlockWarnsUnlessEveryPageRuns(): nil
     local found: any = docexamples.check(c, docContext({"0\n", "3\n"}))
     assert.eq(#found.problems, 0)
     assert.eq(#found.warnings, 1)
-    assert(found.warnings[1]:find("did not touch", 1, true), found.warnings[1])
+    assert.contains(found.warnings[1], "did not touch")
     found = docexamples.check(c, docContext({"0\n", "3\n"}, true)) as any
     assert.eq(#found.problems, 1)
     -- A block the row's bound kept from running is not reached, and the
@@ -1322,8 +1322,8 @@ end
 function M.aCommentBesideAPrintThatIsNoClaimWarns(): nil
     local c = fixture({}, {["README.md"] = page("```lua", "print(next(t) == nil)  -- false here", "```")})
     local found: any = docexamples.check(c, docContext({"true\n"}))
-    assert(joined(found):find("which no claim names", 1, true), joined(found))
-    assert(found.warnings[1]:find("README.md:2: a comment beside a print", 1, true), found.warnings[1])
+    assert.contains(joined(found), "which no claim names")
+    assert.contains(found.warnings[1], "README.md:2: a comment beside a print")
 end
 
 function M.theAvoozlPinIsReadFromAgentsMd(): nil
@@ -1341,7 +1341,7 @@ function M.aCommitPinFetchesTheExactRevisionWithoutATag(): nil
     assert.eq(avoozl.pin("pinned to commit `012345678`"), nil)
     assert.eq(avoozl.pin("pinned to commit `" .. sha .. "a`"), nil)
     local cmd = avoozl.fetchCommand("build/avoozl/" .. sha, ref as string)
-    assert(cmd:find("'" .. sha .. "'", 1, true), cmd)
+    assert.contains(cmd, "'" .. sha .. "'")
     assert.eq(cmd:find("refs/tags/", 1, true), nil)
 end
 
@@ -1353,8 +1353,8 @@ function M.theAvoozlFetchIgnoresTheHooksGitDir(): nil
     local unset = cmd:match("^unset ([^&]+) &&")
     assert(unset, cmd)
     assert(unset:find("GIT_DIR", 1, true) and unset:find("GIT_WORK_TREE", 1, true), unset)
-    assert(cmd:find("git -C 'build/avoozl/abc' init -q", 1, true), cmd)
-    assert(cmd:find("'refs/tags/v1'", 1, true), cmd)
+    assert.contains(cmd, "git -C 'build/avoozl/abc' init -q")
+    assert.contains(cmd, "'refs/tags/v1'")
 end
 
 function M.aNewExportNothingOutsideItsModuleNamesFails(): nil
@@ -1377,8 +1377,8 @@ function M.aNewExportNothingOutsideItsModuleNamesFails(): nil
     local ctx = context({{"git grep", listing}})
     local found: any = uses.exports(c, ctx)
     assert.eq(#found.problems, 1, joined(found))
-    assert(joined(found):find("src/nupp/w.nupp:2: exports `fresh`", 1, true), joined(found))
-    assert(ctx.ran[1]:find("git grep -I ''", 1, true), ctx.ran[1])
+    assert.contains(joined(found), "src/nupp/w.nupp:2: exports `fresh`")
+    assert.contains(ctx.ran[1], "git grep -I ''")
     assert.eq((uses.exports(fixture({}, {["docs/x.md"] = "x\n"}), context()) as any).problems, nil)
 end
 
@@ -1458,8 +1458,8 @@ function M.aDeletedFileOrSuiteStillNamedInScriptsFails(): nil
         })
     )
     assert.eq(#found.problems, 2, joined(found))
-    assert(joined(found):find("scripts/s.sh:3: names `tests/a/movedtest.lua`, which this change deletes", 1, true))
-    assert(joined(found):find(".github/x.lua:7: names `gonetest`", 1, true))
+    assert.contains(joined(found), "scripts/s.sh:3: names `tests/a/movedtest.lua`, which this change deletes")
+    assert.contains(joined(found), ".github/x.lua:7: names `gonetest`")
     -- A name of a file the base already lacked is not the change's.
     local ctx = context({{"git grep", "scripts/s.sh:1:tests/a/gonetest.lua\n"}})
     assert.eq(#(uses.names(fixture({["scripts/s.sh"] = "x\n"}, {["scripts/s.sh"] = "y\n"}), ctx) as any).problems, 0)

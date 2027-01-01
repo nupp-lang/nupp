@@ -55,7 +55,7 @@ export function planRefuses(files: any, label: any, needle: any, name: any): nil
     local into = tempDirectory()
     local plan, err = template.plan({kind = "directory", path = dir}, into, {name = name})
     testAssert.eq(plan, nil, label)
-    assert(err:find(needle, 1, true), err)
+    assert.contains(err, needle)
     assert(not exists(into), "and the destination was left alone")
     remove(dir)
 end

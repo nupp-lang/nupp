@@ -584,8 +584,9 @@ invalidate incrementally. A predicate it cannot prove becomes a runtime check
 at the point it is needed, never an assumption. A proved bound removes the
 corresponding bounds or overflow check in native and interpreted execution.
 
-The surface syntax for predicate refinements is owned by the language owner
-and written in its own spec. The existing interface `satisfies` tests, which
+The surface syntax for predicate refinements is owned by the language owner.
+[Value contracts](../../../todo/language/value-contracts.md) writes the
+part that sits on a function's signature. The existing interface `satisfies` tests, which
 [refinements](../../../../docs/learn/language/types/refinements.md) documents
 today, are a separate feature and keep their name.
 

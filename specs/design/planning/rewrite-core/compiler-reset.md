@@ -457,13 +457,17 @@ Use the typed graph for source loops and variable indexing. Follow
    external or embedded solver. Unknown facts or exhausted work leave the
    runtime check in place. Diagnose an unmet proof only where the language
    requires one, such as a possible escaping failure in `@noraise`.
-6. Start within a single function. Leave a way to seed entry facts from
-   signatures later. Defer propagation between functions and introduce
-   no `requires` or `ensures` syntax.
+6. Start within a single function. Seed entry facts from signatures and
+   carry facts between functions as
+   [value contracts](../../../todo/language/value-contracts.md) says,
+   which also owns the `@requires` and `@ensures` syntax.
 
 | Acceptance case | Required result |
 | --- | --- |
 | Iterate from zero while `i < #xs` with stable length | No bounds check in the loop body |
+| Multiply a bounded integer by a fixed factor | Drop the overflow exit only when both endpoint products fit. Reverse the range for a negative factor |
+| Assert a comparison already established by the incoming facts | Omit the comparison and failure edge. Keep any failures in the operands |
+| Assert the same index bound after clearing the array | Check it against the new length |
 | Read `xs[i]` after `assert(i >= 0 and i < #xs)` | Use both successful comparisons to discharge the check. Report a failed comparison at the assertion |
 | Test `i >= 0 and i < #xs and xs[i] > 0` | Use the first two branch edges to discharge the check on the third term |
 | Change the second `and` to `or` | Keep the check on the path that reaches the read without both bounds |
@@ -625,7 +629,19 @@ now unpacks that pair and appends the bytes to a
   arguments on leaf functions, exact integer expressions, UTF-8 string
   constants and [constant map lookups](unified-backend.md#constant-map-lookups)
   in the bitwise classifier. The integer parser exercises early returns,
-  borrowed byte spans and checked multiplication. The simple escape lookup
+  borrowed byte spans and checked multiplication. For a fixed factor
+  the bounds pass checks both endpoint products. If they fit, ARM64
+  needs only the low product and x64 can ignore the overflow flag.
+  The [test checker](../../../../tests/compiler/ir/boundscheck.nupp)
+  uses division to check all four endpoint pairs independently.
+  With two products on inputs from −7 to 7, optimization reduced
+  [the guarded calculation](../../../../tests/compiler/ir/sourceloops.nupp)
+  from 136 to 84 bytes on ARM64 and from 109 to 77 on x64, measured
+  without the two test assertions. For an unknown range the signed
+  probes accepted `4611686018427387904 * -2` and reported overflow
+  at the original operator for `4611686018427387905 * -2`.
+
+  The simple escape lookup
   returns an optional static string. Synchronous helpers can grow a
   caller's packed byte array. The escape decoder consumes paired
   optional codes and offsets from both hex and Unicode readers.
@@ -641,7 +657,19 @@ now unpacks that pair and appends the bytes to a
   accept chains of signed comparisons. For `assert(a or b and c)`,
   success of `a` skips both remaining comparisons. Otherwise `b` and
   `c` must pass in that order. A false assertion reports the call site.
-  A trapping operand keeps its own source location. A literal
+  The [bounds pass](../../../../src/compiler/edit/bounds.nupp)
+  tests each integer assertion before adding its success facts.
+  The typed operation stays available for byte narrowing. The evaluator
+  and native selector skip the proved comparison. A failing operand
+  still runs and reports its own source location. The [independent checker](../../../../tests/compiler/ir/boundscheck.nupp)
+  reconstructs the incoming ranges and current length identities.
+  The four comparisons in the branch example in
+  [the assertion tests](../../../../tests/compiler/ir/assertionchains.nupp)
+  all discharge. On the M5 Pro, turning optimization on reduced that
+  function from 120 to 44 bytes on ARM64 and from 107 to 42 on x64.
+  Signed runs checked the minimum integer, zero and the maximum integer
+  on both targets. The x64 run used Rosetta.
+  A literal
   [assertion message](../../../todo/language/error-handling.md)
   lives in the revision's diagnostic data, keyed by the call's byte
   offset within its function. Relocating the function changes the
@@ -744,6 +772,8 @@ now unpacks that pair and appends the bytes to a
   reads a source snapshot and writes token kinds, byte ranges,
   interned name IDs and shared, decoded literals. The parser can
   consume those rows and reuse the resulting arena for the next edit.
+  The [import scanner](unified-backend.md#import-headers) now compiles
+  for both targets. Discovery and parsing use its token roles and ranges.
   The cursor and declaration parser still run on the seed. Compile
   them natively and keep the snapshot available for diagnostics.
   The [parser client census](unified-backend.md#parser-client-census)

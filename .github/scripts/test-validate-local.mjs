@@ -48,6 +48,8 @@ function project(t) {
     for (const name of [classifier, composer, stub]) {
         f.write(name, readFileSync(join(scripts, '../..', name)));
     }
+    // The seed keeps a cache under build/, which a checkout ignores.
+    f.write('.gitignore', '/build/\n');
     // The validator starts the seed through the checkout it runs in.
     f.install('scripts/seed-run', `exec '${launcher}' "$@"`);
     function commit(...paths) {

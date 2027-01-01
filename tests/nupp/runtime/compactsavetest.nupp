@@ -220,7 +220,7 @@ function M.damagedSavesAreRefused(): nil
     for length = 0, #encoded - 1 do
         local ok, problem = pcall(saves.decode, encoded:sub(1, length))
         assert(not ok)
-        assert(tostring(problem):find("snapshot: the save ", 1, true), tostring(problem))
+        assert.contains(tostring(problem), "snapshot: the save ")
     end
     -- A changed byte is refused here or gives a graph whose checksum is wrong.
     for index = 1, #encoded do
@@ -229,7 +229,7 @@ function M.damagedSavesAreRefused(): nil
         if ok then
             assert(not pcall(host.prepare, answer, nil, nil, nil, true))
         else
-            assert(tostring(answer):find("snapshot: the save ", 1, true), tostring(answer))
+            assert.contains(tostring(answer), "snapshot: the save ")
         end
     end
     local ok, problem = pcall(saves.unpack, graph)

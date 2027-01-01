@@ -1,0 +1,21 @@
+-- Packed call ABI masks. Arrays and byte elements occupy four positions
+-- each, followed by the boolean positions.
+export const MATCH: integer = 0
+export const BOOLEAN_MISMATCH: integer = 1
+export const ARRAY_MISMATCH: integer = 2
+
+export function pack(arrays: integer, bytes_: integer, booleans: integer): integer
+    return arrays | (bytes_ << 4) | (booleans << 8)
+end
+
+export function prefixMismatch(source: integer, booleans: integer, target: integer, arity: integer): integer
+    local prefix = (1 << (arity & 63)) - 1
+    if booleans & prefix ~= target >> 8 then
+        return BOOLEAN_MISMATCH
+    end
+    if source & (prefix | (prefix << 4)) ~= target & 255 then
+        return ARRAY_MISMATCH
+    end
+
+    return MATCH
+end

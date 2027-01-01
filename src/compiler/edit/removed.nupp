@@ -1,0 +1,25 @@
+-- Names from Lua and the first edition that do not exist here. A use
+-- gets a diagnostic that says so and names what to write.
+import compiler.edit.nametext
+import compiler.edit.removedhints
+
+export function name(text: string): boolean
+    return removedhints.lookup(text) ~= nil or removedhints.lookup(nametext.head(text)) ~= nil
+end
+
+-- The diagnostic for an unresolved name of the given kind.
+export function unknown(kind: string, text: string): string
+    local head = text
+    local hint = removedhints.lookup(head)
+    if hint == nil then
+        head = nametext.head(text)
+        hint = removedhints.lookup(head)
+    end
+    if hint == nil then
+        return "unknown " .. kind .. " " .. text
+    elseif hint == "" then
+        return head .. " does not exist in Nupp"
+    end
+
+    return head .. " does not exist in Nupp: " .. hint
+end

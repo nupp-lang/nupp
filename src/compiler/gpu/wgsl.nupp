@@ -1,0 +1,473 @@
+-- Emits one WGSL entry point for a verified lane: a compute kernel, or a
+-- vertex or fragment function. Regions
+-- give the structure, so a block is printed once, in order, and nothing
+-- searches the graph.
+--
+-- The module keeps the layout the runtime binds today: read-only spans
+-- first, then writable ones, each a storage buffer in group 0, and one
+-- uniform block last that holds the element count, each span's count and
+-- offset, and the scalar parameters. A vertex or fragment function binds
+-- its uniform block first when it has scalar parameters, then its textures
+-- and samplers in parameter order. A fragment function binds in group 1,
+-- so it shares a pipeline with a vertex function from another module.
+import compiler.gpu.lane
+
+export const WORKGROUP_THREADS: integer = 256
+
+-- Where the binder finds each parameter. A span's binding is its storage
+-- buffer, texture or sampler. A scalar's word is where it starts in the
+-- uniform block, in 32-bit words: a vector or a matrix is aligned as the
+-- device lays it out, so words are not consecutive.
+export type Slot = {
+    parameter: integer,
+    binding: integer,
+    word: integer
+}
+export type Module = {
+    text: string,
+    entry: string,
+    slots: {Slot},
+    group: integer,
+    uniformBinding: integer,
+    uniformWords: integer
+}
+
+local function typeName(t: integer): string
+    if t == lane.I32 then
+        return "i32"
+    elseif t == lane.U32 then
+        return "u32"
+    elseif t == lane.F32 then
+        return "f32"
+    elseif lane.lanes(t) > 0 then
+        return ("vec%d<f32>"):format(lane.lanes(t))
+    elseif t == lane.F32X4X4 then
+        return "mat4x4<f32>"
+    end
+    assert(t == lane.BOOL)
+
+    return "bool"
+end
+
+local function value(v: integer): string
+    return "v" .. tostring(v)
+end
+
+local function literal(t: integer, n: number): string
+    if t == lane.BOOL then
+        return n ~= 0 and "true" or "false"
+    elseif t == lane.F32 then
+        assert(n == n and n ~= math.huge and n ~= -math.huge, "a float constant must be finite")
+
+        return ("%.9g"):format(n) .. "f"
+    end
+    local whole = assert(math.tointeger(n), "an integer constant must be whole")
+    if t == lane.U32 then
+        assert(whole >= 0 and whole <= 4294967295)
+
+        return tostring(whole) .. "u"
+    end
+    assert(whole >= -2147483648 and whole <= 2147483647)
+    -- WGSL reads -2147483648i as the negation of a literal that does not fit.
+    if whole == -2147483648 then
+        return "(-2147483647i - 1i)"
+    end
+
+    return tostring(whole) .. "i"
+end
+
+local OPERATORS: {
+    [integer]: string
+} = {
+    [lane.ADD] = "+",
+    [lane.SUB] = "-",
+    [lane.MUL] = "*",
+    [lane.BAND] = "&",
+    [lane.BOR] = "|",
+    [lane.BXOR] = "^",
+    [lane.DIV] = "/",
+    [lane.MOD] = "%",
+    [lane.WRAPADD] = "+",
+    [lane.WRAPSUB] = "-",
+    [lane.WRAPMUL] = "*"
+}
+local RELATIONS: {[string]: string} = {eq = "==", ne = "!=", lt = "<", le = "<="}
+
+-- WGSL divides and takes remainders toward zero. Nupp's are floor.
+local FLOOR_HELPERS = [[
+fn floor_div(a: i32, b: i32) -> i32 {
+  let q = a / b;
+  if ((a % b != 0i) && ((a < 0i) != (b < 0i))) { return q - 1i; }
+  return q;
+}
+fn floor_mod(a: i32, b: i32) -> i32 {
+  let r = a % b;
+  if ((r != 0i) && ((r < 0i) != (b < 0i))) { return r + b; }
+  return r;
+}
+]]
+
+export function emit(k: lane.Lane): Module
+    local problem = lane.verify(k)
+    assert(problem == nil, problem)
+    local out: {string} = {}
+    local depth: integer = 0
+
+    local function line(text: string): nil
+        out[#out + 1] = ("  "):rep(depth) .. text
+    end
+
+    local slots: {Slot} = {}
+    local scalars: {integer} = {}
+    local bytes: integer = 0
+    local widest: integer = 4
+
+    -- Places the scalar parameters after what the block already holds.
+    local function place(binding: integer): nil
+        for i, p in ipairs(k.parameters) do
+            if lane.scalar(p) then
+                local size, alignment = lane.layout(p.type)
+                bytes = (bytes + alignment - 1) // alignment * alignment
+                widest = alignment > widest and alignment or widest
+                scalars[#scalars + 1] = i
+                slots[#slots + 1] = {parameter = i, binding = binding, word = bytes // 4}
+                line(("  param_%d: %s,"):format(i, p.type == lane.BOOL and "u32" or typeName(p.type)))
+                bytes += size
+            end
+        end
+    end
+
+    local function fields(name: string, list: {lane.Field}): nil
+        line("struct " .. name .. " {")
+        local location: integer = 0
+        for _, f in ipairs(list) do
+            local mark = ("@builtin(%s)"):format(f.builtin)
+            if f.builtin == "" then
+                -- A device cannot interpolate an integer.
+                mark = ("@location(%d)"):format(location) .. (lane.integral(f.type) and " @interpolate(flat)" or "")
+                location += 1
+            end
+            line(("  %s %s: %s,"):format(mark, f.name, typeName(f.type)))
+        end
+        line("}")
+    end
+
+    local group = k.stage == lane.FRAGMENT and 1 or 0
+    local buffers: integer = 0
+    if k.stage == lane.COMPUTE then
+        for pass = 1, 2 do
+            for i, p in ipairs(k.parameters) do
+                if p.span and p.writable == (pass == 2) then
+                    slots[#slots + 1] = {parameter = i, binding = buffers, word = 0}
+                    line(
+                        (
+                            "@group(0) @binding(%d) var<storage, %s> storage_%d: array<%s>;"
+                        ):format(buffers, p.writable and "read_write" or "read", i, typeName(p.type))
+                    )
+                    buffers += 1
+                end
+            end
+        end
+        line("struct Uniforms {")
+        line("  count: u32,")
+        bytes = 4
+        for _, field in ipairs({"count", "offset"}) do
+            for i, p in ipairs(k.parameters) do
+                if p.span then
+                    line(("  %s_%d: u32,"):format(field, i))
+                    bytes += 4
+                end
+            end
+        end
+        place(buffers)
+        line("}")
+        line(("@group(0) @binding(%d) var<uniform> uniforms: Uniforms;"):format(buffers))
+    else
+        local uniform = false
+        for _, p in ipairs(k.parameters) do
+            uniform = uniform or lane.scalar(p)
+        end
+        local binding: integer = uniform and 1 or 0
+        if uniform then
+            line("struct Uniforms {")
+            place(0)
+            line("}")
+            line(("@group(%d) @binding(0) var<uniform> uniforms: Uniforms;"):format(group))
+        end
+        for i, p in ipairs(k.parameters) do
+            if not lane.scalar(p) then
+                local texture = p.type == lane.TEXTURE
+                slots[#slots + 1] = {parameter = i, binding = binding, word = 0}
+                line(
+                    (
+                        "@group(%d) @binding(%d) var %s_%d: %s;"
+                    ):format(
+                        group,
+                        binding,
+                        texture and "texture" or "sampler",
+                        i,
+                        texture and "texture_2d<f32>" or "sampler"
+                    )
+                )
+                binding += 1
+            end
+        end
+        if #k.inputs > 0 then
+            fields("Inputs", k.inputs)
+        end
+        fields("Outputs", k.outputs)
+    end
+    local words = (bytes + widest - 1) // widest * widest // 4
+
+    local floors = false
+    for _, op in ipairs(k.operations) do
+        if (op.kind == lane.DIV or op.kind == lane.MOD) and k.types[op.result + 1] == lane.I32 then
+            floors = true
+        end
+    end
+    if floors then
+        out[#out + 1] = FLOOR_HELPERS:sub(1, -2)
+    end
+
+    local entry = lane.entryValues(k)
+    if k.stage == lane.COMPUTE then
+        line(("@compute @workgroup_size(%d)"):format(WORKGROUP_THREADS))
+        line(
+            (
+                "fn %s(@builtin(global_invocation_id) global_id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {"
+            ):format(k.name)
+        )
+        depth = 1
+        line(("let row_width = groups.x * %du;"):format(WORKGROUP_THREADS))
+        line("let v0 = global_id.y * row_width + global_id.x;")
+        line("if (v0 >= uniforms.count) { return; }")
+    else
+        line(k.stage == lane.VERTEX and "@vertex" or "@fragment")
+        line(("fn %s(%s) -> Outputs {"):format(k.name, #k.inputs > 0 and "input: Inputs" or ""))
+        depth = 1
+        for j, f in ipairs(k.inputs) do
+            line("let " .. value(j - 1) .. " = input." .. f.name .. ";")
+        end
+    end
+    for j, i in ipairs(scalars) do
+        local read = ("uniforms.param_%d"):format(i)
+        if k.parameters[i].type == lane.BOOL then
+            read = "(" .. read .. " != 0u)"
+        end
+        line("let " .. value(entry + j - 1) .. " = " .. read .. ";")
+    end
+    for v = entry + #scalars, #k.types - 1 do
+        line("var " .. value(v) .. ": " .. typeName(k.types[v + 1]) .. ";")
+    end
+
+    local function list(i: integer): string
+        local parts: {string} = {}
+        for j, v in ipairs(assert(k.operands[i])) do
+            parts[j] = value(v)
+        end
+
+        return table.concat(parts, ", ")
+    end
+
+    local function element(i: integer, op: lane.Operation): string
+        local position = assert(math.tointeger(k.numbers[i]))
+
+        return ("storage_%d[uniforms.offset_%d + %s]"):format(position, position, value(op.x))
+    end
+
+    local function statement(i: integer, op: lane.Operation): nil
+        local kind = op.kind
+        local t = k.types[op.result + 1]
+        local target = value(op.result) .. " = "
+        if kind == lane.CONSTANT then
+            line(target .. literal(t, assert(k.numbers[i])) .. ";")
+        elseif lane.shift(kind) then
+            -- A count of 32 or more is an error in WGSL, so it never
+            -- reaches the operator.
+            if kind == lane.ASHR and t == lane.I32 then
+                -- Past the width every bit is the sign, which a shift
+                -- by 31 already gives.
+                line(target .. ("%s >> min(%s, 31u);"):format(value(op.x), value(op.y)))
+            else
+                -- WGSL's >> copies an i32's sign, so its logical shift
+                -- goes through a bitcast. A u32 has no sign, so both of
+                -- its right shifts are the logical one. The select gives
+                -- the 0 the language defines past the width.
+                local cast = kind == lane.SHR and t == lane.I32
+                local operand = cast and ("bitcast<u32>(%s)"):format(value(op.x)) or value(op.x)
+                local shifted = ("%s %s (%s & 31u)"):format(operand, kind == lane.SHL and "<<" or ">>", value(op.y))
+                if cast then
+                    shifted = ("bitcast<i32>(%s)"):format(shifted)
+                end
+                line(target .. ("select(%s, %s, %s < 32u);"):format(literal(t, 0), shifted, value(op.y)))
+            end
+        elseif (kind == lane.DIV or kind == lane.MOD) and t == lane.I32 then
+            line(
+                target .. (
+                    "%s(%s, %s);"
+                ):format(kind == lane.DIV and "floor_div" or "floor_mod", value(op.x), value(op.y))
+            )
+        elseif lane.binary(kind) then
+            line(target .. ("%s %s %s;"):format(value(op.x), OPERATORS[kind], value(op.y)))
+        elseif kind == lane.NEG then
+            line(target .. "-" .. value(op.x) .. ";")
+        elseif kind == lane.NOT then
+            line(target .. "!" .. value(op.x) .. ";")
+        elseif kind == lane.CONVERT or kind == lane.WRAPCONVERT then
+            -- A proved conversion fits, so WGSL's own gives its value.
+            -- Between the integers WGSL's conversion keeps the bits.
+            line(target .. typeName(t) .. "(" .. value(op.x) .. ");")
+        elseif kind == lane.SATURATE then
+            local from = k.types[op.x + 1]
+            if from == lane.I32 and t == lane.U32 then
+                line(target .. ("u32(max(%s, 0i));"):format(value(op.x)))
+            elseif from == lane.U32 and t == lane.I32 then
+                line(target .. ("i32(min(%s, 2147483647u));"):format(value(op.x)))
+            elseif from == lane.F32 and t ~= lane.F32 then
+                -- WGSL's own conversion clamps to the largest f32 below
+                -- the integer's top, not to the top, and leaves a NaN's
+                -- result open. A device may also assume no NaN in a
+                -- comparison, so the NaN test reads the bits.
+                local top = t == lane.I32 and "2147483647i, %s >= 2147483648.0f" or "4294967295u, %s >= 4294967296.0f"
+                line(
+                    target .. (
+                        "select(select(%s(%s), %s), %s, (bitcast<u32>(%s) & 0x7fffffffu) > 0x7f800000u);"
+                    ):format(typeName(t), value(op.x), top:format(value(op.x)), literal(t, 0), value(op.x))
+                )
+            else
+                line(target .. typeName(t) .. "(" .. value(op.x) .. ");")
+            end
+        elseif kind == lane.COMPARE and lane.lanes(k.types[op.x + 1]) > 0 then
+            -- WGSL compares vectors by lane. Nupp compares the whole value.
+            local equal = k.names[i] == "eq"
+            line(
+                target .. (
+                    "%s(%s %s %s);"
+                ):format(equal and "all" or "any", value(op.x), equal and "==" or "!=", value(op.y))
+            )
+        elseif kind == lane.COMPARE then
+            line(target .. ("%s %s %s;"):format(value(op.x), RELATIONS[assert(k.names[i])], value(op.y)))
+        elseif kind == lane.VECTOR then
+            line(target .. typeName(t) .. "(" .. list(i) .. ");")
+        elseif kind == lane.CALL then
+            line(target .. assert(k.names[i]) .. "(" .. list(i) .. ");")
+        elseif kind == lane.SAMPLE then
+            -- A fragment function may sample in a branch or a loop, where
+            -- a device has no derivative to pick a level from.
+            line(
+                target .. (
+                    "textureSampleLevel(texture_%d, sampler_%d, %s, 0.0f);"
+                ):format(assert(math.tointeger(k.numbers[i])), op.y, value(op.x))
+            )
+        elseif kind == lane.EXTRACT then
+            line(target .. value(op.x) .. "." .. ("xyzw"):sub(op.y + 1, op.y + 1) .. ";")
+        elseif kind == lane.SPLAT then
+            line(target .. typeName(t) .. "(" .. value(op.x) .. ");")
+        elseif kind == lane.LOAD then
+            line(target .. element(i, op) .. ";")
+        elseif kind == lane.STORE then
+            line(element(i, op) .. " = " .. value(op.y) .. ";")
+        else
+            assert(kind == lane.LENGTH)
+            line(target .. ("uniforms.count_%d;"):format(assert(math.tointeger(k.numbers[i]))))
+        end
+    end
+
+    -- Edge arguments are one parallel copy: every source is read before
+    -- any parameter is written, so a loop that swaps two values is right.
+    local function moves(edge: integer): nil
+        local arguments = k.arguments[edge] or {}
+        local params = k.params[k.edges[edge] + 1] or {}
+        assert(#arguments == #params, "an edge passes one argument for each parameter")
+        if #arguments == 1 then
+            line(value(params[1]) .. " = " .. value(arguments[1]) .. ";")
+        elseif #arguments > 1 then
+            line("{")
+            for j, v in ipairs(arguments) do
+                line(("  let t%d = %s;"):format(j, value(v)))
+            end
+            for j, p in ipairs(params) do
+                line(("  %s = t%d;"):format(value(p), j))
+            end
+            line("}")
+        end
+    end
+
+    -- Prints blocks first to finish - 1. Control that leaves the last of
+    -- them arrives at `after`: the join of an if, or the header of a loop.
+    local function sequence(first: integer, finish: integer, after: integer): nil
+        local b = first
+        while b < finish do
+            local block = k.blocks[b]
+            local last = block.first + block.count
+            local exit = k.operations[last]
+            local region = lane.regionAt(k, b)
+            -- A loop's header is its test, so it is printed inside the loop.
+            if region and region.kind == lane.LOOP then
+                line("loop {")
+                depth += 1
+            end
+            for i = block.first + 1, last - 1 do
+                statement(i, k.operations[i])
+            end
+            if region then
+                assert(exit.kind == lane.BRANCH, "a region's header ends in a branch")
+                local yes, no = exit.y + 1, exit.y + 2
+                assert(k.edges[yes] + 1 == b + 1, "the taken edge enters the region")
+                if region.kind == lane.LOOP then
+                    assert(k.edges[no] + 1 == region.finish, "a loop leaves to its finish")
+                    line("if (!" .. value(exit.x) .. ") {")
+                    depth += 1
+                    moves(no)
+                    line("break;")
+                    depth -= 1
+                    line("}")
+                    moves(yes)
+                    sequence(b + 1, region.finish, b)
+                    depth -= 1
+                    line("}")
+                else
+                    assert(k.edges[no] + 1 == region.alternate, "the other edge enters the else arm")
+                    line("if (" .. value(exit.x) .. ") {")
+                    depth += 1
+                    moves(yes)
+                    sequence(b + 1, region.alternate, region.finish)
+                    depth -= 1
+                    if region.alternate < region.finish or #(k.arguments[no] or {}) > 0 then
+                        line("} else {")
+                        depth += 1
+                        moves(no)
+                        sequence(region.alternate, region.finish, region.finish)
+                        depth -= 1
+                    end
+                    line("}")
+                end
+                b = region.finish
+            else
+                if exit.kind == lane.JUMP then
+                    local edge = exit.y + 1
+                    local target = k.edges[edge] + 1
+                    assert(target == (b + 1 < finish and b + 1 or after), "a jump falls through its region")
+                    moves(edge)
+                else
+                    assert(exit.kind == lane.RETURN, "a branch outside a region")
+                    line(k.stage == lane.COMPUTE and "return;" or "return Outputs(" .. list(last) .. ");")
+                end
+                b += 1
+            end
+        end
+    end
+
+    sequence(1, #k.blocks + 1, 0)
+    depth = 0
+    line("}")
+
+    return {
+        text = table.concat(out, "\n") .. "\n",
+        entry = k.name,
+        slots = slots,
+        group = group,
+        uniformBinding = buffers,
+        uniformWords = words
+    }
+end

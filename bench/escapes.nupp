@@ -1,7 +1,5 @@
 -- Independent static result fixture for the string ABI and byte decoder.
-const SIMPLE: {
-    [string]: string
-} = {
+const SIMPLE = {
     ["a"] = "\a",
     ["b"] = "\b",
     ["f"] = "\f",

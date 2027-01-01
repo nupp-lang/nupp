@@ -1,0 +1,476 @@
+-- Runs a kernel lane on the CPU, one element at a time. This is the
+-- definition a device's results are compared with. It follows edges and
+-- never reads the regions, so it also checks that the regions the
+-- emitter printed describe the same graph.
+--
+-- An integer or a boolean is held as an integer, a boolean as 0 or 1. An
+-- f32 or a vector is held as its lanes, each rounded to binary32 after
+-- every operation, and a matrix as its four columns end to end. An
+-- operation that traps in the language fails here,
+-- which is how a test finds a lane that claims a proof it does not have.
+import compiler.gpu.lane
+
+-- What a kernel is bound to, each by parameter position. Element i of an
+-- integer span is at index i + 1. A span of f32 or of vectors is flat:
+-- lane j of element i is at index i * lanes + j + 1. A vector or matrix
+-- that is not a span is its lanes in `floats`. A texture is its texels in
+-- `floats`, four lanes each and row by row, with its width in `scalars`.
+export type Data = {
+    integers: {[integer]: {integer}},
+    floats: {[integer]: {number}},
+    scalars: {[integer]: integer},
+    reals: {[integer]: number}
+}
+
+local type Values = {
+    integers: {integer},
+    floats: {[integer]: {number}}
+}
+
+local function wrap(t: integer, n: integer): integer
+    local low = n & 0xffffffff
+    if t == lane.I32 and low >= 0x80000000 then
+        return low - 0x100000000
+    end
+
+    return low
+end
+
+local function fits(t: integer, n: integer): integer
+    assert(wrap(t, n) == n, "integer overflow")
+
+    return n
+end
+
+local function compute(kind: integer, t: integer, x: integer, y: integer): integer
+    if kind == lane.ADD then
+        return fits(t, x + y)
+    elseif kind == lane.SUB then
+        return fits(t, x - y)
+    elseif kind == lane.MUL then
+        return fits(t, x * y)
+    elseif kind == lane.WRAPADD then
+        return wrap(t, x + y)
+    elseif kind == lane.WRAPSUB then
+        return wrap(t, x - y)
+    elseif kind == lane.WRAPMUL then
+        return wrap(t, x * y)
+    elseif kind == lane.BAND then
+        return wrap(t, x & y)
+    elseif kind == lane.BOR then
+        return wrap(t, x | y)
+    elseif kind == lane.BXOR then
+        return wrap(t, x ~ y)
+    elseif lane.shift(kind) then
+        if kind == lane.ASHR and t == lane.I32 then
+            -- Floor division copies the sign, and past the width every
+            -- bit is the sign: 0, or -1 for a negative value.
+            return x // (1 << (y < 31 and y or 31))
+        elseif y >= 32 then
+            return 0
+        elseif kind == lane.SHL then
+            return wrap(t, x << y)
+        end
+        -- A u32 has no sign, so both of its right shifts are logical.
+        return wrap(t, (x & 0xffffffff) >> y)
+    elseif kind == lane.DIV then
+        assert(y ~= 0, "division by zero")
+
+        return fits(t, x // y)
+    end
+    assert(kind == lane.MOD and y ~= 0, "modulo by zero")
+
+    return wrap(t, x % y)
+end
+
+local function computeFloat(kind: integer, x: number, y: number): number
+    if kind == lane.ADD then
+        return math.f32.narrow(x + y)
+    elseif kind == lane.SUB then
+        return math.f32.narrow(x - y)
+    elseif kind == lane.MUL then
+        return math.f32.narrow(x * y)
+    end
+    assert(kind == lane.DIV)
+
+    return math.f32.narrow(x / y)
+end
+
+local function compare(name: string, x: number, y: number): boolean
+    if name == "eq" then
+        return x == y
+    elseif name == "ne" then
+        return x ~= y
+    elseif name == "lt" then
+        return x < y
+    end
+
+    return x <= y
+end
+
+-- Toward zero. The bounds of an integer type as floats are exact at the
+-- low end and one past at the high end, so the tests are >= and <.
+local function truncate(t: integer, x: number, saturate: boolean): integer
+    local low: number = t == lane.I32 and -2147483648.0 or 0.0
+    local high: number = t == lane.I32 and 2147483648.0 or 4294967296.0
+    if x ~= x then
+        assert(saturate, "a NaN has no integer value")
+
+        return 0
+    elseif x < low then
+        assert(saturate, "the value does not fit")
+
+        return t == lane.I32 and -2147483648 or 0
+    elseif x >= high then
+        assert(saturate, "the value does not fit")
+
+        return t == lane.I32 and 2147483647 or 4294967295
+    end
+    local whole = x >= 0 and math.floor(x) or -math.floor(-x)
+
+    return assert(math.tointeger(whole))
+end
+
+local function convert(kind: integer, t: integer, x: integer): integer
+    if kind == lane.CONVERT then
+        return fits(t, x)
+    elseif kind == lane.WRAPCONVERT then
+        return wrap(t, x)
+    elseif t == lane.U32 then
+        return x < 0 and 0 or x
+    end
+
+    return x > 2147483647 and 2147483647 or x
+end
+
+local function narrowed(list: {number}): {number}
+    local result: {number} = {}
+    for j, n in ipairs(list) do
+        result[j] = math.f32.narrow(n)
+    end
+
+    return result
+end
+
+local function dot(x: {number}, y: {number}): number
+    local sum: number = 0.0
+    for j = 1, #x do
+        sum = math.f32.narrow(sum + math.f32.narrow(x[j] * y[j]))
+    end
+
+    return sum
+end
+
+-- A matrix times a column, or times each column of another matrix.
+local function multiply(m: {number}, y: {number}): {number}
+    local result: {number} = {}
+    for column = 0, #y // 4 - 1 do
+        for row = 1, 4 do
+            local sum: number = 0.0
+            for j = 0, 3 do
+                sum = math.f32.narrow(sum + math.f32.narrow(m[j * 4 + row] * y[column * 4 + j + 1]))
+            end
+            result[column * 4 + row] = sum
+        end
+    end
+
+    return result
+end
+
+local function minimum(x: number, y: number): number
+    return y < x and y or x
+end
+
+local function maximum(x: number, y: number): number
+    return x < y and y or x
+end
+
+local function lanewise(name: string, x: number, y: number, z: number): number
+    if name == "abs" then
+        return x < 0 and -x or x
+    elseif name == "floor" then
+        return math.floor(x) + 0.0
+    elseif name == "ceil" then
+        return math.ceil(x) + 0.0
+    elseif name == "fract" then
+        return math.f32.narrow(x - math.floor(x))
+    elseif name == "sqrt" then
+        return math.f32.narrow(math.sqrt(x))
+    elseif name == "min" then
+        return minimum(x, y)
+    elseif name == "max" then
+        return maximum(x, y)
+    elseif name == "clamp" then
+        return minimum(maximum(x, y), z)
+    end
+    assert(name == "mix")
+    local rest = math.f32.narrow(1.0 - z)
+
+    return math.f32.narrow(math.f32.narrow(x * rest) + math.f32.narrow(y * z))
+end
+
+local function call(name: string, arguments: {{number}}): {number}
+    local x = arguments[1]
+    local y = arguments[2] or x
+    local z = arguments[3] or x
+    if name == "dot" then
+        return {dot(x, y)}
+    elseif name == "length" then
+        return {math.f32.narrow(math.sqrt(dot(x, x)))}
+    elseif name == "normalize" then
+        local size = math.f32.narrow(math.sqrt(dot(x, x)))
+        local result: {number} = {}
+        for j, n in ipairs(x) do
+            result[j] = math.f32.narrow(n / size)
+        end
+
+        return result
+    elseif name == "cross" then
+        local result: {number} = {}
+        for j = 0, 2 do
+            local a, b = (j + 1) % 3 + 1, (j + 2) % 3 + 1
+            result[j + 1] = math.f32.narrow(math.f32.narrow(x[a] * y[b]) - math.f32.narrow(x[b] * y[a]))
+        end
+
+        return result
+    end
+    local result: {number} = {}
+    for j = 1, #x do
+        result[j] = lanewise(name, x[j], y[j], z[j])
+    end
+
+    return result
+end
+
+-- The nearest texel, with a coordinate outside the texture held to its edge.
+local function sample(texels: {number}, width: integer, at: {number}): {number}
+    local height = #texels // 4 // width
+    local column = assert(math.tointeger(minimum(maximum(math.floor(at[1] * width) + 0.0, 0.0), width - 1.0)))
+    local row = assert(math.tointeger(minimum(maximum(math.floor(at[2] * height) + 0.0, 0.0), height - 1.0)))
+    local result: {number} = {}
+    for j = 1, 4 do
+        result[j] = math.f32.narrow(texels[(row * width + column) * 4 + j])
+    end
+
+    return result
+end
+
+-- Runs the body from its first block and gives the RETURN it stops at.
+local function body(k: lane.Lane, values: Values, data: Data): integer
+    local ints, floats = values.integers, values.floats
+    local slot: integer = lane.entryValues(k)
+    for i, p in ipairs(k.parameters) do
+        if lane.scalar(p) then
+            slot += 1
+            if p.type == lane.F32 then
+                floats[slot] = {math.f32.narrow(assert(data.reals[i]))}
+            elseif lane.float(p.type) then
+                floats[slot] = narrowed(assert(data.floats[i]))
+            else
+                ints[slot] = assert(data.scalars[i])
+            end
+        end
+    end
+    local b: integer = 1
+    while true do
+        local block = k.blocks[b]
+        local last = block.first + block.count
+        for i = block.first + 1, last - 1 do
+            local op = k.operations[i]
+            local kind = op.kind
+            local to = op.result + 1
+            local t = k.types[to]
+            local from = k.types[op.x + 1]
+            if kind == lane.CONSTANT then
+                local n = assert(k.numbers[i])
+                if t == lane.F32 then
+                    floats[to] = {math.f32.narrow(n)}
+                else
+                    ints[to] = assert(math.tointeger(n))
+                end
+            elseif kind == lane.MUL and from == lane.F32X4X4 then
+                floats[to] = multiply(assert(floats[op.x + 1]), assert(floats[op.y + 1]))
+            elseif kind == lane.CALL then
+                local arguments: {{number}} = {}
+                for j, v in ipairs(assert(k.operands[i])) do
+                    arguments[j] = assert(floats[v + 1])
+                end
+                floats[to] = call(assert(k.names[i]), arguments)
+            elseif kind == lane.SAMPLE then
+                local position = assert(math.tointeger(k.numbers[i]))
+                floats[
+                    to
+                ] = sample(assert(data.floats[position]), assert(data.scalars[position]), assert(floats[op.x + 1]))
+            elseif lane.binary(kind) and lane.float(t) then
+                local x, y = assert(floats[op.x + 1]), assert(floats[op.y + 1])
+                local result: {number} = {}
+                for j = 1, #x do
+                    result[j] = computeFloat(kind, x[j], y[j])
+                end
+                floats[to] = result
+            elseif lane.binary(kind) then
+                ints[to] = compute(kind, t, ints[op.x + 1], ints[op.y + 1])
+            elseif kind == lane.NEG and lane.float(t) then
+                local result: {number} = {}
+                for j, n in ipairs(assert(floats[op.x + 1])) do
+                    result[j] = -n
+                end
+                floats[to] = result
+            elseif kind == lane.NEG then
+                ints[to] = fits(t, -ints[op.x + 1])
+            elseif kind == lane.NOT then
+                ints[to] = 1 - ints[op.x + 1]
+            elseif kind == lane.CONVERT or kind == lane.WRAPCONVERT or kind == lane.SATURATE then
+                if from == lane.F32 and t == lane.F32 then
+                    floats[to] = assert(floats[op.x + 1])
+                elseif from == lane.F32 then
+                    ints[to] = truncate(t, assert(floats[op.x + 1])[1], kind == lane.SATURATE)
+                elseif t == lane.F32 then
+                    floats[to] = {math.f32.narrow(ints[op.x + 1] + 0.0)}
+                else
+                    ints[to] = convert(kind, t, ints[op.x + 1])
+                end
+            elseif kind == lane.COMPARE and lane.float(from) then
+                local x, y = assert(floats[op.x + 1]), assert(floats[op.y + 1])
+                local name = assert(k.names[i])
+                -- Whole vectors are equal when every lane is, and differ
+                -- when any does. A scalar is a vector of one lane.
+                local holds = name ~= "ne"
+                for j = 1, #x do
+                    if name == "ne" then
+                        holds = holds or x[j] ~= y[j]
+                    else
+                        holds = holds and compare(name, x[j], y[j])
+                    end
+                end
+                ints[to] = holds and 1 or 0
+            elseif kind == lane.COMPARE then
+                ints[to] = compare(assert(k.names[i]), ints[op.x + 1], ints[op.y + 1]) and 1 or 0
+            elseif kind == lane.VECTOR then
+                local result: {number} = {}
+                for _, v in ipairs(assert(k.operands[i])) do
+                    for _, n in ipairs(assert(floats[v + 1])) do
+                        result[#result + 1] = n
+                    end
+                end
+                floats[to] = result
+            elseif kind == lane.EXTRACT then
+                floats[to] = {assert(floats[op.x + 1])[op.y + 1]}
+            elseif kind == lane.SPLAT then
+                local result: {number} = {}
+                for j = 1, lane.lanes(t) do
+                    result[j] = assert(floats[op.x + 1])[1]
+                end
+                floats[to] = result
+            else
+                local position = assert(math.tointeger(k.numbers[i]))
+                local p = k.parameters[position]
+                local width = lane.lanes(p.type) > 0 and lane.lanes(p.type) or 1
+                local at = ints[op.x + 1]
+                if kind == lane.LENGTH then
+                    if lane.float(p.type) then
+                        ints[to] = #assert(data.floats[position]) // width
+                    else
+                        ints[to] = #assert(data.integers[position])
+                    end
+                elseif lane.float(p.type) then
+                    local span = assert(data.floats[position])
+                    assert(at >= 0 and (at + 1) * width <= #span, "a span index is out of bounds")
+                    if kind == lane.LOAD then
+                        local result: {number} = {}
+                        for j = 1, width do
+                            result[j] = math.f32.narrow(span[at * width + j])
+                        end
+                        floats[to] = result
+                    else
+                        assert(kind == lane.STORE)
+                        for j, n in ipairs(assert(floats[op.y + 1])) do
+                            span[at * width + j] = n
+                        end
+                    end
+                else
+                    local span = assert(data.integers[position])
+                    assert(at >= 0 and at < #span, "a span index is out of bounds")
+                    if kind == lane.LOAD then
+                        ints[to] = span[at + 1]
+                    else
+                        assert(kind == lane.STORE)
+                        span[at + 1] = ints[op.y + 1]
+                    end
+                end
+            end
+        end
+        local exit = k.operations[last]
+        if exit.kind == lane.RETURN then
+            return last
+        end
+        local edge = exit.y + 1
+        if exit.kind == lane.BRANCH and ints[exit.x + 1] == 0 then
+            edge = exit.y + 2
+        end
+        local target = k.edges[edge] + 1
+        -- Every argument is read before any parameter is written.
+        local passedInts: {integer}, passedFloats: {{number}} = {}, {}
+        for j, v in ipairs(k.arguments[edge] or {}) do
+            if lane.float(k.types[v + 1]) then
+                passedFloats[j] = assert(floats[v + 1])
+                passedInts[j] = 0
+            else
+                passedInts[j] = ints[v + 1]
+                passedFloats[j] = {}
+            end
+        end
+        for j, p in ipairs(k.params[target] or {}) do
+            if lane.float(k.types[p + 1]) then
+                floats[p + 1] = passedFloats[j]
+            else
+                ints[p + 1] = passedInts[j]
+            end
+        end
+        b = target
+    end
+end
+
+-- Runs a vertex or fragment lane once. Each input and each output is
+-- its lanes, an integer as one whole number.
+export function shade(k: lane.Lane, inputs: {{number}}, data: Data): {{number}}
+    local problem = lane.verify(k)
+    assert(problem == nil, problem)
+    assert(k.stage ~= lane.COMPUTE and #inputs == #k.inputs, "one value for each input")
+    local values: Values = {integers = {}, floats = {}}
+    for j, f in ipairs(k.inputs) do
+        if lane.float(f.type) then
+            values.floats[j] = narrowed(inputs[j])
+        else
+            values.integers[j] = assert(math.tointeger(inputs[j][1]))
+        end
+    end
+    local outputs: {{number}} = {}
+    for j, v in ipairs(assert(k.operands[body(k, values, data)])) do
+        if lane.float(k.types[v + 1]) then
+            outputs[j] = assert(values.floats[v + 1])
+        else
+            outputs[j] = {values.integers[v + 1] + 0.0}
+        end
+    end
+
+    return outputs
+end
+
+-- Runs the lane once for each element of its output, in index order.
+export function run(k: lane.Lane, data: Data): nil
+    local problem = lane.verify(k)
+    assert(problem == nil, problem)
+    assert(k.stage == lane.COMPUTE, "a shader function runs through shade")
+    local position = assert(lane.output(k))
+    local p = k.parameters[position]
+    local count: integer = 0
+    if lane.float(p.type) then
+        count = #assert(data.floats[position]) // (lane.lanes(p.type) > 0 and lane.lanes(p.type) or 1)
+    else
+        count = #assert(data.integers[position])
+    end
+    for index = 0, count - 1 do
+        body(k, {integers = {index}, floats = {}}, data)
+    end
+end

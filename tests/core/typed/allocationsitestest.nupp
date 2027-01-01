@@ -330,12 +330,12 @@ function M.aKindWithNoRuleIsAnError(): nil
     local ok, message = pcall(placement.decisions, queries, root)
     placement.RULES.string = rule
     assert.eq(ok, false)
-    assert(tostring(message):find("no rule places the string a binop builds", 1, true) ~= nil, tostring(message))
+    assert.contains(tostring(message), "no rule places the string a binop builds")
 
     local decided = placement.decisions(queries, root)
     ok, message = pcall(placement.decisionOf, decided, root, "string")
     assert.eq(ok, false)
-    assert(tostring(message):find("no storage class was decided for the string", 1, true) ~= nil, tostring(message))
+    assert.contains(tostring(message), "no storage class was decided for the string")
 end
 
 return M
