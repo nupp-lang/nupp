@@ -2,19 +2,18 @@
 
 import nupp.io.internal.scalars
 import io.internal.files.contracts
+import nupp.runtime.systeminfo
+import nupp.runtime.browser.effects
+import io.internal.files.messages
+import bytes.span
+import nupp.suspension
 
 local byteapi = require("nupp.io.internal.bytes")
 
-const systeminfo = require("nupp.runtime.systeminfo")
-
-local effects = require("nupp.runtime.browser.effects")
-local messages = require("io.internal.files.messages")
 const paths = require("io.internal.path")
 local appPaths = require("io.internal.files.path")
 local privateIo = require("nupp.io")
 local scalarAdapters = scalars
-local span = require("bytes.span")
-local suspension = require("nupp.suspension")
 local memory = require("nupp.runtime.browser.memory") as any
 const {type Entries} = contracts
 

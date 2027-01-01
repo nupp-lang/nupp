@@ -19,28 +19,31 @@ import nupp.runtime.provider.coremanaged
 import nupp.runtime.provider.corecallable
 import nupp.runtime.provider.corefrozen
 import nupp.runtime.provider.coresha256
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.triviaarena
+import nupp.compiler.bundled
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.pe.route
+import nupp.compiler.vm.coretarget
+import nupp.runtime.chunkcode
+import nupp.compiler.vm.variablerows
+import nupp.compiler.syntax.lexer
+import nupp.compiler.vm.recordcallables
+import nupp.compiler.fs
+import nupp.compiler.hash
+import nupp.compiler.builtinextensions
 
 const {lineAndColumn} = diagnosticsource
-local parser = require("nupp.compiler.syntax.parser")
 local types = require("nupp.compiler.types")
-local cst = require("nupp.compiler.syntax.cst")
-local triviaarena = require("nupp.compiler.syntax.triviaarena")
 local checker: any = require("nupp.compiler.check")
 local environment: any = require("nupp.compiler.project.env")
-local bundled = require("nupp.compiler.bundled")
 local program = programgraph
-local graphcalls = require("nupp.compiler.vm.graphcalls")
-local route = require("nupp.compiler.pe.route")
 local executable = coregraphexecutable
-local coretarget = require("nupp.compiler.vm.coretarget")
 local writer = coreartifact
 const programs = require("nupp.compiler.ir.program")
 const seals = seal
-const chunkcode = require("nupp.runtime.chunkcode")
-local variablerows = require("nupp.compiler.vm.variablerows")
 local watchmanifest = corewatchmanifest
-local lexer = require("nupp.compiler.syntax.lexer")
-local recordcallables = require("nupp.compiler.vm.recordcallables")
 local recordruntime = corerecord
 local deriveruntime = corederive
 local foreignruntime = coreforeignvalue
@@ -53,9 +56,6 @@ local callableruntime = corecallable
 -- And the reader of the tables a chunk's `comptime` blocks produced
 -- (frozenvalues).
 local frozenruntime = corefrozen
-local fs = require("nupp.compiler.fs")
-local hash = require("nupp.compiler.hash")
-local builtinextensions = require("nupp.compiler.builtinextensions")
 
 -- The module cache's parts, required on first use rather than with this module.
 -- The store reads plain data through a codec a core compiles from Lua source,

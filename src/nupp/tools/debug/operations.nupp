@@ -7,14 +7,15 @@ MCP tool returns it. It says what it leaves out, and is cut to fit `REPLY_BYTES`
 showing less of each value before it shows fewer frames.
 ]]
 
+import nupp.compiler.fs
+import nupp.tools.debug.paths
+import nupp.tools.debug.reporting
+import nupp.tools.debug.runs
+import nupp.tools.debug.view
+
 local disclosure = require("nupp.tools.debug.disclosure")
 local encoding = require("nupp.tools.cli.report")
-local fs = require("nupp.compiler.fs")
-local paths = require("nupp.tools.debug.paths")
-local reporting = require("nupp.tools.debug.reporting")
 local reports = require("nupp.tools.debug.report")
-local runs = require("nupp.tools.debug.runs")
-local view = require("nupp.tools.debug.view")
 
 --- What an operation answers from: a project's runs, and what may be shown of them.
 export type Host = {

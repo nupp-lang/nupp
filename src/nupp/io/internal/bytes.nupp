@@ -4,12 +4,13 @@ import nupp.internal.loading
 import bytes.internal.bytestypes
 import nupp.runtime.storage
 import bytes.internal.allocatorcontract
+import bytes.span
+import nupp.io.internal.bufferstate
+import nupp.internal.metatable
+import nupp.io.internal.bounds
 local immutable = bytestypes
 local physical = storage
-local span = require("bytes.span")
-local bufferstate = require("nupp.io.internal.bufferstate")
 local allocation = allocatorcontract
-local metatable = require("nupp.internal.metatable")
 -- Raw storage stays private; every lent view retains the buffer as its anchor.
 local foreignRead: function(
     borrows owner: any,
@@ -24,7 +25,6 @@ local foreignWrite: function(
 ): span.Writable<uint8> borrows (owner, pointer) = (require("nupp.mem.span") as any).__foreignByteWriteSpan
 
 local DEFAULT_READ = 65536
-local bounds = require("nupp.io.internal.bounds")
 
 const _SCALAR_REQUIRES = "@requires-dynamically nupp.io.internal.scalars"
 const _FILE_REQUIRES = "@requires-dynamically io.internal.fileviews"

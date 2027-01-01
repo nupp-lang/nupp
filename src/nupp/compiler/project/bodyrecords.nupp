@@ -8,12 +8,13 @@ modules it reads, which answers about the project it asked for, and whether thos
 still stand.
 ]]
 
-local bodies = require("nupp.compiler.check.bodies")
-local metatable = require("nupp.internal.metatable")
-local query = require("nupp.compiler.project.query")
+import nupp.compiler.check.bodies
+import nupp.internal.metatable
+import nupp.compiler.project.query
+import nupp.compiler.stable
+import nupp.compiler.project.views
+
 local storeMod = require("nupp.compiler.project.store")
-local stable = require("nupp.compiler.stable")
-local views = require("nupp.compiler.project.views")
 
 -- One file's records, with what the end of its check read, which no one function did.
 local type File = {

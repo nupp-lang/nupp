@@ -17,14 +17,15 @@ import nupp.tools.build.project
 import nupp.tools.cli.error
 import serde.json
 import nupp.tools.vm.packaging
+import nupp.tools.cli.report
 
 local usageError = error.forCommand("fixpoint")
 
 local REPORT_SCHEMA = {
     type = "object",
     properties = {
-        ok = require("nupp.tools.cli.report").OK,
-        diagnostics = require("nupp.tools.cli.report").DIAGNOSTICS,
+        ok = report.OK,
+        diagnostics = report.DIAGNOSTICS,
         kind = {
             type = "string",
             enum = {"compiler", "binary"},
@@ -46,7 +47,7 @@ local function report(asJson: boolean, code: string, message: string): any
         io.stderr:write(message, "\n")
     end
 
-    return require("nupp.tools.cli.report").runDiagnostic(code, message)
+    return report.runDiagnostic(code, message)
 end
 
 -- `nupp fixpoint --runtime core`: three stages, the last two built by the
@@ -181,7 +182,6 @@ local function run(options: any): integer
         code = coreFixpoint(values, config, asJson, result, diagnostics)
     end
     if asJson then
-        local report = require("nupp.tools.cli.report")
         result.ok = code == 0
         result.kind = values.binary and "binary" or "compiler"
         result.diagnostics = report.diagnosticValues(diagnostics)

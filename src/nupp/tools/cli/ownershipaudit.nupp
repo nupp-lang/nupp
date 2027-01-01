@@ -8,6 +8,7 @@ import nupp.compiler.syntax.cst
 import nupp.compiler.types
 import nupp.compiler.diagnostics
 import nupp.compiler.project
+import nupp.compiler.check
 
 local type OwnerEntry = {
     name: string,
@@ -65,7 +66,6 @@ end
 
 local function run(options: any): integer
     local positional: {string} = options.files
-    local check: any = require("nupp.compiler.check")
     local env = project.env.new(".")
     local foreign: {any} = {}
     local unsafeSites: {any} = {}

@@ -26,6 +26,8 @@ reads the `file = "..."` and notice names written here to refuse staging a
 builtin's library beside the bridge, so a library row stays on one line.
 ]]
 
+import serde.json
+
 export type Library = {
     name: string,
     file: string,
@@ -91,7 +93,6 @@ local function fixtureEntries(path: string): {[string]: Builtin}
     local file = assert(io.open(path, "rb"), "cannot read " .. FIXTURE_VARIABLE .. " " .. path)
     local text = file:read("*a") or ""
     file:close()
-    local json: any = require("serde.json")
     local decoded, invalid = json.decodevalue(text, json.NULL)
     assert(invalid == nil and type(decoded) == "table", FIXTURE_VARIABLE .. " must name a JSON object")
     local found: {[string]: Builtin} = {}

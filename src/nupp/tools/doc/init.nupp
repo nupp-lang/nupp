@@ -20,6 +20,7 @@ import nupp.tools.doc.collection
 import nupp.tools.doc.sweep
 import nupp.tools.doc.frontmatter
 import nupp.tools.internal.sortedjson
+import nupp.tools.doc.markdownhost
 
 local diagnosticMod = diagnostic
 const {type LexError} = lexer
@@ -41,7 +42,6 @@ local lexerMod = lexer
 local markdownMod = require("nupp.tools.doc.internal.markdown")
 local highlightMod = require("nupp.tools.doc.internal.highlight")
 local htmlMod = require("nupp.tools.doc.html")
-local markdownhost = require("nupp.tools.doc.markdownhost")
 local assetsMod = assets
 local urlsMod = urls
 local apiMod = require("nupp.tools.doc.api")

@@ -12,10 +12,12 @@ times it is a person.
 ]]
 
 import nupp.compiler.syntax.lexer
+import nupp.tools.cli.report
+import nupp.compiler.fs
+import nupp.compiler.syntax.parser
 
 local usageError = require("nupp.tools.cli.error").forCommand("ast")
 local cliModule = require("io.cli")
-local report = require("nupp.tools.cli.report")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -96,7 +98,6 @@ local function run(options: any): integer
         return usageError("exactly one source file is required")
     end
     local path = paths[1]
-    local fs = require("nupp.compiler.fs")
     local source, readErr = fs.readFile(path)
     if not source then
         return report.failure(
@@ -105,7 +106,6 @@ local function run(options: any): integer
             {file = path}
         )
     end
-    local parser = require("nupp.compiler.syntax.parser")
     local cst = require("nupp.compiler.syntax.cst")
     local result = parser.parse(source, path)
     -- The tree is written either way, because a recovered tree is what explains a

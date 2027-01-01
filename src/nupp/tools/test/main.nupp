@@ -7,10 +7,10 @@ compiler (nupp.tools.cli.testrunner).
 import bytes
 import io.cli
 import serde.json
+import nupp.tools.test.runner
+import nupp.tools.test.shell
 
 const byteapi = bytes
-const runner = require("nupp.tools.test.runner")
-const shell = require("nupp.tools.test.shell")
 const terminal = cli
 
 -- What suites load by name, which nothing here says to carry: a suite's `require`

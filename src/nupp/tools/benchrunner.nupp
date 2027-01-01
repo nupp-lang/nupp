@@ -3,6 +3,10 @@ import io.cli
 import nupp.runtime.standardio
 import nupp.compiler.diagnostic
 import nupp.compiler.hash
+import nupp.compiler.fs
+import math.internal.random
+import nupp.tools.version
+import nupp.bench.internal.statistics
 
 const assert2 = require("assert")
 
@@ -26,11 +30,7 @@ const terminal = cli
 local json = require("serde.json")
 
 local buildProcess = require("nupp.compiler.process")
-local fs = require("nupp.compiler.fs")
 local process = standardio
-local random = require("math.internal.random")
-local version = require("nupp.tools.version")
-local statistics = require("nupp.bench.internal.statistics")
 local system = os.info()
 
 local type Bench = {

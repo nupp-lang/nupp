@@ -90,16 +90,16 @@ import nupp.runtime.coroutineconstructors
 import nupp.suspension.contracts
 import nupp.workers.internal.channeltypes
 import nupp.runtime.timeprovider
+import nupp.suspension
+import nupp.suspension.cancellation
+import nupp.workers.inspection
+import nupp.workers.progress
 
 local source1 = tasks
 
-local suspension = require("nupp.suspension")
 local constructors = coroutineconstructors
-local cancellation = require("nupp.suspension.cancellation")
 local suspensionContract = contracts
 local workerContract = require("nupp.workers.contracts")
-local inspection = require("nupp.workers.inspection")
-local progress = require("nupp.workers.progress")
 local channelTypes = channeltypes
 local clockContract = require("nupp.runtime.contracts")
 local selectedTime = timeprovider.provider

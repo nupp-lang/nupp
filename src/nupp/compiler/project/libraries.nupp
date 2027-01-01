@@ -4,6 +4,7 @@ import serde.json
 import nupp.compiler.hash
 import nupp.compiler.targetlayout
 import nupp.compiler
+import nupp.compiler.process
 
 export type Binding = {
     name: string,
@@ -132,7 +133,6 @@ end
 local function provision(script: string, variable: string): (string?, string?)
     local known = provisioned[script .. "\0" .. variable]
     if known == nil then
-        local process: any = require("nupp.compiler.process")
         local code, text = process.capture(provisionCommand(script, variable))
         known = settle(script, variable, code, text)
     end
@@ -165,7 +165,6 @@ export function provisionAll(bindings: {[string]: Binding}, names: {string}): ni
             commands[#commands + 1] = provisionCommand(script as string, library.env)
         end
     end
-    local process: any = require("nupp.compiler.process")
     for index, answer in ipairs(process.captureAll(commands)) do
         settle(script as string, variables[index], answer.code, answer.output)
     end
