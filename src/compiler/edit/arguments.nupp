@@ -32,8 +32,8 @@ local function recordFields(
     fields: {[string]: source.RecordField},
     links: {[integer]: source.RecordLink},
     arguments: {[string]: source.RecordArgument}
-): (integer, integer, integer)
-    local mask: integer, flags: integer, arrays: integer = 0, 0, 0
+): (integer, integer, integer, integer)
+    local mask: integer, flags: integer, arrays: integer, maps: integer = 0, 0, 0, 0
     local payloads = assert(layout.payloads)
     local stack: {RecordCursor} = {{layout = assert(payloads[layout.name]), base = 0, next = 1}}
     local path: {string} = {name}
@@ -59,9 +59,13 @@ local function recordFields(
         if child and child.kind == "struct" and child.words > 0 then
             path[#path + 1] = member
             stack[#stack + 1] = {layout = child, base = offset, next = 1, parent = parent, link = link}
-        elseif ty == "Array<i64>" and #stack == 1 then
-            fields[name .. "." .. member] = {parameter = parameter, offset = offset, array = true}
+        elseif (ty == "Array<i64>" or ty == "HashMap<i64,i64>") and #stack == 1 then
+            local map = ty == "HashMap<i64,i64>"
+            fields[name .. "." .. member] = {parameter = parameter, offset = offset, array = true, map = map or nil}
             arrays = arrays | (1 << offset)
+            if map then
+                maps = maps | (1 << offset)
+            end
         elseif ty == "i64" or ty == "boolean" then
             path[#path + 1] = member
             local address = parent and parent * LINK_STRIDE + offset or offset
@@ -99,7 +103,7 @@ local function recordFields(
         end
     end
 
-    return mask, flags, arrays
+    return mask, flags, arrays, maps
 end
 
 local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.Layout}): nil
@@ -127,6 +131,7 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
     local scalars: {[integer]: integer} = {}
     local flags: {[integer]: integer} = {}
     local arrays: {[integer]: integer} = {}
+    local maps: {[integer]: integer} = {}
     local links: {[integer]: {[integer]: source.RecordLink}} = {}
     local fields: {[string]: source.RecordField} = {}
     local arguments: {[string]: source.RecordArgument} = {}
@@ -149,13 +154,23 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
             d.inputs[#d.inputs + 1] = "record:" .. tostring(i) .. ":" .. layout.key
             local fieldsByParent: {[integer]: source.RecordLink} = {}
             arguments[param] = {parameter = i}
-            local scalarMask, flagMask, arrayMask = recordFields(layout, i, param, fields, fieldsByParent, arguments)
+            local scalarMask, flagMask, arrayMask, mapMask = recordFields(
+                layout,
+                i,
+                param,
+                fields,
+                fieldsByParent,
+                arguments
+            )
             scalars[i] = scalarMask
             if flagMask ~= 0 then
                 flags[i] = flagMask
             end
             if arrayMask ~= 0 then
                 arrays[i] = arrayMask
+            end
+            if mapMask ~= 0 then
+                maps[i] = mapMask
             end
             if next(fieldsByParent) then
                 links[i] = fieldsByParent
@@ -172,6 +187,9 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
     end
     if next(arrays) then
         d.recordArrays = arrays
+    end
+    if next(maps) then
+        d.recordMaps = maps
     end
     d.structured = true
 end

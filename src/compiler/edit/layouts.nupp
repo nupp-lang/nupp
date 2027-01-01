@@ -83,6 +83,7 @@ local function field(text: string, at: integer, raw: string, names: Scope): Fiel
             or word == "string"
             or word == "Array"
             or word == "Map"
+            or word == "HashMap"
             or word == "function"
             or word == "nil"
             or word == "bytes"
@@ -254,7 +255,10 @@ local function measure(text: string, root: Definition, definitions: Definitions,
         if not child and name:sub(-1) == "?" then
             child = payloads[name:sub(1, -2)]
         end
-        if name == "Array<i64>" or child and (child.kind == "record" or nested and child.nested) then
+        if name == "Array<i64>"
+            or name == "HashMap<i64,i64>"
+            or child and (child.kind == "record" or nested and child.nested)
+        then
             local payload = assert(payloads[layout.name])
             payload.nested = true
         end

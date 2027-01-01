@@ -8,9 +8,9 @@ export const PATH = "compiler.edit.wordmap"
 
 -- Retain the first use of each helper for diagnostics. A cached unit
 -- visits its implicit dependency without rescanning function bodies.
-export function uses(syntax: source.Module): {tokens.Token}?
+export function uses(declarations: {source.Declaration}): {tokens.Token}?
     local helpers: {tokens.Token}? = nil
-    for _, d in ipairs(syntax.functions) do
+    for _, d in ipairs(declarations) do
         if not d.localMaps then
             continue
         end

@@ -6,7 +6,8 @@ import compiler.edit.tokens
 
 local type Map = {
     storage: tokens.Token,
-    declared: boolean
+    declared: boolean,
+    field: boolean?
 }
 local type Maps = {[string]: Map}
 
@@ -36,6 +37,10 @@ local function check(text: string, maps: Maps, token: tokens.Token?): nil
     local name = root(token)
     if name and maps[name] then
         tokens.reject(text, token.at, "local maps may only be read or written by key")
+    end
+    local field = token.text:match("^#?([%a_][%w_]*%.[%a_][%w_]*)")
+    if field and maps[field] then
+        tokens.reject(text, token.at, "borrow a record map field into an inferred local before use")
     end
     local index = token.index
     if index then
@@ -126,9 +131,32 @@ local function narrow(text: string, actions: {statements.Action}, i: integer, na
     end
     local flag = hidden("present", i, region.test.left.at)
     local zero = {text = "0", at = region.test.right.at}
-    region.test = {left = flag, right = zero, op = "==", operatorAt = region.test.operatorAt}
+    local replacement = table.clone(guard)
+    replacement.region = {
+        test = {left = flag, right = zero, op = "==", operatorAt = region.test.operatorAt},
+        alternate = region.alternate,
+        finish = region.finish
+    }
+    actions[i + 1] = replacement
 
     return flag
+end
+
+local function borrowField(a: statements.Action, fields: {[string]: boolean}?): boolean
+    local value = a.args[1]
+    if not fields or not value or not fields[value.left.text] then
+        return false
+    end
+
+    return a.kind == "bind"
+        and value.op == ""
+        and not a.scalar
+        and not a.callee
+        and not a.unpack
+        and not value.left.index
+        and not value.left.infix
+        and not value.left.widenByte
+        and not value.narrowAt
 end
 
 export function lower(
@@ -136,14 +164,26 @@ export function lower(
     parameters: {string},
     actions: {statements.Action},
     body: {tokens.Statement},
-    borrowed: tokens.Token?
-): nil
+    borrowed: tokens.Token?,
+    fields: {[string]: boolean}?
+): boolean
     local maps: Maps = {}
     if borrowed then
         maps[borrowed.text] = {storage = hidden("map", 0, borrowed.at), declared = true}
     end
+    for field in pairs(fields or {}) do
+        maps[field] = {storage = {text = field, at = 0}, declared = true}
+    end
+    local foundField = false
     for i, a in ipairs(actions) do
-        if a.kind == "localMap" then
+        if borrowField(a, fields) then
+            local name = a.key.text
+            if maps[name] then
+                tokens.reject(text, a.key.at, "duplicate local map " .. name)
+            end
+            maps[name] = {storage = hidden("map", i, a.key.at), declared = false, field = true}
+            foundField = true
+        elseif a.kind == "localMap" then
             local name = a.key.text
             if maps[name] then
                 tokens.reject(text, a.key.at, "duplicate local map " .. name)
@@ -168,7 +208,15 @@ export function lower(
         local target = root(a.key)
         local destination = target and maps[target]
         local value = a.args[1]
-        if a.kind == "localMap" then
+        if destination and destination.field and borrowField(a, fields) then
+            if sawRegion then
+                tokens.reject(text, a.key.at, "record map fields must be borrowed before control flow")
+            end
+            destination.declared = true
+            local replacement = table.clone(a)
+            replacement.key = destination.storage
+            actions[i] = replacement
+        elseif a.kind == "localMap" then
             local binding = assert(destination)
             if sawRegion then
                 tokens.reject(text, a.key.at, "local maps must be initialized before control flow")
@@ -238,4 +286,6 @@ export function lower(
         end
         checkItems(text, maps, row.structItems)
     end
+
+    return foundField
 end

@@ -57,35 +57,7 @@ export type Probe = {
 -- until the entire table matches the canonical zero-seed representation.
 const MAX_MAP_CAPACITY = 16
 
-export function requireWordMap(p: Probe, growth: boolean): nil
-    local cells = assert(p.wordMap)
-    assert(
-        p.mode == "finish"
-        and not p.transfer
-        and p.x == 0
-        and math.type(p.y) == "integer"
-        and not p.xs
-        and not p.ys
-        and not p.alias
-        and (p.byteMask or 0) == 0
-        and not p.recordX
-        and not p.recordY
-        and not p.text
-        and not p.byteSpan
-        and not p.childrenX
-        and not p.childrenY
-        and not p.arraysX
-        and not p.arraysY
-        and p.z == nil
-        and p.w == nil
-        and p.fifth == nil
-        and not p.optionalResult
-        and not p.pairResult
-        and not p.textResult
-        and not p.arrayResult
-        and (not p.countFrees or growth and p.report),
-        "invalid borrowed map probe for " .. p.name
-    )
+export function requireMapStorage(cells: {integer}): nil
     local n = #cells
     assert(n <= 3 + 3 * MAX_MAP_CAPACITY, "map exceeds probe frame")
     local count = 0
@@ -113,6 +85,37 @@ export function requireWordMap(p: Probe, growth: boolean): nil
     for i = 1, n do
         assert(cells[i] == expected[i], "invalid packed map layout")
     end
+end
+
+export function requireWordMap(p: Probe, growth: boolean): nil
+    assert(
+        p.mode == "finish"
+        and not p.transfer
+        and p.x == 0
+        and math.type(p.y) == "integer"
+        and not p.xs
+        and not p.ys
+        and not p.alias
+        and (p.byteMask or 0) == 0
+        and not p.recordX
+        and not p.recordY
+        and not p.text
+        and not p.byteSpan
+        and not p.childrenX
+        and not p.childrenY
+        and not p.arraysX
+        and not p.arraysY
+        and p.z == nil
+        and p.w == nil
+        and p.fifth == nil
+        and not p.optionalResult
+        and not p.pairResult
+        and not p.textResult
+        and not p.arrayResult
+        and (not p.countFrees or growth and p.report),
+        "invalid borrowed map probe for " .. p.name
+    )
+    requireMapStorage(assert(p.wordMap))
 end
 
 export function requireArrayResult(p: Probe, growth: boolean): nil

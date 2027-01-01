@@ -50,6 +50,11 @@ export function wordPair(
         ir.I64
     )
     b.numbers[#b.operations] = arity
+    if action.mapHelper then
+        local calls: {[integer]: integer} = g.mapCalls or {}
+        calls[first] = owner
+        g.mapCalls = calls
+    end
 
     return first
 end
