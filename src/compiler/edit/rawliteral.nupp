@@ -7,8 +7,7 @@ local function read(text: string, output: {integer}, first: integer): (integer?,
         local byte = assert(text:byte(at + 1))
         if byte == 34 then
             return #output, at + 1
-        end
-        if byte == 10 then
+        elseif byte == 10 then
             return nil, at
         end
         output[#output + 1] = byte

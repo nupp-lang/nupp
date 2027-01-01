@@ -348,6 +348,8 @@ local function bind(
                 test.left = resolve(test.left)
                 if test.op ~= "nil" then
                     test.right = resolve(test.right)
+                elseif locals[test.left.text] ~= "presence" then
+                    tokens.reject(d.source, test.left.at, "expected a pending decoder result for a nil test")
                 end
                 action.region = {test = test, alternate = region.alternate, finish = region.finish}
                 bindRange(i + 1, region.alternate)
@@ -445,7 +447,9 @@ local function bind(
                         and not action.scalar
                         and action.args[1].op == ""
                         and array(action.args[1].left.text)
-                    locals[action.key.text] = (ownedArray or alias) and "array" or "value"
+                    locals[action.key.text] = (ownedArray or alias) and "array"
+                        or action.decode and not miss and "presence"
+                        or "value"
                     if ownedArray and action.byteArray or alias and bytes[action.args[1].left.text] then
                         bytes[action.key.text] = true
                     end
