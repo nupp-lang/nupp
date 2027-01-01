@@ -14,6 +14,7 @@ import tests.compiler.ir.guardcases
 import tests.compiler.ir.filecases
 import tests.compiler.ir.objectcases
 import tests.compiler.ir.filepublishcases
+import tests.compiler.ir.filewriters
 import tests.compiler.ir.sourcefilecases
 import tests.compiler.ir.sourcetokencases
 import tests.compiler.ir.scannercases
@@ -1439,6 +1440,7 @@ M.nameConsumers = textkeys.calls
 M.fileRelocations = filecases.relocationRows
 M.objectEncoding = objectcases.adoption
 M.filePublishRelocations = filepublishcases.relocationRows
+M.fileWriters = filewriters.adoption
 M.editionFileReader = sourcefilecases.adoption
 M.nativeSourceTokens = sourcetokencases.adoption
 M.typedScanners = scannercases.adoption

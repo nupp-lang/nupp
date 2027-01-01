@@ -2968,15 +2968,43 @@ compiler, building 400 three-import objects on alternating targets
 took 41.08 ms of median CPU time, down from 58.05 ms. Six paired runs
 alternated which writer ran first.
 
-With the command readers on `7cf993074`, the
+### Emitting the Darwin file routines
+
+The [reader](../../../../src/compiler/edit/readbytes.nupp) appends the
+same instructions to the standalone provider and to the
+[span adapter](../../../../src/compiler/edit/sourcefileruntime.nupp).
+The adapter writes the complete 768-byte prefix into one buffer.
+The [publisher](../../../../src/compiler/edit/publishbytes.nupp)
+encodes the stage permissions before the open call. All three use
+numeric instructions, so their source contains no binary string literals.
+
+| Native writer with dependencies | Functions | ARM64 bytes | x64 bytes |
+| --- | ---: | ---: | ---: |
+| Reader | 15 | 7,052 | 7,452 |
+| Reader with span adapter | 27 | 14,700 | 15,713 |
+| Publisher | 20 | 13,760 | 14,040 |
+
+The [tests](../../../../tests/compiler/ir/filewriters.nupp) check the
+original instruction digests and reader call offsets. The
+[signed probes](../../../../bench/first-edit/selfhost.nupp) check
+every emitted byte in 64-byte windows, sliding the last pair back to
+cover a partial tail. Each window releases both owned results.
+
+In the pinned compiler, 200 alternating ARM64 and x64 read prefixes
+took 31.88 ms of median CPU time, down from 131.86 ms. Emitting 200
+publisher routines took 22.97 ms, up from 12.18 ms with the original
+fixed byte strings. Six paired runs alternated which writer ran first.
+The publisher remains outside the editor and linker dependency graph.
+
+With the file writers on `0a6f66ddb`, the
 [editor and linker census](../../../../bench/first-edit/bootstrap.nupp)
-accepts 71 of 135 module roots after capture, including eight roots
+accepts 72 of 135 module roots after capture, including 8 roots
 with no machine code. Only the keyword root compiles unchanged.
-Compiling the accepted roots together selects 192 functions once.
-Their bodies occupy 71,708 bytes on ARM64 and 75,269 bytes on x64.
-Compiling each root separately produces 228 distinct variants,
-totaling 85,944 bytes on ARM64 and 89,746 bytes on x64.
-The original source contains 827 named functions. Neither the editor
+Compiling the accepted roots together selects 205 functions once.
+Their bodies occupy 83,444 bytes on ARM64 and 88,125 bytes on x64.
+Compiling each root separately produces 250 distinct variants,
+totaling 103,292 bytes on ARM64 and 108,592 bytes on x64.
+The original source contains 842 named functions. Neither the editor
 nor the linker builds independently.
 
 ## Evidence from the loop
