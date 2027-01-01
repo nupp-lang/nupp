@@ -623,10 +623,11 @@ now unpacks that pair and appends the bytes to a
   on both targets after the capture harness translates byte storage.
   The [lexer](unified-backend.md#lexer-offsets-and-larger-functions)
   scans token boundaries and maps invalid UTF-8 back to the source
-  on both targets. The seed still assembles the string.
-  Publish an owned string after validation succeeds. Use these
-  operations to compile the complete string literal decoder, the
-  hash-consing index and the binary writer. The [bucket selector and
+  on both targets. The [literal decoder](unified-backend.md#forwarding-decoded-literals)
+  returns validated bytes and the next source offset, or nil and
+  the first error offset. Keep bytes distinct from strings. Publish
+  a typed string after validation succeeds. Compile the token record,
+  hash-consing index and binary writer. The [bucket selector and
   collision loop](unified-backend.md#hash-consing-collision-checks)
   now compile from the production functions. The index still needs
   a record containing a map of arrays and a shared budget reference.
@@ -639,7 +640,7 @@ now unpacks that pair and appends the bytes to a
   adopted array syntax. [Byte publication](unified-backend.md#publishing-immutable-bytes)
   copies packed input into independent storage. The census includes the
   seed-only byte packer in the original dependencies. No source root
-  compiles unchanged. Connect the immutable result to the UTF-8 reader.
+  compiles unchanged. The UTF-8 reader now borrows the snapshot.
   Add general argument and result types, managed fields, calls with
   struct values, function values, optional narrowing and operations on
   strings, bytes and maps. Extend
