@@ -287,14 +287,14 @@ local function attach<T>(
     local context = binding._context
     local offset, size = denseRange(context, buffer)
     local kernel = binding._kernel
-    local count = writable and kernel._writableBuffers or kernel._readonlyBuffers
-    if binding._handle == nil or kernel._released or slot < 0 or slot >= count then
+    local count = writable and kernel.writableBuffers or kernel.readonlyBuffers
+    if binding._handle == nil or kernel.released or slot < 0 or slot >= count then
         error("nupp: invalid GPU binding slot", 3)
     end
     if matchcount and buffer.count ~= binding.count then
         error("nupp: GPU dispatch-indexed buffer has the wrong count", 3)
     end
-    local position = slot + (writable and kernel._readonlyBuffers or 0) + 1
+    local position = slot + (writable and kernel.readonlyBuffers or 0) + 1
     for index, other in pairs(binding._slots) do
         if index ~= position and other.state == buffer.state then
             if writable ~= other.writable
@@ -304,7 +304,7 @@ local function attach<T>(
             end
         end
     end
-    bindSlot(live(context), binding._handle, kernel._readonlyBuffers, position, writable, buffer.state)
+    bindSlot(live(context), binding._handle, kernel.readonlyBuffers, position, writable, buffer.state)
     binding._slots[
         position
     ] = {
@@ -328,16 +328,16 @@ end
 local function workItems(borrows self: Binding): (any, {integer})
     local context = live(self._context)
     local kernel = self._kernel
-    if self._handle == nil or kernel._released then
+    if self._handle == nil or kernel.released then
         error("nupp: GPU binding or kernel was released", 2)
     end
-    for position = 1, kernel._readonlyBuffers + kernel._writableBuffers do
+    for position = 1, kernel.readonlyBuffers + kernel.writableBuffers do
         local slot = self._slots[position]
         if slot == nil or slot.state.released then
             error("nupp: GPU binding needs a live buffer in every slot", 2)
         end
     end
-    local row = math.min(self.count, context.limits.maxComputeWorkgroupsPerDimension * kernel._threads) as integer
+    local row = math.min(self.count, context.limits.maxComputeWorkgroupsPerDimension * kernel.threads) as integer
 
     return context, {row, (self.count + row - 1) // row, 1}
 end
@@ -551,11 +551,11 @@ export const bindingRestore = restorepolicies.policy<Binding, BindingOrigin>({
     prepare = function(origin: BindingOrigin, _: restorepolicies.Context): Binding
         local context, kernel = origin.context._handle, origin.kernel
         local handle: any = nil
-        if context ~= nil and not origin.closed and not kernel._released then
-            handle = check(gpudevice.createbindings(context, kernel._handle))
+        if context ~= nil and not origin.closed and not kernel.released then
+            handle = check(gpudevice.createbindings(context, kernel.handle))
             for position, attached in pairs(origin.slots) do
                 if not attached.state.released then
-                    bindSlot(context, handle, kernel._readonlyBuffers, position, attached.writable, attached.state)
+                    bindSlot(context, handle, kernel.readonlyBuffers, position, attached.writable, attached.state)
                 end
             end
         end
