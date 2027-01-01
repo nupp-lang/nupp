@@ -3,9 +3,9 @@
 -- session cases that need a C preprocessor.
 import tests.helpers.hotreload
 
-local loader: any = require
+import assert
 
-local testAssert = require("assert")
+local loader: any = require
 
 local M = {}
 
@@ -103,8 +103,8 @@ function M.cliWatchCommitsAndKeepsTheLastGoodGeneration(): nil
         },
         function(dir: any)
             local status, output, stderr = runWatch(nupp, dir)
-            testAssert.eq(status, 0, "nupp run --watch exit status: " .. stderr)
-            testAssert.eq(output, "1\n2\n2\n2\n", "watch generation output")
+            assert.eq(status, 0, "nupp run --watch exit status: " .. stderr)
+            assert.eq(output, "1\n2\n2\n2\n", "watch generation output")
             assert(stderr:find("committed hot generation 2", 1, true), stderr)
             assert(stderr:find("NUPP2002", 1, true), stderr)
             assert(stderr:find("generation 2 remains running", 1, true), stderr)
@@ -150,8 +150,8 @@ function M.cliWatchPatchesUnderARunningLoop(): nil
     local first = program("version one", string.format("%q", second))
     withProject({["writer.lua"] = WRITER, ["main.nupp"] = first}, function(dir: any)
         local status, output, stderr = runWatch(nupp, dir)
-        testAssert.eq(status, 0, "nupp run --watch exit status: " .. stderr)
-        testAssert.eq(output, "version one\nversion two\n", "the edited body runs without a restart")
+        assert.eq(status, 0, "nupp run --watch exit status: " .. stderr)
+        assert.eq(output, "version one\nversion two\n", "the edited body runs without a restart")
         assert(stderr:find("committed hot generation 2", 1, true), stderr)
     end)
 end
@@ -214,8 +214,8 @@ print(restored.lookup)
         },
         function(dir: any)
             local status, output, stderr = runWatch(nupp, dir)
-            testAssert.eq(status, 0, "snapshot after native reload: " .. stderr)
-            testAssert.eq(output, "3\n4\t5\n3\n3\n")
+            assert.eq(status, 0, "snapshot after native reload: " .. stderr)
+            assert.eq(output, "3\n4\t5\n3\n3\n")
         end
     )
 end
@@ -260,8 +260,8 @@ print(watched.withLiteral(2))
     }
     withProject(files, function(dir: any)
         local status, output, stderr = runCli(nupp, dir)
-        testAssert.eq(status, 0, "worker launched from source: " .. stderr)
-        testAssert.eq(output, "16\n17\n")
+        assert.eq(status, 0, "worker launched from source: " .. stderr)
+        assert.eq(output, "16\n17\n")
     end)
 
     files[
@@ -280,8 +280,8 @@ end
     ):format(string.format("%q", generation(2)), string.format("%q", generation("\"bad\"")))
     withProject(files, function(dir: any)
         local status, output, stderr = runWatch(nupp, dir)
-        testAssert.eq(status, 0, "worker launched after native reload: " .. stderr)
-        testAssert.eq(output, "16\n17\n17\n")
+        assert.eq(status, 0, "worker launched after native reload: " .. stderr)
+        assert.eq(output, "16\n17\n17\n")
     end)
 end
 
@@ -310,11 +310,11 @@ print(work(3))
         },
         function(dir: any)
             local status, output, stderr = runCli(nupp, dir)
-            testAssert.eq(status, 0, "worker in a source entry: " .. stderr)
-            testAssert.eq(output, "entry\n11\n")
+            assert.eq(status, 0, "worker in a source entry: " .. stderr)
+            assert.eq(output, "entry\n11\n")
             status, output, stderr = runWatch(nupp, dir)
-            testAssert.eq(status, 0, "worker in a watched source entry: " .. stderr)
-            testAssert.eq(output, "entry\n11\n")
+            assert.eq(status, 0, "worker in a watched source entry: " .. stderr)
+            assert.eq(output, "entry\n11\n")
         end
     )
 end
@@ -372,8 +372,8 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement(): nil
                 )
             )
             local status, output, stderr = runWatch(nupp, dir)
-            testAssert.eq(status, 0, "native watch exit status: " .. stderr)
-            testAssert.eq(output, "1\nrestart-required\n")
+            assert.eq(status, 0, "native watch exit status: " .. stderr)
+            assert.eq(output, "1\nrestart-required\n")
             assert(stderr:find("native artifact for mini at", 1, true), stderr)
         end
     )
@@ -410,8 +410,8 @@ function M.sessionTracksPreprocessedHeaderClosure(): nil
     hotreload.write(nestedPath, "typedef long hot_nested_value;\n")
     session:diskChanged(nestedPath, 2)
     local result = session:prepare({nestedPath})
-    testAssert.eq(result.kind, "restart-required")
-    testAssert.eq(result.reason.kind, "header-abi")
+    assert.eq(result.kind, "restart-required")
+    assert.eq(result.reason.kind, "header-abi")
 end
 
 function M.headerDependencyClosureGrowsAndShrinksAfterNoChange(): nil
@@ -443,11 +443,11 @@ function M.headerDependencyClosureGrowsAndShrinksAfterNoChange(): nil
     assert(isWatched(nestedPath), "initial include is watched")
     hotreload.write(apiPath, "int hot_closure(void);\n")
     session:diskChanged(apiPath, 2)
-    testAssert.eq(session:prepare({apiPath}).kind, "no-change")
+    assert.eq(session:prepare({apiPath}).kind, "no-change")
     assert(not isWatched(nestedPath), "removed include leaves the dynamic watch set")
     hotreload.write(apiPath, withInclude)
     session:diskChanged(apiPath, 2)
-    testAssert.eq(session:prepare({apiPath}).kind, "no-change")
+    assert.eq(session:prepare({apiPath}).kind, "no-change")
     assert(isWatched(nestedPath), "new include joins the dynamic watch set")
 end
 

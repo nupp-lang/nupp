@@ -380,13 +380,15 @@ function test.calleeUsesTheSelectedConstructorSummary()
         [[
 local record Choice
     value: string
-    constructor(self, value: string)
-        self.value = value
-    end
-    constructor(self, value: integer)
-        coroutine.yield()
-        self.value = tostring(value)
-    end
+end
+
+function Choice.constructor(self, value: string)
+    self.value = value
+end
+
+function Choice.constructor(self, value: integer)
+    coroutine.yield()
+    self.value = tostring(value)
 end
 
 local text = Choice("ready")
@@ -407,13 +409,15 @@ function test.calleeUsesTheSelectedMethodOverloadSummary()
     local queries, result = analysed(
         [[
 local record Choice
-    function choose(self, value: string): string
-        return value
-    end
-    function choose(self, value: integer): string
-        coroutine.yield()
-        return tostring(value)
-    end
+end
+
+function Choice.choose(self, value: string): string
+    return value
+end
+
+function Choice.choose(self, value: integer): string
+    coroutine.yield()
+    return tostring(value)
 end
 
 local choice = Choice()
@@ -435,16 +439,27 @@ function test.calleeKeepsInheritedMethodOverloadProvenance()
     local queries, result = analysed(
         [[
 local interface Choice
-    function choose(self, value: string): string return value end
-    function choose(self, value: integer): string
-        coroutine.yield()
-        return tostring(value)
-    end
+    choose: function(self, value: string): string
+    choose: function(self, value: integer): string
+end
+
+@default
+function Choice.choose(self, value: string): string
+    return value
+end
+
+@default
+function Choice.choose(self, value: integer): string
+    coroutine.yield()
+    return tostring(value)
 end
 
 local record Concrete is Choice
-    @override
-    function choose(self, value: string): string return "local:" .. value end
+end
+
+@override
+function Concrete.choose(self, value: string): string
+    return "local:" .. value
 end
 
 local choice = Concrete()

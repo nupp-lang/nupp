@@ -1,6 +1,7 @@
 -- The browser host's GPU resources, effect dispatch, responses and
 -- suspension sources: cancelled and malformed work is released or refused.
-local testAssert = require("assert")
+import assert
+
 local loader: any = require
 
 local M = {}
@@ -143,10 +144,10 @@ function M.browserGpuProtectsCancelledResourcesAndTransferLeases(): nil
         1
     )
     assert(not compiled and kernelProblem == "cancelled kernel", tostring(kernelProblem))
-    testAssert.eq(cancelledHost.requests[1].payload.operation, "runtime-destroy-buffer")
-    testAssert.eq(cancelledHost.requests[1].payload.buffer, 41)
-    testAssert.eq(cancelledHost.requests[2].payload.operation, "runtime-destroy-kernel")
-    testAssert.eq(cancelledHost.requests[2].payload.kernel, 42)
+    assert.eq(cancelledHost.requests[1].payload.operation, "runtime-destroy-buffer")
+    assert.eq(cancelledHost.requests[1].payload.buffer, 41)
+    assert.eq(cancelledHost.requests[2].payload.operation, "runtime-destroy-kernel")
+    assert.eq(cancelledHost.requests[2].payload.kernel, 42)
     cancelledContext:close()
 
     local nextBuffer, nextKernel = 0, 0
@@ -229,8 +230,8 @@ function M.browserGpuProtectsCancelledResourcesAndTransferLeases(): nil
     for _, request in ipairs(host.requests) do
         queued[request.payload.operation] = request.payload
     end
-    testAssert.eq(queued["runtime-destroy-buffer"].buffer, input._state.handle)
-    testAssert.eq(queued["runtime-destroy-kernel"].kernel, kernel._handle)
+    assert.eq(queued["runtime-destroy-buffer"].buffer, input._state.handle)
+    assert.eq(queued["runtime-destroy-kernel"].kernel, kernel._handle)
     failure = nil
     context:close()
 end
@@ -255,7 +256,7 @@ function M.browserEffectsHandCancelledResourcesToTheirDiscard(): nil
     local ok, encoded = coroutine.resume(shipped)
     assert(ok, encoded)
     local batch = json.decode(encoded)
-    testAssert.eq(#batch.requests, 1, "the park ships the queued request")
+    assert.eq(#batch.requests, 1, "the park ships the queued request")
     -- Cancelled after it shipped: the host opened the file whatever this side
     -- decided, so the handle has to reach the discard or it leaks.
     cancel()
@@ -268,7 +269,7 @@ function M.browserEffectsHandCancelledResourcesToTheirDiscard(): nil
         )
     )
     assert(not resumed, "a cancelled request must not resume its waiter")
-    testAssert.eq(discarded, 7, "a cancelled request still hears about the resource it was handed")
+    assert.eq(discarded, 7, "a cancelled request still hears about the resource it was handed")
 end
 
 function M.browserEffectsDropCancelledRequestsBeforeTheyShip(): nil
@@ -290,7 +291,7 @@ function M.browserEffectsDropCancelledRequestsBeforeTheyShip(): nil
     end)
     local ok, encoded = coroutine.resume(shipped)
     assert(ok, encoded)
-    testAssert.eq(json.decode(encoded).kind, "poll", "a request cancelled before it ships never happens")
+    assert.eq(json.decode(encoded).kind, "poll", "a request cancelled before it ships never happens")
     assert(coroutine.resume(shipped, json.encode({responses = json.asarray({})})))
     assert(not discarded, "nothing was opened, so nothing is discarded")
 end

@@ -1,6 +1,7 @@
+import assert
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
-local testAssert = require("assert")
 local importc: any = loader("nupp.compiler.cinterop.importc")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -40,7 +41,7 @@ function M.windowsSourceDirectoryStaysAbsolute(): nil
     local directory = sourceDirectory("@D:\\a\\nupp\\tests\\importctest.lua", function()
         error("an absolute drive path must not ask for the current directory")
     end)
-    testAssert.eq(directory, "D:/a/nupp/tests")
+    assert.eq(directory, "D:/a/nupp/tests")
 end
 
 local function readFile(path: any): any
@@ -162,7 +163,7 @@ function M.staticInlineAndExplicitMacroBridgesCompileAndCall(): nil
     })
     assert(text, "bridge import failed: " .. table.concat(warnings or {}, "; "))
     assert(details and details.bridgeSource, "bridge C was not emitted")
-    testAssert.eq(details.bridged, 4, "two inlines and two macro bridges")
+    assert.eq(details.bridged, 4, "two inlines and two macro bridges")
     assertContains(text, "local nupp_bridge_scale = __nupp_bridge_")
     assertContains(text, "local NUPP_BRIDGE_CLAMP = __nupp_bridge_")
     assertContains(text, "local NUPP_BRIDGE_IGNORE = __nupp_bridge_", "void-result macro bridge")
@@ -199,8 +200,8 @@ function M.staticInlineAndExplicitMacroBridgesCompileAndCall(): nil
         ),
         "bridgecall"
     )
-    testAssert.eq(scale(7), 21)
-    testAssert.eq(clamp(20, 2, 9), 9)
+    assert.eq(scale(7), 21)
+    assert.eq(clamp(20, 2, 9), 9)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -209,14 +210,14 @@ function M.headerOnlyFunctionsHaveAnExplicitSkippedDisposition(): nil
     assert(text, "direct inspection import succeeds")
     assertContains(text, "static inline needs --bridge-out")
     assert(#warnings == 2, "each inline explains the required bridge")
-    testAssert.eq(details.skipped, 2)
+    assert.eq(details.skipped, 2)
     local bridgeRequired = 0
     for _, disposition in ipairs(details.dispositions) do
         if disposition.reason == "bridge-required" then
             bridgeRequired = bridgeRequired + 1
         end
     end
-    testAssert.eq(bridgeRequired, 2)
+    assert.eq(bridgeRequired, 2)
 end
 
 function M.macroConstants(): nil
@@ -313,7 +314,7 @@ end
 
 function M.theBridgeWrapsOnlyWhatThisPlatformCompiles(): nil
     if os.execute(CC .. " --version >/dev/null 2>&1") ~= 0 then
-        return require("assert").suite.skip(CC .. " is unavailable")
+        return assert.suite.skip(CC .. " is unavailable")
     end
     local path, dir = scratchHeader(
         "vec.h",
@@ -337,7 +338,7 @@ function M.theBridgeWrapsOnlyWhatThisPlatformCompiles(): nil
     )
     local text, warnings, details = importc.import(path, {module = "vec", bridge = true, bridgeInclude = "vec.h"})
     assert(text, table.concat(warnings or {}, "; "))
-    testAssert.eq(details.bridged, 1, "only vec2 is compiled on this platform")
+    assert.eq(details.bridged, 1, "only vec2 is compiled on this platform")
     assert(not details.bridgeSource:find("vec_disabled", 1, true), details.bridgeSource)
     assert(not details.bridgeSource:find("vec_elsewhere", 1, true), details.bridgeSource)
     assertContains(details.bridgeSource, "(vec2_t x) {", "the parameter type keeps its name")
@@ -496,7 +497,7 @@ end
 
 function M.bridgeWriteFailureDoesNotRestyleEarlierWarningsAsErrors(): nil
     if package.config:sub(1, 1) == "\\" then
-        require("assert").suite.skip("POSIX directory permissions provide this failure seam")
+        assert.suite.skip("POSIX directory permissions provide this failure seam")
     end
     local dir = os.tmpname()
     os.remove(dir)
@@ -577,9 +578,9 @@ function M.aStructTheRenderingCannotLayOutIsRefusedWithItsLine(): nil
     for name, want in pairs(refused) do
         local disposition = byName[name]
         assert(disposition, name .. " has no disposition")
-        testAssert.eq(disposition.kind, "skipped", name)
-        testAssert.eq(disposition.reason, want[1], name .. " reason")
-        testAssert.eq(disposition.line, declaredAt(name), name .. " line")
+        assert.eq(disposition.kind, "skipped", name)
+        assert.eq(disposition.reason, want[1], name .. " reason")
+        assert.eq(disposition.line, declaredAt(name), name .. " line")
         assert(
             not imported.text:find("cdef struct " .. name .. "\n", 1, true)
             and not imported.text:find("cdef function " .. name .. "(", 1, true),
@@ -587,7 +588,7 @@ function M.aStructTheRenderingCannotLayOutIsRefusedWithItsLine(): nil
         )
     end
     for _, name in ipairs({"layout_inner", "layout_mixed", "layout_value", "layout_opaque"}) do
-        testAssert.eq(byName[name] and byName[name].kind, "type-only", name)
+        assert.eq(byName[name] and byName[name].kind, "type-only", name)
     end
     assertContains(
         imported.text,
@@ -612,7 +613,7 @@ end
 -- module and by the C compiler from the header, must be the same.
 function M.importedLayoutsMatchWhatTheCCompilerLaysOut(): nil
     if os.execute(CC .. " --version >/dev/null 2>&1") ~= 0 then
-        return require("assert").suite.skip(CC .. " is unavailable")
+        return assert.suite.skip(CC .. " is unavailable")
     end
     local specs = {
         {c = "struct layout_inner", name = "layout_inner", fields = {"a", "b"}},
@@ -704,7 +705,7 @@ function M.importedLayoutsMatchWhatTheCCompilerLaysOut(): nil
     local compiled = pipe:read("*a")
     pipe:close()
     loader("tests.helpers.scratchdir").remove(dir)
-    testAssert.eq(declared, compiled, "the layout of the imported declarations")
+    assert.eq(declared, compiled, "the layout of the imported declarations")
 end
 
 function M.outputParsesAndChecksCleanly(): nil

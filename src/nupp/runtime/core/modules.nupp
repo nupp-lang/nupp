@@ -3,25 +3,26 @@
 -- loaded cache keeps that value for every later `require` (a table from
 -- chunk ids to values in the Services; nil is kept as true, as Lua's
 -- package.loaded keeps it).
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const frames = require("nupp.runtime.core.frames")
-const context = require("nupp.runtime.core.context")
-const catalog = require("nupp.runtime.core.guestcatalog")
-const guestscope = require("nupp.runtime.core.guestscope")
-const tables = require("nupp.runtime.core.coretables")
-const stacks = require("nupp.runtime.core.stacks")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.frames
+import nupp.runtime.core.framedestinations
+import nupp.runtime.core.context
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.stacks
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestcatalog
+import nupp.runtime.core.coretables
 
 local function services(ctx: voidptr): voidptr
-    return native.loadPointer(ctx, context.SERVICE_SCOPE)
+    return intrinsics.loadPointer(ctx, context.SERVICE_SCOPE)
 end
 
 -- 1 when the entry's profile requires modules lazily (v8 and later).
 export function lazy(ctx: voidptr): uint64
-    local c = native.loadPointer(ctx, context.CATALOG)
-    local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
-    if native.load64(data, native.fieldOffset<catalog.DescriptorV1>("version")) >= 8ULL then
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    local data = intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("data"))
+    if intrinsics.load64(data, intrinsics.fieldOffset<guestcatalog.DescriptorV1>("version")) >= 8ULL then
         return 1ULL
     end
 
@@ -30,17 +31,17 @@ end
 
 -- Keeps `names`, a table of the image's module names to their chunks.
 export function register(ctx: voidptr, names: uint64): nil
-    native.store64(services(ctx), native.fieldOffset<guestscope.Services>("modulenames"), names)
+    intrinsics.store64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("modulenames"), names)
 end
 
 -- The chunk the image holds module `name` in, plus one; 0 when it holds none
 -- by that name or `name` is not a string.
 export function named(ctx: voidptr, name: uint64): uint64
-    local names = native.load64(services(ctx), native.fieldOffset<guestscope.Services>("modulenames"))
+    local names = intrinsics.load64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("modulenames"))
     if names == 0ULL then
         return 0ULL
     end
-    local chunk = tables.get(names & values.PAYLOAD, name)
+    local chunk = coretables.get(names & values.PAYLOAD, name)
     if chunk == values.NIL then
         return 0ULL
     end
@@ -50,17 +51,17 @@ end
 
 -- The name of the module whose chunk is `target`, or nil.
 export function nameOf(ctx: voidptr, target: uint64): uint64
-    local names = native.load64(services(ctx), native.fieldOffset<guestscope.Services>("modulenames"))
+    local names = intrinsics.load64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("modulenames"))
     if names == 0ULL then
         return values.NIL
     end
     local table = names & values.PAYLOAD
-    local name = tables.nextKey(table, values.NIL)
-    while name ~= values.NIL and name ~= tables.ABSENT do
-        if tables.get(table, name) == values.TAG_INTEGER | target then
+    local name = coretables.nextKey(table, values.NIL)
+    while name ~= values.NIL and name ~= coretables.ABSENT do
+        if coretables.get(table, name) == values.TAG_INTEGER | target then
             return name
         end
-        name = tables.nextKey(table, name)
+        name = coretables.nextKey(table, name)
     end
 
     return values.NIL
@@ -68,21 +69,21 @@ end
 
 -- Whether function `target` is a module's chunk, which `begin` can run.
 export function initializer(c: voidptr, target: uint64): boolean
-    local record = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
-        native.index(target * native.sizeOf<catalog.Function>())
+    local record = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("records")),
+        intrinsics.index(target * intrinsics.sizeOf<guestcatalog.Function>())
     )
 
-    return native.load64(record, native.fieldOffset<catalog.Function>("kind")) == catalog.INITIALIZER
+    return intrinsics.load64(record, intrinsics.fieldOffset<guestcatalog.Function>("kind")) == guestcatalog.INITIALIZER
 end
 
 -- The value module chunk `target` answered, or 0 before it has run.
 export function cached(ctx: voidptr, target: uint64): uint64
-    local loaded = native.load64(services(ctx), native.fieldOffset<guestscope.Services>("loaded"))
+    local loaded = intrinsics.load64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("loaded"))
     if loaded == 0ULL then
         return 0ULL
     end
-    local value = tables.get(loaded & values.PAYLOAD, values.TAG_INTEGER | target)
+    local value = coretables.get(loaded & values.PAYLOAD, values.TAG_INTEGER | target)
     if value == values.NIL then
         return 0ULL
     end
@@ -93,24 +94,24 @@ end
 -- Keeps the value module chunk `target` answered; nil is kept as true.
 export function store(ctx: voidptr, target: uint64, value: uint64): nil
     @unsafe do
-        local h = native.pointer(
-            native.load64(services(ctx), native.fieldOffset<guestscope.Services>("heap"))
+        local h = intrinsics.pointer(
+            intrinsics.load64(services(ctx), intrinsics.fieldOffset<guestscope.Services>("heap"))
         ) as heap.Heap*
         local scope = services(ctx)
-        local loaded = native.load64(scope, native.fieldOffset<guestscope.Services>("loaded"))
+        local loaded = intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("loaded"))
         if loaded == 0ULL then
             -- The value is in the returning frame, which roots it meanwhile.
             loaded = values.TAG_OBJ | guestscope.newTable(ctx)
-            native.store64(scope, native.fieldOffset<guestscope.Services>("loaded"), loaded)
+            intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("loaded"), loaded)
         end
         local kept = value
         if kept == values.NIL then
             kept = values.TRUE
         end
-        if tables.set(h, loaded & values.PAYLOAD, values.TAG_INTEGER | target, kept) == tables.NO_MEMORY then
+        if coretables.set(h, loaded & values.PAYLOAD, values.TAG_INTEGER | target, kept) == coretables.NO_MEMORY then
             error("not enough memory")
         end
-        tables.drain(h)
+        coretables.drain(h)
     end
 end
 
@@ -118,33 +119,33 @@ end
 -- land in `slot`: the chunk's frame is prepared and published, and the
 -- context runs it. Answers 1, or 0 when the frames are not as expected.
 export function begin(ctx: voidptr, frame: voidptr, pc: voidptr, target: uint64, slot: uint64): uint64
-    local c = native.loadPointer(ctx, context.CATALOG)
-    if target >= native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
+    local c = intrinsics.loadPointer(ctx, context.CATALOG)
+    if target >= intrinsics.load64(c, intrinsics.fieldOffset<guestcatalog.Catalog>("count")) then
         return 0ULL
     end
     if not initializer(c, target) then
         return 0ULL
     end
-    local info = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos")),
-        native.index(target * native.sizeOf<frames.FunctionInfo>())
+    local info = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("infos")),
+        intrinsics.index(target * intrinsics.sizeOf<frames.FunctionInfo>())
     )
-    local plan = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("plans")),
-        native.index(target * native.sizeOf<frames.WindowPlan>())
+    local plan = intrinsics.offset(
+        intrinsics.loadPointer(c, intrinsics.fieldOffset<guestcatalog.Catalog>("plans")),
+        intrinsics.index(target * intrinsics.sizeOf<frames.WindowPlan>())
     )
-    local state = native.loadPointer(ctx, context.STATE)
+    local state = intrinsics.loadPointer(ctx, context.STATE)
     local child = frames.prepareFixed(state, frame, info, values.NIL, slot, 0ULL, slot, plan)
     if child == 0ULL
-        and stacks.grow(state, native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes"))) == 1ULL
+        and stacks.grow(state, intrinsics.load64(plan, intrinsics.fieldOffset<frames.WindowPlan>("bytes"))) == 1ULL
     then
         child = frames.prepareFixed(state, frame, info, values.NIL, slot, 0ULL, slot, plan)
     end
-    if child == 0ULL or frames.moduleresult(state, native.pointer(child)) ~= 1ULL then
+    if child == 0ULL or framedestinations.moduleresult(state, intrinsics.pointer(child)) ~= 1ULL then
         return 0ULL
     end
-    local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
-    local resumepc = (native.address(pc) - code) // 16ULL + 1ULL
+    local code = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("code"))
+    local resumepc = (intrinsics.address(pc) - code) // 16ULL + 1ULL
 
-    return frames.publish(state, frame, native.pointer(child), resumepc)
+    return frames.publish(state, frame, intrinsics.pointer(child), resumepc)
 end

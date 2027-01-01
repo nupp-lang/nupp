@@ -1,3 +1,5 @@
+import assert
+
 local loader: any = require
 local fixture: any = loader("tests.helpers.formatcli")
 local tempProject: any = fixture.tempProject
@@ -48,7 +50,7 @@ end
 
 function M.aFailedAtomicRewriteLeavesTheSourceWhole(): nil
     if package.config:sub(1, 1) == "\\" then
-        require("assert").suite.skip("POSIX directory permissions provide this failure seam")
+        assert.suite.skip("POSIX directory permissions provide this failure seam")
     end
     local dir = tempProject({["locked/messy.nupp"] = UNFORMATTED,})
     assert(os.execute("chmod 555 '" .. dir .. "/locked'") == 0)

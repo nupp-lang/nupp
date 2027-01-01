@@ -31,15 +31,14 @@ loop is left as it was.
 `margin` is the farthest word of a round from its first, so the test of `turns`
 is the fact each load from a span cites.
 ]]
-
-const flat = require("nupp.compiler.vm.graphflat")
-const flows = require("nupp.core.optimize.flow")
-const numbering = require("nupp.core.optimize.numbering")
-const ranges = require("nupp.core.optimize.ranges")
-const scope = require("nupp.core.optimize.scope")
-const words = require("nupp.core.optimize.words")
-const {type Flow, type Loop} = require("nupp.core.optimize.flow")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
+import nupp.core.optimize.numbering
+import nupp.core.optimize.ranges
+import nupp.core.optimize.scope
+import nupp.core.optimize.words
+import nupp.compiler.vm.graphflat
+import nupp.core.optimize
+import nupp.core.optimize.flow.{Flow, Loop}
+import nupp.compiler.vm.graphflat.{Graph}
 
 const WORD = 8
 
@@ -90,7 +89,7 @@ local function leavingBlock(g: Graph, flow: Flow, loop: Loop, inside: {[integer]
     if leaving == 0 then
         return 0
     end
-    local first, second = g.targets[flat.edgeOf(g, leaving, 1)], g.targets[flat.edgeOf(g, leaving, 2)]
+    local first, second = g.targets[graphflat.edgeOf(g, leaving, 1)], g.targets[graphflat.edgeOf(g, leaving, 2)]
 
     return inside[first] ~= inside[second] and leaving or 0
 end
@@ -144,14 +143,14 @@ local function findSteps(g: Graph, r: Reduction, back: integer): boolean
         return false
     end
     for place = 1, 2 do
-        local id = flat.parameterOf(g, r.header, place)
-        local passed = flat.carriedOf(g, back, place)
+        local id = graphflat.parameterOf(g, r.header, place)
+        local passed = graphflat.carriedOf(g, back, place)
         local sum = words.made(g, words.bare(g, passed), "IAdd")
         if words.apart(g, passed, "IAdd", 1) == id then
             r.index = place
         elseif sum ~= 0 then
-            local left = words.bare(g, flat.argument(g, sum, 1) as integer)
-            local right = words.bare(g, flat.argument(g, sum, 2) as integer)
+            local left = words.bare(g, graphflat.argument(g, sum, 1) as integer)
+            local right = words.bare(g, graphflat.argument(g, sum, 2) as integer)
             local word = g.results[r.load]
             if left == id and right == word or left == word and right == id then
                 r.sum = place
@@ -165,16 +164,16 @@ end
 -- Fills in where `r` loads from. Answers whether the loop reads one word after
 -- another there.
 local function findAddress(g: Graph, r: Reduction, inside: {[integer]: boolean}): boolean
-    local index = flat.parameterOf(g, r.header, r.index)
+    local index = graphflat.parameterOf(g, r.header, r.index)
     local kind = g.kinds[g.results[r.load]]
-    r.base = flat.argument(g, r.load, 1) as integer
-    local scaled, distance = words.shifted(g, flat.argument(g, r.load, 2) as integer)
+    r.base = graphflat.argument(g, r.load, 1) as integer
+    local scaled, distance = words.shifted(g, graphflat.argument(g, r.load, 2) as integer)
     r.offset = distance
     local eightTimes = words.apart(g, scaled, "NativeIMul", WORD) == index
         or words.apart(g, scaled, "IShl", 3) == index and words.made(g, scaled, "IShl") ~= 0
 
     return eightTimes
-        and flat.argument(g, r.load, 3) == WORD
+        and graphflat.argument(g, r.load, 3) == WORD
         and (kind == "int64" or kind == "uint64")
         and fixed(g, inside, r.base)
 end
@@ -183,11 +182,15 @@ end
 -- `leaving`. Answers whether that is something the loop doesn't change.
 local function findBound(g: Graph, r: Reduction, inside: {[integer]: boolean}, leaving: integer): boolean
     local condition = g.arguments[g.terminatorStarts[leaving]] as integer
-    local order = ranges.orderOf(g, g.definitions[condition], inside[g.targets[flat.edgeOf(g, leaving, 1)]] == true)
+    local order = ranges.orderOf(
+        g,
+        g.definitions[condition],
+        inside[g.targets[graphflat.edgeOf(g, leaving, 1)]] == true
+    )
     if order == nil or order.unsigned then
         return false
     end
-    local index = flat.parameterOf(g, r.header, r.index)
+    local index = graphflat.parameterOf(g, r.header, r.index)
     r.bound = order.more
     r.late = order.less ~= index
 
@@ -202,7 +205,7 @@ local function provable(g: Graph, r: Reduction): boolean
         return false
     end
     for _, edge in ipairs(r.entering) do
-        local start = words.known(g, flat.carriedOf(g, edge, r.index))
+        local start = words.known(g, graphflat.carriedOf(g, edge, r.index))
         if start == nil or (start as integer) < 0 then
             return false
         end
@@ -273,7 +276,7 @@ local function emit(
     second: any?,
     third: any?
 ): integer
-    return g.results[flat.append(g, at, name, kind, g.positions[r.load], first, second, third)]
+    return g.results[graphflat.append(g, at, name, kind, g.positions[r.load], first, second, third)]
 end
 
 local function constant(g: Graph, r: Reduction, at: integer, value: integer): integer
@@ -286,12 +289,12 @@ local function cast(g: Graph, r: Reduction, at: integer, id: integer, kind: stri
 end
 
 local function finish(g: Graph, r: Reduction, at: integer, name: string, values: {any}, targets: {integer}): nil
-    flat.terminate(g, at, name, values, targets, g.positions[r.load])
+    graphflat.terminate(g, at, name, values, targets, g.positions[r.load])
 end
 
 local function carry(g: Graph, at: integer, index: integer, carried: {integer}): nil
     for _, id in ipairs(carried) do
-        flat.carry(g, flat.edgeOf(g, at, index), id)
+        graphflat.carry(g, graphflat.edgeOf(g, at, index), id)
     end
 end
 
@@ -308,10 +311,10 @@ local function addRound(g: Graph, r: Reduction, at: integer, index: integer, sum
     for first = 0, VECTORS - 1, LOADED do
         local loaded: {integer} = {}
         for vector = first, first + LOADED - 1 do
-            local distance = constant(g, r, at, vector * flat.VECTOR_BYTES)
-            local id = emit(g, r, at, "NativeVLoad", "int64x2", from, distance, flat.VECTOR_BYTES)
+            local distance = constant(g, r, at, vector * graphflat.VECTOR_BYTES)
+            local id = emit(g, r, at, "NativeVLoad", "int64x2", from, distance, graphflat.VECTOR_BYTES)
             if g.facts[r.load] ~= 0 then
-                flat.cite(g, g.definitions[id], fact)
+                graphflat.cite(g, g.definitions[id], fact)
             end
             loaded[#loaded + 1] = id
         end
@@ -339,12 +342,12 @@ end
 
 -- Enters the loop `r` describes through a vector loop.
 local function enter(g: Graph, r: Reduction): nil
-    local indexKind = g.kinds[flat.parameterOf(g, r.header, r.index)]
-    local sumKind = g.kinds[flat.parameterOf(g, r.header, r.sum)]
-    local ahead, turns, sums, rest = flat.block(g), flat.block(g), flat.block(g), flat.block(g)
+    local indexKind = g.kinds[graphflat.parameterOf(g, r.header, r.index)]
+    local sumKind = g.kinds[graphflat.parameterOf(g, r.header, r.sum)]
+    local ahead, turns, sums, rest = graphflat.block(g), graphflat.block(g), graphflat.block(g), graphflat.block(g)
     local taken: {integer} = {}
     for place = 1, 2 do
-        taken[place] = flat.parameter(g, ahead, place == r.index and indexKind or sumKind)
+        taken[place] = graphflat.parameter(g, ahead, place == r.index and indexKind or sumKind)
     end
     for _, edge in ipairs(r.entering) do
         g.targets[edge] = ahead
@@ -367,10 +370,10 @@ local function enter(g: Graph, r: Reduction): nil
     carry(g, ahead, 1, first)
     carry(g, ahead, 2, taken)
 
-    local index = flat.parameter(g, turns, "int64")
+    local index = graphflat.parameter(g, turns, "int64")
     local held: {integer} = {}
     for place = 1, SUMS do
-        held[place] = flat.parameter(g, turns, "int64x2")
+        held[place] = graphflat.parameter(g, turns, "int64x2")
     end
     local more = emit(g, r, turns, "NativeICmp", "boolean", index, limit, "<")
     finish(g, r, turns, "branch", {more}, {sums, rest})
@@ -391,7 +394,7 @@ end
 --- Enters each loop of `g` that sums an array of integers through a vector loop.
 --- Answers whether there was one.
 export function run(g: Graph): boolean
-    local flow = flows.of(g)
+    local flow = optimize.flow.of(g)
     scope.open(g, flow)
     local innermost: {[integer]: boolean} = {}
     for number, loop in ipairs(flow.loops) do
@@ -410,7 +413,7 @@ export function run(g: Graph): boolean
     for _, r in ipairs(found) do
         enter(g, r)
     end
-    scope.close(g, #found > 0 and flows.of(g) or flow)
+    scope.close(g, #found > 0 and optimize.flow.of(g) or flow)
 
     return #found > 0
 end

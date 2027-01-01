@@ -5,11 +5,11 @@
 --
 -- They also hold the four files that describe CI to one account of it: the
 -- classifier, `.github/ci-coverage.json`, the workflow, and `tests/groups.nupp`.
+import assert
+
 local loader: any = require
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
-
-local test = require("assert")
 
 local M = {}
 
@@ -35,8 +35,8 @@ function M.aLateDraftCannotCancelReadyChecks(): nil
     for _, name in ipairs({"c-libraries"}) do
         local workflow = workflowText(".github/workflows/" .. name .. ".yml")
         local group = assert(workflow:match("\nconcurrency:\n  group: ([^\n]+)"))
-        test(group:find("github.ref", 1, true), name .. " groups runs by ref")
-        test(group:find("github.event.pull_request.draft && 'draft-' || ''", 1, true), name .. " separates drafts")
+        assert(group:find("github.ref", 1, true), name .. " groups runs by ref")
+        assert(group:find("github.event.pull_request.draft && 'draft-' || ''", 1, true), name .. " separates drafts")
     end
 end
 
@@ -44,62 +44,62 @@ end
 -- nightly run started on a pull request's head cannot answer for them.
 function M.onlyTheShortChecksHoldUpAPullRequestOrTheQueue(): nil
     local checks = workflowText(".github/workflows/checks.yml")
-    test(checks:find("\n  pull_request:\n", 1, true) and checks:find("\n  merge_group:\n", 1, true))
-    test(checks:find("\n    name: required-ci\n", 1, true))
+    assert(checks:find("\n  pull_request:\n", 1, true) and checks:find("\n  merge_group:\n", 1, true))
+    assert(checks:find("\n    name: required-ci\n", 1, true))
     for _, build in ipairs({"actions/prepare", "bin/nupp", "core-cli", "needs:"}) do
-        test(not checks:find(build, 1, true), "the short checks use " .. build)
+        assert(not checks:find(build, 1, true), "the short checks use " .. build)
     end
     local triggers = compilerWorkflow():match("\non:\n(.-)\npermissions:")
-    test(triggers:find("schedule:", 1, true) and triggers:find("workflow_dispatch:", 1, true))
+    assert(triggers:find("schedule:", 1, true) and triggers:find("workflow_dispatch:", 1, true))
     for _, event in ipairs({"pull_request:", "merge_group:", "push:"}) do
-        test(not triggers:find(event, 1, true), "the nightly run starts on " .. event)
+        assert(not triggers:find(event, 1, true), "the nightly run starts on " .. event)
     end
-    test(not compilerWorkflow():find("name: required-ci\n", 1, true))
-    test(not compilerWorkflow():find("|| 'required-ci'", 1, true))
+    assert(not compilerWorkflow():find("name: required-ci\n", 1, true))
+    assert(not compilerWorkflow():find("|| 'required-ci'", 1, true))
 end
 
 function M.aFullRunLeavesRunnersForTheShortChecks(): nil
     local workflow = compilerWorkflow()
     for name, limit in pairs({["integration%-linux"] = "8", ["integration%-macos"] = "4"}) do
         local job = assert(workflow:match("\n  " .. name .. ":\n(.-)\n  %S"))
-        test.eq(job:match("\n      max%-parallel: ([^\n]+)"), limit)
+        assert.eq(job:match("\n      max%-parallel: ([^\n]+)"), limit)
     end
 end
 
 function M.requiredRunReceiptPreservesQueueTimingAndFailedSteps(): nil
     if workflowShellAvailable() then
-        test.eq(os.execute("bash .github/scripts/test-record-required-run.sh"), 0)
+        assert.eq(os.execute("bash .github/scripts/test-record-required-run.sh"), 0)
     end
 end
 
 function M.requiredCiFailsForUnreportedOrUnsuccessfulSelectedJobs(): nil
     if workflowShellAvailable() then
-        test.eq(os.execute("bash .github/scripts/test-required-ci.sh"), 0)
+        assert.eq(os.execute("bash .github/scripts/test-required-ci.sh"), 0)
     end
 end
 
 function M.catalogKernelKeyIncludesTheCheckedPreludeAndProviderModules(): nil
     local inputs = assert(compilerWorkflow():match("env: &catalog%-key%-inputs(.-)run: &catalog%-key%-script"))
     for _, path in ipairs({"vm/prelude/**", "src/nupp/runtime/vm/**", "tests/core/units/nupp.lua"}) do
-        test(inputs:find("'" .. path .. "'", 1, true), "catalog kernel cache misses " .. path)
+        assert(inputs:find("'" .. path .. "'", 1, true), "catalog kernel cache misses " .. path)
     end
 end
 
 function M.compilerCacheKeysUseOnlyTheNearestAncestorMarkers(): nil
     if workflowShellAvailable() then
-        test.eq(os.execute("bash .github/scripts/test-trunk-compiler-keys.sh"), 0)
+        assert.eq(os.execute("bash .github/scripts/test-trunk-compiler-keys.sh"), 0)
     end
 end
 
 function M.suiteTimingDeltasPreserveBothWindowsPlatformHistories(): nil
     if workflowShellAvailable() then
-        test.eq(os.execute("bash .github/scripts/test-merge-suite-timings.sh"), 0)
+        assert.eq(os.execute("bash .github/scripts/test-merge-suite-timings.sh"), 0)
     end
 end
 
 function M.buildTraceSummariesPreserveTimingsAndOmitRunnerDetails(): nil
     if workflowShellAvailable() then
-        test.eq(os.execute("bash .github/scripts/test-summarize-build-trace.sh"), 0)
+        assert.eq(os.execute("bash .github/scripts/test-summarize-build-trace.sh"), 0)
     end
 end
 
@@ -115,14 +115,14 @@ end
 local function selects(path: any, expected: any): any
     local jobs = jobsFor(path)
     for _, name in ipairs(expected) do
-        test(jobs[name], ("%s should select %s"):format(path, name))
+        assert(jobs[name], ("%s should select %s"):format(path, name))
     end
 end
 
 local function doesNotSelect(path: any, unexpected: any): any
     local jobs = jobsFor(path)
     for _, name in ipairs(unexpected) do
-        test(not jobs[name], ("%s should not select %s"):format(path, name))
+        assert(not jobs[name], ("%s should not select %s"):format(path, name))
     end
 end
 
@@ -148,8 +148,8 @@ function M.aRunWithoutTheMacosSuiteKeepsTheApplicableSmoke(): nil
         "tests/editors/lsptest.lua",
     }) do
         local jobs = ci.withMacosSmoke(ci.classify({path}), false).jobs
-        test(not jobs["macos-smoke"], path .. " should leave Mac execution to nightly")
-        test(not jobs["macos-integration"], path .. " should leave the full Mac run to nightly")
+        assert(not jobs["macos-smoke"], path .. " should leave Mac execution to nightly")
+        assert(not jobs["macos-integration"], path .. " should leave the full Mac run to nightly")
     end
     for _, path in ipairs({
         "src/nupp/core/guestbuild.nupp",
@@ -162,13 +162,13 @@ function M.aRunWithoutTheMacosSuiteKeepsTheApplicableSmoke(): nil
         "uncataloged-input",
     }) do
         local jobs = ci.withMacosSmoke(ci.classify({path}), false).jobs
-        test(jobs["macos-smoke"], path .. " should run the Mac smoke test")
-        test(not jobs["macos-integration"], path .. " should leave the full Mac run to nightly")
+        assert(jobs["macos-smoke"], path .. " should run the Mac smoke test")
+        assert(not jobs["macos-integration"], path .. " should leave the full Mac run to nightly")
     end
     local smoke = ci.withMacosSmoke(ci.classify({}), true)
-    test(smoke.jobs["macos-smoke"], "a missing merge diff keeps a Mac smoke check")
+    assert(smoke.jobs["macos-smoke"], "a missing merge diff keeps a Mac smoke check")
     local nightly = ci.classify({}).jobs
-    test(nightly["macos-integration"] and not nightly["macos-smoke"])
+    assert(nightly["macos-integration"] and not nightly["macos-smoke"])
 end
 
 function M.compilerChangeSelectsEveryPlatformAndFixpoint(): nil
@@ -189,28 +189,28 @@ end
 function M.partialEvaluatorChangesSelectTheCompilersChecks(): nil
     local source = classifier().classify({"src/nupp/compiler/pe/coreform.nupp"})
     local compiler = classifier().classify({"src/nupp/compiler/check/callexpr.nupp"})
-    test(source.surfaces.compiler, "the evaluator is a compiler change")
-    test(source.surfaces.library, "the evaluator is library source like the rest of the compiler")
-    test.eq(source.peOnly, nil)
+    assert(source.surfaces.compiler, "the evaluator is a compiler change")
+    assert(source.surfaces.library, "the evaluator is library source like the rest of the compiler")
+    assert.eq(source.peOnly, nil)
     -- Each check in tests/compiler/checks names the paths that select it.
     compiler.jobs["compiler-checks"] = nil
     for name in pairs(compiler.jobs) do
-        test(source.jobs[name], "an evaluator change should select " .. name)
+        assert(source.jobs[name], "an evaluator change should select " .. name)
     end
-    test(source.jobs.fixpoint, "an evaluator change runs the fixpoint")
+    assert(source.jobs.fixpoint, "an evaluator change runs the fixpoint")
     local suite = classifier().classify({"tests/compiler/pe/pecoreformtest.lua"})
     local other = classifier().classify({"tests/programgraphtest.lua"})
-    test(suite.surfaces.tests, "an evaluator suite is a test change")
+    assert(suite.surfaces.tests, "an evaluator suite is a test change")
     for name in pairs(other.jobs) do
-        test(suite.jobs[name], "an evaluator suite change should select " .. name)
+        assert(suite.jobs[name], "an evaluator suite change should select " .. name)
     end
 
     -- The group stays, for running the evaluator's suites alone.
     local groups: any, policy: any = dofile("tests/groups.nupp")
-    test.eq(table.concat(groups["partial-evaluation"], ","), "pe*test,!perfbudgettest")
-    test.eq(policy.scopeGlobs["pe*test"], "component")
-    test.eq(policy.scopes.pecoreformtest, nil, "a PE suite takes its scope from the glob")
-    test(
+    assert.eq(table.concat(groups["partial-evaluation"], ","), "pe*test,!perfbudgettest")
+    assert.eq(policy.scopeGlobs["pe*test"], "component")
+    assert.eq(policy.scopes.pecoreformtest, nil, "a PE suite takes its scope from the glob")
+    assert(
         dofile("scripts/test-selection.nupp").select({
             "src/nupp/compiler/pe/coreform.nupp"
         }).all,
@@ -222,49 +222,49 @@ function M.fastChecksKeyTheCacheByTheSelectedCompiler(): nil
     local job = assert(compilerWorkflow():match("\n  fast%-checks:\n(.-)\n  [^ ]"))
     local restore = assert(job:match("Restore the content%-validated compiler cache(.-)\n      %- name:"))
     local key = assert(restore:match("\n          key: (.-)\n          restore%-keys:"))
-    test(key:find("'.nupp/core-cli/current'", 1, true), "a new compiler can refresh stale entries on trunk")
+    assert(key:find("'.nupp/core-cli/current'", 1, true), "a new compiler can refresh stale entries on trunk")
     for _, input in ipairs({"src/**", "evals/lib/**", "nupp.lua"}) do
-        test(key:find("'" .. input .. "'", 1, true), "fast checks cover " .. input)
+        assert(key:find("'" .. input .. "'", 1, true), "fast checks cover " .. input)
     end
     local id = assert(restore:match("id: ([%w%-]+)"))
     local save = assert(job:match("Save the content%-validated compiler cache(.*)"))
     local outputs = "steps." .. id .. ".outputs."
-    test.eq(
+    assert.eq(
         save:match("\n        if: ([^\n]+)"),
         outputs .. "cache-hit != 'true' && " .. outputs .. "cache-primary-key != ''",
         "only a successful run can fill an unused cache key"
     )
-    test(save:find("key: ${{ " .. outputs .. "cache-primary-key }}", 1, true))
+    assert(save:find("key: ${{ " .. outputs .. "cache-primary-key }}", 1, true))
 end
 
 function M.windowsChecksAreKeyedByEverythingTheyRead(): nil
     local gate = assert(compilerWorkflow():match("id: windows%-check\n(.-)\n      %- name: Run the native platform"))
     local key = assert(gate:match("key: &windows%-check%-key (.-)\n          restore%-keys:"))
     for _, input in ipairs({".nupp/core-cli/current", "nupp.lua", "src/**", "evals/lib/**"}) do
-        test(key:find("'" .. input .. "'", 1, true), "Windows checks cover " .. input)
+        assert(key:find("'" .. input .. "'", 1, true), "Windows checks cover " .. input)
     end
-    test(gate:find("key: *windows-check-key", 1, true))
-    test(gate:find("path: *windows-check-files", 1, true))
-    test(gate:find("steps.windows-check.outputs.cache-hit != 'true'", 1, true))
+    assert(gate:find("key: *windows-check-key", 1, true))
+    assert(gate:find("path: *windows-check-files", 1, true))
+    assert(gate:find("steps.windows-check.outputs.cache-hit != 'true'", 1, true))
 end
 
 function M.onlyTheDefaultBranchSavesCompilerPieces(): nil
     local action = workflowText(".github/actions/prepare/action.yml")
     local store = assert(action:match("\n    %- name: Save reusable compiler pieces\n(.-)\n    %- "))
-    test(store:find("steps.keys.outputs.mode == 'full'", 1, true))
-    test(store:find("key: pieces-v2-", 1, true))
+    assert(store:find("steps.keys.outputs.mode == 'full'", 1, true))
+    assert(store:find("key: pieces-v2-", 1, true))
 end
 
 function M.windowsBuildsRestoreNativeLibrariesBeforeCompiling(): nil
     local restore = "uses: ./.github/actions/restore-c-libraries"
     local seed = assert(compilerWorkflow():match("\n  build%-windows%-arm64%-seed:\n(.-)\n  %S"))
     local before = assert(seed:find(restore, 1, true))
-    test(before < assert(seed:find("build-windows-arm64-compiler.sh pin", 1, true)))
-    test(seed:find("if: *build-windows-seed\n        " .. restore, 1, true))
+    assert(before < assert(seed:find("build-windows-arm64-compiler.sh pin", 1, true)))
+    assert(seed:find("if: *build-windows-seed\n        " .. restore, 1, true))
 
     local prepare = workflowText(".github/actions/prepare/action.yml")
     local at = assert(prepare:find(restore, 1, true))
-    test(at < assert(prepare:find("scripts/core-cli build-from", 1, true)))
+    assert(at < assert(prepare:find("scripts/core-cli build-from", 1, true)))
     local pattern = "(c%-libraries%-aarch64%-pc%-windows%-gnullvm%-%$%{%{.-%}%})"
 
     local function key(path: any): any
@@ -273,30 +273,30 @@ function M.windowsBuildsRestoreNativeLibrariesBeforeCompiling(): nil
     end
 
     local expected = key(".github/workflows/c-libraries.yml")
-    test(expected:find(".github/actions/windows-arm64-tools/action.yml", 1, true))
-    test.eq(key(".github/actions/restore-c-libraries/action.yml"), expected)
+    assert(expected:find(".github/actions/windows-arm64-tools/action.yml", 1, true))
+    assert.eq(key(".github/actions/restore-c-libraries/action.yml"), expected)
 end
 
 function M.windowsOnlyReusesPiecesForThePinnedSeedBuild(): nil
     local job = assert(compilerWorkflow():match("\n  build%-windows%-arm64%-seed:\n(.-)\n  %S"))
     local probe = assert(job:match("id: seed%-inventory\n(.-)\n      %- name:"))
-    test(probe:find("github.event_name == 'schedule'", 1, true))
-    test(probe:find("lookup-only: true", 1, true))
-    test(probe:find("hashFiles('scripts/toolchain.pins')", 1, true))
+    assert(probe:find("github.event_name == 'schedule'", 1, true))
+    assert(probe:find("lookup-only: true", 1, true))
+    assert(probe:find("hashFiles('scripts/toolchain.pins')", 1, true))
     local stage = assert(job:match("id: stage%-one\n(.-)\n      %- name:"))
-    test(stage:find("steps.seed-inventory.outputs.cache-hit == 'true'", 1, true))
+    assert(stage:find("steps.seed-inventory.outputs.cache-hit == 'true'", 1, true))
     local restore = assert(job:match("id: seed%-modules\n(.-)\n      %- name:"))
-    test(restore:find("if: *build-windows-seed", 1, true))
-    test(restore:find("key: *windows-seed-key", 1, true))
+    assert(restore:find("if: *build-windows-seed", 1, true))
+    assert(restore:find("key: *windows-seed-key", 1, true))
     local build = assert(job:match("id: build%-seed\n(.-)\n      %- name:"))
-    test(build:find("if: *build-windows-seed", 1, true))
-    test(build:find("NUPP_CACHE_HOME:", 1, true))
-    test(build:find("build-windows-arm64-compiler.sh pin", 1, true))
+    assert(build:find("if: *build-windows-seed", 1, true))
+    assert(build:find("NUPP_CACHE_HOME:", 1, true))
+    assert(build:find("build-windows-arm64-compiler.sh pin", 1, true))
     local save = assert(job:match("id: save%-seed%-modules\n(.-)\n      %- name:"))
-    test(save:find("steps.build-seed.outcome == 'success'", 1, true))
-    test(save:find("github.ref_name == github.event.repository.default_branch", 1, true))
-    test(save:find("steps.seed-modules.outputs.cache-hit != 'true'", 1, true))
-    test(save:find("key: *windows-seed-key", 1, true))
+    assert(save:find("steps.build-seed.outcome == 'success'", 1, true))
+    assert(save:find("github.ref_name == github.event.repository.default_branch", 1, true))
+    assert(save:find("steps.seed-modules.outputs.cache-hit != 'true'", 1, true))
+    assert(save:find("key: *windows-seed-key", 1, true))
 end
 
 -- Graph work must retain the shared-lane and compiler-rebuild obligations.
@@ -325,7 +325,7 @@ function M.toolChangeSelectsWhatACompilerChangeDoes(): nil
     }) do
         local jobs = jobsFor(path)
         for name in pairs(compiler) do
-            test(jobs[name], ("%s should select %s"):format(path, name))
+            assert(jobs[name], ("%s should select %s"):format(path, name))
         end
     end
 end
@@ -341,10 +341,10 @@ function M.utilityRootsRetainTheirExistingLibrarySurfaces(): nil
         "src/io/internal/contracts.nupp"
     }) do
         local surfaces = classifier().surfacesOf(path)
-        test(surfaces.library, path .. " is a library")
-        test(not surfaces.unclassified, path .. " has an explicit classification")
+        assert(surfaces.library, path .. " is a library")
+        assert(not surfaces.unclassified, path .. " has an explicit classification")
         if path:match("^src/io/") then
-            test(surfaces.native, path .. " retains native provider coverage")
+            assert(surfaces.native, path .. " retains native provider coverage")
         end
     end
 end
@@ -358,17 +358,17 @@ function M.finalApiRootsPreserveTheirExistingCorrectnessObligations(): nil
         "src/os/host.nupp"
     }) do
         local selection = classifier().classify({path})
-        test(selection.surfaces.library, path .. " is a library")
-        test(not selection.surfaces.unclassified, path .. " has an explicit classification")
+        assert(selection.surfaces.library, path .. " is a library")
+        assert(not selection.surfaces.unclassified, path .. " has an explicit classification")
         if path == "src/os/host.nupp" then
-            test(
+            assert(
                 selection.surfaces.browser and selection.surfaces.native,
                 "the folded host module retains both provider obligations"
             )
         end
         if path:match("^src/types/") or path == "src/own.nupp" then
-            test(selection.surfaces.compiler, path .. " retains its declaration coverage")
-            test(selection.jobs.fixpoint, path .. " requires a compiler fixpoint")
+            assert(selection.surfaces.compiler, path .. " retains its declaration coverage")
+            assert(selection.jobs.fixpoint, path .. " requires a compiler fixpoint")
         end
     end
 end
@@ -388,13 +388,13 @@ function M.nativeStorageInputsRemainAnExplicitSimdSurface(): nil
         "src/bytes/_representation.nupp",
         "src/nupp/runtime/provider/nativestorage.nupp",
     }) do
-        test(classifier().surfacesOf(path).simd, path .. " should be on the SIMD surface")
+        assert(classifier().surfacesOf(path).simd, path .. " should be on the SIMD surface")
     end
 end
 
 function M.simdSurfaceHasNoChangeTriggeredGitHubJob(): nil
     for _, name in ipairs(classifier().jobs) do
-        test(name ~= "simd-conformance", "the SIMD fleet must stay out of change-triggered CI")
+        assert(name ~= "simd-conformance", "the SIMD fleet must stay out of change-triggered CI")
     end
 end
 
@@ -411,7 +411,7 @@ function M.unrelatedSourcesStayOutsideTheSimdSurface(): nil
         "bench/simd-json/benchmark.lua",
         "bench/fused-json/README.md"
     }) do
-        test(not classifier().surfacesOf(path).simd, path .. " should not be on the SIMD surface")
+        assert(not classifier().surfacesOf(path).simd, path .. " should not be on the SIMD surface")
     end
 end
 
@@ -516,15 +516,15 @@ function M.theCoreSurfaceNamesWhatTheCoreRegressionStepRuns(): nil
         "tests/core/units/run.nupp"
     }) do
         local selection = classifier().classify({path})
-        test(selection.surfaces.core, path .. " should reach the core surface")
-        test(selection.jobs["macos-integration"], path .. " should select macos-integration")
+        assert(selection.surfaces.core, path .. " should reach the core surface")
+        assert(selection.jobs["macos-integration"], path .. " should select macos-integration")
     end
     for _, path in ipairs({
         "src/nupp/compiler/check/callexpr.nupp",
         "src/nupp/runtime/scheduler.nupp",
         "tests/tools/lsp/lsptest.lua"
     }) do
-        test(not classifier().classify({path}).surfaces.core, path .. " should not reach the core surface")
+        assert(not classifier().classify({path}).surfaces.core, path .. " should not reach the core surface")
     end
 end
 
@@ -547,29 +547,29 @@ function M.theCoreLegsRunOnlyOnMacosWhenTheCoreIsSelected(): nil
 
     for _, platform in ipairs(composer.platforms) do
         if platform.key == "macos" then
-            test.eq(#coreLegs(platform, false, false), 0)
+            assert.eq(#coreLegs(platform, false, false), 0)
             local legs = coreLegs(platform, false, true)
-            test(#legs > 0, "a core change should add the core legs")
-            test.eq(#coreLegs(platform, true, false), #legs)
+            assert(#legs > 0, "a core change should add the core legs")
+            assert.eq(#coreLegs(platform, true, false), #legs)
             local groups = {["--group catalog"] = {}, ["--group compiler"] = {}}
             for _, leg in ipairs(legs) do
                 local group = assert(groups[leg.select], "unexpected core group: " .. leg.select)
                 group[#group + 1] = leg
-                test.eq(leg.shard, #group)
-                test.eq(leg.target, "aarch64-apple-darwin")
+                assert.eq(leg.shard, #group)
+                assert.eq(leg.target, "aarch64-apple-darwin")
             end
-            test.eq(#groups["--group catalog"], 8)
-            test.eq(#groups["--group compiler"], 4)
+            assert.eq(#groups["--group catalog"], 8)
+            assert.eq(#groups["--group compiler"], 4)
             for select, group in pairs(groups) do
                 for _, leg in ipairs(group) do
-                    test.eq(leg.shards, #group)
+                    assert.eq(leg.shards, #group)
                     if select == "--group compiler" then
-                        test.eq(leg.jobs, 1)
+                        assert.eq(leg.jobs, 1)
                     end
                 end
             end
         else
-            test.eq(#coreLegs(platform, true, true), 0)
+            assert.eq(#coreLegs(platform, true, true), 0)
         end
     end
 end
@@ -581,14 +581,14 @@ function M.workerChannelDeliveryRunsInDedicatedLegsOnEveryPlatform(): nil
         local count = 0
         for _, entry in ipairs(composer.compose(platform, true, true)) do
             if entry.select == "--group=awaits-core" then
-                test.eq(entry.kind, "lane")
-                test.eq(entry.jobs, 1)
+                assert.eq(entry.kind, "lane")
+                assert.eq(entry.jobs, 1)
                 count = count + 1
-                test.eq(entry.shard, count)
-                test.eq(entry.shards, expected)
+                assert.eq(entry.shard, count)
+                assert.eq(entry.shards, expected)
             end
         end
-        test.eq(count, expected)
+        assert.eq(count, expected)
     end
 end
 
@@ -599,18 +599,18 @@ function M.bundleCasesRunApartFromTheIsolatedLaneOnEveryPlatform(): nil
         for _, entry in ipairs(composer.compose(platform, true, true)) do
             local cases = entry.select:match("^%-%-case%-shards=(bundletest.*)$")
             if cases then
-                test(dealt == nil or dealt == cases, platform.key .. " deals its bundle cases once")
+                assert(dealt == nil or dealt == cases, platform.key .. " deals its bundle cases once")
                 dealt = cases
                 if platform.key == "macos" then
-                    test.eq(entry.jobs, 1, "the macOS runner has memory for one bundle build")
+                    assert.eq(entry.jobs, 1, "the macOS runner has memory for one bundle build")
                 end
             elseif entry.select:match("^%-%-lane=isolated ") then
                 isolated = isolated + 1
                 excluded = entry.select:match("%-%-exclude=(%S+)$")
             end
         end
-        test(isolated > 0, platform.key .. " runs the isolated lane")
-        test.eq(dealt, excluded, platform.key .. " leaves out just what the case leg runs")
+        assert(isolated > 0, platform.key .. " runs the isolated lane")
+        assert.eq(dealt, excluded, platform.key .. " leaves out just what the case leg runs")
     end
 end
 
@@ -619,12 +619,12 @@ function M.linuxX64KeepsTheBackendUnlessOnlyUnrelatedSuitesChanged(): nil
     local path = "tests/tools/lsp/sharedstatetest.lua"
     local names = "cichangeclassifiertest sharedstatetest testcachetest"
     local selection = ci.classify({path}, names)
-    test(selection.jobs["linux-integration"])
-    test(not selection.jobs["linux-x64"])
-    test(ci.classify({path}).jobs["linux-x64"])
-    test(ci.classify({path}, "").jobs["linux-x64"])
-    test(ci.classify({path, "src/nupp/core/guestbuild.nupp"}, names).jobs["linux-x64"])
-    test(ci.classify({}).jobs["linux-x64"])
+    assert(selection.jobs["linux-integration"])
+    assert(not selection.jobs["linux-x64"])
+    assert(ci.classify({path}).jobs["linux-x64"])
+    assert(ci.classify({path}, "").jobs["linux-x64"])
+    assert(ci.classify({path, "src/nupp/core/guestbuild.nupp"}, names).jobs["linux-x64"])
+    assert(ci.classify({}).jobs["linux-x64"])
 
     -- A dependent suite reaches the backend even if it was not edited directly.
     local workflow = compilerWorkflow()
@@ -632,7 +632,7 @@ function M.linuxX64KeepsTheBackendUnlessOnlyUnrelatedSuitesChanged(): nil
 
     local function keeps(name: any): any
         local reached = ci.classify({path}, names .. " " .. name)
-        test(reached.jobs["linux-x64"], name)
+        assert(reached.jobs["linux-x64"], name)
     end
 
     keeps(assert(job:match("./bin/nupp test (%w+test) ")))
@@ -641,7 +641,7 @@ function M.linuxX64KeepsTheBackendUnlessOnlyUnrelatedSuitesChanged(): nil
     end
     for _, id in ipairs({"build%-linux%-x64", "owned%-backend%-linux%-x64"}) do
         local body = assert(workflow:match("\n  " .. id .. ":(.-)\n  %S"))
-        test(body:find("if: needs.classify.outputs.linux-x64 == 'true'", 1, true))
+        assert(body:find("if: needs.classify.outputs.linux-x64 == 'true'", 1, true))
     end
 end
 
@@ -654,19 +654,19 @@ function M.xmlSuitesShareOneWorkerAcrossTheFullLinuxAndWindowsLanes(): nil
                 if leg.select:match("^%-%-lane=shared ") then
                     shared[#shared + 1] = assert(leg.select:match("%-%-exclude=(%S+)"))
                 elseif leg.id == platform.key .. "-xml-1" then
-                    test.eq(leg.jobs, 1)
-                    test.eq(leg.shards, 1)
+                    assert.eq(leg.jobs, 1)
+                    assert.eq(leg.shards, 1)
                     for name in leg.select:gmatch("%S+") do
-                        test(name:match("^xml%w+test$") and not xml[name])
+                        assert(name:match("^xml%w+test$") and not xml[name])
                         xml[name] = true
                     end
                 end
             end
-            test(xml.xmlreadertest and xml.xmlwritertest and not xml.xmlconformancetest)
-            test(#shared > 0)
+            assert(xml.xmlreadertest and xml.xmlwritertest and not xml.xmlconformancetest)
+            assert(#shared > 0)
             for _, omitted in ipairs(shared) do
                 for name in pairs(xml) do
-                    test(("," .. omitted .. ","):find("," .. name .. ",", 1, true))
+                    assert(("," .. omitted .. ","):find("," .. name .. ",", 1, true))
                 end
             end
         end
@@ -684,25 +684,25 @@ function M.balancedShellCasesExcludeTheSameSuitesFromTheShellLane(): nil
         if plan then
             local caseJobs = 0
             for _, entry in ipairs(composer.compose(platform, true, true)) do
-                test(entry.kind ~= "check", "the Windows checker runs with the native gates")
+                assert(entry.kind ~= "check", "the Windows checker runs with the native gates")
                 local cases = entry.select:match("^%-%-case%-shards=(.+)$")
                 if cases then
                     local names = "," .. cases .. ","
                     if names:find(",lsptest,", 1, true) then
                         caseJobs = caseJobs + 1
-                        test.eq(entry.jobs, 1)
+                        assert.eq(entry.jobs, 1)
                         for _, name in ipairs(plan.cases) do
-                            test(names:find("," .. name .. ",", 1, true), platform.key .. " should shard " .. name)
+                            assert(names:find("," .. name .. ",", 1, true), platform.key .. " should shard " .. name)
                         end
                     end
                 elseif entry.select:match("^%-%-lane=shell ") then
                     local excluded = "," .. (entry.select:match("%-%-exclude=([^ ]+)") or "") .. ","
                     for _, name in ipairs(plan.cases) do
-                        test(excluded:find("," .. name .. ",", 1, true), platform.key .. " should exclude " .. name)
+                        assert(excluded:find("," .. name .. ",", 1, true), platform.key .. " should exclude " .. name)
                     end
                 end
             end
-            test.eq(caseJobs, plan.shards)
+            assert.eq(caseJobs, plan.shards)
         end
     end
 end
@@ -739,7 +739,7 @@ end
 -- path nobody has classified is a path whose blast radius nobody knows.
 function M.anUnclassifiedPathSelectsEverything(): nil
     local selection = classifier().classify({"some/place/nobody/described.txt"})
-    test(selection.surfaces.unclassified, "an unknown path should be reported as unclassified")
+    assert(selection.surfaces.unclassified, "an unknown path should be reported as unclassified")
     selects("some/place/nobody/described.txt", broadJobs())
 end
 
@@ -747,10 +747,10 @@ end
 function M.anEmptyChangeSelectsEverything(): nil
     local jobs = classifier().classify({}).jobs
     for _, name in ipairs(broadJobs()) do
-        test(jobs[name], ("an empty change should select %s"):format(name))
+        assert(jobs[name], ("an empty change should select %s"):format(name))
     end
-    test(jobs.proofs, "a full run should run the C proofs")
-    test.eq(
+    assert(jobs.proofs, "a full run should run the C proofs")
+    assert.eq(
         table.concat(classifier().classify({}).proofs, " "),
         "bundle-header file-io-tickets http-response-headers markdown-allocator ring-buffer tcp-lifecycle"
     )
@@ -776,7 +776,7 @@ function M.proofsRequireCoveredCChanges(): nil
     }) do
         doesNotSelect(path, {"proofs"})
     end
-    test(jobsFor("AGENTS.md", "native/proofs/replyheadersproof.c").proofs)
+    assert(jobsFor("AGENTS.md", "native/proofs/replyheadersproof.c").proofs)
 end
 
 function M.eachProofRunsForItsOwnCInputs(): nil
@@ -808,37 +808,37 @@ function M.eachProofRunsForItsOwnCInputs(): nil
         ["native/proofs/tcpmodel/uv.h"] = "tcp-lifecycle"
     }
     for path, proof in pairs(single) do
-        test.eq(picked(path), proof)
+        assert.eq(picked(path), proof)
         selects(path, {"proofs"})
     end
 
-    test.eq(picked("native/httpcurl/transport.c"), "http-response-headers ring-buffer")
-    test.eq(picked("native/corebridge/reactor.h"), "bundle-header file-io-tickets")
-    test.eq(picked("native/corebridge/reactor.h", "native/corebridge/uv.c"), "bundle-header file-io-tickets")
-    test.eq(picked("native/markdown/markdown.c", "native/corebridge/tcp.c"), "markdown-allocator tcp-lifecycle")
-    test.eq(
+    assert.eq(picked("native/httpcurl/transport.c"), "http-response-headers ring-buffer")
+    assert.eq(picked("native/corebridge/reactor.h"), "bundle-header file-io-tickets")
+    assert.eq(picked("native/corebridge/reactor.h", "native/corebridge/uv.c"), "bundle-header file-io-tickets")
+    assert.eq(picked("native/markdown/markdown.c", "native/corebridge/tcp.c"), "markdown-allocator tcp-lifecycle")
+    assert.eq(
         picked("native/proofs/proofintrinsics.h"),
         "bundle-header file-io-tickets http-response-headers markdown-allocator ring-buffer tcp-lifecycle"
     )
-    test.eq(picked("native/corebridge/process.c", "native/proofs/proofs.nupp"), "")
+    assert.eq(picked("native/corebridge/process.c", "native/proofs/proofs.nupp"), "")
 end
 
 function M.designSpecsAreOutsideThePublishedSite(): nil
     local spec = "specs/todo/tooling/nupp-workspaces/design.md"
     local picked = classifier().classify({spec})
-    test(picked.surfaces.specs)
-    test(next(picked.jobs) == nil, "design prose needs only the classification gate")
-    test(jobsFor(spec, "docs/learn/projects/build.md")["docs-site"])
-    test(jobsFor(spec, "src/nupp/compiler/check/callexpr.nupp").fixpoint)
-    test(classifier().surfacesOf("specs/tool.sh").unclassified)
+    assert(picked.surfaces.specs)
+    assert(next(picked.jobs) == nil, "design prose needs only the classification gate")
+    assert(jobsFor(spec, "docs/learn/projects/build.md")["docs-site"])
+    assert(jobsFor(spec, "src/nupp/compiler/check/callexpr.nupp").fixpoint)
+    assert(classifier().surfacesOf("specs/tool.sh").unclassified)
 end
 
 function M.avoozlMetadataDoesNotBuildTheCompiler(): nil
     local metadata = ".github/avoozl-toolkit.json"
     local selection = classifier().classify({metadata})
-    test(selection.surfaces.automation)
-    test(next(selection.jobs) == nil, "task coordination does not select compiler jobs")
-    test(jobsFor(metadata, ".github/workflows/compiler.yml").fixpoint)
+    assert(selection.surfaces.automation)
+    assert(next(selection.jobs) == nil, "task coordination does not select compiler jobs")
+    assert(jobsFor(metadata, ".github/workflows/compiler.yml").fixpoint)
 end
 
 function M.extensionManifestUsesItsNodeCheckWithoutCompilerJobs(): nil
@@ -847,35 +847,35 @@ function M.extensionManifestUsesItsNodeCheckWithoutCompilerJobs(): nil
     local manifest = "editors/vscode/package.json"
     local checker = "editors/vscode/scripts/check-extension.js"
     local step = assert(compilerWorkflow():match("name: Check the VS Code manifest\n(.-)\n      %- name:"))
-    test(not step:find("if:", 1, true), "every run checks the manifest")
-    test(step:find("run: node " .. checker, 1, true))
+    assert(not step:find("if:", 1, true), "every run checks the manifest")
+    assert(step:find("run: node " .. checker, 1, true))
     for _, path in ipairs({manifest, checker}) do
         local selection = ci.classify({path})
-        test(selection.surfaces["vscode-manifest"] and next(selection.jobs) == nil)
+        assert(selection.surfaces["vscode-manifest"] and next(selection.jobs) == nil)
         local localCheck = policy.select({path})
-        test(localCheck.extension and not localCheck.validator and not localCheck.all)
+        assert(localCheck.extension and not localCheck.validator and not localCheck.all)
         for _, other in ipairs({
             "editors/vscode/extension.js",
             checker .. ".bak",
             "editors/vscode/package-lock.json"
         }) do
             local together = ci.classify({path, other})
-            test(together.surfaces["vscode-manifest"] and together.surfaces.editors)
-            test(together.jobs["linux-integration"] and together.jobs["linux-x64"])
+            assert(together.surfaces["vscode-manifest"] and together.surfaces.editors)
+            assert(together.jobs["linux-integration"] and together.jobs["linux-x64"])
         end
     end
     local mixed = policy.select({manifest, checker, "scripts/validate-local", "src/nupp/core/guestbuild.nupp"})
-    test(mixed.extension and mixed.validator and mixed.all and mixed.fixpoint)
+    assert(mixed.extension and mixed.validator and mixed.all and mixed.fixpoint)
 end
 
 function M.localValidationChecksTheDriverWithoutBuildingTheCompiler(): nil
     local policy = dofile("scripts/test-selection.nupp")
     for _, path in ipairs({"scripts/validate-local", ".github/scripts/test-validate-local.mjs"}) do
         local selection = classifier().classify({path})
-        test(selection.surfaces["local-validation"])
-        test(next(selection.jobs) == nil)
+        assert(selection.surfaces["local-validation"])
+        assert(next(selection.jobs) == nil)
         local focused = policy.select({path})
-        test(focused.validator and not focused.all and not focused.fixpoint)
+        assert(focused.validator and not focused.all and not focused.fixpoint)
         for _, other in ipairs({
             "scripts/local-bootstrap-fixpoint",
             "scripts/validate-local-backup",
@@ -884,9 +884,9 @@ function M.localValidationChecksTheDriverWithoutBuildingTheCompiler(): nil
             "src/nupp/compiler/check/callexpr.nupp",
         }) do
             local together = policy.select({path, other})
-            test(together.validator and together.all and together.fixpoint, other)
+            assert(together.validator and together.all and together.fixpoint, other)
             local jobs = jobsFor(path, other)
-            test(jobs.fixpoint and jobs["linux-integration"] and jobs["windows-integration"], other)
+            assert(jobs.fixpoint and jobs["linux-integration"] and jobs["windows-integration"], other)
         end
     end
 end
@@ -894,9 +894,9 @@ end
 function M.theScheduledCacheVerifierDoesNotBuildTheCompiler(): nil
     local workflow = ".github/workflows/compile-cache-verify.yml"
     local selection = classifier().classify({workflow})
-    test(selection.surfaces.scheduled)
-    test(next(selection.jobs) == nil, "a scheduled job's own workflow selects no compiler job")
-    test(jobsFor(workflow, ".github/workflows/compiler.yml").fixpoint)
+    assert(selection.surfaces.scheduled)
+    assert(next(selection.jobs) == nil, "a scheduled job's own workflow selects no compiler job")
+    assert(jobsFor(workflow, ".github/workflows/compiler.yml").fixpoint)
 end
 
 function M.workLoopStatusWorkflowsDoNotBuildTheCompiler(): nil
@@ -907,8 +907,8 @@ function M.workLoopStatusWorkflowsDoNotBuildTheCompiler(): nil
         ".github/scripts/test-lens-gate.nupp",
     }) do
         local selection = classifier().classify({path})
-        test(selection.surfaces.automation)
-        test(next(selection.jobs) == nil, path .. " selects no compiler job")
+        assert(selection.surfaces.automation)
+        assert(next(selection.jobs) == nil, path .. " selects no compiler job")
     end
 end
 
@@ -917,10 +917,10 @@ function M.theLensGateHasExactlyTheMergeGroupTrigger(): nil
     local file = assert(io.open(".github/workflows/lens-gate.yml", "rb"))
     local text = file:read("*a")
     file:close()
-    test(validator.mergeGroupOnly(text))
-    test(not validator.mergeGroupOnly("name: x\non:\n  merge_group:\n  pull_request:\njobs:\n"))
+    assert(validator.mergeGroupOnly(text))
+    assert(not validator.mergeGroupOnly("name: x\non:\n  merge_group:\n  pull_request:\njobs:\n"))
     for _, key in ipairs({"on", "\"on\"", "'on'", "true"}) do
-        test(not validator.mergeGroupOnly("on:\n  merge_group:\njobs:\n" .. key .. ": push\n"))
+        assert(not validator.mergeGroupOnly("on:\n  merge_group:\njobs:\n" .. key .. ": push\n"))
     end
 end
 
@@ -943,14 +943,14 @@ end
 -- selection conservative rather than the last rule to match.
 function M.aMixedChangeTakesTheUnionOfItsPaths(): nil
     local jobs = jobsFor("docs/reference/language.md", "src/nupp/gpu/kernel.nupp")
-    test(jobs["docs-site"], "the documentation obligation should survive")
-    test(jobs["gpu-linux"], "the GPU obligation should survive")
+    assert(jobs["docs-site"], "the documentation obligation should survive")
+    assert(jobs["gpu-linux"], "the GPU obligation should survive")
 end
 
 function M.eachBroadJobRecordsWhyItWasSelected(): nil
     local selection = classifier().classify({})
     for _, name in ipairs(broadJobs()) do
-        test(selection.reasons[name], ("%s should record why it was selected"):format(name))
+        assert(selection.reasons[name], ("%s should record why it was selected"):format(name))
     end
 end
 
@@ -961,28 +961,28 @@ end
 function M.theCoverageMapAgreesWithTheWorkflow(): nil
     local validator = dofile(".github/scripts/validate-ci-coverage.nupp")
     local problems, jobs = validator.problems()
-    test.eq(table.concat(problems, "; "), "")
-    test(jobs > 0, "the workflow should define at least one job")
+    assert.eq(table.concat(problems, "; "), "")
+    assert(jobs > 0, "the workflow should define at least one job")
 end
 
 function M.onlyDocumentationAndSpecsAreDocsOnly(): nil
     local classifier = dofile(".github/scripts/classify-changes.nupp")
-    test.eq(classifier.docsOnly({"specs/todo/testing/ci-reliability-and-speed.md", "docs/guide.md"}), true)
-    test.eq(
+    assert.eq(classifier.docsOnly({"specs/todo/testing/ci-reliability-and-speed.md", "docs/guide.md"}), true)
+    assert.eq(
         classifier.docsOnly({
             "specs/todo/testing/ci-reliability-and-speed.md",
             "src/nupp/compiler/check.nupp"
         }),
         false
     )
-    test.eq(classifier.docsOnly({"README.md", "tests/tools/test/runnertest.lua"}), false)
-    test.eq(classifier.docsOnly({}), false)
+    assert.eq(classifier.docsOnly({"README.md", "tests/tools/test/runnertest.lua"}), false)
+    assert.eq(classifier.docsOnly({}), false)
     -- A page a suite outside the docs group reads is not documentation alone.
-    test.eq(classifier.docsOnly({"docs/learn/projects/builtins.md"}), false)
+    assert.eq(classifier.docsOnly({"docs/learn/projects/builtins.md"}), false)
     local docs = classifier.classify({"specs/todo/testing/ci-reliability-and-speed.md"})
-    test.eq(docs.jobs["linux-integration"], nil)
-    test.eq(docs.jobs["windows-integration"], nil)
-    test.eq(docs.jobs.fixpoint, nil)
+    assert.eq(docs.jobs["linux-integration"], nil)
+    assert.eq(docs.jobs["windows-integration"], nil)
+    assert.eq(docs.jobs.fixpoint, nil)
 end
 
 -- Documentation and specs reach no compiler, native, GPU or delivery job.
@@ -996,9 +996,9 @@ function M.documentationAndSpecsProvisionNoCompilerNativeGpuOrDeliveryJob(): nil
     }
     for _, paths in ipairs(changes) do
         local name = table.concat(paths, " ")
-        test(ci.docsOnly(paths), name .. " should be documentation alone")
+        assert(ci.docsOnly(paths), name .. " should be documentation alone")
         for job in pairs(ci.classify(paths).jobs) do
-            test(job == "docs-site", ("%s selects %s"):format(name, job))
+            assert(job == "docs-site", ("%s selects %s"):format(name, job))
         end
     end
 end
@@ -1033,13 +1033,13 @@ function M.eachKindOfChangeSelectsExactlyWhatCanObserveIt(): nil
         local path, also, never = entry[1], entry[2], entry[3]
         local jobs = jobsFor(path)
         for _, name in ipairs(suites) do
-            test(jobs[name], ("%s change %s should select %s"):format(kind, path, name))
+            assert(jobs[name], ("%s change %s should select %s"):format(kind, path, name))
         end
         for _, name in ipairs(also) do
-            test(jobs[name], ("%s change %s should select %s"):format(kind, path, name))
+            assert(jobs[name], ("%s change %s should select %s"):format(kind, path, name))
         end
         for _, name in ipairs(never) do
-            test(not jobs[name], ("%s change %s should not select %s"):format(kind, path, name))
+            assert(not jobs[name], ("%s change %s should not select %s"):format(kind, path, name))
         end
     end
 end
@@ -1051,7 +1051,7 @@ function M.theValidatorRefusesABoundaryWithoutTheJobsItNeeds(): nil
     local ci = classifier()
     local claimed = {["windows-integration"] = "integration-windows-arm64", fixpoint = "fixpoint"}
     local path = "src/nupp/compiler/check/callexpr.nupp"
-    test.eq(
+    assert.eq(
         #validator.boundaryProblems(
             {compiler = {path = path, requires = {"windows-integration", "fixpoint"}}},
             ci,
@@ -1060,24 +1060,24 @@ function M.theValidatorRefusesABoundaryWithoutTheJobsItNeeds(): nil
         0
     )
     local none = validator.boundaryProblems({compiler = {path = path, requires = {}}}, ci, claimed)
-    test.eq(#none, 1)
-    test(none[1]:find("requires no platform or fixpoint job", 1, true), none[1])
+    assert.eq(#none, 1)
+    assert(none[1]:find("requires no platform or fixpoint job", 1, true), none[1])
     local unselected = validator.boundaryProblems(
         {docs = {path = "docs/index.md", requires = {"fixpoint"}}},
         ci,
         claimed
     )
-    test.eq(#unselected, 1)
-    test(unselected[1]:find("does not select", 1, true), unselected[1])
+    assert.eq(#unselected, 1)
+    assert(unselected[1]:find("does not select", 1, true), unselected[1])
     local unclaimed = validator.boundaryProblems({compiler = {path = path, requires = {"fixpoint"}}}, ci, {})
-    test.eq(#unclaimed, 1)
-    test(unclaimed[1]:find("no job in ci-coverage.json provides", 1, true), unclaimed[1])
+    assert.eq(#unclaimed, 1)
+    assert(unclaimed[1]:find("no job in ci-coverage.json provides", 1, true), unclaimed[1])
     -- Every boundary the map names, and the five the plan lists, are present.
     local file = assert(io.open(".github/ci-coverage.json", "rb"))
     local text = file:read("*a")
     file:close()
     for _, name in ipairs({"compiler sources", "runtime", "native C", "toolchain", "release packaging"}) do
-        test(text:find("\"" .. name .. "\": {", 1, true), name .. " should be a boundary in ci-coverage.json")
+        assert(text:find("\"" .. name .. "\": {", 1, true), name .. " should be a boundary in ci-coverage.json")
     end
 end
 
@@ -1099,12 +1099,12 @@ function M.everyNamedGroupMemberNamesASuiteThatExists(): nil
         names[#names + 1] = name
     end
     table.sort(names)
-    test(#names > 0, "tests/groups.nupp defines no groups")
+    assert(#names > 0, "tests/groups.nupp defines no groups")
     for _, name in ipairs(names) do
         for _, member in ipairs(groups[name]) do
             if not member:find("*", 1, true) then
                 member = member:gsub("^!", "")
-                test(suites[member] == true, ("group %s names %s, which is not a suite"):format(name, member))
+                assert(suites[member] == true, ("group %s names %s, which is not a suite"):format(name, member))
             end
         end
     end
@@ -1116,7 +1116,7 @@ function M.everyGroupTheWorkflowNamesIsDefined(): nil
     local validator = dofile(".github/scripts/validate-ci-coverage.nupp")
     local problems = validator.problems()
     for _, problem in ipairs(problems) do
-        test(not problem:find("group", 1, true), problem)
+        assert(not problem:find("group", 1, true), problem)
     end
 end
 
@@ -1140,7 +1140,7 @@ function M.everyBenchmarkRunnerInputReachesTheMeasurementSurface(): nil
         "tests/fixtures/bench_fixed_records.nupp",
     }) do
         local surfaces = surfacesOf(path)
-        test(
+        assert(
             surfaces.measurement,
             ("%s can change what the benchmark runner answers, so it must select measurement"):format(path)
         )
@@ -1149,15 +1149,15 @@ end
 
 function M.aRunWithNoPathsSelectsTheGatedGroup(): nil
     local surfaces = classifier().classify({}).surfaces
-    test(surfaces.measurement, "the nightly run and a dispatch run the benchmark runner")
+    assert(surfaces.measurement, "the nightly run and a dispatch run the benchmark runner")
 end
 
 -- The budget suite compiles benchmark sources and holds what those compile to, so a
 -- benchmark edit is a change that suite can observe, not only a measurement one.
 function M.benchmarkSourcesWithBudgetsReachTheSuitesHoldingThem(): nil
     local surfacesOf = classifier().surfacesOf
-    test(surfacesOf("bench/soa.bench.nupp").tests, "perfbudgettest holds the benchmark programs' bytecode")
-    test(surfacesOf("bench/soa.bench.nupp").measurement, "a benchmark source is still a measurement input")
+    assert(surfacesOf("bench/soa.bench.nupp").tests, "perfbudgettest holds the benchmark programs' bytecode")
+    assert(surfacesOf("bench/soa.bench.nupp").measurement, "a benchmark source is still a measurement input")
 end
 
 -- The other half. A compiler change that does not touch bench code leaves the
@@ -1167,20 +1167,20 @@ end
 -- ungrouped and therefore always runs.
 function M.gatingTheRunnerSuiteDoesNotGateTheRestOfTheBenchSurface(): nil
     local surfacesOf = classifier().surfacesOf
-    test(
+    assert(
         not surfacesOf("src/nupp/compiler/vm/programgraph.nupp").measurement,
         "an ordinary compiler change should not pay for the runner suite"
     )
 
     local groups = dofile("tests/groups.nupp")
     local gated = groups["measurement"]
-    test(gated ~= nil, "the measurement group should exist")
-    test.eq(table.concat(gated, ","), "benchrunnertest", "the runner suite is the one measurement gate")
+    assert(gated ~= nil, "the measurement group should exist")
+    assert.eq(table.concat(gated, ","), "benchrunnertest", "the runner suite is the one measurement gate")
 
     for name, members in pairs(groups) do
         if name ~= "measurement" then
             for _, member in ipairs(members) do
-                test(member ~= "benchtest", ("benchtest must stay ungrouped, found in %s"):format(name))
+                assert(member ~= "benchtest", ("benchtest must stay ungrouped, found in %s"):format(name))
             end
         end
     end
@@ -1188,7 +1188,7 @@ function M.gatingTheRunnerSuiteDoesNotGateTheRestOfTheBenchSurface(): nil
     local groupsSource = io.open("tests/groups.nupp", "r")
     local groupsText = groupsSource:read("*a")
     groupsSource:close()
-    test(
+    assert(
         not groupsText:find("\"benchtest\"", 1, true),
         "benchtest is named by no group, so every broad suite run includes it"
     )
@@ -1215,21 +1215,21 @@ function M.aSuiteOnlyChangeRunsItsSuitesBesideTheGates(): nil
                 bundle = bundle + 1
             else
                 slices = slices + 1
-                test.eq(leg.jobs, 2)
-                test.eq(leg.shards, shards > 0 and 2 or 3)
-                test(not leg.select:find("bundletest", 1, true) or shards == 0, "a dealt suite leaves the slice")
+                assert.eq(leg.jobs, 2)
+                assert.eq(leg.shards, shards > 0 and 2 or 3)
+                assert(not leg.select:find("bundletest", 1, true) or shards == 0, "a dealt suite leaves the slice")
             end
         end
-        test.eq(gates, 1, platform.key .. " keeps its native gates")
-        test.eq(bundle, shards, platform.key .. " keeps every bundletest shard")
-        test.eq(slices, shards > 0 and 2 or 3)
+        assert.eq(gates, 1, platform.key .. " keeps its native gates")
+        assert.eq(bundle, shards, platform.key .. " keeps every bundletest shard")
+        assert.eq(slices, shards > 0 and 2 or 3)
         local many = {}
         for index = 1, 40 do
             many[index] = "suite" .. index .. "test"
         end
-        test.eq(#composer.changedSuites(platform, many, groups) - gates, composer.SLICE_LEGS)
-        test.eq(composer.changedSuites(platform, {"importctest"}, groups), nil, "the external corpus runs every lane")
-        test.eq(composer.changedSuites(platform, {"benchrunnertest"}, groups), nil, "measurements run every lane")
+        assert.eq(#composer.changedSuites(platform, many, groups) - gates, composer.SLICE_LEGS)
+        assert.eq(composer.changedSuites(platform, {"importctest"}, groups), nil, "the external corpus runs every lane")
+        assert.eq(composer.changedSuites(platform, {"benchrunnertest"}, groups), nil, "measurements run every lane")
     end
     -- A slice leg's selection is suite names, which every shard deals alike;
     -- the shard passes the runner only its share, never the names again.
@@ -1237,7 +1237,7 @@ function M.aSuiteOnlyChangeRunsItsSuitesBesideTheGates(): nil
     local shard = shardFile:read("*a")
     shardFile:close()
     local filter = shard:match("filters=%(%)\nfor argument in \"%$@\"; do\n(.-)\ndone")
-    test(
+    assert(
         filter and filter:find("--*) filters+=", 1, true) and filter:find("*) ;;", 1, true),
         "run-suite-shard.sh keeps only options as filters"
     )
@@ -1258,25 +1258,25 @@ function M.selectedSurfacesRunInTheirOwnLegs(): nil
         local shards: any = {}
         for _, leg in ipairs(legs) do
             if leg.surface == surface then
-                test.eq(leg.kind, plan.kind or "lane")
-                test.eq(leg.select, plan.select)
-                test.eq(leg.shards, plan.legs)
-                test(not shards[leg.shard], leg.id .. " runs once")
+                assert.eq(leg.kind, plan.kind or "lane")
+                assert.eq(leg.select, plan.select)
+                assert.eq(leg.shards, plan.legs)
+                assert(not shards[leg.shard], leg.id .. " runs once")
                 shards[leg.shard] = true
             end
         end
-        test.eq(#shards, plan.legs, surface .. " runs every shard")
+        assert.eq(#shards, plan.legs, surface .. " runs every shard")
     end
 
     for _, platform in ipairs(composer.platforms) do
         for _, leg in ipairs(composer.compose(platform, true, true)) do
-            test(not leg.surface, leg.name .. " runs only when its surface is selected")
+            assert(not leg.surface, leg.name .. " runs only when its surface is selected")
         end
         for surface, plan in pairs(wanted[platform.key]) do
             local selected = {[surface] = true}
             local full = composer.compose(platform, false, false, selected)
             owned(full, surface, plan)
-            test.eq(#full, #composer.compose(platform, false, false) + plan.legs, "no other surface's leg runs")
+            assert.eq(#full, #composer.compose(platform, false, false) + plan.legs, "no other surface's leg runs")
             owned(composer.changedSuites(platform, {"filestest"}, groups, selected), surface, plan)
         end
     end
@@ -1298,7 +1298,7 @@ function M.suiteDependenciesKeepLiteralImportsInEveryQuoteForm(): nil
             ["tests/compiler/pe/pepublishtest.lua"] = "return require('a.readertest')",
         }
         local reached = policy.suitesReached({path}, suites)
-        test.eq(table.concat(reached, " "), "leaftest pepublishtest readertest", literal)
+        assert.eq(table.concat(reached, " "), "leaftest pepublishtest readertest", literal)
     end
 end
 
@@ -1336,22 +1336,22 @@ function M.rewriteEditsSelectOnlyTheAffectedSuites(): nil
         "specs/design/planning/rewrite-core/compiler-reset.md",
     }
     for _, selection in ipairs({policy.select({source}), policy.select(paths)}) do
-        test(not selection.all and not selection.fixpoint and #selection.groups == 0)
-        test.eq(table.concat(selection.suites, ","), "firstedittest")
+        assert(not selection.all and not selection.fixpoint and #selection.groups == 0)
+        assert.eq(table.concat(selection.suites, ","), "firstedittest")
     end
-    test.eq(table.concat(policy.select({source, ledger}).suites, ","), "firstedittest,nogclibrarytest")
-    test(policy.select({ledger}).all)
-    test(policy.select({source, "src/nupp/compiler/check/callexpr.nupp"}).all)
-    test(policy.select({source, "src/compiler/init.nupp"}).all)
-    test(policy.select({source, "tests/tools/packaging/bootstraptest.nupp"}).all)
-    test(policy.select({"bench/first-edit/README.md"}).inspect)
+    assert.eq(table.concat(policy.select({source, ledger}).suites, ","), "firstedittest,nogclibrarytest")
+    assert(policy.select({ledger}).all)
+    assert(policy.select({source, "src/nupp/compiler/check/callexpr.nupp"}).all)
+    assert(policy.select({source, "src/compiler/init.nupp"}).all)
+    assert(policy.select({source, "tests/tools/packaging/bootstraptest.nupp"}).all)
+    assert(policy.select({"bench/first-edit/README.md"}).inspect)
 end
 
 function M.localBatchSelectionUsesTheCiSurfaceUnion(): nil
     local localPolicy = dofile("scripts/test-selection.nupp")
-    test(localPolicy.select({"src/nupp/compiler/check/callexpr.nupp"}).all)
-    test(localPolicy.select({"some/new/place"}).all)
-    test(localPolicy.select({"some/new/style.css"}).all)
+    assert(localPolicy.select({"src/nupp/compiler/check/callexpr.nupp"}).all)
+    assert(localPolicy.select({"some/new/place"}).all)
+    assert(localPolicy.select({"some/new/style.css"}).all)
     -- A suite-only change runs those suites and the suites that require or
     -- load them; anything else beside it keeps the broad run.
     local suites = {
@@ -1366,32 +1366,32 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion(): nil
         ["tests/tools/test/testcachetest.nupp"] = "return {}",
     }
     local one = localPolicy.select({"tests/stdlib/serde/serdetest.nupp"}, suites)
-    test(not one.all and #one.groups == 0)
-    test.eq(table.concat(one.suites, ","), "cichangeclassifiertest,serdetest,testcachetest")
+    assert(not one.all and #one.groups == 0)
+    assert.eq(table.concat(one.suites, ","), "cichangeclassifiertest,serdetest,testcachetest")
     local required = localPolicy.select({"tests/integration/reload/hotreloadtest.nupp"}, suites)
-    test.eq(
+    assert.eq(
         table.concat(required.suites, ","),
         "cichangeclassifiertest,hotreloadguaranteetest,hotreloadtest,loadtest,testcachetest"
     )
-    test(localPolicy.select({"tests/stdlib/serde/serdetest.nupp", "tests/helpers/paths.nupp"}, suites).all)
-    test(localPolicy.select({"tests/stdlib/serde/gonetest.lua"}, suites).all)
+    assert(localPolicy.select({"tests/stdlib/serde/serdetest.nupp", "tests/helpers/paths.nupp"}, suites).all)
+    assert(localPolicy.select({"tests/stdlib/serde/gonetest.lua"}, suites).all)
     -- A `.nupp` suite is a suite file too, required by its module name.
     suites["tests/integration/runtime/handlerordertest.nupp"] = "return {}"
     local typed = localPolicy.select({"tests/integration/runtime/handlerordertest.nupp"}, suites)
-    test.eq(table.concat(typed.suites, ","), "cichangeclassifiertest,handlerordertest,testcachetest")
+    assert.eq(table.concat(typed.suites, ","), "cichangeclassifiertest,handlerordertest,testcachetest")
     local batch = localPolicy.select({"docs/learn/language/types.md", "src/nupp/compiler/check/callexpr.nupp"})
-    test(batch.all and batch.fixpoint)
+    assert(batch.all and batch.fixpoint)
     local prose = localPolicy.select({"docs/learn/language/types.md", "src/nupp/tools/doc/theme.css"})
-    test(prose.inspect and not prose.all and #prose.groups == 0)
+    assert(prose.inspect and not prose.all and #prose.groups == 0)
     local measurement = localPolicy.select({"bench/serde-spike/matrix.lua"})
-    test.eq(measurement.groups[1], "measurement")
-    test.eq(measurement.suites[1], "benchtest")
+    assert.eq(measurement.groups[1], "measurement")
+    assert.eq(measurement.suites[1], "benchtest")
     local codec = localPolicy.select({"bench/compression/throughput.nupp", "src/nupp/compression/contracts.nupp"})
-    test(codec.all)
-    test.eq(#codec.excludeGroups, 0)
-    test.eq(table.concat(batch.excludeGroups, ","), "measurement")
-    test.eq(#localPolicy.select({"some/new/place"}).excludeGroups, 0)
-    test.eq(#localPolicy.select({}).groups, 0)
+    assert(codec.all)
+    assert.eq(#codec.excludeGroups, 0)
+    assert.eq(table.concat(batch.excludeGroups, ","), "measurement")
+    assert.eq(#localPolicy.select({"some/new/place"}).excludeGroups, 0)
+    assert.eq(#localPolicy.select({}).groups, 0)
 end
 
 return M

@@ -1,4 +1,4 @@
-local test = require("assert")
+import assert
 
 local M = {}
 
@@ -42,13 +42,13 @@ function M.aComparedSubstringAnswersAsTheStringDoes(): nil
             for j = -7, 7 do
                 for _, other in ipairs({"", "a", "b", "ab", "ab\0cb", "\0c", "ab\0", "2", "1.5", 2, false, {}}) do
                     local expected = equal(sub(subject, i, j), other)
-                    test.eq(sub(subject, i, j) == other, expected, "on the left")
-                    test.eq(other == sub(subject, i, j), expected, "on the right")
-                    test.eq(sub(subject, i, j) ~= other, not expected, "not equal")
+                    assert.eq(sub(subject, i, j) == other, expected, "on the left")
+                    assert.eq(other == sub(subject, i, j), expected, "on the right")
+                    assert.eq(sub(subject, i, j) ~= other, not expected, "not equal")
                 end
             end
             local rest = sub(subject, i)
-            test(sub(subject, i) == rest, "to the end")
+            assert(sub(subject, i) == rest, "to the end")
         end
     end
     local calls: integer = 0
@@ -58,11 +58,11 @@ function M.aComparedSubstringAnswersAsTheStringDoes(): nil
         return calls
     end
 
-    test.eq(sub("abc", following(), 3) == "abc", true, "a call in the arguments")
-    test.eq("c" ~= sub("abc", following() + 1, following()), false, "calls on the right")
-    test.eq(calls, 3, "each argument is evaluated once")
+    assert.eq(sub("abc", following(), 3) == "abc", true, "a call in the arguments")
+    assert.eq("c" ~= sub("abc", following() + 1, following()), false, "calls on the right")
+    assert.eq(calls, 3, "each argument is evaluated once")
     local none: any = nil
-    test.eq(sub(text, 1, 1) == none, false, "nil is no string")
+    assert.eq(sub(text, 1, 1) == none, false, "nil is no string")
     if sub(text, 2, 2) ~= "b" then
         error("a condition reads it")
     end
@@ -73,8 +73,8 @@ function M.aComparedSubstringAnswersAsTheStringDoes(): nil
         end)
     end
 
-    test(contains(failed(none, 1), "bad argument #1 to 'sub'"), "a subject that is no string")
-    test(contains(failed(text, "x"), "bad argument #2 to 'sub'"), "a position that is no number")
+    assert(contains(failed(none, 1), "bad argument #1 to 'sub'"), "a subject that is no string")
+    assert(contains(failed(text, "x"), "bad argument #2 to 'sub'"), "a position that is no number")
 end
 
 function M.indexFindsTheFirstOccurrenceFromInit(): nil

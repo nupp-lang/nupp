@@ -76,7 +76,7 @@ conformance.case(
     "handlers-and-staging#frames-virtualize-by-construction",
     "handlers index slots by static operands",
     function(): nil
-        assert(handlersHold("(frame, regs, fieldA(pc)"), "slots are read by static operand")
+        assert(handlersHold("(frame, regs, fields.fieldA(pc)"), "slots are read by static operand")
     end
 )
 

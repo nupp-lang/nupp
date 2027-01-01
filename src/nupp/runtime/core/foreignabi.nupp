@@ -1,7 +1,7 @@
 -- Direct upstream libffi C API. This module owns no Nupp values. The caller
 -- roots its arguments and owns the stable signature storage through the call.
 -- The artifact carries the verified upstream library, never a system fallback.
-const native = require("nupp.runtime.vm.intrinsics")
+import nupp.runtime.vm.intrinsics
 
 cdef function ffi_get_default_abi(): uint32 from"@/lib/libnuppffi"
 cdef function ffi_get_closure_size(): uint64 from"@/lib/libnuppffi"
@@ -90,7 +90,7 @@ local function letter(r: Reader*): uint64
         if r.at >= r.limit then
             error("foreign call: its signature is incomplete")
         end
-        return native.word(native.load8(native.pointer(r.bytes), r.at))
+        return intrinsics.word(intrinsics.load8(intrinsics.pointer(r.bytes), r.at))
     end
 end
 
@@ -101,12 +101,12 @@ export function after(source: voidptr, at: int64, limit: int64): int64
     if at >= limit then
         error("foreign call: its signature is incomplete")
     end
-    if native.word(native.load8(source, at)) ~= STRUCT then
+    if intrinsics.word(intrinsics.load8(source, at)) ~= STRUCT then
         return next
     end
     local depth: int64 = 1
     while next < limit and depth > 0 do
-        local code = native.word(native.load8(source, next))
+        local code = intrinsics.word(intrinsics.load8(source, next))
         if code == STRUCT then
             depth = depth + 1
         elseif code == END_STRUCT then
@@ -130,27 +130,27 @@ local function node(r: Reader*, promoted: boolean): uint64
     @unsafe do
         local code = letter(r)
         r.at = r.at + 1
-        local result = native.pointer(r.nodes)
-        r.nodes = r.nodes + native.word(TYPE_BYTES)
-        native.store64(result, 0, 0ULL)
-        native.store64(result, 8, 0ULL)
-        native.store64(result, 16, 0ULL)
+        local result = intrinsics.pointer(r.nodes)
+        r.nodes = r.nodes + intrinsics.word(TYPE_BYTES)
+        intrinsics.store64(result, 0, 0ULL)
+        intrinsics.store64(result, 8, 0ULL)
+        intrinsics.store64(result, 16, 0ULL)
         if code == STRUCT then
             local count: int64 = 0
             local at = r.at
-            while at < r.limit and native.word(native.load8(native.pointer(r.bytes), at)) ~= END_STRUCT do
+            while at < r.limit and intrinsics.word(intrinsics.load8(intrinsics.pointer(r.bytes), at)) ~= END_STRUCT do
                 count = count + 1
-                at = after(native.pointer(r.bytes), at, r.limit)
+                at = after(intrinsics.pointer(r.bytes), at, r.limit)
             end
             if count == 0 or at >= r.limit then
                 error("foreign call: its struct signature is empty or incomplete")
             end
-            local elements = native.pointer(r.elements)
-            r.elements = r.elements + native.word((count + 1) * WORD)
-            native.store64(elements, count * WORD, 0ULL)
-            native.store32(result, 8, 0x000d0000)
-            native.store64(result, 16, native.address(elements))
-            return native.address(result)
+            local elements = intrinsics.pointer(r.elements)
+            r.elements = r.elements + intrinsics.word((count + 1) * WORD)
+            intrinsics.store64(elements, count * WORD, 0ULL)
+            intrinsics.store32(result, 8, 0x000d0000)
+            intrinsics.store64(result, 16, intrinsics.address(elements))
+            return intrinsics.address(result)
         end
         local size: uint64 = 8ULL
         local kind: uint64 = 0ULL
@@ -187,9 +187,9 @@ local function node(r: Reader*, promoted: boolean): uint64
         if promoted and kind >= 5ULL and kind <= 8ULL then
             kind, size = 10ULL, 4ULL
         end
-        native.store64(result, 0, size)
-        native.store32(result, 8, native.index(size | (kind << 16ULL)))
-        return native.address(result)
+        intrinsics.store64(result, 0, size)
+        intrinsics.store32(result, 8, intrinsics.index(size | (kind << 16ULL)))
+        return intrinsics.address(result)
     end
 end
 
@@ -200,28 +200,28 @@ local function readType(r: Reader*, promoted: boolean): uint64
         local root = node(r, promoted)
         local current = root
         local depth: int64 = 0
-        local stack = native.pointer(r.stack)
-        local pending = native.load32(native.pointer(current), 8) >> 16 == 13
+        local stack = intrinsics.pointer(r.stack)
+        local pending = intrinsics.load32(intrinsics.pointer(current), 8) >> 16 == 13
         while pending or depth > 0 do
             if pending then
                 if depth >= MAX_DEPTH then
                     error("foreign call: its struct signature is too deep")
                 end
-                local frame = native.offset(stack, depth * 16)
-                native.store64(frame, 0, current)
-                native.storeIndex(frame, 8, 0)
+                local frame = intrinsics.offset(stack, depth * 16)
+                intrinsics.store64(frame, 0, current)
+                intrinsics.storeIndex(frame, 8, 0)
                 depth = depth + 1
                 current = node(r, false)
-                pending = native.load32(native.pointer(current), 8) >> 16 == 13
+                pending = intrinsics.load32(intrinsics.pointer(current), 8) >> 16 == 13
             else
-                if native.load32(native.pointer(current), 8) >> 16 == 0 then
+                if intrinsics.load32(intrinsics.pointer(current), 8) >> 16 == 0 then
                     error("foreign call: a struct member is void")
                 end
-                local frame = native.offset(stack, (depth - 1) * 16)
-                local parent = native.load64(frame, 0)
-                local index = native.loadIndex(frame, 8)
-                local elements = native.loadPointer(native.pointer(parent), 16)
-                native.store64(elements, index * WORD, current)
+                local frame = intrinsics.offset(stack, (depth - 1) * 16)
+                local parent = intrinsics.load64(frame, 0)
+                local index = intrinsics.loadIndex(frame, 8)
+                local elements = intrinsics.loadPointer(intrinsics.pointer(parent), 16)
+                intrinsics.store64(elements, index * WORD, current)
                 index = index + 1
                 if letter(r) == END_STRUCT then
                     r.at = r.at + 1
@@ -229,9 +229,9 @@ local function readType(r: Reader*, promoted: boolean): uint64
                     current = parent
                     pending = false
                 else
-                    native.storeIndex(frame, 8, index)
+                    intrinsics.storeIndex(frame, 8, index)
                     current = node(r, false)
-                    pending = native.load32(native.pointer(current), 8) >> 16 == 13
+                    pending = intrinsics.load32(intrinsics.pointer(current), 8) >> 16 == 13
                 end
             end
         end
@@ -244,15 +244,15 @@ end
 export function prepare(workspace: voidptr, source: voidptr, length: int64, count: int64): uint64
     local reader = Reader(0ULL, 0, 0, 0ULL, 0ULL, 0ULL, 0, 0)
     local workBytes = bytes(length, count)
-    local nodes = native.offset(workspace, answer(count) + WORD)
+    local nodes = intrinsics.offset(workspace, answer(count) + WORD)
     @unsafe do
         local r = reader as Reader*
-        r.bytes = native.address(source)
+        r.bytes = intrinsics.address(source)
         r.limit = length
-        r.nodes = native.address(nodes)
-        r.elements = native.address(native.offset(nodes, length * TYPE_BYTES))
-        r.stack = native.address(native.offset(workspace, workBytes - PARSER_STACK_BYTES))
-        local result = native.pointer(readType(r, false))
+        r.nodes = intrinsics.address(nodes)
+        r.elements = intrinsics.address(intrinsics.offset(nodes, length * TYPE_BYTES))
+        r.stack = intrinsics.address(intrinsics.offset(workspace, workBytes - PARSER_STACK_BYTES))
+        local result = intrinsics.pointer(readType(r, false))
         local fixed: int64 = count
         local variadic = false
         local index: int64 = 0
@@ -267,11 +267,11 @@ export function prepare(workspace: voidptr, source: voidptr, length: int64, coun
                 if index >= count then
                     error("foreign call: its argument count differs")
                 end
-                local argument = native.pointer(readType(r, variadic))
-                if native.load32(argument, 8) >> 16 == 0 then
+                local argument = intrinsics.pointer(readType(r, variadic))
+                if intrinsics.load32(argument, 8) >> 16 == 0 then
                     error("foreign call: an argument is void")
                 end
-                native.store64(workspace, CIF_BYTES + index * WORD, native.address(argument))
+                intrinsics.store64(workspace, CIF_BYTES + index * WORD, intrinsics.address(argument))
                 index = index + 1
             end
         end
@@ -280,12 +280,12 @@ export function prepare(workspace: voidptr, source: voidptr, length: int64, coun
         end
         local abi = ffi_get_default_abi()
         local status: int32 = 0
-        local types = native.offset(workspace, CIF_BYTES)
+        local types = intrinsics.offset(workspace, CIF_BYTES)
         -- shortcut: core numeric width casts are not lowered yet; use checked
         -- scalar casts when that lowering exists. Bounds were checked above;
         -- these exact-width fields preserve the C API's unsigned-int ABI.
-        native.store32(r, native.fieldOffset<Reader>("fixed"), fixed)
-        native.store32(r, native.fieldOffset<Reader>("total"), count)
+        intrinsics.store32(r, intrinsics.fieldOffset<Reader>("fixed"), fixed)
+        intrinsics.store32(r, intrinsics.fieldOffset<Reader>("total"), count)
         if variadic then
             status = ffi_prep_cif_var(workspace, abi, r.fixed, r.total, result, types)
         else
@@ -294,13 +294,13 @@ export function prepare(workspace: voidptr, source: voidptr, length: int64, coun
         if status ~= 0 then
             error("foreign call: libffi refused its signature")
         end
-        return native.address(result)
+        return intrinsics.address(result)
     end
 end
 
 export function invoke(workspace: voidptr, fn: uint64, result: voidptr, count: int64): nil
     @unsafe do
-        ffi_call(workspace, native.pointer(fn), result, native.offset(workspace, arguments(count)))
+        ffi_call(workspace, intrinsics.pointer(fn), result, intrinsics.offset(workspace, arguments(count)))
     end
 end
 
@@ -326,77 +326,77 @@ export function collector(words: int64, dispatcher: voidptr, head: voidptr): uin
     local workBytes = bytes(length, 3)
     @unsafe do
         local thread = pthread_self()
-        local previous = native.load64(head, 0)
+        local previous = intrinsics.load64(head, 0)
         local known = previous
         while known ~= 0ULL do
-            local entry = native.pointer(known)
-            if native.load64(entry, CLOSURE_WORDS) == native.word(words)
-                and native.load64(entry, CLOSURE_THREAD) == thread
-                and native.load64(entry, CLOSURE_CODE) ~= 0ULL
+            local entry = intrinsics.pointer(known)
+            if intrinsics.load64(entry, CLOSURE_WORDS) == intrinsics.word(words)
+                and intrinsics.load64(entry, CLOSURE_THREAD) == thread
+                and intrinsics.load64(entry, CLOSURE_CODE) ~= 0ULL
             then
                 return known
             end
-            known = native.load64(entry, CLOSURE_NEXT)
+            known = intrinsics.load64(entry, CLOSURE_NEXT)
         end
-        local registration = malloc(native.word(CLOSURE_BYTES + workBytes + length))
-        if native.address(registration) == 0ULL then
+        local registration = malloc(intrinsics.word(CLOSURE_BYTES + workBytes + length))
+        if intrinsics.address(registration) == 0ULL then
             error("foreign collector: allocation failed")
         end
         -- Publish ownership before any operation that can raise. Even a
         -- caught preparation failure is reclaimed with the entry's services.
-        native.store64(registration, CLOSURE_NEXT, previous)
-        native.store64(registration, CLOSURE_ALLOCATION, 0ULL)
-        native.store64(registration, CLOSURE_CODE, 0ULL)
-        native.store64(registration, CLOSURE_WORDS, native.word(words))
-        native.store64(registration, CLOSURE_THREAD, thread)
-        native.store64(registration, CLOSURE_FAILED, 0ULL)
-        native.store64(head, 0, native.address(registration))
-        local workspace = native.offset(registration, CLOSURE_BYTES)
-        local descriptor = native.offset(workspace, workBytes)
-        native.store8(descriptor, 0, 0x75ULL)
+        intrinsics.store64(registration, CLOSURE_NEXT, previous)
+        intrinsics.store64(registration, CLOSURE_ALLOCATION, 0ULL)
+        intrinsics.store64(registration, CLOSURE_CODE, 0ULL)
+        intrinsics.store64(registration, CLOSURE_WORDS, intrinsics.word(words))
+        intrinsics.store64(registration, CLOSURE_THREAD, thread)
+        intrinsics.store64(registration, CLOSURE_FAILED, 0ULL)
+        intrinsics.store64(head, 0, intrinsics.address(registration))
+        local workspace = intrinsics.offset(registration, CLOSURE_BYTES)
+        local descriptor = intrinsics.offset(workspace, workBytes)
+        intrinsics.store8(descriptor, 0, 0x75ULL)
         local at: int64 = 1
         local index: int64 = 0
         while index < 2 do
-            native.store8(descriptor, at, STRUCT)
+            intrinsics.store8(descriptor, at, STRUCT)
             at = at + 1
             local word: int64 = 0
             while word < words do
-                native.store8(descriptor, at, 0x4cULL)
+                intrinsics.store8(descriptor, at, 0x4cULL)
                 at, word = at + 1, word + 1
             end
-            native.store8(descriptor, at, END_STRUCT)
+            intrinsics.store8(descriptor, at, END_STRUCT)
             at, index = at + 1, index + 1
         end
-        native.store8(descriptor, at, 0x70ULL)
+        intrinsics.store8(descriptor, at, 0x70ULL)
         local _ = prepare(workspace, descriptor, length, 3)
         -- Publish the callable pointer only after the whole entry is ready.
         -- A caught setup failure must not make a later request reuse it.
-        local codeSlot = native.offset(workspace, answer(3))
+        local codeSlot = intrinsics.offset(workspace, answer(3))
         local closure = ffi_closure_alloc(ffi_get_closure_size(), codeSlot)
-        if native.address(closure) == 0ULL then
+        if intrinsics.address(closure) == 0ULL then
             error("foreign collector: executable closure allocation failed")
         end
-        native.store64(registration, CLOSURE_ALLOCATION, native.address(closure))
+        intrinsics.store64(registration, CLOSURE_ALLOCATION, intrinsics.address(closure))
         -- Closure signatures need no ffi_call scalar argument slots. Reuse
         -- that storage for the NUL-ended pthread_self lookup name.
-        local symbol = native.offset(workspace, scalars(3))
-        native.store64(symbol, 0, 0x5f64616572687470ULL)
-        native.store64(symbol, 8, 0x666c6573ULL)
-        local process = dlopen(native.pointer(0ULL), 2)
-        if native.address(process) == 0ULL then
+        local symbol = intrinsics.offset(workspace, scalars(3))
+        intrinsics.store64(symbol, 0, 0x5f64616572687470ULL)
+        intrinsics.store64(symbol, 8, 0x666c6573ULL)
+        local process = dlopen(intrinsics.pointer(0ULL), 2)
+        if intrinsics.address(process) == 0ULL then
             error("foreign collector: process lookup failed")
         end
         local self = dlsym(process, symbol)
         local _ = dlclose(process)
-        native.store64(registration, CLOSURE_SELF, native.address(self))
-        local code = native.loadPointer(codeSlot, 0)
-        if native.address(self) == 0ULL
+        intrinsics.store64(registration, CLOSURE_SELF, intrinsics.address(self))
+        local code = intrinsics.loadPointer(codeSlot, 0)
+        if intrinsics.address(self) == 0ULL
             or ffi_prep_closure_loc(closure, workspace, dispatcher, registration, code) ~= 0
         then
             error("foreign collector: libffi refused its entry")
         end
-        native.store64(registration, CLOSURE_CODE, native.address(code))
-        return native.address(registration)
+        intrinsics.store64(registration, CLOSURE_CODE, intrinsics.address(code))
+        return intrinsics.address(registration)
     end
 end
 
@@ -404,12 +404,12 @@ export function failed(head: uint64): boolean
     local next = head
     local refused = false
     while next ~= 0ULL do
-        local registration = native.pointer(next)
-        if native.load64(registration, CLOSURE_FAILED) ~= 0ULL then
+        local registration = intrinsics.pointer(next)
+        if intrinsics.load64(registration, CLOSURE_FAILED) ~= 0ULL then
             refused = true
-            native.store64(registration, CLOSURE_FAILED, 0ULL)
+            intrinsics.store64(registration, CLOSURE_FAILED, 0ULL)
         end
-        next = native.load64(registration, CLOSURE_NEXT)
+        next = intrinsics.load64(registration, CLOSURE_NEXT)
     end
 
     return refused
@@ -419,10 +419,10 @@ export function close(head: uint64): nil
     local next = head
     @unsafe do
         while next ~= 0ULL do
-            local registration = native.pointer(next)
-            next = native.load64(registration, CLOSURE_NEXT)
-            local allocation = native.loadPointer(registration, CLOSURE_ALLOCATION)
-            if native.address(allocation) ~= 0ULL then
+            local registration = intrinsics.pointer(next)
+            next = intrinsics.load64(registration, CLOSURE_NEXT)
+            local allocation = intrinsics.loadPointer(registration, CLOSURE_ALLOCATION)
+            if intrinsics.address(allocation) ~= 0ULL then
                 ffi_closure_free(allocation)
             end
             free(registration)

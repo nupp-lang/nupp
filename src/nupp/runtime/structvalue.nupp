@@ -1,7 +1,7 @@
 @!internal
+import bytes._representation
 
-local representation = require("bytes._representation")
 return assert(
-    representation.structs,
+    _representation.structs,
     "nupp.runtime.structvalue: the target memory representation has no structs implementation"
 )

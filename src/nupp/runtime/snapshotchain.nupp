@@ -377,128 +377,128 @@ export record Chain
 
     -- A chain for each worker the last capture has.
     @private _workers: {[integer]: Chain} = {}
+end
 
-    --- A chain that has no capture yet.
-    function empty(): Chain
-        return Chain()
+--- A chain that has no capture yet.
+function Chain.empty(): Chain
+    return Chain()
+end
+
+--- Whether `capture` needs none before it, so that a chain may start with it.
+function Chain.starts(capture: Capture): boolean
+    if capture.graph ~= nil then
+        return true
     end
-
-    --- Whether `capture` needs none before it, so that a chain may start with it.
-    function starts(capture: Capture): boolean
-        if capture.graph ~= nil then
-            return true
-        end
-        for _, worker in pairs(capture.workers or {}) do
-            if not Chain.starts(unpack(worker)) then
-                return false
-            end
-        end
-
-        return u32at(assert(capture.written), 1) & FULL ~= 0
-    end
-
-    --- Takes in the next capture.
-    --- @raises string when it is not whole, or goes on from captures this chain lacks
-    function add(self, capture: Capture): nil
-        local graph = capture.graph
-        if graph ~= nil then
-            self._graph = graph
-            self._bodies, self._identities, self._workers = {}, {}, {}
-
-            return
-        end
-        local written = assert(capture.written)
-        local flags = u32at(written, 1)
-        if flags & FULL ~= 0 then
-            self._bodies, self._identities = {}, {}
-        elseif self._graph ~= nil or self._root == "" then
-            error("snapshot: a capture of changes needs the full one it goes on from", 0)
-        end
-        self._graph = nil
-        self._digest, self._schemas = assert(capture.digest), assert(capture.schemas)
-        if flags & ROOT_OBJECT ~= 0 then
-            self._root = "\1" .. written:sub(9, 12)
-        else
-            self._root = "\0" .. written:sub(9, 16)
-        end
-        takeEntries(self._bodies, self._identities, written)
-        local given = capture.workers or {}
-        for key in pairs(self._workers) do
-            if given[key] == nil then
-                self._workers[key] = nil
-            end
-        end
-        for key, worker in pairs(given) do
-            if self._workers[key] == nil then
-                self._workers[key] = Chain.empty()
-            end
-            assert(self._workers[key]):add(unpack(worker))
+    for _, worker in pairs(capture.workers or {}) do
+        if not Chain.starts(unpack(worker)) then
+            return false
         end
     end
 
-    --- The checkpoint of the last capture, and the identities of its objects in their
-    --- order, `IDENTITY_BYTES` each; no identities for one that was not recorded.
-    --- `join` is needed where the program has dedicated workers.
-    function checkpoint(self, checksum: Checksum, join: JoinTask?): (string, string)
-        local graph = self._graph
-        if graph ~= nil then
-            return graph, ""
-        end
-        assert(self._root ~= "", "snapshot: a chain needs a capture")
-        local workers = self._workers
+    return u32at(assert(capture.written), 1) & FULL ~= 0
+end
 
-        local function task(body: string): string
-            -- The kind, then the resource's kind and its descriptor with their lengths.
-            local at = 10 + #RECORDED_TASK
-            local chain = workers[u32at(body, at)]
-            if chain == nil or join == nil then
-                error("snapshot: a recorded capture lacks a worker's", 0)
-            end
-            local continuation, identities = chain:checkpoint(checksum, join)
-            local kind, descriptor = join(body:sub(at + 4), continuation, identities)
+--- Takes in the next capture.
+--- @raises string when it is not whole, or goes on from captures this chain lacks
+function Chain.add(self, capture: Capture): nil
+    local graph = capture.graph
+    if graph ~= nil then
+        self._graph = graph
+        self._bodies, self._identities, self._workers = {}, {}, {}
 
-            return body:sub(1, 1) .. lengthy(kind) .. lengthy(descriptor)
-        end
-
-        local w = Writer(
-            bodies = self._bodies,
-            schemas = self._schemas,
-            order = {},
-            places = {},
-            texts = {},
-            keys = {},
-            shapes = {},
-            used = {},
-            parts = {},
-            task = task,
-            legacy = false,
-            executable = false
-        )
-        local _ = reference(w, self._root, 1)
-        local root = w.parts[1]
-        w.parts = {}
-        -- Where each string is among the parts, for the ones a later table has as a
-        -- key.
-        local strings: {[integer]: integer} = {}
-        local identities: {string} = {}
-        local place: integer = 1
-        while place <= #w.order do
-            local id = w.order[place]
-            local body = assert(self._bodies[id])
-            if body:byte(1) == KIND_STR then
-                strings[place - 1] = #w.parts + 1
-            end
-            object(w, body)
-            identities[place] = assert(self._identities[id])
-            place += 1
-        end
-        for key, _ in pairs(w.keys) do
-            local at = strings[key]
-            if at ~= nil then
-                w.parts[at] = "\1\1" .. w.parts[at]:sub(3)
-            end
-        end
-
-        return framed(w, root, self._digest, checksum), table.concat(identities)
+        return
     end
+    local written = assert(capture.written)
+    local flags = u32at(written, 1)
+    if flags & FULL ~= 0 then
+        self._bodies, self._identities = {}, {}
+    elseif self._graph ~= nil or self._root == "" then
+        error("snapshot: a capture of changes needs the full one it goes on from", 0)
+    end
+    self._graph = nil
+    self._digest, self._schemas = assert(capture.digest), assert(capture.schemas)
+    if flags & ROOT_OBJECT ~= 0 then
+        self._root = "\1" .. written:sub(9, 12)
+    else
+        self._root = "\0" .. written:sub(9, 16)
+    end
+    takeEntries(self._bodies, self._identities, written)
+    local given = capture.workers or {}
+    for key in pairs(self._workers) do
+        if given[key] == nil then
+            self._workers[key] = nil
+        end
+    end
+    for key, worker in pairs(given) do
+        if self._workers[key] == nil then
+            self._workers[key] = Chain.empty()
+        end
+        assert(self._workers[key]):add(unpack(worker))
+    end
+end
+
+--- The checkpoint of the last capture, and the identities of its objects in their
+--- order, `IDENTITY_BYTES` each; no identities for one that was not recorded.
+--- `join` is needed where the program has dedicated workers.
+function Chain.checkpoint(self, checksum: Checksum, join: JoinTask?): (string, string)
+    local graph = self._graph
+    if graph ~= nil then
+        return graph, ""
+    end
+    assert(self._root ~= "", "snapshot: a chain needs a capture")
+    local workers = self._workers
+
+    local function task(body: string): string
+        -- The kind, then the resource's kind and its descriptor with their lengths.
+        local at = 10 + #RECORDED_TASK
+        local chain = workers[u32at(body, at)]
+        if chain == nil or join == nil then
+            error("snapshot: a recorded capture lacks a worker's", 0)
+        end
+        local continuation, identities = chain:checkpoint(checksum, join)
+        local kind, descriptor = join(body:sub(at + 4), continuation, identities)
+
+        return body:sub(1, 1) .. lengthy(kind) .. lengthy(descriptor)
+    end
+
+    local w = Writer(
+        bodies = self._bodies,
+        schemas = self._schemas,
+        order = {},
+        places = {},
+        texts = {},
+        keys = {},
+        shapes = {},
+        used = {},
+        parts = {},
+        task = task,
+        legacy = false,
+        executable = false
+    )
+    local _ = reference(w, self._root, 1)
+    local root = w.parts[1]
+    w.parts = {}
+    -- Where each string is among the parts, for the ones a later table has as a
+    -- key.
+    local strings: {[integer]: integer} = {}
+    local identities: {string} = {}
+    local place: integer = 1
+    while place <= #w.order do
+        local id = w.order[place]
+        local body = assert(self._bodies[id])
+        if body:byte(1) == KIND_STR then
+            strings[place - 1] = #w.parts + 1
+        end
+        object(w, body)
+        identities[place] = assert(self._identities[id])
+        place += 1
+    end
+    for key, _ in pairs(w.keys) do
+        local at = strings[key]
+        if at ~= nil then
+            w.parts[at] = "\1\1" .. w.parts[at]:sub(3)
+        end
+    end
+
+    return framed(w, root, self._digest, checksum), table.concat(identities)
 end

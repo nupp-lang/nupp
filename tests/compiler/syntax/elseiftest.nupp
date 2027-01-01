@@ -1,6 +1,7 @@
+import assert
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
-local testAssert = require("assert")
 -- else-if: an `else` containing one unannotated `if`, or two mutually exclusive
 -- literal tests of one local, are an `elseif` chain written longhand.
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -17,7 +18,7 @@ local sharedEnv = envMod.new(".")
 
 local function lint(src: any, opts: any): any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    assert.eq(#result.errors, 0, "syntax errors in test source")
     local diags = places.seen(check.check(result, "test.nupp", sharedEnv, opts or {}), src)
     local found = {}
     for _, diag in ipairs(diags) do
@@ -31,8 +32,8 @@ end
 
 local function assertFlagged(src: any, label: any): any
     local found = lint(src)
-    testAssert.eq(#found, 1, (label or "expected one report") .. "\n" .. src)
-    testAssert.eq(found[1].lint, "else-if", "lint name")
+    assert.eq(#found, 1, (label or "expected one report") .. "\n" .. src)
+    assert.eq(found[1].lint, "else-if", "lint name")
     return found[1]
 end
 
@@ -87,16 +88,16 @@ local M = {}
 
 function M.flagsAnElseContainingOnlyAnIf(): nil
     local at = assertFlagged(CHAIN)
-    testAssert.eq(at.line, 3, "reports at else")
-    testAssert.eq(at.severity, "warning", "style lints warn by default")
-    testAssert.eq(at.help, "replace else followed by if with elseif", "carries a fix direction")
+    assert.eq(at.line, 3, "reports at else")
+    assert.eq(at.severity, "warning", "style lints warn by default")
+    assert.eq(at.help, "replace else followed by if with elseif", "carries a fix direction")
 end
 
 function M.offersAMachineApplicableFix(): nil
     local at = assertFlagged(CHAIN)
-    testAssert.eq(#(at.fixes or {}), 1, "one unambiguous rewrite")
+    assert.eq(#(at.fixes or {}), 1, "one unambiguous rewrite")
     local fix = at.fixes[1]
-    testAssert.eq(fix.title, "write `elseif`", "names the rewrite")
+    assert.eq(fix.title, "write `elseif`", "names the rewrite")
     local rewritten = applyFix(CHAIN, fix)
     assert(rewritten:find("elseif%s+second then"), "joins the condition to elseif")
     assertQuiet(rewritten, "the rewritten source has no else-if lint")
@@ -104,8 +105,8 @@ end
 
 function M.flagsAdjacentMutuallyExclusiveConditions(): nil
     local at = assertFlagged(ADJACENT)
-    testAssert.eq(at.line, 5, "reports at the second if")
-    testAssert.eq(
+    assert.eq(at.line, 5, "reports at the second if")
+    assert.eq(
         at.help,
         "replace the second if with elseif and remove the preceding end",
         "explains the adjacent rewrite"

@@ -1,11 +1,12 @@
 -- The runner is itself a command-line program. Exercise a fresh process so this
 -- test can observe exactly what a person sees, without recursing into this
 -- repository's own suite.
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
-local test = require("assert")
 local M: {[string]: any} = {}
 
 local ROOT = debug.getinfo(1, "S").source:match("^@(.+)/tests/")
@@ -95,17 +96,17 @@ function M.windowsShellRemainsAvailableWhenASuiteReplacesPopen(): nil
 
     local shell = loader("nupp.tools.test.shell").gitBash(host)
     local pipe = shell.popen("printf 'piece report'", "r")
-    test.eq(read(temporary .. ".sh"), "printf 'piece report'\n")
-    test.eq(pipe:read("*a"), "piece report")
+    assert.eq(read(temporary .. ".sh"), "printf 'piece report'\n")
+    assert.eq(pipe:read("*a"), "piece report")
     pipe:_drop()
-    test.eq(pipe:close(), true)
-    test.eq(closes, 1)
-    test.eq(received[1][1], "C:/Program Files/Git/bin/bash.exe")
-    test.eq(received[1][2], temporary .. ".sh")
-    test.eq(received[2], "r")
-    test.eq(io.open(temporary .. ".sh", "rb"), nil)
-    test.eq(shell.execute("printf 'piece report'"), 0)
-    test(executed:find("C:/Program Files/Git/bin/bash.exe", 1, true))
+    assert.eq(pipe:close(), true)
+    assert.eq(closes, 1)
+    assert.eq(received[1][1], "C:/Program Files/Git/bin/bash.exe")
+    assert.eq(received[1][2], temporary .. ".sh")
+    assert.eq(received[2], "r")
+    assert.eq(io.open(temporary .. ".sh", "rb"), nil)
+    assert.eq(shell.execute("printf 'piece report'"), 0)
+    assert(executed:find("C:/Program Files/Git/bin/bash.exe", 1, true))
 end
 
 -- The suite's records as data. Decoded here rather than through the runner's
@@ -237,22 +238,22 @@ return M
         local output, invocation = capturedRun(
             ("cd %q && %s test --jobs=%d --json 2>/dev/null"):format(dir, NUPP, jobs)
         )
-        test.eq(invocation.status, 0, "nested suites failed" .. evidence(invocation))
+        assert.eq(invocation.status, 0, "nested suites failed" .. evidence(invocation))
         local report = loader("testjson").decode(output)
-        test.eq(report.total, 3)
-        test.eq(report.passed, 3)
+        assert.eq(report.total, 3)
+        assert.eq(report.passed, 3)
         local records = {}
         for _, record in ipairs(report.tests) do
             records[record.id] = record
         end
-        test.matches(records["nestedluatest/nested"].file, "tests[/\\]stdlib[/\\]table[/\\]nestedluatest%.lua$")
-        test.matches(records["nestednupptest/typed"].file, "tests[/\\]compiler[/\\]check[/\\]nestednupptest%.nupp$")
-        test(records["roottest/root"], "root suites remain discoverable")
+        assert.matches(records["nestedluatest/nested"].file, "tests[/\\]stdlib[/\\]table[/\\]nestedluatest%.lua$")
+        assert.matches(records["nestednupptest/typed"].file, "tests[/\\]compiler[/\\]check[/\\]nestednupptest%.nupp$")
+        assert(records["roottest/root"], "root suites remain discoverable")
         if jobs == 2 then
-            test(#report.shards > 0, "nested suites ran through parallel workers")
+            assert(#report.shards > 0, "nested suites ran through parallel workers")
         else
-            test.eq(#report.shards, 0, "a one-job run stays serial")
-            test.matches(read(dir .. "/build/.nupp-test-times.json"), "\"nestedluatest\"", "timings are persisted")
+            assert.eq(#report.shards, 0, "a one-job run stays serial")
+            assert.matches(read(dir .. "/build/.nupp-test-times.json"), "\"nestedluatest\"", "timings are persisted")
         end
     end
     loader("tests.helpers.scratchdir").remove(dir)
@@ -270,10 +271,10 @@ function M.rejectsDuplicateSuiteBasenamesAcrossDirectoriesAndLanguages(): nil
         local output, invocation = capturedRun(
             ("cd %q && NUPP_TEST_BUILD=%q %q --list-suites 2>&1"):format(dir, dir .. "/build", RUNNER)
         )
-        test.eq(invocation.status, 2, "duplicate suite names were accepted" .. evidence(invocation))
-        test.matches(output, "duplicate test suite duplicatetest")
-        test.matches(output, "compiler/duplicatetest%.lua")
-        test.matches(output, "stdlib/duplicatetest%." .. extension)
+        assert.eq(invocation.status, 2, "duplicate suite names were accepted" .. evidence(invocation))
+        assert.matches(output, "duplicate test suite duplicatetest")
+        assert.matches(output, "compiler/duplicatetest%.lua")
+        assert.matches(output, "stdlib/duplicatetest%." .. extension)
         os.remove(duplicate)
     end
     loader("tests.helpers.scratchdir").remove(dir)
@@ -287,9 +288,9 @@ function M.classifiesNestedSuitesFromTheirActualSources(): nil
     write(deeper .. "/puretest.lua", "return {passes = function() end}\n")
     write(deeper .. "/shelltest.lua", "return {passes = function() os.execute(\"exit 0\") end}\n")
     write(deeper .. "/isolatedtest.lua", "return {passes = function() package.loaded.sentinel = nil end}\n")
-    test.eq(run(dir, "--lane=shared --list-suites"), "puretest\n")
-    test.eq(run(dir, "--lane=shell --list-suites"), "shelltest\n")
-    test.eq(run(dir, "--lane=isolated --list-suites"), "isolatedtest\n")
+    assert.eq(run(dir, "--lane=shared --list-suites"), "puretest\n")
+    assert.eq(run(dir, "--lane=shell --list-suites"), "shelltest\n")
+    assert.eq(run(dir, "--lane=isolated --list-suites"), "isolatedtest\n")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -383,21 +384,21 @@ return {first = consume, second = consume}
 
     local command = ("cd %q && %s test featuretest fixturepeertest --jobs=2 --json 2>/dev/null"):format(dir, NUPP)
     local output, invocation = capturedRun(command)
-    test.eq(invocation.status, 0, "structured runner case failed" .. evidence(invocation))
+    assert.eq(invocation.status, 0, "structured runner case failed" .. evidence(invocation))
     local report = decode(output)
-    test.eq(report.total, 4)
-    test.eq(report.passed, 3)
-    test.eq(report.notExecuted, 1)
-    test.eq(report.tests[1].id, "featuretest/alpha")
-    test.matches(report.tests[1].file, "tests[/\\]featuretest%.lua$")
-    test.eq(report.tests[1].facts[1].name, "example.witness")
-    test.eq(report.tests[1].fixtures[1].key, fixtureKey)
-    test.eq(report.tests[3].status, "not-executed")
-    test.eq(report.tests[3].capabilities[1].available, false)
-    test.eq(report.metrics[1].name, "semantic.cases")
-    test.eq(report.metrics[1].value, 2)
-    test.eq(report.metrics[2].name, "source.bytes")
-    test.eq(report.metrics[2].value, 42)
+    assert.eq(report.total, 4)
+    assert.eq(report.passed, 3)
+    assert.eq(report.notExecuted, 1)
+    assert.eq(report.tests[1].id, "featuretest/alpha")
+    assert.matches(report.tests[1].file, "tests[/\\]featuretest%.lua$")
+    assert.eq(report.tests[1].facts[1].name, "example.witness")
+    assert.eq(report.tests[1].fixtures[1].key, fixtureKey)
+    assert.eq(report.tests[3].status, "not-executed")
+    assert.eq(report.tests[3].capabilities[1].available, false)
+    assert.eq(report.metrics[1].name, "semantic.cases")
+    assert.eq(report.metrics[1].value, 2)
+    assert.eq(report.metrics[2].name, "source.bytes")
+    assert.eq(report.metrics[2].value, 42)
     local produced, reused = 0, 0
     for _, record in ipairs(report.tests) do
         for _, fixture in ipairs(record.fixtures or {}) do
@@ -408,9 +409,9 @@ return {first = consume, second = consume}
             end
         end
     end
-    test.eq(produced, 1, "one case published the shared fixture")
-    test.eq(reused, 2, "the other fixture consumers reported reuse")
-    test.eq(read(dir .. "/fixture-productions"), "made\n", "the fixture was produced once across cases and workers")
+    assert.eq(produced, 1, "one case published the shared fixture")
+    assert.eq(reused, 2, "the other fixture consumers reported reuse")
+    assert.eq(read(dir .. "/fixture-productions"), "made\n", "the fixture was produced once across cases and workers")
     local fixturePath = report.tests[1].fixtures[1].path
     if not fixturePath:match("^[/\\]") and not fixturePath:match("^%a:[/\\]") then
         fixturePath = dir .. "/" .. fixturePath
@@ -418,40 +419,40 @@ return {first = consume, second = consume}
     local timingsBefore = decode(read(dir .. "/build/.nupp-test-times.json"))
 
     local listing, listed = capturedRun(("cd %q && %s test --list-cases 2>&1"):format(dir, NUPP))
-    test.eq(listed.status, 0, "case listing failed" .. evidence(listed))
-    test.matches(listing, "featuretest/alpha")
-    test.matches(listing, "featuretest/unavailable")
+    assert.eq(listed.status, 0, "case listing failed" .. evidence(listed))
+    assert.matches(listing, "featuretest/alpha")
+    assert.matches(listing, "featuretest/unavailable")
 
     local filteredListing, filtered = capturedRun(
         ("cd %q && %s test --case=featuretest/beta --list-cases 2>&1"):format(dir, NUPP)
     )
-    test.eq(filtered.status, 0, "filtered case listing failed" .. evidence(filtered))
-    test.eq(filteredListing, "featuretest/beta\n")
+    assert.eq(filtered.status, 0, "filtered case listing failed" .. evidence(filtered))
+    assert.eq(filteredListing, "featuretest/beta\n")
 
     local exactOutput, exact = capturedRun(
         ("cd %q && %s test --case=featuretest/beta --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
-    test.eq(exact.status, 0, "exact case selection failed" .. evidence(exact))
+    assert.eq(exact.status, 0, "exact case selection failed" .. evidence(exact))
     local exactReport = decode(exactOutput)
-    test.eq(exactReport.total, 1)
-    test.eq(exactReport.tests[1].id, "featuretest/beta")
-    test.eq(exactReport.tests[1].fixtures[1].reused, true)
-    test.eq(read(dir .. "/fixture-productions"), "made\n", "the fixture was reused across runs")
+    assert.eq(exactReport.total, 1)
+    assert.eq(exactReport.tests[1].id, "featuretest/beta")
+    assert.eq(exactReport.tests[1].fixtures[1].reused, true)
+    assert.eq(read(dir .. "/fixture-productions"), "made\n", "the fixture was reused across runs")
     local timingsAfter = decode(read(dir .. "/build/.nupp-test-times.json"))
-    test.eq(timingsAfter.suites.featuretest, timingsBefore.suites.featuretest)
-    test.eq(timingsAfter.cases.featuretest.alpha, timingsBefore.cases.featuretest.alpha)
-    test.eq(timingsAfter.cases.featuretest.unavailable, timingsBefore.cases.featuretest.unavailable)
-    test(timingsAfter.cases.featuretest.beta ~= nil)
+    assert.eq(timingsAfter.suites.featuretest, timingsBefore.suites.featuretest)
+    assert.eq(timingsAfter.cases.featuretest.alpha, timingsBefore.cases.featuretest.alpha)
+    assert.eq(timingsAfter.cases.featuretest.unavailable, timingsBefore.cases.featuretest.unavailable)
+    assert(timingsAfter.cases.featuretest.beta ~= nil)
 
-    test(os.remove(fixturePath .. "/answer.txt"))
+    assert(os.remove(fixturePath .. "/answer.txt"))
     local rebuiltOutput, rebuilt = capturedRun(
         ("cd %q && %s test --case=featuretest/alpha --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
-    test.eq(rebuilt.status, 0, "corrupt fixture recovery failed" .. evidence(rebuilt))
+    assert.eq(rebuilt.status, 0, "corrupt fixture recovery failed" .. evidence(rebuilt))
     local rebuiltReport = decode(rebuiltOutput)
-    test.eq(rebuiltReport.tests[1].fixtures[1].reused, false)
-    test.eq(read(fixturePath .. "/answer.txt"), "42")
-    test.eq(read(dir .. "/fixture-productions"), "made\nmade\n", "a missing artifact forced one cold production")
+    assert.eq(rebuiltReport.tests[1].fixtures[1].reused, false)
+    assert.eq(read(fixturePath .. "/answer.txt"), "42")
+    assert.eq(read(dir .. "/fixture-productions"), "made\nmade\n", "a missing artifact forced one cold production")
 
     write(
         dir .. "/tests/fixturealiastest.lua",
@@ -478,9 +479,9 @@ end}
     local aliasOutput, aliasRun = capturedRun(
         ("cd %q && %s test fixturealiastest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
-    test.eq(aliasRun.status, 0, "fixture key aliases collided" .. evidence(aliasRun))
+    assert.eq(aliasRun.status, 0, "fixture key aliases collided" .. evidence(aliasRun))
     local aliasReport = decode(aliasOutput)
-    test.eq(aliasReport.passed, 1)
+    assert.eq(aliasReport.passed, 1)
 
     write(
         dir .. "/infrastructure-failures.json",
@@ -494,10 +495,10 @@ end}
     local infrastructureOutput, infrastructure = capturedRun(
         ("cd %q && %s test --rerun=infrastructure-failures.json --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
-    test.eq(infrastructure.status, 0, "infrastructure-report rerun failed" .. evidence(infrastructure))
+    assert.eq(infrastructure.status, 0, "infrastructure-report rerun failed" .. evidence(infrastructure))
     local infrastructureReport = decode(infrastructureOutput)
-    test.eq(infrastructureReport.total, 3)
-    test.eq(infrastructureReport.notExecuted, 1)
+    assert.eq(infrastructureReport.total, 3)
+    assert.eq(infrastructureReport.notExecuted, 1)
 
     write(
         dir .. "/worker-only-failure.json",
@@ -510,31 +511,31 @@ end}
     local workerOnlyOutput, workerOnly = capturedRun(
         ("cd %q && %s test --rerun=worker-only-failure.json --jobs=1 2>&1"):format(dir, NUPP)
     )
-    test.eq(workerOnly.status, 2, "a worker-only failure cannot select every suite" .. evidence(workerOnly))
-    test.matches(workerOnlyOutput, "contains no rerunnable failed tests")
+    assert.eq(workerOnly.status, 2, "a worker-only failure cannot select every suite" .. evidence(workerOnly))
+    assert.matches(workerOnlyOutput, "contains no rerunnable failed tests")
 
     local failedOutput, failed = capturedRun(
         ("cd %q && %s test reruntest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
-    test.eq(failed.status, 1, "the seed failure had the wrong status" .. evidence(failed))
+    assert.eq(failed.status, 1, "the seed failure had the wrong status" .. evidence(failed))
     write(dir .. "/failures.json", failedOutput)
     local rerunOutput, rerun = capturedRun(
         ("cd %q && %s test --rerun=failures.json --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
-    test.eq(rerun.status, 1, "failure-report rerun had the wrong status" .. evidence(rerun))
+    assert.eq(rerun.status, 1, "failure-report rerun had the wrong status" .. evidence(rerun))
     local rerunReport = decode(rerunOutput)
-    test.eq(rerunReport.total, 1)
-    test.eq(rerunReport.tests[1].id, "reruntest/fails")
+    assert.eq(rerunReport.total, 1)
+    assert.eq(rerunReport.tests[1].id, "reruntest/fails")
 
     local fixtureFailureOutput, fixtureFailure = capturedRun(
         ("cd %q && %s test fixturefailuretest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
-    test.eq(fixtureFailure.status, 1, "fixture failure fan-out had the wrong status" .. evidence(fixtureFailure))
+    assert.eq(fixtureFailure.status, 1, "fixture failure fan-out had the wrong status" .. evidence(fixtureFailure))
     local fixtureFailureReport = decode(fixtureFailureOutput)
-    test.eq(fixtureFailureReport.failed, 2)
-    test.matches(fixtureFailureReport.tests[1].failure.message, "producer sentinel")
-    test.matches(fixtureFailureReport.tests[2].failure.message, "producer sentinel")
-    test.eq(
+    assert.eq(fixtureFailureReport.failed, 2)
+    assert.matches(fixtureFailureReport.tests[1].failure.message, "producer sentinel")
+    assert.matches(fixtureFailureReport.tests[2].failure.message, "producer sentinel")
+    assert.eq(
         read(dir .. "/failed-fixture-productions"),
         "made\n",
         "a failed fixture was produced once for every blocked case"
@@ -543,16 +544,16 @@ end}
     local retriedOutput, retried = capturedRun(
         ("cd %q && %s test fixturefailuretest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
-    test.eq(retried.status, 1, "fixture retry had the wrong status" .. evidence(retried))
+    assert.eq(retried.status, 1, "fixture retry had the wrong status" .. evidence(retried))
     decode(retriedOutput)
-    test.eq(
+    assert.eq(
         read(dir .. "/failed-fixture-productions"),
         "made\nmade\n",
         "a new top-level run retried the failed fixture once"
     )
 
-    local duplicate = test.raises(function()
-        test.suite.cases(
+    local duplicate = assert.raises(function()
+        assert.suite.cases(
             {1, 2},
             function()
                 return "same"
@@ -561,9 +562,9 @@ end}
             end
         )
     end)
-    test.matches(tostring(duplicate), "duplicate parameterized case name")
-    local unsafe = test.raises(function()
-        test.suite.cases(
+    assert.matches(tostring(duplicate), "duplicate parameterized case name")
+    local unsafe = assert.raises(function()
+        assert.suite.cases(
             {
                 function()
                 end
@@ -575,9 +576,9 @@ end}
             end
         )
     end)
-    test.matches(tostring(unsafe), "not serialization%-safe")
-    local sparse = test.raises(function()
-        test.suite.cases(
+    assert.matches(tostring(unsafe), "not serialization%-safe")
+    local sparse = assert.raises(function()
+        assert.suite.cases(
             {[1] = {name = "first"}, [3] = {name = "third"}},
             function(row)
                 return row.name
@@ -586,9 +587,9 @@ end}
             end
         )
     end)
-    test.matches(tostring(sparse), "dense JSON%-compatible sequence")
-    local mixed = test.raises(function()
-        test.suite.cases(
+    assert.matches(tostring(sparse), "dense JSON%-compatible sequence")
+    local mixed = assert.raises(function()
+        assert.suite.cases(
             {{name = "mixed", value = {[1] = "array", label = "object"}}},
             function(row)
                 return row.name
@@ -597,9 +598,9 @@ end}
             end
         )
     end)
-    test.matches(tostring(mixed), "not serialization%-safe")
-    local reserved = test.raises(function()
-        test.suite.cases(
+    assert.matches(tostring(mixed), "not serialization%-safe")
+    local reserved = assert.raises(function()
+        assert.suite.cases(
             {{name = "beforeAll"}},
             function(row)
                 return row.name
@@ -608,9 +609,9 @@ end}
             end
         )
     end)
-    test.matches(tostring(reserved), "reserved for a lifecycle hook")
-    local runnerReserved = test.raises(function()
-        test.suite.cases(
+    assert.matches(tostring(reserved), "reserved for a lifecycle hook")
+    local runnerReserved = assert.raises(function()
+        assert.suite.cases(
             {{name = "<unrun>"}},
             function(row)
                 return row.name
@@ -619,9 +620,9 @@ end}
             end
         )
     end)
-    test.matches(tostring(runnerReserved), "reserved by the test runner")
-    local control = test.raises(function()
-        test.suite.cases(
+    assert.matches(tostring(runnerReserved), "reserved by the test runner")
+    local control = assert.raises(function()
+        assert.suite.cases(
             {{name = "line\nbreak"}},
             function(row)
                 return row.name
@@ -630,7 +631,7 @@ end}
             end
         )
     end)
-    test.matches(tostring(control), "must not contain control characters")
+    assert.matches(tostring(control), "must not contain control characters")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -676,16 +677,16 @@ return {
     local output, invocation = capturedRun(
         ("cd %q && NUPP_TEST_BUILD=%q %q stalefixtest --jobs=1 --json 2>/dev/null"):format(dir, dir .. "/build", RUNNER)
     )
-    test.eq(invocation.status, 0, "stale fixture lease was not recovered" .. evidence(invocation))
+    assert.eq(invocation.status, 0, "stale fixture lease was not recovered" .. evidence(invocation))
     local report = decode(output)
-    test.eq(report.total, 4)
+    assert.eq(report.total, 4)
     for _, record in ipairs(report.tests) do
-        test.eq(record.fixtures[1].reused, false)
+        assert.eq(record.fixtures[1].reused, false)
     end
-    test.eq(decode(read(fixtureSlot("wrong-shape") .. "/.nupp-fixture.json")).version, 1)
-    test.eq(decode(read(fixtureSlot("malformed") .. "/.nupp-fixture.json")).version, 1)
-    test.eq(io.open(fixtureSlot("stale-fixture") .. ".lock", "rb"), nil)
-    test.eq(io.open(fixtureSlot("invalid-stale") .. ".lock", "rb"), nil)
+    assert.eq(decode(read(fixtureSlot("wrong-shape") .. "/.nupp-fixture.json")).version, 1)
+    assert.eq(decode(read(fixtureSlot("malformed") .. "/.nupp-fixture.json")).version, 1)
+    assert.eq(io.open(fixtureSlot("stale-fixture") .. ".lock", "rb"), nil)
+    assert.eq(io.open(fixtureSlot("invalid-stale") .. ".lock", "rb"), nil)
     local fresh = assert(io.open(fixtureSlot("fresh-fixture") .. ".lock", "rb"))
     fresh:close()
     loader("tests.helpers.scratchdir").remove(dir)
@@ -700,7 +701,7 @@ end
 -- ten minutes.
 function M.fixtureWaitsFollowTheProducerNotTheClock(): nil
     if package.config:sub(1, 1) == "\\" then
-        return test.suite.skip("the holders here are POSIX background processes")
+        return assert.suite.skip("the holders here are POSIX background processes")
     end
     local dir = os.tmpname()
     os.remove(dir)
@@ -766,11 +767,11 @@ return {
         ):format(dir, dir .. "/build", RUNNER)
     )
     write(dir .. "/release", "")
-    test.eq(invocation.status, 0, "fixture locks were not judged by their holders" .. evidence(invocation))
+    assert.eq(invocation.status, 0, "fixture locks were not judged by their holders" .. evidence(invocation))
     local report = decode(output)
-    test.eq(report.passed, 2)
-    test.eq(io.open(fixtureSlot("live-holder") .. ".lock", "rb"), nil)
-    test.eq(io.open(fixtureSlot("exited-holder") .. ".lock", "rb"), nil)
+    assert.eq(report.passed, 2)
+    assert.eq(io.open(fixtureSlot("live-holder") .. ".lock", "rb"), nil)
+    assert.eq(io.open(fixtureSlot("exited-holder") .. ".lock", "rb"), nil)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -803,14 +804,14 @@ end}
     local _, invocation = capturedRun(
         ("cd %q && NUPP_TEST_BUILD=%q %q tempdirtest --jobs=1 --json 2>/dev/null"):format(dir, dir .. "/build", RUNNER)
     )
-    test.eq(invocation.status, 0, "the case failed" .. evidence(invocation))
+    assert.eq(invocation.status, 0, "the case failed" .. evidence(invocation))
     local made = read(dir .. "/made")
     local left = io.open(made .. "/src/deeper/main.nupp", "rb")
     if left then
         left:close()
         loader("tests.helpers.scratchdir").remove(made)
     end
-    test.eq(left, nil, made .. " outlived the run that handed it out")
+    assert.eq(left, nil, made .. " outlived the run that handed it out")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -840,31 +841,31 @@ return {
             "cd %q && NUPP_TEST_BUILD=%q %q --case=hookselecttest/present --case=hookselecttest/missing --jobs=1 2>&1"
         ):format(dir, dir .. "/build", RUNNER)
     )
-    test.eq(invocation.status, 2, "a missing exact case had the wrong status" .. evidence(invocation))
-    test.matches(output, "no test case named hookselecttest/missing")
-    test.eq(io.open(dir .. "/before-ran", "rb"), nil)
-    test.eq(io.open(dir .. "/case-ran", "rb"), nil)
-    test.eq(io.open(dir .. "/after-ran", "rb"), nil)
+    assert.eq(invocation.status, 2, "a missing exact case had the wrong status" .. evidence(invocation))
+    assert.matches(output, "no test case named hookselecttest/missing")
+    assert.eq(io.open(dir .. "/before-ran", "rb"), nil)
+    assert.eq(io.open(dir .. "/case-ran", "rb"), nil)
+    assert.eq(io.open(dir .. "/after-ran", "rb"), nil)
 
     local exactOutput, exact = capturedRun(
         (
             "cd %q && NUPP_TEST_BUILD=%q %q --case=hookselecttest/present --jobs=1 --json 2>/dev/null"
         ):format(dir, dir .. "/build", RUNNER)
     )
-    test.eq(exact.status, 0, "a valid exact case failed during load accounting" .. evidence(exact))
+    assert.eq(exact.status, 0, "a valid exact case failed during load accounting" .. evidence(exact))
     local exactReport = decode(exactOutput)
-    test.eq(exactReport.tests[1].id, "hookselecttest/present")
-    test(exactReport.suites[1].durationMs >= exactReport.suites[1].loadMs)
-    test.eq(read(dir .. "/before-ran"), "ran")
-    test.eq(read(dir .. "/case-ran"), "ran")
-    test.eq(read(dir .. "/after-ran"), "ran")
+    assert.eq(exactReport.tests[1].id, "hookselecttest/present")
+    assert(exactReport.suites[1].durationMs >= exactReport.suites[1].loadMs)
+    assert.eq(read(dir .. "/before-ran"), "ran")
+    assert.eq(read(dir .. "/case-ran"), "ran")
+    assert.eq(read(dir .. "/after-ran"), "ran")
 
     write(dir .. "/tests/invalidnametest.lua", "return {[\"\"] = function() end}\n")
     local invalidOutput, invalid = capturedRun(
         ("cd %q && NUPP_TEST_BUILD=%q %q invalidnametest --list-cases 2>&1"):format(dir, dir .. "/build", RUNNER)
     )
-    test.eq(invalid.status, 1, "an invalid handwritten case name was accepted" .. evidence(invalid))
-    test.matches(invalidOutput, "case whose name is not a non%-empty string")
+    assert.eq(invalid.status, 1, "an invalid handwritten case name was accepted" .. evidence(invalid))
+    assert.matches(invalidOutput, "case whose name is not a non%-empty string")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -896,9 +897,9 @@ return {
             "cd %q && NUPP_TEST_BUILD=%q %q hookreruntest --jobs=1 --json 2>/dev/null"
         ):format(dir, dir .. "/build", RUNNER)
     )
-    test.eq(failed.status, 1, "lifecycle seed failure had the wrong status" .. evidence(failed))
+    assert.eq(failed.status, 1, "lifecycle seed failure had the wrong status" .. evidence(failed))
     local failedReport = decode(failedOutput)
-    test.eq(failedReport.tests[1].id, "hookreruntest/beforeAll")
+    assert.eq(failedReport.tests[1].id, "hookreruntest/beforeAll")
     write(dir .. "/failures.json", failedOutput)
     write(dir .. "/hook-allowed", "yes")
     local rerunOutput, rerun = capturedRun(
@@ -906,11 +907,11 @@ return {
             "cd %q && NUPP_TEST_BUILD=%q %q --rerun=failures.json --jobs=1 --json 2>/dev/null"
         ):format(dir, dir .. "/build", RUNNER)
     )
-    test.eq(rerun.status, 0, "lifecycle rerun failed" .. evidence(rerun))
+    assert.eq(rerun.status, 0, "lifecycle rerun failed" .. evidence(rerun))
     local report = decode(rerunOutput)
-    test.eq(report.total, 1)
-    test.eq(report.tests[1].id, "hookreruntest/caseRunsAfterRepair")
-    test.eq(read(dir .. "/case-ran"), "yes")
+    assert.eq(report.total, 1)
+    assert.eq(report.tests[1].id, "hookreruntest/caseRunsAfterRepair")
+    assert.eq(read(dir .. "/case-ran"), "yes")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -925,17 +926,17 @@ function M.aSuiteThatDoesNotLoadFailsAlone(): nil
             "cd %q && NUPP_TEST_BUILD=%q %q aloadtest bafterloadtest --jobs=1 --json 2>/dev/null"
         ):format(dir, dir .. "/build", RUNNER)
     )
-    test.eq(invocation.status, 1, "a suite that did not load passed" .. evidence(invocation))
+    assert.eq(invocation.status, 1, "a suite that did not load passed" .. evidence(invocation))
     local report = decode(output)
-    test.eq(report.total, 2, "the load failure and the suite after it" .. evidence(invocation))
-    test.eq(report.failed, 1)
+    assert.eq(report.total, 2, "the load failure and the suite after it" .. evidence(invocation))
+    assert.eq(report.failed, 1)
     local byId = {}
     for _, record in ipairs(report.tests) do
         byId[record.id] = record
     end
-    test.eq(byId["aloadtest/<load>"].status, "failed")
-    test.matches(byId["aloadtest/<load>"].failure.message, "suite load sentinel")
-    test.eq(byId["bafterloadtest/runs"].status, "passed")
+    assert.eq(byId["aloadtest/<load>"].status, "failed")
+    assert.matches(byId["aloadtest/<load>"].failure.message, "suite load sentinel")
+    assert.eq(byId["bafterloadtest/runs"].status, "passed")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -958,11 +959,11 @@ end}
     local output, invocation = capturedRun(
         ("cd %q && NUPP_TEST_BUILD=%q %q metadatatest --jobs=1 --json 2>/dev/null"):format(dir, dir .. "/build", RUNNER)
     )
-    test.eq(invocation.status, 1, "invalid metadata did not fail its case" .. evidence(invocation))
+    assert.eq(invocation.status, 1, "invalid metadata did not fail its case" .. evidence(invocation))
     local report = decode(output)
-    test.eq(report.failed, 1)
-    test.matches(report.tests[1].failure.message, "metadata is not JSON%-compatible")
-    test.eq(report.tests[1].capabilities, nil)
+    assert.eq(report.failed, 1)
+    assert.matches(report.tests[1].failure.message, "metadata is not JSON%-compatible")
+    assert.eq(report.tests[1].capabilities, nil)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1000,13 +1001,13 @@ return M
         records[record.id] = record
     end
 
-    test.eq(invocation.status, 1, "the failed test made the run fail" .. evidence(invocation))
-    test.eq(#report.shards, 2, "the shelling slices ran on reusable workers")
-    test.eq(report.total, 3, "the workers ran every test")
-    test.eq(report.failed, 1, "the command failure failed one test")
-    test.eq(report.passed, 2, "the worker continued to the next test")
-    test.matches(records["shellingtest/fails"].failure.message, "the shell command failed as intended")
-    test.eq(records["shellingtest/runsAfterTheFailure"].status, "passed")
+    assert.eq(invocation.status, 1, "the failed test made the run fail" .. evidence(invocation))
+    assert.eq(#report.shards, 2, "the shelling slices ran on reusable workers")
+    assert.eq(report.total, 3, "the workers ran every test")
+    assert.eq(report.failed, 1, "the command failure failed one test")
+    assert.eq(report.passed, 2, "the worker continued to the next test")
+    assert.matches(records["shellingtest/fails"].failure.message, "the shell command failed as intended")
+    assert.eq(records["shellingtest/runsAfterTheFailure"].status, "passed")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1069,23 +1070,23 @@ return M
     local output, invocation = capturedRun(command)
     local report = decode(output)
 
-    test.eq(invocation.status, 0, "the overlapping run succeeded" .. evidence(invocation))
-    test.eq(report.total, 3, "all three execution lanes ran")
-    test.eq(report.passed, 3, "isolated work ran first and shell work overlapped")
+    assert.eq(invocation.status, 0, "the overlapping run succeeded" .. evidence(invocation))
+    assert.eq(report.total, 3, "all three execution lanes ran")
+    assert.eq(report.passed, 3, "isolated work ran first and shell work overlapped")
     local workers = {shared = 0, shell = 0, isolated = 0}
     for _, shard in ipairs(report.shards) do
         workers[shard.executionLane] = workers[shard.executionLane] + 1
     end
-    test.eq(workers.isolated, 2, "isolated work has both slots before the other queues start")
-    test.eq(workers.shared, 1, "a shared worker leaves room for the shell worker")
-    test.eq(workers.shell, 1, "the two overlapping queues share the two slots")
+    assert.eq(workers.isolated, 2, "isolated work has both slots before the other queues start")
+    assert.eq(workers.shared, 1, "a shared worker leaves room for the shell worker")
+    assert.eq(workers.shell, 1, "the two overlapping queues share the two slots")
     local reportedLanes = {}
     for _, suite in ipairs(report.suites) do
         if suite.executionLane then
             reportedLanes[suite.executionLane] = true
         end
     end
-    test(reportedLanes.isolated and reportedLanes.shared and reportedLanes.shell)
+    assert(reportedLanes.isolated and reportedLanes.shared and reportedLanes.shell)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1097,7 +1098,7 @@ function M.fullQueuesTakeTurnsWithinTheWorkerLimit(): nil
         write(dir .. "/tests/shell" .. i .. "test.lua", suite:format("assert(os.execute ~= nil)"))
     end
     local report = decode(runJson(dir, "--jobs=2 --json --timings=0 --no-color"))
-    test.eq(report.passed, 4)
+    assert.eq(report.passed, 4)
     local lastShared, firstShell = 0, math.huge
     local workers = {shared = 0, shell = 0}
     for _, shard in ipairs(report.shards) do
@@ -1108,9 +1109,9 @@ function M.fullQueuesTakeTurnsWithinTheWorkerLimit(): nil
             firstShell = math.min(firstShell, shard.startedAt)
         end
     end
-    test.eq(workers.shared, 2)
-    test.eq(workers.shell, 2)
-    test(lastShared <= firstShell, "both shared workers finish before two shell workers start")
+    assert.eq(workers.shared, 2)
+    assert.eq(workers.shell, 2)
+    assert(lastShared <= firstShell, "both shared workers finish before two shell workers start")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1145,8 +1146,8 @@ return M
         ):format(dir, dir .. "/build", RUNNER)
     )
     local report = decode(output)
-    test.eq(invocation.status, 0, "every piece found its handles" .. evidence(invocation))
-    test.eq(report.passed, 3)
+    assert.eq(invocation.status, 0, "every piece found its handles" .. evidence(invocation))
+    assert.eq(report.passed, 3)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1190,8 +1191,8 @@ end}
         ):format(dir, RUNNER, queue)
     )
     loader("tests.helpers.scratchdir").remove(dir)
-    test.eq(invocation.status, 0, evidence(invocation))
-    test.eq(decode(output).passed, 2, output)
+    assert.eq(invocation.status, 0, evidence(invocation))
+    assert.eq(decode(output).passed, 2, output)
 end
 
 function M.aNuppSuiteLoadsCarriedAndCheckedProjectModules(): nil
@@ -1236,8 +1237,8 @@ return {loadsEvents = loadsEvents, refusesAnUncheckedProjectModule = refusesAnUn
     )
     local output, invocation = capturedRun(("cd %q && %s test --json 2>/dev/null"):format(dir, NUPP))
     loader("tests.helpers.scratchdir").remove(dir)
-    test.eq(invocation.status, 0, evidence(invocation))
-    test.eq(decode(output).passed, 2, output)
+    assert.eq(invocation.status, 0, evidence(invocation))
+    assert.eq(decode(output).passed, 2, output)
 end
 
 function M.nestedRunnerTemporaryNamesStayProcessDistinct(): nil
@@ -1265,17 +1266,17 @@ end}
             .. "%q tempnametest --jobs=1 --json 2>/dev/null"
         ):format(dir, output, cache, dir .. "/build", RUNNER)
         local document, invocation = capturedRun(command)
-        test.eq(invocation.status, 0, "the nested runner succeeded" .. evidence(invocation))
-        test.eq(decode(document).passed, 1)
+        assert.eq(invocation.status, 0, "the nested runner succeeded" .. evidence(invocation))
+        assert.eq(decode(document).passed, 1)
     end
 
     local first = dir .. "/first-name"
     local second = dir .. "/second-name"
     invoke(first)
     invoke(second)
-    test(read(first) ~= read(second), "separate runner processes reserve distinct temporary names")
-    test.eq(io.open(read(first), "rb"), nil, "a runner removes unused temporary reservations on exit")
-    test.eq(io.open(read(second), "rb"), nil, "each runner cleans its own temporary reservations")
+    assert(read(first) ~= read(second), "separate runner processes reserve distinct temporary names")
+    assert.eq(io.open(read(first), "rb"), nil, "a runner removes unused temporary reservations on exit")
+    assert.eq(io.open(read(second), "rb"), nil, "each runner cleans its own temporary reservations")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1292,8 +1293,8 @@ function M.namingSeveralSuitesRunsEveryOneOfThem(): nil
     -- Each name used to overwrite the one before it, so `nupp test a b` ran only `b`
     -- and reported a count that looked like an answer.
     local dir = twoSuites()
-    test.matches(run(dir, "onecasetest twocasetest --jobs=1 --timings=0"), "3 tests, 3 passed")
-    test.matches(run(dir, "twocasetest onecasetest --jobs=1 --timings=0"), "3 tests, 3 passed")
+    assert.matches(run(dir, "onecasetest twocasetest --jobs=1 --timings=0"), "3 tests, 3 passed")
+    assert.matches(run(dir, "twocasetest onecasetest --jobs=1 --timings=0"), "3 tests, 3 passed")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1301,8 +1302,8 @@ function M.aNameMatchingNoSuiteIsAFailure(): nil
     -- Finding nothing and reporting it green is the shape of this that hurts:
     -- a typo in a suite name reads exactly like a suite that passed.
     local out, missing = runRepositoryRunner("nosuchsuitetest --timings=0")
-    test.matches(out, "no test suite named nosuchsuitetest")
-    test.eq(missing.status, 2, "finding nothing exits unsuccessfully" .. evidence(missing))
+    assert.matches(out, "no test suite named nosuchsuitetest")
+    assert.eq(missing.status, 2, "finding nothing exits unsuccessfully" .. evidence(missing))
 end
 
 -- A report fed to --rerun is read by a later runner than the one that wrote it.
@@ -1322,9 +1323,9 @@ function M.aRerunRefusesAReportOfAnotherSchemaVersion(): nil
             .. "\"tests\":[{\"id\":\"reruntest/fails\",\"suite\":\"reruntest\",\"name\":\"fails\",\"status\":\"failed\"}]}"
         )
         local output, invocation = runRepositoryRunner(("--rerun=%s --timings=0"):format(path))
-        test.eq(invocation.status, 2, "a report of another schema version was rerun" .. evidence(invocation))
-        test.matches(output, case[2])
-        test.matches(output, "this runner reads schema version 1")
+        assert.eq(invocation.status, 2, "a report of another schema version was rerun" .. evidence(invocation))
+        assert.matches(output, case[2])
+        assert.matches(output, "this runner reads schema version 1")
     end
     os.remove(path)
 end
@@ -1333,26 +1334,26 @@ function M.unknownRunnerOptionIsRejectedBeforeDiscovery(): nil
     local output, invocation = runRepositoryRunner(
         "--exact=simdobligationtest/nativeMatrixEvidenceMigratesIntoCompactObligations --timings=0"
     )
-    test.eq(invocation.status, 2, "an unknown runner option exits with usage status" .. evidence(invocation))
-    test.matches(
+    assert.eq(invocation.status, 2, "an unknown runner option exits with usage status" .. evidence(invocation))
+    assert.matches(
         output,
         "unknown test option: %-%-exact=simdobligationtest/nativeMatrixEvidenceMigratesIntoCompactObligations"
     )
-    test.eq(output:find("suites across", 1, true), nil, "an unknown option does not start the suite")
+    assert.eq(output:find("suites across", 1, true), nil, "an unknown option does not start the suite")
 end
 
 function M.processStateSuitesUseTheFreshProcessLane(): nil
     local suites = "fixedwidthtest partitionworkloadtest hostfacadestest pathtest"
     local isolated, isolatedRun = runRepositoryRunner(suites .. " --scope=all --lane=isolated --list-suites")
-    test.eq(isolatedRun.status, 0, "isolated lane listing failed" .. evidence(isolatedRun))
-    test.matches(isolated, "fixedwidthtest")
-    test.matches(isolated, "partitionworkloadtest")
-    test.matches(isolated, "hostfacadestest")
-    test.matches(isolated, "pathtest")
+    assert.eq(isolatedRun.status, 0, "isolated lane listing failed" .. evidence(isolatedRun))
+    assert.matches(isolated, "fixedwidthtest")
+    assert.matches(isolated, "partitionworkloadtest")
+    assert.matches(isolated, "hostfacadestest")
+    assert.matches(isolated, "pathtest")
 
     local shell, shellRun = runRepositoryRunner("fixedwidthtest --lane=shell --list-suites")
-    test.eq(shellRun.status, 0, "shell lane listing failed" .. evidence(shellRun))
-    test.eq(shell:find("fixedwidthtest", 1, true), nil, "fixed-width runtime checks do not reuse a shell process")
+    assert.eq(shellRun.status, 0, "shell lane listing failed" .. evidence(shellRun))
+    assert.eq(shell:find("fixedwidthtest", 1, true), nil, "fixed-width runtime checks do not reuse a shell process")
 end
 
 function M.caseSlicesDetermineShellWorkerCount(): nil
@@ -1386,11 +1387,11 @@ return M
         "cd %q && NUPP_TEST_BUILD=%q %q shellingtest quickshelltest --lane=shell --jobs=8 --timings=0 --no-color 2>&1"
     ):format(dir, dir .. "/build", RUNNER)
     local output, invocation = capturedRun(command)
-    test.eq(invocation.status, 0, "the sliced shell suite succeeded" .. evidence(invocation))
+    assert.eq(invocation.status, 0, "the sliced shell suite succeeded" .. evidence(invocation))
     -- Each heavy case is a slice of its own: five workers for two suites, fewer
     -- than the eight allowed.
-    test.matches(output, "2 shell suites across 5 process workers")
-    test.matches(output, "5 tests, 5 passed")
+    assert.matches(output, "2 shell suites across 5 process workers")
+    assert.matches(output, "5 tests, 5 passed")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1410,27 +1411,27 @@ return {alpha = function() end, beta = function() end, gamma = function() end, d
     )
 
     local parallel = decode(runJson(dir, "bundletest --lane=isolated --jobs=4 --json"))
-    test.eq(#parallel.shards, 4, "the four cases can run on four process workers")
-    test.eq(parallel.passed, 4)
+    assert.eq(#parallel.shards, 4, "the four cases can run on four process workers")
+    assert.eq(parallel.passed, 4)
     local seen = {}
     for _, record in ipairs(parallel.tests) do
-        test.eq(seen[record.id], nil, "each case ran once")
+        assert.eq(seen[record.id], nil, "each case ran once")
         seen[record.id] = true
     end
 
     local serial = decode(runJson(dir, "bundletest --lane=isolated --jobs=1 --json"))
-    test.eq(#serial.shards, 0, "one job stays serial")
-    test.eq(serial.passed, 4)
+    assert.eq(#serial.shards, 0, "one job stays serial")
+    assert.eq(serial.passed, 4)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.runnerColorsOnlyWhenAskedDownAPipe(): nil
     local dir = twoSuites()
     local colored = run(dir, "onecasetest --jobs=1 --timings=0 --color=always")
-    test(colored:find("\27[", 1, true), "--color=always paints runner output: " .. colored)
+    assert(colored:find("\27[", 1, true), "--color=always paints runner output: " .. colored)
 
     local plain = run(dir, "onecasetest --jobs=1 --timings=0 --no-color")
-    test.eq(plain:find("\27[", 1, true), nil, "--no-color keeps redirected runner output plain: " .. plain)
+    assert.eq(plain:find("\27[", 1, true), nil, "--no-color keeps redirected runner output plain: " .. plain)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1469,8 +1470,8 @@ return M
         ):format(dir, dir .. "/build", RUNNER, progress, output)
     )
     local result = read(output)
-    test(status == 0, "the outer runner failed after launching its nested runner: " .. result)
-    test.matches(result, "1 tests, 1 passed, 0 skipped, 0 failed")
+    assert(status == 0, "the outer runner failed after launching its nested runner: " .. result)
+    assert.matches(result, "1 tests, 1 passed, 0 skipped, 0 failed")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1507,19 +1508,19 @@ return M
     -- Keep its copied runner in one process so the Windows test does not nest a
     -- second MSYS/native subprocess boundary inside the matrix's serial run.
     local plain = run(dir, "--jobs=1")
-    test.eq(plain:find("ordinary output", 1, true), nil, "passing stdout stays hidden")
-    test.eq(plain:find("diagnostic output", 1, true), nil, "passing stderr stays hidden")
-    test.matches(plain, "Output from failuretest / writesBeforeFailing")
-    test.matches(plain, "failing stdout")
-    test.matches(plain, "failing stderr")
-    test.matches(plain, "failuretest%.lua:%d+: the intended failure")
-    test.matches(plain, "failuretest%.lua:%d+ %(case definition%): positionless failure")
-    test.matches(plain, "stdout:\n      failing stdout")
-    test.matches(plain, "stderr:\n      failing stderr")
+    assert.eq(plain:find("ordinary output", 1, true), nil, "passing stdout stays hidden")
+    assert.eq(plain:find("diagnostic output", 1, true), nil, "passing stderr stays hidden")
+    assert.matches(plain, "Output from failuretest / writesBeforeFailing")
+    assert.matches(plain, "failing stdout")
+    assert.matches(plain, "failing stderr")
+    assert.matches(plain, "failuretest%.lua:%d+: the intended failure")
+    assert.matches(plain, "failuretest%.lua:%d+ %(case definition%): positionless failure")
+    assert.matches(plain, "stdout:\n      failing stdout")
+    assert.matches(plain, "stderr:\n      failing stderr")
 
     local verbose = run(dir, "--jobs=1 --verbose")
-    test.matches(verbose, "ordinary output")
-    test.matches(verbose, "diagnostic output")
+    assert.matches(verbose, "ordinary output")
+    assert.matches(verbose, "diagnostic output")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1587,20 +1588,20 @@ end}
         os.execute(command)
         local output = read(outputPath)
         local diagnostics = read(errors)
-        test.matches(diagnostics, "aearlytest / fails")
-        test.matches(diagnostics, "the intended live failure")
-        test.matches(diagnostics, "captured failure output")
-        test.eq(diagnostics:find("the earlier suite's failure stayed hidden", 1, true), nil, diagnostics)
+        assert.matches(diagnostics, "aearlytest / fails")
+        assert.matches(diagnostics, "the intended live failure")
+        assert.matches(diagnostics, "captured failure output")
+        assert.eq(diagnostics:find("the earlier suite's failure stayed hidden", 1, true), nil, diagnostics)
         if selection.json then
             local report = decode(output)
-            test.eq(report.total, 2)
-            test.eq(report.failed, 1, diagnostics)
-            test.eq(report.passed, 1, diagnostics)
+            assert.eq(report.total, 2)
+            assert.eq(report.failed, 1, diagnostics)
+            assert.eq(report.passed, 1, diagnostics)
             if selection.args:find("jobs=2", 1, true) then
-                test.eq(#report.shards, 2)
+                assert.eq(#report.shards, 2)
             end
         else
-            test.matches(output, "2 tests, 1 passed, 0 skipped, 1 failed")
+            assert.matches(output, "2 tests, 1 passed, 0 skipped, 1 failed")
         end
     end
     loader("tests.helpers.scratchdir").remove(dir)
@@ -1627,11 +1628,11 @@ return M
     local output, invocation = capturedRun(
         ("cd %q && %s test --internal-runner ownedtest --jobs=1 --json 2>/dev/null"):format(dir, NUPP)
     )
-    test.eq(invocation.status, 0, evidence(invocation))
+    assert.eq(invocation.status, 0, evidence(invocation))
     local report = decode(output)
-    test.eq(report.total, 1)
-    test.eq(report.passed, 1)
-    test.eq(report.tests[1].id, "ownedtest/readsPrivateModule")
+    assert.eq(report.total, 1)
+    assert.eq(report.passed, 1)
+    assert.eq(report.tests[1].id, "ownedtest/readsPrivateModule")
     write(
         dir .. "/tests/publictest.nupp",
         [[
@@ -1642,8 +1643,8 @@ return {refused = function(): nil assert(implementation.answer == 42) end}
     local refused, refusal = capturedRun(
         ("cd %q && %s test --internal-runner publictest --jobs=1 2>&1"):format(dir, NUPP)
     )
-    test(refusal.status ~= 0, evidence(refusal))
-    test.matches(refused, "internal to package namespace")
+    assert(refusal.status ~= 0, evidence(refusal))
+    assert.matches(refused, "internal to package namespace")
     os.remove(dir, true)
 end
 
@@ -1675,20 +1676,20 @@ return M
     )
 
     local output = run(dir, "--jobs=1")
-    test.eq(output:find("passing captured stdout", 1, true), nil, "repeated passing stdout stays captured")
-    test.eq(output:find("passing captured stderr", 1, true), nil, "repeated passing stderr stays captured")
-    test.matches(output, "slowest suites")
-    test.matches(output, "slowest tests")
-    test.matches(output, "slowtest%s+%d+%.?%d*m?s")
-    test.matches(output, "slowtest / slow")
+    assert.eq(output:find("passing captured stdout", 1, true), nil, "repeated passing stdout stays captured")
+    assert.eq(output:find("passing captured stderr", 1, true), nil, "repeated passing stderr stays captured")
+    assert.matches(output, "slowest suites")
+    assert.matches(output, "slowest tests")
+    assert.matches(output, "slowtest%s+%d+%.?%d*m?s")
+    assert.matches(output, "slowtest / slow")
 
     -- The same run as data, where the suite's own cost is separable from its
     -- cases' rather than only rendered.
     local decoded = decode(runJson(dir, "--jobs=1 --json"))
-    test.eq(#decoded.suites, 1, "one suite record")
+    assert.eq(#decoded.suites, 1, "one suite record")
     local record = decoded.suites[1]
-    test.eq(record.suite, "slowtest")
-    test.eq(record.tests, 18)
+    assert.eq(record.suite, "slowtest")
+    assert.eq(record.tests, 18)
     -- The slowest case is the one the run measured slowest. On a loaded host a
     -- captured case can outlast `slow`'s half second, so the record is checked
     -- against the run's own case times, not against a name.
@@ -1703,20 +1704,20 @@ return M
             end
         end
     end
-    test.eq(record.slowestCase, slowest)
+    assert.eq(record.slowestCase, slowest)
     -- `spin` times itself with `os.clock`, a different clock from the
     -- runner's; on Windows the two disagree by a few milliseconds, so this
     -- asks only that most of the half second lands in the case.
-    test(slowMs ~= nil and slowMs >= 250, "slow's spin is measured with its case")
-    test(record.hooksMs >= 25, "beforeAll is measured with the suite")
-    test(
+    assert(slowMs ~= nil and slowMs >= 250, "slow's spin is measured with its case")
+    assert(record.hooksMs >= 25, "beforeAll is measured with the suite")
+    assert(
         record.durationMs >= record.casesMs + record.hooksMs - 1,
         "the suite is at least what its cases and hooks cost"
     )
 
     -- Asked for none, and the report is gone; the run still measured it.
     local quiet = run(dir, "--jobs=1 --timings=0")
-    test.eq(quiet:find("slowest suites", 1, true), nil, "--timings=0 asks for no report")
+    assert.eq(quiet:find("slowest suites", 1, true), nil, "--timings=0 asks for no report")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1750,9 +1751,9 @@ return M
 
     local first = decode(runJson(dir, "--json --shard=slicedtest#0/2"))
     local second = decode(runJson(dir, "--json --shard=slicedtest#1/2"))
-    test.eq(#first.tests, 1, "the heavy case is a slice on its own")
-    test.eq(first.tests[1].name, "heavy")
-    test.eq(#second.tests, 3, "the cheap cases share the other slice")
+    assert.eq(#first.tests, 1, "the heavy case is a slice on its own")
+    assert.eq(first.tests[1].name, "heavy")
+    assert.eq(#second.tests, 3, "the cheap cases share the other slice")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1781,12 +1782,12 @@ function M.workersDivideAQueueBetweenThem(): nil
     for _ = 1, 2 do
         local report = decode(runJson(dir, "--json --queue=" .. dir .. "/queue"))
         for _, spec in ipairs(report.claimed or {}) do
-            test.eq(seen[spec], nil, spec .. " was claimed twice")
+            assert.eq(seen[spec], nil, spec .. " was claimed twice")
             seen[spec] = true
         end
         ran = ran + report.total
     end
-    test.eq(ran, 4, "every piece ran exactly once")
+    assert.eq(ran, 4, "every piece ran exactly once")
     for _, spec in ipairs(order) do
         assert(seen[spec], spec .. " was never claimed")
     end
@@ -1834,8 +1835,8 @@ return M
     write(dir .. "/queue/order", "alphatest\nbetatest\n")
     local output = runJson(dir, "--json --queue=" .. dir .. "/queue")
     local report = decode(output)
-    test.eq(report.total, 2, "both queue pieces ran")
-    test.eq(report.passed, 2, output)
+    assert.eq(report.total, 2, "both queue pieces ran")
+    assert.eq(report.passed, 2, output)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1887,8 +1888,8 @@ return M
     write(dir .. "/queue/piece-2", "bcleantest\n")
     local output = runJson(dir, "--json --queue=" .. dir .. "/queue")
     local report = decode(output)
-    test.eq(report.total, 2, "both queue pieces ran" .. "\n" .. output)
-    test.eq(report.passed, 2, output)
+    assert.eq(report.total, 2, "both queue pieces ran" .. "\n" .. output)
+    assert.eq(report.passed, 2, output)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1937,11 +1938,11 @@ end}
             "cd %q && NUPP_CACHE_DIR=%q NUPP_TEST_FRESH_QUEUE_PIECES=1 NUPP_TEST_BUILD=%q %q --json --queue=%q 2>/dev/null"
         ):format(dir, dir .. "/shard-1", dir .. "/build", RUNNER, dir .. "/queue")
     )
-    test.eq(invocation.status, 0, "isolated queue pieces shared process state" .. evidence(invocation))
+    assert.eq(invocation.status, 0, "isolated queue pieces shared process state" .. evidence(invocation))
     local report = decode(output)
-    test.eq(report.total, 2, "the supervisor aggregated both child reports")
-    test.eq(report.passed, 2)
-    test.eq(#report.claimed, 2, "the supervisor dynamically claimed both pieces")
+    assert.eq(report.total, 2, "the supervisor aggregated both child reports")
+    assert.eq(report.passed, 2)
+    assert.eq(#report.claimed, 2, "the supervisor dynamically claimed both pieces")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -2019,7 +2020,7 @@ end
 -- waiting for a report forever.
 function M.aProcessACaseLeavesRunningEndsWithItsWorker(): nil
     if package.config:sub(1, 1) == "\\" then
-        return test.suite.skip("process groups are POSIX")
+        return assert.suite.skip("process groups are POSIX")
     end
     local dir = runnerProject("lingertest", LINGERING .. [[
 return {leavesAProcessRunning = linger}
@@ -2036,10 +2037,10 @@ return {leavesAProcessRunning = linger}
     if pid then
         os.execute(("kill -KILL %d 2>/dev/null"):format(pid))
     end
-    test.eq(invocation.status, 0, "the lingering case failed" .. evidence(invocation))
-    test.eq(decode(output).passed, 2)
-    test(pid, "the case never reported its process")
-    test(ended, "pid " .. tostring(pid) .. " outlived the worker whose case started it")
+    assert.eq(invocation.status, 0, "the lingering case failed" .. evidence(invocation))
+    assert.eq(decode(output).passed, 2)
+    assert(pid, "the case never reported its process")
+    assert(ended, "pid " .. tostring(pid) .. " outlived the worker whose case started it")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -2048,7 +2049,7 @@ end
 -- started ends with them.
 function M.workersEndWhenTheirRunnerIsKilled(): nil
     if package.config:sub(1, 1) == "\\" then
-        return test.suite.skip("process groups are POSIX")
+        return assert.suite.skip("process groups are POSIX")
     end
     local dir = runnerProject(
         "stucktest",
@@ -2097,8 +2098,8 @@ end}
     if pid then
         os.execute(("kill -KILL %d 2>/dev/null"):format(pid))
     end
-    test(pid, "the case never reported its process")
-    test(ended, "pid " .. tostring(pid) .. " outlived the runner that was killed")
+    assert(pid, "the case never reported its process")
+    assert(ended, "pid " .. tostring(pid) .. " outlived the runner that was killed")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -2111,7 +2112,7 @@ end
 -- shell of its own between the two.
 function M.aRunnerEndsWhatItStartedWhenItsCommandIsKilled(): nil
     if package.config:sub(1, 1) == "\\" then
-        return test.suite.skip("process groups are POSIX")
+        return assert.suite.skip("process groups are POSIX")
     end
     for _, shape in ipairs({"parent", "named"}) do
         local dir = runnerProject(
@@ -2149,8 +2150,8 @@ end}
             os.execute(("kill -KILL %d 2>/dev/null"):format(pid))
         end
         os.execute("pkill -KILL -f " .. string.format("%q", dir) .. " 2>/dev/null")
-        test(pid, shape .. ": the case never reported its process")
-        test(ended, shape .. ": pid " .. tostring(pid) .. " outlived the command that started its runner")
+        assert(pid, shape .. ": the case never reported its process")
+        assert(ended, shape .. ": pid " .. tostring(pid) .. " outlived the command that started its runner")
         loader("tests.helpers.scratchdir").remove(dir)
     end
 end
@@ -2205,26 +2206,26 @@ end
     end
 
     local output = run(dir, "--jobs=1 --timings=0")
-    test.eq(output:find("lifecycletest /", 1, true), nil, "the suite whose hooks pass has no failure: " .. output)
+    assert.eq(output:find("lifecycletest /", 1, true), nil, "the suite whose hooks pass has no failure: " .. output)
 
     local function trace(name: any): ...any
         return read(dir .. "/" .. name .. ".trace")
     end
 
-    test.eq(
+    assert.eq(
         trace("lifecycletest"),
         table.concat(
             {"beforeAll", "beforeEach", "alpha", "afterEach", "beforeEach", "beta", "afterEach", "afterAll", "",},
             "\n"
         )
     )
-    test.matches(output, "case failure")
-    test.matches(output, "afterEach failed: .-cleanup failure")
-    test.eq(trace("cleanupfailtest"), "beforeAll\nbeforeEach\ntest\nafterEach\nafterAll\n")
-    test.matches(output, "case setup failure")
-    test.eq(trace("setupcasefailtest"), "beforeEach\nafterEach\nafterAll\n")
-    test.matches(output, "setup failure")
-    test.eq(trace("setupfailtest"), "beforeAll\nafterAll\n")
+    assert.matches(output, "case failure")
+    assert.matches(output, "afterEach failed: .-cleanup failure")
+    assert.eq(trace("cleanupfailtest"), "beforeAll\nbeforeEach\ntest\nafterEach\nafterAll\n")
+    assert.matches(output, "case setup failure")
+    assert.eq(trace("setupcasefailtest"), "beforeEach\nafterEach\nafterAll\n")
+    assert.matches(output, "setup failure")
+    assert.eq(trace("setupfailtest"), "beforeAll\nafterAll\n")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -2237,17 +2238,17 @@ function M.scopesKeepDeliveryExplicitAndRejectUnassignedSuites(): nil
     write(dir .. "/tests/groups.nupp", "return {}, {scopes = {unittest = \"unit\", shiptest = \"delivery\"}}\n")
     local json = loader("testjson")
     local ordinary = json.decode(runJson(dir, "--jobs=1 --fresh --json"))
-    test.eq(ordinary.total, 1)
-    test.eq(ordinary.tests[1].scope, "unit")
+    assert.eq(ordinary.total, 1)
+    assert.eq(ordinary.tests[1].scope, "unit")
     local delivery = json.decode(runJson(dir, "shiptest --jobs=1 --json"))
-    test.eq(delivery.total, 1)
-    test.eq(delivery.tests[1].scope, "delivery")
-    test.eq(json.decode(runJson(dir, "--scope=all --jobs=1 --json")).total, 2)
-    test.eq(json.decode(runJson(dir, "--scope=unit --jobs=1 --json")).total, 1)
+    assert.eq(delivery.total, 1)
+    assert.eq(delivery.tests[1].scope, "delivery")
+    assert.eq(json.decode(runJson(dir, "--scope=all --jobs=1 --json")).total, 2)
+    assert.eq(json.decode(runJson(dir, "--scope=unit --jobs=1 --json")).total, 1)
     write(dir .. "/tests/groups.nupp", "return {}, {scopes = {unittest = \"unit\"}}\n")
-    test.matches(run(dir, "--list-suites"), "shiptest has no valid scope")
+    assert.matches(run(dir, "--list-suites"), "shiptest has no valid scope")
     os.remove(dir .. "/tests/groups.nupp")
-    test.eq(json.decode(runJson(dir, "--jobs=1 --json")).total, 2)
+    assert.eq(json.decode(runJson(dir, "--jobs=1 --json")).total, 2)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -2267,23 +2268,23 @@ function M.scopeGlobsAndGroupExclusionsHoldTheirMembers(): nil
     )
     local json = loader("testjson")
     local component = json.decode(runJson(dir, "--scope=component --jobs=1 --fresh --json"))
-    test.eq(component.total, 1)
-    test.eq(component.tests[1].scope, "component")
-    test.eq(json.decode(runJson(dir, "--scope=delivery --jobs=1 --json")).total, 1)
+    assert.eq(component.total, 1)
+    assert.eq(component.tests[1].scope, "component")
+    assert.eq(json.decode(runJson(dir, "--scope=delivery --jobs=1 --json")).total, 1)
     write(
         dir .. "/tests/groups.nupp",
         "return {pe = {\"pe*test\", \"!petwotest\"}, stray = {\"pe*test\", \"!unittest\"}}, "
         .. "{scopes = {unittest = \"unit\", peonetest = \"unit\", petwotest = \"unit\"}, "
         .. "scopeGlobs = {[\"zz*test\"] = \"unit\"}}\n"
     )
-    test.matches(run(dir, "--list-suites"), "scopes zz%*test, which matches no suite")
+    assert.matches(run(dir, "--list-suites"), "scopes zz%*test, which matches no suite")
     write(
         dir .. "/tests/groups.nupp",
         "return {pe = {\"pe*test\", \"!petwotest\"}, stray = {\"pe*test\", \"!unittest\"}}, "
         .. "{scopes = {unittest = \"unit\", peonetest = \"unit\", petwotest = \"unit\"}}\n"
     )
-    test.eq(run(dir, "--scope=all --group=pe --list-suites"):match("^%s*(.-)%s*$"), "peonetest")
-    test.matches(run(dir, "--group=stray --list-suites"), "excludes unittest, which it does not hold")
+    assert.eq(run(dir, "--scope=all --group=pe --list-suites"):match("^%s*(.-)%s*$"), "peonetest")
+    assert.matches(run(dir, "--group=stray --list-suites"), "excludes unittest, which it does not hold")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -2316,24 +2317,24 @@ function M.runtimeRequirementsHoldBackWhatTheEngineCannotRun(): nil
     for _, record in ipairs(report.tests) do
         byId[record.id] = record
     end
-    test.eq(report.notExecuted, 2)
-    test.eq(report.failed, 2)
-    test.eq(byId["mixedtest/plain"].status, "passed")
+    assert.eq(report.notExecuted, 2)
+    assert.eq(report.failed, 2)
+    assert.eq(byId["mixedtest/plain"].status, "passed")
     local held = byId["vmonlytest/<runtime>"] and "vm" or "core"
     local other = held == "vm" and "core" or "vm"
-    test.eq(byId[held .. "onlytest/<runtime>"].status, "not-executed")
-    test.matches(byId[held .. "onlytest/<runtime>"].notExecuted.reason, held .. " reason")
-    test.eq(byId[other .. "onlytest/<runtime>"], nil)
-    test.eq(byId["mixedtest/" .. held .. "case"].status, "not-executed")
-    test.matches(byId["mixedtest/" .. held .. "case"].notExecuted.reason, held .. " case")
-    test.eq(byId["mixedtest/" .. other .. "case"].status, "failed")
-    test.eq(byId[other .. "onlytest/<load>"].status, "failed")
+    assert.eq(byId[held .. "onlytest/<runtime>"].status, "not-executed")
+    assert.matches(byId[held .. "onlytest/<runtime>"].notExecuted.reason, held .. " reason")
+    assert.eq(byId[other .. "onlytest/<runtime>"], nil)
+    assert.eq(byId["mixedtest/" .. held .. "case"].status, "not-executed")
+    assert.matches(byId["mixedtest/" .. held .. "case"].notExecuted.reason, held .. " case")
+    assert.eq(byId["mixedtest/" .. other .. "case"].status, "failed")
+    assert.eq(byId[other .. "onlytest/<load>"].status, "failed")
     write(
         dir .. "/tests/groups.nupp",
         "return {}, {scopes = {vmonlytest = 'unit', coreonlytest = 'unit', mixedtest = 'unit'}, runtimes = {"
         .. "gonetest = {runtime = 'vm', reason = 'stale'}}}\n"
     )
-    test.matches(run(dir, "--list-suites"), "gonetest, which names no suite")
+    assert.matches(run(dir, "--list-suites"), "gonetest, which names no suite")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 

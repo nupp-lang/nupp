@@ -15,13 +15,11 @@ which lets them be folded into a trie as they come: the part of a sequence
 that repeats the one before it shares that one's states, and a finished state
 is looked up by its transitions so identical suffixes are shared too.
 ]]
-
-const program = require("regex.internal.program")
-const syntax = require("regex.internal.syntax")
-const {type Program} = require("regex.internal.program")
-const {type Ast, type Node} = require("regex.internal.syntax")
-const {EMPTY, SET, LOOK, CONCAT, ALTERNATE, REPEAT, CAPTURE} = require("regex.internal.syntax")
-const {type Ranges} = require("regex.internal.sets")
+import regex.internal.program
+import regex.internal.syntax
+import regex.internal.program.{Program}
+import regex.internal.syntax.{Ast, Node}
+import regex.internal.sets.{Ranges}
 
 local record Compiler
     ast: Ast
@@ -200,23 +198,23 @@ local function shortest(c: Compiler, index: integer): integer
     local node = c.ast.nodes[index]
     local kind = node.kind
     local length: integer = switch kind do
-        case SET -> 1
-        case CONCAT -> do
+        case syntax.SET -> 1
+        case syntax.CONCAT -> do
             local total: integer = 0
             for _, child in ipairs(node.children as {integer}) do
                 total += shortest(c, child)
             end
             yield total
         end
-        case ALTERNATE -> do
+        case syntax.ALTERNATE -> do
             local least: integer = math.maxinteger
             for _, child in ipairs(node.children as {integer}) do
                 least = math.min(least, shortest(c, child)) as integer
             end
             yield least
         end
-        case REPEAT -> node.min > 0 and shortest(c, node.child) * node.min or 0
-        case CAPTURE -> shortest(c, node.child)
+        case syntax.REPEAT -> node.min > 0 and shortest(c, node.child) * node.min or 0
+        case syntax.CAPTURE -> shortest(c, node.child)
         else -> 0
     end
     c.minimum[index] = length
@@ -280,8 +278,8 @@ compile = function(c: Compiler, index: integer, target: integer): integer
     local node = c.ast.nodes[index]
     local kind = node.kind
     return switch kind do
-        case EMPTY -> target
-        case SET -> do
+        case syntax.EMPTY -> target
+        case syntax.SET -> do
             local key = node.value .. ">" .. target
             local found = c.entries[key]
             if found == nil then
@@ -290,13 +288,13 @@ compile = function(c: Compiler, index: integer, target: integer): integer
             end
             yield found
         end
-        case LOOK -> do
+        case syntax.LOOK -> do
             if node.value >= syntax.LOOKWORD then
                 c.program.words = true
             end
             yield program.add(c.program, program.LOOK, target, node.value)
         end
-        case CONCAT -> do
+        case syntax.CONCAT -> do
             local children = node.children as {integer}
             local entry = target
             for position = #children, 1, -1 do
@@ -304,7 +302,7 @@ compile = function(c: Compiler, index: integer, target: integer): integer
             end
             yield entry
         end
-        case ALTERNATE -> do
+        case syntax.ALTERNATE -> do
             local children = node.children as {integer}
             local entry = compile(c, children[#children], target)
             for position = #children - 1, 1, -1 do
@@ -313,8 +311,8 @@ compile = function(c: Compiler, index: integer, target: integer): integer
             end
             yield entry
         end
-        case REPEAT -> compilerepeat(c, node, target)
-        case CAPTURE -> do
+        case syntax.REPEAT -> compilerepeat(c, node, target)
+        case syntax.CAPTURE -> do
             local slot = 2 * node.index + 1
             local close = program.add(c.program, program.SAVE, target, slot + 1)
             local body = compile(c, node.child, close)

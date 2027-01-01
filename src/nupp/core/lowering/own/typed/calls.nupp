@@ -8,16 +8,15 @@ finds all that seldom happens, and what tells them apart is out of the way.
 A function of the runtime gives one word, since the runtime's own code can't give two. One
 that gives a value and a status gives the status, and leaves the value in the context.
 ]]
-
-const ir = require("nupp.compiler.backend.ir")
-const leaving = require("nupp.core.lowering.own.typed.leaving")
-const reading = require("nupp.core.lowering.own.typed.reading")
-const state = require("nupp.core.lowering.own.typed.state")
-const corelibrary = require("nupp.compiler.vm.corelibrary")
-const codes = require("nupp.runtime.core.nativecodes")
-const tags = require("nupp.runtime.vm.values")
-const {type Lowering} = require("nupp.core.lowering.own.typed.state")
-const {type Signature} = require("nupp.core.ir.graph")
+import nupp.compiler.backend.ir
+import nupp.core.lowering.own.typed.leaving
+import nupp.core.lowering.own.typed.reading
+import nupp.core.lowering.own.typed.state
+import nupp.compiler.vm.corelibrary
+import nupp.runtime.core.nativecodes
+import nupp.runtime.vm
+import nupp.core.lowering.own.typed.state.{Lowering}
+import nupp.core.ir.graph.{Signature}
 
 --- The machine kinds of what a function of `signature` gives, its status last.
 export function given(l: Lowering, signature: Signature): {integer}
@@ -197,16 +196,16 @@ export const CAUGHT = "nupp.runtime.core.failure.caught"
 const GIVES: {
     [string]: integer
 } = {
-    string = codes.GIVES_STRING as integer,
-    bool = codes.GIVES_BOOLEAN as integer,
-    f64 = codes.GIVES_FLOAT as integer,
-    pack = codes.GIVES_PACK as integer
+    string = nativecodes.GIVES_STRING as integer,
+    bool = nativecodes.GIVES_BOOLEAN as integer,
+    f64 = nativecodes.GIVES_FLOAT as integer,
+    pack = nativecodes.GIVES_PACK as integer
 }
-const GIVES_BITS = codes.GIVES_BITS as integer
-const RAISED = codes.RAISED
+const GIVES_BITS = nativecodes.GIVES_BITS as integer
+const RAISED = nativecodes.RAISED
 
-const OBJECT = tags.TAG_OBJ as integer
-const PAYLOAD = tags.PAYLOAD as integer
+const OBJECT = vm.values.TAG_OBJ as integer
+const PAYLOAD = vm.values.PAYLOAD as integer
 const WORD_BYTES = state.WORD_BITS // state.BYTE_BITS
 const METHOD_CALL = 1 << 32
 
@@ -455,12 +454,12 @@ export function callLibrary(l: Lowering, at: integer, name: string): nil
         ir.append(l.f, ir.OP_STORE, 0, 0, 2, value, l.context, 0, offset, 0)
     end
     local called, how = name:match("^([%w_]+)(.*)$")
-    local id = called == "MATH_FLOOR" and codes.MATH_FLOOR as integer or corelibrary.id(called as string)
+    local id = called == "MATH_FLOOR" and nativecodes.MATH_FLOOR as integer or corelibrary.id(called as string)
     local counted = count | ((how as string):find(":method", 1, true) ~= nil and METHOD_CALL or 0)
     l.last += 1
     local answer = l.last
     enterRuntime(l, LIBRARY, {l.context, state.word(l, id), state.word(l, counted)}, answer)
-    local gives = GIVES[state.kindOf(l, signature.results[1].type)] or codes.GIVES_ANY as integer
+    local gives = GIVES[state.kindOf(l, signature.results[1].type)] or nativecodes.GIVES_ANY as integer
     local place = state.word(l, reading.positionOf(g, at) << GIVES_BITS | gives)
     l.last += 1
     local status = l.last

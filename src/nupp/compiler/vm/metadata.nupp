@@ -1042,7 +1042,7 @@ local function witnesses(root)
     end
 
     -- The witness runtime precedes everything, the cells included.
-    local install = invoke(field(required("nupp.compiler.runtime.typewitness"), "install"), {field(name("_G"), "nupp")})
+    local install = invoke(field(required("nupp.compiler.runtime.reflect"), "witnesses"), {field(name("_G"), "nupp")})
     local rootBlock = root.blocks[1]
     table.insert(rootBlock.stats, 1, install)
     table.insert(rootBlock, 1, install)

@@ -1,7 +1,6 @@
 @!internal
 --[[The bytes a native entropy call filled, copied out of their array.]]
-
-local array = require("nupp.array")
+import nupp.array
 
 -- Bytes copied per `string.char` call.
 const RUN = 128

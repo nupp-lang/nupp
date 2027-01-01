@@ -1,39 +1,46 @@
-local codec = require("nupp.compiler.project.plaincodec")
-local reflection = require("nupp.runtime.provider.corereflection")
-local restorepolicies = require("nupp.runtime.restorepolicies")
-const operations = require("nupp.runtime.operations")
-local hostcalls = require("nupp.runtime.hostcalls")
-local snapshotobjects = require("nupp.runtime.snapshotobjects")
-local admittedCode = require("nupp.runtime.coderecipe")
-local storagecalls = require("nupp.runtime.storagecalls")
-local lanes = require("nupp.runtime.workerlanes")
-local raw = require("nupp.runtime.rawcoroutine")
-local libraries = require("nupp.runtime.libraryvalues")
-local filetransfers = require("nupp.runtime.filetransfers")
-local streams = require("nupp.runtime.luastreams")
+import nupp.runtime.restorepolicies
+import nupp.runtime.operations
+import nupp.runtime.hostcalls
+import nupp.runtime.snapshotobjects
+import nupp.runtime.storagecalls
+import nupp.runtime.filetransfers
+import nupp.internal.metatable
+import nupp.runtime.provider.snapshotwrites
+import nupp.runtime.scheduler
+import nupp.runtime.taskqueue
+import nupp.suspension.internal.provider
+import nupp.compiler.project.plaincodec
+import nupp.runtime.provider.corereflection
+import nupp.runtime.coderecipe
+import nupp.runtime.workerlanes
+import nupp.runtime.rawcoroutine
+import nupp.runtime.libraryvalues
+import nupp.runtime.luastreams
+import nupp.runtime.luaio
+import nupp.runtime.provider.corechannels
+import nupp.runtime.provider.coreworkers
+import nupp.runtime.provider.checkpointencoder
+import nupp.runtime.snapshotchain
+import nupp.runtime.provider.corecovered
+import nupp.runtime.provider.corelayouts
+import nupp.runtime.luaload
+
+-- Loaded for what they install.
+local _os = require("nupp.runtime.luaos")
+local _coroutine = require("nupp.runtime.luacoroutine")
+
 -- Loaded with this module. A game that reached one first would load it inside
 -- its own coroutine, and a checkpoint could then find it half made; and a
 -- process restoring a checkpoint has to bind what the one that saved it did.
-local files = require("nupp.runtime.luaio")
-local _os = require("nupp.runtime.luaos")
 -- This one replaces `coroutine.create` and `coroutine.wrap`, and the core knows the
 -- functions `wrap` makes once it has loaded.
-local _coroutine = require("nupp.runtime.luacoroutine")
-local channels = require("nupp.runtime.provider.corechannels")
-local workers = require("nupp.runtime.provider.coreworkers")
-local metatable = require("nupp.internal.metatable")
-local encoder = require("nupp.runtime.provider.checkpointencoder")
-const chains = require("nupp.runtime.snapshotchain")
-const snapshotwrites = require("nupp.runtime.provider.snapshotwrites")
-local coveredvalues = require("nupp.runtime.provider.corecovered")
-local layouts = require("nupp.runtime.provider.corelayouts")
 local tracked = metatable.weak("k") as {[any]: string}
 
 local function tableMetatable(object: any): any
     return hostcalls.snapshotmetatable(object)
 end
 
-local callables: codec.CallableBindings = {
+local callables: plaincodec.CallableBindings = {
     codeIdentity = function(): string
         local hex = assert(hostcalls.snapshotcode(nil))
         local digest = hex:gsub("..", function(pair: string): string
@@ -75,7 +82,7 @@ local type Checkpointing = {
     checked: boolean,
     timers: boolean?,
     restored: {{any}},
-    channels: channels.Rebuilt,
+    channels: corechannels.Rebuilt,
     tasks: {any},
     reached: {any}?,
 
@@ -90,7 +97,7 @@ const RUNTIME_STATE = "nupp.runtime"
 -- the coroutine ran since, so that only the coroutines that ran are described again.
 local function recordedState(value: thread, described: {[thread]: any}): any
     local state = described[value]
-    if state == nil or encoder.Recording.changed(value) then
+    if state == nil or checkpointencoder.Recording.changed(value) then
         state = hostcalls.snapshotthreadstate(value)
         described[value] = state
     end
@@ -112,10 +119,10 @@ local function sameRuntimeState(left: any, right: any): boolean
     return table.concat(left.policies or {}, "\0") == table.concat(right.policies or {}, "\0")
 end
 
-local threadBindings: codec.ThreadBindings = {
+local threadBindings: plaincodec.ThreadBindings = {
     describe = function(value: thread): any
         assert(
-            not admittedCode.starting(value),
+            not coderecipe.starting(value),
             "snapshot: a source is about to start in the coroutine, which can be saved once it has"
         )
         local active = checkpointing
@@ -133,8 +140,6 @@ local threadBindings: codec.ThreadBindings = {
         if state == nil or active == nil then
             return state
         end
-        local scheduler = require("nupp.runtime.scheduler")
-        local taskqueue = require("nupp.runtime.taskqueue")
         local scopes = scheduler.threadScopes(value)
         local root = value == active.root
         -- The timers are the game's when its own thread runs tasks. Otherwise
@@ -151,9 +156,9 @@ local threadBindings: codec.ThreadBindings = {
                 error("snapshot: the game's tasks cannot be captured: " .. problem, 0)
             end
         end
-        local installation = require("nupp.suspension.internal.provider").installedOn(value)
+        local installation = provider.installedOn(value)
         local queue = root and taskqueue.captureQueue() or nil
-        local defaults = root and files.captureDefaults() or nil
+        local defaults = root and luaio.captureDefaults() or nil
         local drained = root and scheduler.captureDrained() or nil
         local covering = root and restorepolicies.carried() or nil
         local carried: any = nil
@@ -177,7 +182,7 @@ local threadBindings: codec.ThreadBindings = {
         if not sameRuntimeState(state[RUNTIME_STATE], carried) then
             state[RUNTIME_STATE] = carried
             if described ~= nil then
-                encoder.Recording.touch(state)
+                checkpointencoder.Recording.touch(state)
             end
         end
 
@@ -201,8 +206,8 @@ local threadBindings: codec.ThreadBindings = {
     end
 }
 
-local storage: codec.StorageBindings = {
-    inspect = function(value: any, limit: integer): codec.StorageDescriptor?
+local storage: plaincodec.StorageBindings = {
+    inspect = function(value: any, limit: integer): plaincodec.StorageDescriptor?
         local fields = hostcalls.snapshotinspectstorage(value)
         if type(fields) ~= "table" then
             return nil
@@ -226,7 +231,7 @@ local storage: codec.StorageBindings = {
 
 cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
 
-local setBindings: codec.SetBindings = {
+local setBindings: plaincodec.SetBindings = {
     inspect = function(value: any): boolean
         return hostcalls.snapshotinspectstorage(value) == true
     end,
@@ -240,7 +245,7 @@ export function checksum(bytes: string): integer
     return crc32_z(0ULL, bytes, #bytes as uint64)
 end
 
-local options: codec.Options = {
+local options: plaincodec.Options = {
     strict = true,
     sets = setBindings,
     checksum = checksum,
@@ -258,7 +263,7 @@ local type CheckpointMode = "native" | "only" | "reference"
 
 -- What the native walk may decide for plain data itself: nothing but that a
 -- tracked table is the codec's to refuse.
-local plainAccelerator: encoder.Accelerator = {
+local plainAccelerator: checkpointencoder.Accelerator = {
     bound = {},
     boundKind = "",
     asks = {tracked},
@@ -272,19 +277,19 @@ local plainAccelerator: encoder.Accelerator = {
 --- the native walk's bytes with the codec's, as saveThread's is.
 export function saveData(value: any, mode: CheckpointMode?): string
     if mode == "reference" then
-        return codec.encode(value, false, options)
+        return plaincodec.encode(value, false, options)
     end
-    local bytes = encoder.encode(value, options, plainAccelerator)
+    local bytes = checkpointencoder.encode(value, options, plainAccelerator)
     if bytes ~= nil then
         return bytes
     end
     assert(mode ~= "only", "snapshot: the native walk cannot write this data")
 
-    return codec.encode(value, false, options)
+    return plaincodec.encode(value, false, options)
 end
 
 export function loadData(bytes: string): any
-    return codec.decode(bytes, options)
+    return plaincodec.decode(bytes, options)
 end
 
 -- Refuses a `name` a new save would hold. Loading asks nothing of one, since saves were
@@ -325,16 +330,16 @@ local primitive: {[string]: string} = {num = "number", str = "string", bool = "b
 -- save can hold a value whose type only the saving instance had loaded: a game's
 -- instance starts without the modules of the program that starts it.
 local function declare(key: string): nil
-    local module = reflection.declaringModule(key)
+    local module = corereflection.declaringModule(key)
     if module ~= nil then
-        restorepolicies.loadFor(libraries.imageModule, module)
+        restorepolicies.loadFor(libraryvalues.imageModule, module)
     end
 end
 
 local function knownRecord(shapes: {[any]: any}, name: string, key: string?): any
     local found: any = nil
     for owner, shape in pairs(shapes) do
-        if shape.name == name and (key == nil or shape.key == key) and not reflection.superseded(owner, shape) then
+        if shape.name == name and (key == nil or shape.key == key) and not corereflection.superseded(owner, shape) then
             assert(found == nil, "snapshot: ambiguous record " .. name)
             found = owner
         end
@@ -356,7 +361,7 @@ end
 local function declaredRecord(shapes: {[any]: any}, key: string): any
     local found: any = nil
     for owner, shape in pairs(shapes) do
-        if shape.key == key and not reflection.superseded(owner, shape) then
+        if shape.key == key and not corereflection.superseded(owner, shape) then
             assert(found == nil, "snapshot: ambiguous record declaration " .. key)
             found = owner
         end
@@ -403,7 +408,7 @@ local function recordPolicies(shapes: {[any]: any}, policies: any): ({[any]: any
 end
 
 local function runHook(name: string, hook: any, value: any): any
-    local thread = raw.create(hook)
+    local thread = rawcoroutine.create(hook)
     local ok, result = coroutine.resume(thread, value)
     if not ok then
         error("snapshot " .. name .. ": " .. tostring(result), 0)
@@ -420,7 +425,7 @@ end
 local function nameShared(shapes: {[any]: any}, owner: any): boolean
     local name = shapes[owner].name
     for other, shape in pairs(shapes) do
-        if other ~= owner and shape.name == name and not reflection.superseded(other, shape) then
+        if other ~= owner and shape.name == name and not corereflection.superseded(other, shape) then
             return true
         end
     end
@@ -432,7 +437,7 @@ end
 -- for one only the guest's check makes.
 local function nativeCheck(tag: string, target: any): any
     if tag == "any" then
-        return encoder.CHECK_ANY
+        return checkpointencoder.CHECK_ANY
     elseif target ~= nil then
         -- The walk compares the field's own metatable, which getmetatable
         -- answers only while the owner hides none behind __metatable.
@@ -440,11 +445,11 @@ local function nativeCheck(tag: string, target: any): any
     end
     local kind = primitive[tag]
     if kind == "number" then
-        return encoder.CHECK_NUMBER
+        return checkpointencoder.CHECK_NUMBER
     elseif kind == "string" then
-        return encoder.CHECK_STRING
+        return checkpointencoder.CHECK_STRING
     elseif kind == "boolean" then
-        return encoder.CHECK_BOOLEAN
+        return checkpointencoder.CHECK_BOOLEAN
     end
 
     return nil
@@ -459,9 +464,9 @@ local function recordCodec(
     stage: (function(any, any): nil)?,
     mode: restorepolicies.Mode?
 ): any
-    local shapes = reflection.snapshotShapes()
+    local shapes = corereflection.snapshotShapes()
     local byOwner, byName = recordPolicies(shapes, policies)
-    local schemas: {[any]: codec.RecordSchema} = {}
+    local schemas: {[any]: plaincodec.RecordSchema} = {}
     local targets: {[any]: any} = {}
 
     local function nameOf(owner: any): string
@@ -471,14 +476,14 @@ local function recordCodec(
         end
         local shape = shapes[owner]
         if shape.key ~= nil and (checkpoint or nameShared(shapes, owner)) then
-            return reflection.declaredAs(shape.name, shape.key)
+            return corereflection.declaredAs(shape.name, shape.key)
         end
 
         return shape.name
     end
 
     local function ownerNamed(name: string): any
-        local declared = reflection.declaredBy(name)
+        local declared = corereflection.declaredBy(name)
         if declared ~= nil then
             if declared.name ~= nil then
                 return namedRecord(shapes, declared.name, declared.key)
@@ -499,7 +504,7 @@ local function recordCodec(
         return nil
     end
 
-    local function schemaFor(owner: any): codec.RecordSchema
+    local function schemaFor(owner: any): plaincodec.RecordSchema
         local schema = schemas[owner]
         if schema ~= nil then
             return schema
@@ -510,7 +515,7 @@ local function recordCodec(
             -- A load would give the value the newer type, whose methods hold other
             -- state.
             assert(
-                not reflection.superseded(owner, shape),
+                not corereflection.superseded(owner, shape),
                 "snapshot: record " .. shape.name .. " was declared again after this value was made"
             )
             error("snapshot: duplicate record name " .. shape.name)
@@ -550,7 +555,7 @@ local function recordCodec(
             then
                 local matches = target ~= nil
                     and type(slot) == "table"
-                    and reflection.sameDeclaration(metatable.get(slot), target)
+                    and corereflection.sameDeclaration(metatable.get(slot), target)
                     or target == nil and type(slot) == primitive[tag]
                 assert(matches, "snapshot: invalid typed field " .. shapes[owner].name .. "." .. field)
             end
@@ -579,7 +584,7 @@ local function recordCodec(
         expectedOwner = function(name: string): any
             return namedRecord(shapes, name, nil) or ownerNamed(name)
         end,
-        recordSchema = function(value: any): codec.RecordSchema?
+        recordSchema = function(value: any): plaincodec.RecordSchema?
             local owner = metatable.get(value)
             if shapes[owner] ~= nil then
                 return schemaFor(owner)
@@ -587,7 +592,7 @@ local function recordCodec(
 
             return nil
         end,
-        captureSlots = function(value: any, schema: codec.RecordSchema): {any}
+        captureSlots = function(value: any, schema: plaincodec.RecordSchema): {any}
             local owner = metatable.get(value)
             local policy = byOwner[owner]
             if policy ~= nil and policy.beforeSave ~= nil then
@@ -607,14 +612,14 @@ local function recordCodec(
 
             return fields
         end,
-        bindRecord = function(saved: codec.RecordSchema): codec.RecordBinding
-            local covered = coveredvalues.binding(saved, runHook, stage, mode)
+        bindRecord = function(saved: plaincodec.RecordSchema): plaincodec.RecordBinding
+            local covered = corecovered.binding(saved, runHook, stage, mode)
             if covered ~= nil then
-                return covered as codec.RecordBinding
+                return covered as plaincodec.RecordBinding
             end
-            local layout = layouts.binding(saved, declare)
+            local layout = corelayouts.binding(saved, declare)
             if layout ~= nil then
-                return layout as codec.RecordBinding
+                return layout as plaincodec.RecordBinding
             end
             local owner = assert(ownerNamed(saved.name), "snapshot: unknown shape " .. saved.name)
             local schema = schemaFor(owner)
@@ -664,27 +669,27 @@ const LOADER_MODULE = "nupp.runtime.luaload"
 -- The environment's objects by name. A program can replace a global, so they
 -- are read again for each save and load.
 local function environmentObjects(): {[string]: any}
-    local globals = libraries.functions._G
+    local globals = libraryvalues.functions._G
     local objects: {
         [string]: any
     } = {
         globals = globals,
-        originals = libraries.originals,
+        originals = libraryvalues.originals,
         namespace = globals.nupp,
         require = globals.require,
-        originalRequire = libraries.originals["require"]
+        originalRequire = libraryvalues.originals["require"]
     }
-    for name, value in pairs(libraries.functions) do
+    for name, value in pairs(libraryvalues.functions) do
         if type(value) == "table" and value ~= globals then
             objects["library " .. name] = value
         end
     end
-    if libraries.originals.load ~= nil then
+    if libraryvalues.originals.load ~= nil then
         for _, name in ipairs(LOADERS) do
-            objects["loader " .. name] = libraries.originals[name]
+            objects["loader " .. name] = libraryvalues.originals[name]
         end
     end
-    for name, starter in pairs(admittedCode.starters) do
+    for name, starter in pairs(coderecipe.starters) do
         objects["starter " .. name] = starter
     end
 
@@ -694,7 +699,7 @@ end
 -- The object a save calls `descriptor`, loading the loaders for the first that names
 -- one, or nil when this program has none by the name.
 local function environmentObject(descriptor: string): any
-    if descriptor:sub(1, #"loader ") == "loader " and libraries.originals.load == nil then
+    if descriptor:sub(1, #"loader ") == "loader " and libraryvalues.originals.load == nil then
         local load: any = require
         local _ = pcall(load, LOADER_MODULE as string)
     end
@@ -840,8 +845,6 @@ local function capturesOf(closure: any): Captures
 end
 
 local function nameRuntime(): ({[any]: string}, {[string]: any})
-    local scheduler = require("nupp.runtime.scheduler")
-    local provider = require("nupp.suspension.internal.provider")
     local closures: {any} = {}
     local ids: {[any]: integer} = {}
     local idCount: {[integer]: integer} = {}
@@ -889,7 +892,7 @@ local function nameRuntime(): ({[any]: string}, {[string]: any})
     end
     -- A game stopped inside a library function holds that function and what it
     -- captures, down to the standard files.
-    for _, module in ipairs({scheduler as any, provider as any, workers as any, libraries.originals}) do
+    for _, module in ipairs({scheduler as any, provider as any, coreworkers as any, libraryvalues.originals}) do
         for _, item in next, module do
             visit(item, 1)
         end
@@ -998,7 +1001,6 @@ end
 
 -- What a checkpoint binds, by object and by name.
 local function runtimeBindings(): ({[any]: string}, {[string]: any})
-    local scheduler = require("nupp.runtime.scheduler")
     if runtimeNames == nil then
         bindRuntime()
     end
@@ -1013,7 +1015,7 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
     for object, name in pairs(scheduler.snapshotTables()) do
         bindings[object], objects[name] = name, object
     end
-    for name, handle in pairs(files.standard) do
+    for name, handle in pairs(luaio.standard) do
         bindings[handle], objects[name] = name, handle
     end
     -- Every name is known here, whichever of an object's two a save wrote.
@@ -1037,26 +1039,28 @@ local function captureCheckpointBinding(value: any): (string?, string?)
             return RUNTIME_BINDING, name
         end
     end
-    local stream = streams.checkpointStream(value)
+    local stream = luastreams.checkpointStream(value)
     if stream ~= nil then
         return STREAM_BINDING, saveData(stream)
     end
-    local endpoint = channels.checkpointEndpoint(value)
+    local endpoint = corechannels.checkpointEndpoint(value)
     if endpoint ~= nil then
         return CHANNEL_BINDING, saveData(endpoint)
     end
-    if active ~= nil and active.reached ~= nil and workers.isTask(value) then
+    if active ~= nil and active.reached ~= nil and coreworkers.isTask(value) then
         -- The first pass only finds the tasks the checkpoint reaches.
         active.reached[#active.reached + 1] = value
         return TASK_BINDING, ""
     end
-    local task = workers.checkpointTask(value)
+    local task = coreworkers.checkpointTask(value)
     if task ~= nil then
         if active ~= nil and active.described ~= nil and task.continuation ~= nil then
             -- The capture has what the worker answered beside the program's own graph.
             task.continuation = nil
 
-            return chains.RECORDED_TASK, chains.number(workers.recordedNumber(value)) .. saveData(task)
+            return snapshotchain.RECORDED_TASK, snapshotchain.number(
+                coreworkers.recordedNumber(value)
+            ) .. saveData(task)
         end
 
         return TASK_BINDING, saveData(task)
@@ -1085,15 +1089,15 @@ local function bindCheckpointResource(kind: string, descriptor: string): any
 
         return object
     elseif kind == STREAM_BINDING then
-        return streams.restoreStream(loadData(descriptor))
+        return luastreams.restoreStream(loadData(descriptor))
     elseif kind == CHANNEL_BINDING then
         local active = assert(checkpointing, "snapshot: only a checkpoint restores a channel endpoint")
 
-        return channels.restoreEndpoint(loadData(descriptor), active.channels)
+        return corechannels.restoreEndpoint(loadData(descriptor), active.channels)
     elseif kind == TASK_BINDING then
         local active = assert(checkpointing, "snapshot: only a checkpoint restores a worker task")
 
-        return workers.restoreTask(loadData(descriptor), active.tasks)
+        return coreworkers.restoreTask(loadData(descriptor), active.tasks)
     end
 
     return nil
@@ -1104,8 +1108,8 @@ local checkpointMode: CheckpointMode = "native"
 -- What the native walk may decide of a checkpoint's graph itself: the scheduler's
 -- bindings it saves by name, and the tables of channels, tasks and tracked resources
 -- are the hooks'.
-local function checkpointAccelerator(active: Checkpointing, record: any): encoder.Accelerator
-    local endpoints, states = channels.checkpointMaps()
+local function checkpointAccelerator(active: Checkpointing, record: any): checkpointencoder.Accelerator
+    local endpoints, states = corechannels.checkpointMaps()
 
     return {
         bound = active.bindings,
@@ -1113,22 +1117,22 @@ local function checkpointAccelerator(active: Checkpointing, record: any): encode
         -- The walk finds a bound function or variable itself, and asks about a
         -- bound table, such as the globals.
         asks = {tracked, endpoints, states, active.bindings},
-        askMetatables = {[workers.taskMetatable()] = true},
+        askMetatables = {[coreworkers.taskMetatable()] = true},
         recordFields = record.recordFields
     }
 end
 
 -- The checkpoint graph under `value`, written by the native walk where it
 -- can (checkpointencoder).
-local function encodeCheckpoint(value: any, graphOptions: codec.Options, record: any): string
+local function encodeCheckpoint(value: any, graphOptions: plaincodec.Options, record: any): string
     local active = checkpointing
     if checkpointMode == "reference" or active == nil then
-        return codec.encode(value, false, graphOptions)
+        return plaincodec.encode(value, false, graphOptions)
     end
     local checked = active.checked
     local reached = active.reached
     local found = reached ~= nil and #reached or 0
-    local bytes = encoder.encode(value, graphOptions, checkpointAccelerator(active, record))
+    local bytes = checkpointencoder.encode(value, graphOptions, checkpointAccelerator(active, record))
     if bytes ~= nil then
         return bytes
     end
@@ -1141,7 +1145,7 @@ local function encodeCheckpoint(value: any, graphOptions: codec.Options, record:
         end
     end
 
-    return codec.encode(value, false, graphOptions)
+    return plaincodec.encode(value, false, graphOptions)
 end
 
 -- How a graph of these is written, and the program's records as the codec sees them.
@@ -1152,7 +1156,7 @@ local function savingOptions(
     carried: ResourceDescriptors?,
     copyTableField: (function(any): (any, any))?,
     checkpoint: boolean?
-): (codec.Options, any)
+): (plaincodec.Options, any)
     local record = copyTableField == nil and recordCodec(policies, carried ~= nil, checkpoint) or nil
     if record ~= nil then
         for _, policy in ipairs(policies or {}) do
@@ -1165,14 +1169,14 @@ local function savingOptions(
     for kind, _ in pairs(byKind) do
         checkText(kind, "resource kind")
     end
-    local covering = coveredvalues.capturer(runHook, copyTableField ~= nil)
-    local structs = layouts.capture(copyTableField ~= nil)
-    local graphOptions: codec.Options = {
+    local covering = corecovered.capturer(runHook, copyTableField ~= nil)
+    local structs = corelayouts.capture(copyTableField ~= nil)
+    local graphOptions: plaincodec.Options = {
         strict = true,
         checksum = options.checksum,
         recordSchema = record and record.recordSchema,
         captureSlots = record and record.captureSlots,
-        captureCovered = function(object: any): (codec.RecordSchema?, {any}?)
+        captureCovered = function(object: any): (plaincodec.RecordSchema?, {any}?)
             local schema, slots = covering(object)
             if schema == nil and type(object) == "userdata" then
                 return structs.captured(object)
@@ -1227,7 +1231,7 @@ local function saveGraph(
         return encodeCheckpoint(value, graphOptions, record)
     end
 
-    return codec.encode(value, false, graphOptions)
+    return plaincodec.encode(value, false, graphOptions)
 end
 
 export function save(value: any, policies: any, resources: any): string
@@ -1295,13 +1299,13 @@ local function prepareGraph(
         expected = assert(record.expectedOwner(shape), "snapshot: unknown shape " .. shape)
     end
     local saved: table? = nil
-    local ok, value = pcall(codec.decode, bytes, {
+    local ok, value = pcall(plaincodec.decode, bytes, {
         strict = true,
         checksum = options.checksum,
         bindRecord = record.bindRecord,
-        readTrailer = layouts.link,
+        readTrailer = corelayouts.link,
         completeCovered = function(kept: {{any}}): nil
-            coveredvalues.complete(kept, runHook)
+            corecovered.complete(kept, runHook)
         end,
         tableMetatable = tableMetatable,
         sets = setBindings,
@@ -1310,7 +1314,7 @@ local function prepareGraph(
                 prepareTables(root, objects)
             end
             if carried == nil then
-                reflection.adoptDeclarations(objects)
+                corereflection.adoptDeclarations(objects)
             end
         end,
         bindResource = checkpoint and bindCheckpointResource or executable and bindEnvironment or nil,
@@ -1414,8 +1418,8 @@ local function capturing(
     -- there is nothing to find.
     local reached: {any} = {}
     if recording ~= nil then
-        reached = workers.running()
-    elseif workers.anyLive() then
+        reached = coreworkers.running()
+    elseif coreworkers.anyLive() then
         active.reached = reached
         active.checked = true
         pcall(saveGraph, value, nil, nil, true, nil, nil, true)
@@ -1424,11 +1428,11 @@ local function capturing(
         active.timers = nil
     end
     local saved, written = pcall(function(): any
-        workers.pauseAll(reached, recording)
+        coreworkers.pauseAll(reached, recording)
 
         return write()
     end)
-    workers.resumeAll()
+    coreworkers.resumeAll()
     checkpointing = previous
     if not saved then
         error(written, 0)
@@ -1489,7 +1493,7 @@ end
 --- changes until it stops, and an instance has one at a time.
 export record Recorder
     @private _thread: thread
-    @private _recording: encoder.Recording
+    @private _recording: checkpointencoder.Recording
     @private _record: any
 
     -- What the last capture found bound, by object.
@@ -1498,88 +1502,88 @@ export record Recorder
 
     -- Whether the next capture has to stand alone.
     @private _alone: boolean
+end
 
-    --- Starts recording the stopped `value`, until `stop`.
-    --- @raises string when this runtime has no stores that mark, or a recording runs
-    function start(value: thread): Recorder
-        assert(retracked == nil, "snapshot: this program is recorded already")
-        snapshotwrites.mark(true)
-        retracked = {}
-        local options, record = savingOptions(nil, nil, true, nil, nil, true)
+--- Starts recording the stopped `value`, until `stop`.
+--- @raises string when this runtime has no stores that mark, or a recording runs
+function Recorder.start(value: thread): Recorder
+    assert(retracked == nil, "snapshot: this program is recorded already")
+    snapshotwrites.mark(true)
+    retracked = {}
+    local options, record = savingOptions(nil, nil, true, nil, nil, true)
 
-        return Recorder(
-            _thread = value,
-            _recording = encoder.Recording.of(value, options),
-            _record = record,
-            _bindings = {},
-            _described = metatable.weak("k") as {[thread]: any},
-            _alone = true
-        )
+    return Recorder(
+        _thread = value,
+        _recording = checkpointencoder.Recording.of(value, options),
+        _record = record,
+        _bindings = {},
+        _described = metatable.weak("k") as {[thread]: any},
+        _alone = true
+    )
+end
+
+--- Stops this instance's marking. A dedicated worker that recorded goes on marking
+--- until it ends.
+function Recorder.stop(self): nil
+    retracked = nil
+    snapshotwrites.mark(false)
+end
+
+--- Has the next capture stand alone, for a caller that lost the last one.
+function Recorder.restart(self): nil
+    self._alone = true
+end
+
+--- The next capture. The first, one after a capture that could not be recorded
+--- and one after `restart` need none before them.
+function Recorder.capture(self): snapshotchain.Capture
+    local thread, recording, record = self._thread, self._recording, self._record
+    local active = startCheckpoint(thread, {})
+    active.described = self._described
+    local touched = rebound(self._bindings, active.bindings)
+    for _, object in ipairs(assert(retracked)) do
+        touched[#touched + 1] = object
     end
 
-    --- Stops this instance's marking. A dedicated worker that recorded goes on marking
-    --- until it ends.
-    function stop(self): nil
-        retracked = nil
-        snapshotwrites.mark(false)
+    local function attempt(alone: boolean): snapshotchain.Capture?
+        local accelerator = checkpointAccelerator(active, record)
+
+        return recording:capture(thread, accelerator, touched, alone)
     end
 
-    --- Has the next capture stand alone, for a caller that lost the last one.
-    function restart(self): nil
-        self._alone = true
-    end
-
-    --- The next capture. The first, one after a capture that could not be recorded
-    --- and one after `restart` need none before them.
-    function capture(self): chains.Capture
-        local thread, recording, record = self._thread, self._recording, self._record
-        local active = startCheckpoint(thread, {})
-        active.described = self._described
-        local touched = rebound(self._bindings, active.bindings)
-        for _, object in ipairs(assert(retracked)) do
-            touched[#touched + 1] = object
+    local alone = self._alone
+    self._alone = true
+    local written = capturing(thread, active, alone and "full" or "changes", function(): snapshotchain.Capture?
+        local ok, answer = pcall(attempt, alone)
+        if not ok and not alone then
+            -- What a hook refused may be something nothing reaches any more.
+            active.checked, active.timers = false, nil
+            ok, answer = pcall(attempt, true)
+        end
+        if not ok then
+            error(answer, 0)
+        end
+        local result = answer as snapshotchain.Capture?
+        if result ~= nil then
+            result.workers = coreworkers.recordedCaptures()
         end
 
-        local function attempt(alone: boolean): chains.Capture?
-            local accelerator = checkpointAccelerator(active, record)
-
-            return recording:capture(thread, accelerator, touched, alone)
-        end
-
-        local alone = self._alone
-        self._alone = true
-        local written = capturing(thread, active, alone and "full" or "changes", function(): chains.Capture?
-            local ok, answer = pcall(attempt, alone)
-            if not ok and not alone then
-                -- What a hook refused may be something nothing reaches any more.
-                active.checked, active.timers = false, nil
-                ok, answer = pcall(attempt, true)
-            end
-            if not ok then
-                error(answer, 0)
-            end
-            local result = answer as chains.Capture?
-            if result ~= nil then
-                result.workers = workers.recordedCaptures()
-            end
-
-            return result
-        end)
-        self._bindings = active.bindings
-        retracked = {}
-        if written == nil then
-            -- The workers recorded what the next capture has to have them say again.
-            return {graph = saveThread(thread)}
-        end
-        self._alone = false
-
-        return written as chains.Capture
+        return result
+    end)
+    self._bindings = active.bindings
+    retracked = {}
+    if written == nil then
+        -- The workers recorded what the next capture has to have them say again.
+        return {graph = saveThread(thread)}
     end
+    self._alone = false
 
-    --- The next capture as the one text it is kept or sent as.
-    function packed(self): string
-        return chains.pack(self:capture())
-    end
+    return written as snapshotchain.Capture
+end
+
+--- The next capture as the one text it is kept or sent as.
+function Recorder.packed(self): string
+    return snapshotchain.pack(self:capture())
 end
 
 --- The state of `math.random`'s sequence, or with one, continues it from there.
@@ -1608,7 +1612,7 @@ end
 
 -- `identities` are those of a chain's checkpoint, in its objects' order.
 local function identify(identities: string, values: {[integer]: any}): nil
-    const BYTES = chains.IDENTITY_BYTES
+    const BYTES = snapshotchain.IDENTITY_BYTES
     for index = 1, #identities // BYTES do
         local value = values[index]
         local kind = type(value)
@@ -1631,8 +1635,6 @@ export function loadThread(
     mode: restorepolicies.Mode?,
     identities: string?
 ): thread
-    local scheduler = require("nupp.runtime.scheduler")
-    local provider = require("nupp.suspension.internal.provider")
     local previous = checkpointing
     local active = startCheckpoint(nil, keys or {})
     checkpointing = active
@@ -1640,9 +1642,9 @@ export function loadThread(
     -- Restored scopes take back the channels their endpoints made again,
     -- and then the worker tasks, which start on those channels.
     local function adopt(_: any, values: {[integer]: any}): nil
-        workers.rebuildChannels(active.tasks, active.channels)
-        channels.adoptScopes(values, active.channels)
-        workers.adoptTasks(values, active.tasks, channels.identities(active.channels))
+        coreworkers.rebuildChannels(active.tasks, active.channels)
+        corechannels.adoptScopes(values, active.channels)
+        coreworkers.adoptTasks(values, active.tasks, corechannels.identities(active.channels))
         if identities ~= nil then
             identify(identities, values)
         end
@@ -1651,8 +1653,8 @@ export function loadThread(
     local loaded, restored = pcall(prepareGraph, bytes, nil, nil, nil, nil, true, nil, adopt, true, mode)
     checkpointing = previous
     if not loaded then
-        workers.discardTasks(active.tasks)
-        channels.discardRebuilt(active.channels)
+        coreworkers.discardTasks(active.tasks)
+        corechannels.discardRebuilt(active.channels)
         error(restored, 0)
     end
     for _, entry in ipairs(active.restored) do
@@ -1687,7 +1689,7 @@ export function loadThread(
         scheduler.adoptDrained(drained)
     end
     if defaults ~= nil then
-        files.restoreDefaults(defaults)
+        luaio.restoreDefaults(defaults)
     end
     for _, entry in ipairs(active.restored) do
         local carried = (entry[2] as any)[RUNTIME_STATE]
@@ -1708,7 +1710,7 @@ export function atomic(body: any): ...any
         return body()
     end
 
-    return require("nupp.runtime.scheduler").atomic(body)
+    return scheduler.atomic(body)
 end
 
 export function discard(staged: {any}, _resources: any): nil
@@ -1726,7 +1728,7 @@ export function loadInto(
     mode: restorepolicies.Mode?
 ): (any, {any})
     assert(
-        type(target) == "table" and reflection.snapshotShapes()[metatable.get(target)] ~= nil,
+        type(target) == "table" and corereflection.snapshotShapes()[metatable.get(target)] ~= nil,
         "snapshot: loadInto needs a record target"
     )
 
@@ -1800,7 +1802,7 @@ end
 -- Copy the code recipe before the graph is decoded in the scratch instance.
 -- Packaged applications need only the bundle the worker already entered.
 local function scratchRequest(graph: string): string
-    local recipe = admittedCode.capture()
+    local recipe = coderecipe.capture()
     if #recipe.chunks == 0 then
         return "\0" .. graph
     end
@@ -1815,7 +1817,7 @@ local function scratchGraph(bytes: string): string
     end
     assert(kind == 1, "snapshot: invalid scratch request")
     local request = loadData(bytes:sub(2))
-    require("nupp.runtime.luaload").replayRecipe(request.recipe)
+    luaload.replayRecipe(request.recipe)
 
     return request.graph
 end
@@ -1845,7 +1847,7 @@ end
 local function registerCopiedShapes(root: any, objects: {[integer]: any}): nil
     local marker = root.marker
     assert(type(marker) == "table", "snapshot: invalid copied shape marker")
-    local shapes = reflection.snapshotShapes()
+    local shapes = corereflection.snapshotShapes()
     for _, object in pairs(objects) do
         if type(object) == "table" then
             local shape = rawget(object, marker)
@@ -1865,7 +1867,7 @@ local function scratchPayload(bytes: string, carried: ResourceDescriptors): any
         registerCopiedShapes(root, objects)
     end)
     -- Setting a metatable freezes it, so this waits until each owner has its own.
-    coveredvalues.dressStandins()
+    corecovered.dressStandins()
 
     return value
 end
@@ -1873,7 +1875,7 @@ end
 -- The caller transfers the explicit task arguments separately. This graph
 -- holds the outline and its module bindings without rerunning the script.
 export function copyWorkerOutline(callable: any): string
-    return cloneForScratch(callable, {}, reflection.snapshotShapes(), {})
+    return cloneForScratch(callable, {}, corereflection.snapshotShapes(), {})
 end
 
 export function restoreWorkerOutline(bytes: string): any
@@ -1886,7 +1888,7 @@ end
 -- The worker entry invokes this in the isolated runtime without entering the
 -- application.
 export function durableScratch(bytes: string): string
-    assert(lanes.isolated(), "snapshot: scratch save needs an isolated worker")
+    assert(workerlanes.isolated(), "snapshot: scratch save needs an isolated worker")
     -- The live instance captured each descriptor. Hooks see only relocated
     -- placeholders, which keep their identity in every section that uses them.
     local carried: ResourceDescriptors = {}
@@ -1911,7 +1913,7 @@ export function durable(value: any, options: any): string
             hooks = true
         end
     end
-    local shapes = reflection.snapshotShapes()
+    local shapes = corereflection.snapshotShapes()
     local byOwner = recordPolicies(shapes, options.policies)
     local owners: {any} = {}
     for owner, policy in pairs(byOwner) do
@@ -1922,7 +1924,7 @@ export function durable(value: any, options: any): string
     local hasResources = next(registrations(options.resources)) ~= nil
     if hooks or hasResources then
         local request = cloneForScratch(value, options, shapes, owners)
-        local reply = lanes.isolate(scratchRequest(request))
+        local reply = workerlanes.isolate(scratchRequest(request))
         local result = reply:sub(2)
         if reply:byte(1) ~= 1 then
             error(result, 0)

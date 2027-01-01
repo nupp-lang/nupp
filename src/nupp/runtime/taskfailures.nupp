@@ -5,15 +5,15 @@ local record Failure
     primary: any
     suppressed: {any}
     suppressedCount: integer
+end
 
-    function __tostring(self): string
-        local text = tostring(self.primary)
-        for index = 1, self.suppressedCount do
-            text = text .. "\ncleanup: " .. tostring(self.suppressed[index])
-        end
-
-        return text
+function Failure.__tostring(self): string
+    local text = tostring(self.primary)
+    for index = 1, self.suppressedCount do
+        text = text .. "\ncleanup: " .. tostring(self.suppressed[index])
     end
+
+    return text
 end
 
 export function withFailures(primary: any, suppressed: {any}, count: integer): any

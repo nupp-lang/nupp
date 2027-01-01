@@ -1,4 +1,5 @@
-local testAssert = require("assert")
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 -- The nupp.bench surface: the harness conventions and the comparison rules, which
@@ -32,9 +33,9 @@ local M = {}
 -- expensive part of this suite, so the two share it.
 function M.bundledBenchmarkChecksWithItsFinalNamesWithoutCheckoutModuleRoots(): nil
     local bench = loader("debug.bench")
-    testAssert.eq(bench.oldest, 2)
-    testAssert.eq(legacy.rawget(bench, "SCHEMA"), nil)
-    testAssert.eq(legacy.rawget(bench, "OLDEST_BASELINE_SCHEMA"), nil)
+    assert.eq(bench.oldest, 2)
+    assert.eq(legacy.rawget(bench, "SCHEMA"), nil)
+    assert.eq(legacy.rawget(bench, "OLDEST_BASELINE_SCHEMA"), nil)
     local standalone = envMod.new(".", {config = {include = {}}, typeRoots = {}, cache = false})
     local source = [[local bench = require("debug.bench")
 assert(debug.bench == bench)
@@ -56,7 +57,7 @@ bench.keep(format.geomean)
 bench.report()
 ]]
     local parsed = parser.parse(source, "standalone-bench.nupp")
-    testAssert.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     local diagnostics = check.check(parsed, "standalone-bench.nupp", standalone)
     for _, diagnostic in ipairs(diagnostics) do
         assert(diagnostic.severity ~= "error", diagnostic.message)
@@ -70,7 +71,7 @@ function M.everyTopLevelNuppBenchmarkUsesTheHarness(): nil
         paths[index] = path:tostring()
     end
     table.sort(paths)
-    testAssert.eq(#paths, 6, "all six top-level Nupp benchmarks are present")
+    assert.eq(#paths, 6, "all six top-level Nupp benchmarks are present")
     for _, path in ipairs(paths) do
         assert(path:match("%.bench%.nupp$") ~= nil, path .. " does not use the benchmark discovery convention")
         assert(read(path):find("debug.bench", 1, true) ~= nil, path .. " does not use the shared harness")
@@ -90,9 +91,9 @@ function M.aBaselineOfTheSameSchemaCompares(): nil
         cases = {{name = "parse", kind = "case", n = 4}, {name = "emit", kind = "case", n = 2}},
     }
     local failures, notes = bench.compare(record, baseline)
-    testAssert.eq(#failures, 0, "nothing is gated")
-    testAssert.eq(#notes, 1, table.concat(notes, "\n"))
-    testAssert.eq(notes[1], "emit: no baseline", "a case the baseline lacks is said to have none")
+    assert.eq(#failures, 0, "nothing is gated")
+    assert.eq(#notes, 1, table.concat(notes, "\n"))
+    assert.eq(notes[1], "emit: no baseline", "a case the baseline lacks is said to have none")
 
     -- A compiler change is reported and never stops the comparison.
     local moved: any = {
@@ -101,14 +102,14 @@ function M.aBaselineOfTheSameSchemaCompares(): nil
         cases = record.cases
     }
     local _, movedNotes = bench.compare(moved, baseline)
-    testAssert.eq(#movedNotes, 2, table.concat(movedNotes, "\n"))
-    testAssert.eq(
+    assert.eq(#movedNotes, 2, table.concat(movedNotes, "\n"))
+    assert.eq(
         movedNotes[1],
         "compiler changed: 0.0.1 (bbbbbbbbbbbb) from 0.0.0 (aaaaaaaaaaaa)",
         "the change names both compilers"
     )
-    testAssert.eq(movedNotes[2], "emit: no baseline", "and the cases are still compared")
-    testAssert.eq(bench.compilerchange(compiler, nil), nil, "a side that does not say is no change")
+    assert.eq(movedNotes[2], "emit: no baseline", "and the cases are still compared")
+    assert.eq(bench.compilerchange(compiler, nil), nil, "a side that does not say is no change")
 end
 
 -- An older record still reads as a baseline, and an inconclusive one. A schema four
@@ -123,8 +124,8 @@ function M.anOlderSchemaBaselineIsInconclusive(): nil
     }
     local record: any = {schema = bench.schema, cases = {{name = "parse", kind = "case", n = 4}}}
     local failures, notes = bench.compare(record, older)
-    testAssert.eq(#failures, 0, "an older baseline fails nothing")
-    testAssert.eq(#notes, 1, table.concat(notes, "\n"))
+    assert.eq(#failures, 0, "an older baseline fails nothing")
+    assert.eq(#notes, 1, table.concat(notes, "\n"))
     assert(notes[1]:find("inconclusive", 1, true) ~= nil, notes[1])
     assert(notes[1]:find("schema " .. (bench.schema - 1), 1, true) ~= nil, "and names the schema: " .. notes[1])
 end
@@ -149,7 +150,7 @@ function M.formatsHumanResultsAsPerOperationScores(): nil
             {name = "frame", kind = "frames", frames = 60, p50ms = 1.25, p99ms = 2.5, p999ms = 3.75, overbudget = 2,},
         },
     })
-    testAssert.eq(
+    assert.eq(
         rendered,
         "\n"
         .. [[Benchmark           Mode    Cnt       Score  Units       Alloc B/op             p25-p99
@@ -398,12 +399,12 @@ function M.selectedOrderStatisticIsTheNarrowestThatStillCovers(): nil
     local statistics = loader("nupp.bench.internal.statistics")
     -- Below six, no interval over the observations reaches 95% at all, so there is
     -- nothing to select and the harness must not invent one.
-    testAssert.eq(statistics.selectK(3, 0.95), 0, "three observations support no 95% interval")
-    testAssert.eq(statistics.selectK(5, 0.95), 0, "five observations support no 95% interval")
-    testAssert.eq(statistics.selectK(6, 0.95), 1, "six reaches it only by spanning every observation")
-    testAssert.eq(statistics.selectK(10, 0.95), 2, "ten excludes the extremes and still covers")
-    testAssert.eq(statistics.selectK(15, 0.95), 4, "fifteen at k=4")
-    testAssert.eq(statistics.selectK(20, 0.95), 6, "twenty at k=6")
+    assert.eq(statistics.selectK(3, 0.95), 0, "three observations support no 95% interval")
+    assert.eq(statistics.selectK(5, 0.95), 0, "five observations support no 95% interval")
+    assert.eq(statistics.selectK(6, 0.95), 1, "six reaches it only by spanning every observation")
+    assert.eq(statistics.selectK(10, 0.95), 2, "ten excludes the extremes and still covers")
+    assert.eq(statistics.selectK(15, 0.95), 4, "fifteen at k=4")
+    assert.eq(statistics.selectK(20, 0.95), 6, "twenty at k=6")
 end
 
 function M.noIntervalBelowTheMinimumForkCount(): nil
@@ -412,7 +413,7 @@ function M.noIntervalBelowTheMinimumForkCount(): nil
     for index = 1, 9 do
         nine[index] = index + 0.0
     end
-    testAssert.eq(statistics.medianInterval(nine), nil, "nine forks yield no interval")
+    assert.eq(statistics.medianInterval(nine), nil, "nine forks yield no interval")
     local ten: any = {}
     for index = 1, 10 do
         ten[index] = index + 0.0
@@ -421,7 +422,7 @@ function M.noIntervalBelowTheMinimumForkCount(): nil
     assert(interval ~= nil, "ten forks yield an interval")
     closeTo(interval.low, 2.0, 1e-12, "the lower endpoint is the second order statistic")
     closeTo(interval.upper, 9.0, 1e-12, "the upper endpoint is the ninth")
-    testAssert.eq(interval.k, 2, "k is reported so the endpoints can be located")
+    assert.eq(interval.k, 2, "k is reported so the endpoints can be located")
     closeTo(interval.attainedCoverage, 0.978515625, 1e-12, "the coverage reported is the one attained")
 end
 
@@ -436,7 +437,7 @@ function M.outliersAreClassifiedWithoutMovingTheEstimate(): nil
     planted[#planted + 1] = 95.0
 
     local found = statistics.outliers(planted)
-    testAssert.eq(found.severe, 2, "both planted samples are classified severe")
+    assert.eq(found.severe, 2, "both planted samples are classified severe")
     assert(found.maxRatio > 8.0, "the worst one is reported as a multiple of the median")
     -- The whole point of classifying rather than excluding: a robust estimator does not
     -- need the samples removed, and removing them would delete a real warmup phase.
@@ -463,7 +464,7 @@ function M.aTrendNeedsMagnitudeAndNotOnlySignificance(): nil
     const slight = statistics.trend(negligible)
     assert(slight.pValue < statistics.ALPHA, "the trend is statistically unmistakable")
     assert(math.abs(slight.drift) < statistics.TREND_MIN_DRIFT, "and the level barely moved")
-    testAssert.eq(slight.verdict, "no-trend-detected", "so it is not reported as trending")
+    assert.eq(slight.verdict, "no-trend-detected", "so it is not reported as trending")
 
     -- The same shape with a movement worth acting on.
     local material: any = {}
@@ -473,7 +474,7 @@ function M.aTrendNeedsMagnitudeAndNotOnlySignificance(): nil
     const real = statistics.trend(material)
     assert(real.pValue < statistics.ALPHA, "the trend is significant")
     assert(math.abs(real.drift) >= statistics.TREND_MIN_DRIFT, "and the level moved materially")
-    testAssert.eq(real.verdict, "trend", "so it is reported")
+    assert.eq(real.verdict, "trend", "so it is reported")
     assert(real.drift < 0.0, "and the direction is carried, so a report can say which way")
 
     -- Magnitude without significance is noise that happened to end where it started
@@ -483,18 +484,18 @@ function M.aTrendNeedsMagnitudeAndNotOnlySignificance(): nil
         noisy[index] = 100.0 + ((index * 37) % 41) * 1.0
     end
     const jitter = statistics.trend(noisy)
-    testAssert.eq(jitter.verdict, "no-trend-detected", "an unstructured series is not a trend")
+    assert.eq(jitter.verdict, "no-trend-detected", "an unstructured series is not a trend")
 
     -- Either direction is a trend, and its sign is carried by tau as well.
     local rising: any = {}
     for index = 1, 200 do
         rising[index] = 50.0 + index * 0.1
     end
-    testAssert.eq(statistics.trend(rising).verdict, "trend", "a rising series is a trend")
+    assert.eq(statistics.trend(rising).verdict, "trend", "a rising series is a trend")
     assert(real.tau < -0.5, "tau carries the direction")
     -- The negative result is deliberately weak. There is no verdict asserting a steady
     -- state, because failing to detect a monotone trend does not establish one.
-    testAssert.eq(statistics.trend({1.0, 2.0, 3.0}).verdict, "unknown", "too few samples to test is its own answer")
+    assert.eq(statistics.trend({1.0, 2.0, 3.0}).verdict, "unknown", "too few samples to test is its own answer")
 end
 
 function M.benjaminiHochbergAdjustsAcrossTheFamily(): nil
@@ -520,29 +521,29 @@ function M.verdictsSeparateEquivalenceFromIgnorance(): nil
 
     -- Equivalence is demonstrated by a narrow interval inside the margin, not inferred
     -- from a test that failed to reach significance.
-    testAssert.eq(statistics.verdict(interval(-0.013, 0.006), 0.02, 0.4), "unchanged", "inside the margin is unchanged")
+    assert.eq(statistics.verdict(interval(-0.013, 0.006), 0.02, 0.4), "unchanged", "inside the margin is unchanged")
     -- The case the whole rule exists for. A point estimate of zero with an interval
     -- twenty points wide says the run could not tell, and calling that "unchanged"
     -- would be asserting equivalence from an absence of evidence.
-    testAssert.eq(
+    assert.eq(
         statistics.verdict(interval(-0.20, 0.20), 0.02, 0.4),
         "inconclusive",
         "a wide interval around zero is inconclusive, not unchanged"
     )
-    testAssert.eq(statistics.verdict(interval(0.162, 0.207), 0.02, 0.001), "regressed", "wholly above the margin")
-    testAssert.eq(statistics.verdict(interval(-0.111, -0.082), 0.02, 0.001), "improved", "wholly below the margin")
-    testAssert.eq(
+    assert.eq(statistics.verdict(interval(0.162, 0.207), 0.02, 0.001), "regressed", "wholly above the margin")
+    assert.eq(statistics.verdict(interval(-0.111, -0.082), 0.02, 0.001), "improved", "wholly below the margin")
+    assert.eq(
         statistics.verdict(interval(-0.013, 0.140), 0.02, 0.02),
         "inconclusive",
         "straddling a margin boundary is inconclusive"
     )
     -- Surviving the family matters even when the interval looks decisive.
-    testAssert.eq(
+    assert.eq(
         statistics.verdict(interval(0.162, 0.207), 0.02, 0.30),
         "inconclusive",
         "an adjusted p-value that did not survive the family withholds the claim"
     )
-    testAssert.eq(statistics.verdict(nil, 0.02, 0.001), "inconclusive", "no interval is always inconclusive")
+    assert.eq(statistics.verdict(nil, 0.02, 0.001), "inconclusive", "no interval is always inconclusive")
 end
 
 function M.pairedSignificanceIgnoresZerosAndHandlesTiedRanks(): nil
@@ -551,8 +552,8 @@ function M.pairedSignificanceIgnoresZerosAndHandlesTiedRanks(): nil
     for index = 1, 12 do
         zeros[index] = 0
     end
-    testAssert.eq(statistics.pairedPValue(zeros), 1, "identical pairs provide no evidence of a change")
-    testAssert.eq(statistics.pairedPValue({0, 0, 1, 2, 3, 4}), 0.125, "zero pairs do not increase the evidence")
+    assert.eq(statistics.pairedPValue(zeros), 1, "identical pairs provide no evidence of a change")
+    assert.eq(statistics.pairedPValue({0, 0, 1, 2, 3, 4}), 0.125, "zero pairs do not increase the evidence")
 
     -- Independently enumerate every sign assignment. Rank by counting smaller
     -- and equal magnitudes, rather than sorting or using the implementation's DP.
@@ -593,16 +594,12 @@ function M.pairedSignificanceIgnoresZerosAndHandlesTiedRanks(): nil
 
     for _, values in ipairs({{1, -1, 2, 2, -2, 3}, {1, 1, 1, -1, 2, 2}, {-1, 1, -1, 1}} as any) do
         local expected = exact(values)
-        testAssert.eq(statistics.pairedPValue(values), expected, "ties use their sign-permutation distribution")
+        assert.eq(statistics.pairedPValue(values), expected, "ties use their sign-permutation distribution")
         local reversed: any = {}
         for index = #values, 1, -1 do
             reversed[#reversed + 1] = -values[index]
         end
-        testAssert.eq(
-            statistics.pairedPValue(reversed),
-            expected,
-            "sign reversal and tie order do not change significance"
-        )
+        assert.eq(statistics.pairedPValue(reversed), expected, "sign reversal and tie order do not change significance")
     end
 end
 
@@ -625,14 +622,14 @@ function M.pairedShiftIsDistributionFreeAndBracketsItsEstimate(): nil
     assert(shift.low > 0.0, "a consistently positive shift excludes zero")
     assert(shift.attainedCoverage >= 0.95, "the reported coverage clears the target")
     local short: any = {0.1, 0.2, 0.3}
-    testAssert.eq(statistics.pairedShift(short), nil, "three pairs support no interval")
+    assert.eq(statistics.pairedShift(short), nil, "three pairs support no interval")
 end
 
 function M.forkCountRecommendationFollowsObservedVariance(): nil
     local statistics = loader("nupp.bench.internal.statistics")
     -- A quiet benchmark needs the floor; a noisy one needs far more, which is the whole
     -- reason the count is derived rather than fixed.
-    testAssert.eq(
+    assert.eq(
         statistics.forksForPrecision(0.001, 0.02),
         statistics.MIN_INTERVAL_SAMPLES,
         "a quiet benchmark still runs the minimum"
@@ -661,9 +658,9 @@ function M.mergedAllocationIsTheMedianFork(): nil
     end
 
     local merged, notes = runner.mergeForks("x", "a.nupp", {fork(1.0), fork(3.0), fork(2.0),})
-    testAssert.eq(merged.summary.allocatedKb, 2.0, "the merged allocation figure is the median fork")
-    testAssert.eq(#notes, 0, "and needs no note")
-    testAssert.eq(merged.compiler.digest, "aaaa", "the merge carries the compiler that ran the forks")
+    assert.eq(merged.summary.allocatedKb, 2.0, "the merged allocation figure is the median fork")
+    assert.eq(#notes, 0, "and needs no note")
+    assert.eq(merged.compiler.digest, "aaaa", "the merge carries the compiler that ran the forks")
 end
 
 -- An interval needs enough processes to support it, and a process that never settled
@@ -680,15 +677,15 @@ function M.mergeWithholdsIntervalsItCannotSupport(): nil
         few[index] = fork(0.000001 * index, "no-trend-detected")
     end
     local scarce = runner.mergeForks("x", "a.nupp", few)
-    testAssert.eq(scarce.summary.intervalWithheld, "below-minimum-forks", "five forks cannot support an interval")
-    testAssert.eq(scarce.summary.intervalLowMs, nil, "and none is invented")
+    assert.eq(scarce.summary.intervalWithheld, "below-minimum-forks", "five forks cannot support an interval")
+    assert.eq(scarce.summary.intervalLowMs, nil, "and none is invented")
 
     local many: any = {}
     for index = 1, 12 do
         many[index] = fork(0.000001 * index, "no-trend-detected")
     end
     local settled = runner.mergeForks("x", "a.nupp", many)
-    testAssert.eq(settled.summary.intervalWithheld, nil, "twelve settled forks support one")
+    assert.eq(settled.summary.intervalWithheld, nil, "twelve settled forks support one")
     assert(settled.summary.intervalLowMs ~= nil, "and it is present")
     assert(settled.summary.intervalCoverage >= 0.95, "reporting the coverage it attained")
 
@@ -697,8 +694,8 @@ function M.mergeWithholdsIntervalsItCannotSupport(): nil
         trending[index] = fork(0.000001 * index, "trend")
     end
     local unsettled, trendNotes = runner.mergeForks("x", "a.nupp", trending)
-    testAssert.eq(unsettled.summary.intervalWithheld, "trend-warning", "a trending benchmark gets no interval")
-    testAssert.eq(unsettled.summary.intervalLowMs, nil, "however many forks it ran")
+    assert.eq(unsettled.summary.intervalWithheld, "trend-warning", "a trending benchmark gets no interval")
+    assert.eq(unsettled.summary.intervalLowMs, nil, "however many forks it ran")
     assert(table.concat(trendNotes, "\n"):find("trend%-warning") ~= nil, "and the reason is reported")
 end
 
@@ -749,7 +746,7 @@ function M.concentrationCatchesAMedianThatDescribesNoSample(): nil
         "the healthy case is on the other side of the same threshold"
     )
 
-    testAssert.eq(statistics.concentration({}, 0.10), 1.0, "an empty series claims nothing")
+    assert.eq(statistics.concentration({}, 0.10), 1.0, "an empty series claims nothing")
 end
 
 -- A scattered benchmark is reported by name with the number behind the judgement, so
@@ -782,7 +779,7 @@ end
 -- version reads.
 function M.aBaselineWithASchemaThisVersionCannotReadIsRefused(): nil
     local bench = loader("debug.bench")
-    testAssert.eq(bench.schema, 5, "records are written at schema 5")
+    assert.eq(bench.schema, 5, "records are written at schema 5")
     for _, schema in ipairs({2, 3, 4, 5}) do
         local document, refused = bench.decode(("{\"schema\":%d,\"cases\":[]}"):format(schema), "b.json")
         assert(document ~= nil and refused == nil, "schema " .. schema .. " reads as a baseline")
@@ -799,7 +796,7 @@ function M.aBaselineWithASchemaThisVersionCannotReadIsRefused(): nil
         ["not json"] = "is not a bench record",
     }) do
         local document, refused = bench.decode(text, "b.json")
-        testAssert.eq(document, nil, text .. " was read as a baseline")
+        assert.eq(document, nil, text .. " was read as a baseline")
         assert(refused ~= nil and refused:find(expected, 1, true) ~= nil, tostring(refused))
     end
 end
@@ -807,11 +804,11 @@ end
 -- A checksum is text so two runtimes rendering one number differently still agree.
 function M.checksumTextRendersWholeNumbersAsIntegers(): nil
     local bench = loader("debug.bench")
-    testAssert.eq(bench.checksumtext(832040), "832040", "a whole number is an integer")
-    testAssert.eq(bench.checksumtext(3.0), "3", "an integral float is the same integer")
-    testAssert.eq(bench.checksumtext(-7), "-7", "and so is a negative one")
-    testAssert.eq(bench.checksumtext(0.5), tostring(0.5), "a fraction is left to tostring")
-    testAssert.eq(bench.checksumtext("abc"), "abc", "text is itself")
+    assert.eq(bench.checksumtext(832040), "832040", "a whole number is an integer")
+    assert.eq(bench.checksumtext(3.0), "3", "an integral float is the same integer")
+    assert.eq(bench.checksumtext(-7), "-7", "and so is a negative one")
+    assert.eq(bench.checksumtext(0.5), tostring(0.5), "a fraction is left to tostring")
+    assert.eq(bench.checksumtext("abc"), "abc", "text is itself")
 end
 
 -- The one deterministic counter a baseline gates: a case that computed a different
@@ -824,12 +821,12 @@ function M.aChecksumIsGatedAgainstTheBaseline(): nil
     end
 
     local failures = bench.compare(record("832040"), record("832040"))
-    testAssert.eq(#failures, 0, "an agreeing checksum passes")
+    assert.eq(#failures, 0, "an agreeing checksum passes")
     failures = bench.compare(record("832040"), record("832041"))
-    testAssert.eq(#failures, 1, "a different checksum is a failure")
-    testAssert.eq(failures[1], "fib: checksum 832040, baseline 832041", "naming both")
-    testAssert.eq(#bench.compare(record("832040"), record(nil)), 0, "a baseline without one is not compared")
-    testAssert.eq(#bench.compare(record(nil), record("832040")), 0, "nor is a record without one")
+    assert.eq(#failures, 1, "a different checksum is a failure")
+    assert.eq(failures[1], "fib: checksum 832040, baseline 832041", "naming both")
+    assert.eq(#bench.compare(record("832040"), record(nil)), 0, "a baseline without one is not compared")
+    assert.eq(#bench.compare(record(nil), record("832040")), 0, "nor is a record without one")
 end
 
 -- Forks of one benchmark either agree on the checksum or the run fails; the summary
@@ -850,20 +847,20 @@ function M.mergeCarriesAgreedChecksumsAndFailsDisagreement(): nil
         fork("7", 100, true),
         fork("7", 200, false)
     })
-    testAssert.eq(#problems, 0, "agreeing forks raise no problem")
-    testAssert.eq(#notes, 0, "and need no note")
-    testAssert.eq(merged.summary.checksum, "7", "the summary carries the agreed checksum")
-    testAssert.eq(merged.summary.maxRssBytes, 200, "and the median peak resident set")
-    testAssert.eq(merged.forks[1].maxRssBytes, 300, "each fork keeps its own peak")
-    testAssert.eq(merged.forks[2].againstFirst, true, "and which side ran first in its round")
+    assert.eq(#problems, 0, "agreeing forks raise no problem")
+    assert.eq(#notes, 0, "and need no note")
+    assert.eq(merged.summary.checksum, "7", "the summary carries the agreed checksum")
+    assert.eq(merged.summary.maxRssBytes, 200, "and the median peak resident set")
+    assert.eq(merged.forks[1].maxRssBytes, 300, "each fork keeps its own peak")
+    assert.eq(merged.forks[2].againstFirst, true, "and which side ran first in its round")
 
     local _, _, disagree = runner.mergeForks("x", "a.nupp", {fork("7"), fork("8"), fork("7")})
-    testAssert.eq(#disagree, 1, "forks that disagree are one problem")
-    testAssert.eq(disagree[1], "x: forks disagree on the checksum: 7, 8", "naming every value seen")
+    assert.eq(#disagree, 1, "forks that disagree are one problem")
+    assert.eq(disagree[1], "x: forks disagree on the checksum: 7, 8", "naming every value seen")
 
     local plain = runner.mergeForks("x", "a.nupp", {fork(nil), fork(nil)})
-    testAssert.eq(plain.summary.checksum, nil, "a benchmark without a checksum records none")
-    testAssert.eq(plain.summary.maxRssBytes, nil, "and no peak where none was read")
+    assert.eq(plain.summary.checksum, nil, "a benchmark without a checksum records none")
+    assert.eq(plain.summary.maxRssBytes, nil, "and no peak where none was read")
 end
 
 -- Noninferiority is the one-sided question a replacement answers: not slower than the
@@ -875,12 +872,12 @@ function M.noninferiorityIsOneSided(): nil
         return {low = low, upper = upper, k = 2, attainedCoverage = 0.978515625}
     end
 
-    testAssert.eq(statistics.noninferior(interval(-0.013, 0.006), 0.02), true, "inside the margin passes")
-    testAssert.eq(statistics.noninferior(interval(-0.30, 0.02), 0.02), true, "a wide gain reaching the margin passes")
-    testAssert.eq(statistics.noninferior(interval(-0.111, -0.082), 0.02), true, "an improvement passes")
-    testAssert.eq(statistics.noninferior(interval(-0.013, 0.021), 0.02), false, "an upper end past the margin fails")
-    testAssert.eq(statistics.noninferior(interval(0.162, 0.207), 0.02), false, "a regression fails")
-    testAssert.eq(statistics.noninferior(nil, 0.02), nil, "a withheld interval answers nothing")
+    assert.eq(statistics.noninferior(interval(-0.013, 0.006), 0.02), true, "inside the margin passes")
+    assert.eq(statistics.noninferior(interval(-0.30, 0.02), 0.02), true, "a wide gain reaching the margin passes")
+    assert.eq(statistics.noninferior(interval(-0.111, -0.082), 0.02), true, "an improvement passes")
+    assert.eq(statistics.noninferior(interval(-0.013, 0.021), 0.02), false, "an upper end past the margin fails")
+    assert.eq(statistics.noninferior(interval(0.162, 0.207), 0.02), false, "a regression fails")
+    assert.eq(statistics.noninferior(nil, 0.02), nil, "a withheld interval answers nothing")
 end
 
 -- A child's peak resident set comes from `time`, read off its standard error and cut
@@ -902,19 +899,19 @@ function M.splitRssReadsTimeReports(): nil
         "warning: own line\n        0.07 real         0.06 user         0.00 sys\n            44236800  maximum resident set size\n                   0  average shared memory size\n",
         macos
     )
-    testAssert.eq(bytes, 44236800, "macOS reports bytes")
-    testAssert.eq(own, "warning: own line\n", "and the report is cut from the child's output")
+    assert.eq(bytes, 44236800, "macOS reports bytes")
+    assert.eq(own, "warning: own line\n", "and the report is cut from the child's output")
 
     own, bytes = runner.splitRss(
         "\tCommand being timed: \"nupp run x\"\n\tUser time (seconds): 0.05\n\tMaximum resident set size (kbytes): 43200\n\tExit status: 0\n",
         linux
     )
-    testAssert.eq(bytes, 43200 * 1024, "GNU time reports kilobytes")
-    testAssert.eq(own, "", "a child that wrote nothing passes nothing on")
+    assert.eq(bytes, 43200 * 1024, "GNU time reports kilobytes")
+    assert.eq(own, "", "a child that wrote nothing passes nothing on")
 
     own, bytes = runner.splitRss("only the child spoke\n", macos)
-    testAssert.eq(bytes, nil, "no report, no peak")
-    testAssert.eq(own, "only the child spoke\n", "and the output is untouched")
+    assert.eq(bytes, nil, "no report, no peak")
+    assert.eq(own, "only the child spoke\n", "and the output is untouched")
 end
 
 function M.schema4AdaptersTranslateOnlyMeasurementSlots(): nil
@@ -944,25 +941,25 @@ function M.schema4AdaptersTranslateOnlyMeasurementSlots(): nil
         comparisons = {{baseline = {cases = {measurement}}}}
     }
     local public = recordio.read(wire)
-    testAssert.eq(public.cases[1].medianms, 1.25, "milliseconds retain their units")
-    testAssert.eq(public.cases[1].opspercall, 7)
-    testAssert.eq(public.cases[1].medianMs, nil, "the old key is not a public alias")
-    testAssert.eq(public.benchmarks[1].summary.samplesms[2], 2)
-    testAssert.eq(public.benchmarks[1].forks[1].measurement.casename, "case")
-    testAssert.eq(public.comparisons[1].baseline.cases[1].allocatedkb, 0.5)
+    assert.eq(public.cases[1].medianms, 1.25, "milliseconds retain their units")
+    assert.eq(public.cases[1].opspercall, 7)
+    assert.eq(public.cases[1].medianMs, nil, "the old key is not a public alias")
+    assert.eq(public.benchmarks[1].summary.samplesms[2], 2)
+    assert.eq(public.benchmarks[1].forks[1].measurement.casename, "case")
+    assert.eq(public.comparisons[1].baseline.cases[1].allocatedkb, 0.5)
     assert(public.cases[1].parameters == payload and public.metadata == payload)
     assert(public.cases[1].extension == payload, "unknown payloads are not recursively renamed")
-    testAssert.eq(payload.medianMs, "user value", "input objects are not mutated")
-    testAssert.deepeq(recordio.write(public), wire, "schema4 keeps its original keys")
+    assert.eq(payload.medianMs, "user value", "input objects are not mutated")
+    assert.deepeq(recordio.write(public), wire, "schema4 keeps its original keys")
     local decoded = assert(bench.decode(json.encode(wire), "schema4.json"))
-    testAssert.eq(decoded.cases[1].medianms, 1.25)
-    testAssert.eq(decoded.cases[1].medianMs, nil)
-    testAssert.deepeq(recordio.write(decoded), codec.decodevalue(json.encode(wire)))
+    assert.eq(decoded.cases[1].medianms, 1.25)
+    assert.eq(decoded.cases[1].medianMs, nil)
+    assert.deepeq(recordio.write(decoded), codec.decodevalue(json.encode(wire)))
     for schema = 2, 3 do
         local legacy: any = {schema = schema, cases = {{name = "x", medianSec = 2}}}
         local accepted = assert(bench.decode(json.encode(legacy), "old.json"))
-        testAssert.eq(accepted.cases[1].medianms, nil, "older seconds are not relabeled milliseconds")
-        testAssert.eq(accepted.cases[1].medianSec, 2)
+        assert.eq(accepted.cases[1].medianms, nil, "older seconds are not relabeled milliseconds")
+        assert.eq(accepted.cases[1].medianSec, 2)
     end
 end
 
@@ -976,10 +973,10 @@ function M.schema4AdapterPreservesEmptyArraysAndMissingObservations(): nil
     local back = serde.decodevalue(encoded)
     assert(serde.isarray(back.cases) and serde.isarray(back.benchmarks) and serde.isarray(back.comparisons))
     local absent = recordio.read({schema = 4, cases = {{name = "x"}}})
-    testAssert.eq(absent.cases[1].abortsites, nil, "unobserved is distinct from an empty observation")
-    testAssert.eq(recordio.write(absent).cases[1].abortSites, nil)
+    assert.eq(absent.cases[1].abortsites, nil, "unobserved is distinct from an empty observation")
+    assert.eq(recordio.write(absent).cases[1].abortSites, nil)
     local odd: any = {schema = 4, cases = {7}, benchmarks = {false, 9}, comparisons = {3}}
-    testAssert.deepeq(recordio.write(recordio.read(odd)), odd, "the adapter does not add schema validation")
+    assert.deepeq(recordio.write(recordio.read(odd)), odd, "the adapter does not add schema validation")
 end
 
 return M

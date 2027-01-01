@@ -1,7 +1,7 @@
 @!internal
+import nupp.runtime.contracts
+import nupp.runtime.target
 
-local contracts = require("nupp.runtime.contracts")
-local target = require("nupp.runtime.target")
 -- Native is the VM's adapter, required by name so every image carries it.
 local native: contracts.SystemProvider = require("nupp.vm.systembinding")
 local implementation: contracts.SystemProvider = do

@@ -129,7 +129,7 @@ export type Buffer = bytes.Buffer
 --- @internal
 export const Buffer = metatable.set({}, {
     __index = function(self: table, key: string): any
-        local member = (require("nupp.io.internal.bytes").Buffer as any)[key]
+        local member = (bytes.Buffer as any)[key]
         rawset(self, key, member)
         return member
     end,

@@ -1,4 +1,5 @@
-local testAssert = require("assert")
+import assert
+
 local loader: any = require
 -- Real sockets, against the Rust-backed provider.
 --
@@ -8,7 +9,6 @@ local loader: any = require
 -- on a fixed port being free or on anything outside this machine.
 local net: any = loader("io.net")
 local io_: any = loader("io")
-local test = require("assert")
 
 local HERE: any = loader("tests.helpers.paths").tests
 
@@ -53,14 +53,14 @@ function M.theModuleExampleConnectsItsOwnPeer(): nil
     local example = assert(source:match("```nupp\n(.-)\n```"), "the module has an opening example")
     local parser = loader("nupp.compiler.syntax.parser")
     local parsed = parser.parse(example, "net-doc-example.nupp")
-    test.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     local env = loader("nupp.compiler.project.env").new(HERE .. "/..")
     for _, diagnostic in ipairs(loader("tests.helpers.fragment").check(parsed, "net-doc-example.nupp", env)) do
         assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     local status, output = runOnVm(HERE .. "/..", "net-doc-example", example)
-    test.eq(status, 0, output)
-    test.eq(output, "x\n")
+    assert.eq(status, 0, output)
+    assert.eq(output, "x\n")
 end
 
 function M.aHalfCloseIsTheEndInOneDirectionOnly(): nil
@@ -68,10 +68,10 @@ function M.aHalfCloseIsTheEndInOneDirectionOnly(): nil
     -- server reads empty, and the server can still write back.
     local listener, client, served = pair()
     assert(client:shutdownwrite(), "the client ends its sending half")
-    testAssert.eq(assert(served:read(64)), "", "which the server reads as the end")
+    assert.eq(assert(served:read(64)), "", "which the server reads as the end")
     assert(served:isended(), "and the server says the peer is done")
     assert(served:write("bye"), "while the other direction still writes")
-    testAssert.eq(assert(client:read(64)), "bye", "and the client still reads")
+    assert.eq(assert(client:read(64)), "bye", "and the client still reads")
     served:close()
     client:close()
     listener:close()
@@ -114,7 +114,7 @@ function M.aQuietStreamParksUntilItsPeerWrites(): nil
 
     assert(ok, data)
     assert(wrote, "the peer wrote from inside the park")
-    testAssert.eq(data, "ping")
+    assert.eq(data, "ping")
 end
 
 function M.aLargeValueCrossesInPieces(): nil
@@ -144,8 +144,8 @@ function M.aLargeValueCrossesInPieces(): nil
             end
         end):await()
     end)
-    testAssert.eq(#received, #payload, "every byte arrived")
-    testAssert.eq(received, payload, "and in order")
+    assert.eq(#received, #payload, "every byte arrived")
+    assert.eq(received, payload, "and in order")
     served:close()
     client:close()
     listener:close()
@@ -155,21 +155,21 @@ function M.aMalformedReadIntoConsumesNothingFromAConnection(): nil
     local listener, client, served = pair()
     assert(client:write("kept bytes"), "the client writes")
     local destination = loader("bytes").Buffer.create()
-    test.raises(
+    assert.raises(
         function()
             served:readinto(destination, -1, 4)
         end,
         "offset"
     )
     local reader = served:asreader()
-    test.raises(
+    assert.raises(
         function()
             reader:readinto(destination, 0.5, 4)
         end,
         "offset"
     )
-    testAssert.eq(reader:readinto(destination, 0, 64), 10, "the shared default reads what arrived")
-    testAssert.eq(destination:tostring(), "kept bytes", "nothing was lost to the malformed calls")
+    assert.eq(reader:readinto(destination, 0, 64), 10, "the shared default reads what arrived")
+    assert.eq(destination:tostring(), "kept bytes", "nothing was lost to the malformed calls")
     reader:close()
     destination:close()
     served:close()
@@ -182,12 +182,12 @@ function M.closingTheWriterViewEndsOneDirection(): nil
     local writer = client:aswriter()
     assert(writer:write("last"), "the view writes")
     writer:close()
-    testAssert.eq(assert(served:read(64)), "last", "the bytes still arrived")
-    testAssert.eq(assert(served:read(64)), "", "and the peer saw the end")
+    assert.eq(assert(served:read(64)), "last", "the bytes still arrived")
+    assert.eq(assert(served:read(64)), "", "and the peer saw the end")
     assert(served:isended(), "which is what closing the writer view means")
     -- The connection itself is untouched: the server can still answer.
     assert(served:write("ack"), "the other half is still open")
-    testAssert.eq(assert(client:read(64)), "ack", "and the client still reads it")
+    assert.eq(assert(client:read(64)), "ack", "and the client still reads it")
     served:close()
     client:close()
     listener:close()
@@ -197,15 +197,15 @@ function M.connectingNowhereReportsWhy(): nil
     -- Port 1 on the loopback is refused rather than filtered, so this fails fast
     -- instead of depending on a timeout.
     local stream, why = net.connect({host = "127.0.0.1", port = 1})
-    testAssert.eq(stream, nil, "a refused connect answers nil")
+    assert.eq(stream, nil, "a refused connect answers nil")
     assert(why ~= nil, "and says why")
-    testAssert.eq(why.kind, "refused", "as a refusal, whatever words the platform used: " .. tostring(why))
+    assert.eq(why.kind, "refused", "as a refusal, whatever words the platform used: " .. tostring(why))
     assert(("connect: " .. why):find(why.message, 1, true) ~= nil, "and it joins text as its message")
 end
 
 function M.aNameThatDoesNotResolveReportsWhy(): nil
     local stream, why = net.connect({host = "invalid.invalid.example.test", port = 80,})
-    testAssert.eq(stream, nil, "an unresolvable name answers nil")
+    assert.eq(stream, nil, "an unresolvable name answers nil")
     assert(why ~= nil, "and says why")
 end
 
@@ -247,10 +247,10 @@ function M.aClosedConnectionRefusesRatherThanCrashing(): nil
     local listener, client, served = pair()
     served:close()
     local got, why = served:read(8)
-    testAssert.eq(got, nil, "a read on a closed connection answers nil")
+    assert.eq(got, nil, "a read on a closed connection answers nil")
     assert(why ~= nil, "and says why")
     local wrote = served:write("x")
-    testAssert.eq(wrote, false, "and so does a write")
+    assert.eq(wrote, false, "and so does a write")
     client:close()
     listener:close()
 end
@@ -268,10 +268,10 @@ function M.aDatagramCrossesWithItsPeer(): nil
     local buffer = loader("bytes").Buffer.create(2048)
     assert(a:sendto({host = "127.0.0.1", port = b:port()}, "ping"), "a sends")
     local message = assert(b:receivefrom(buffer, 2048))
-    testAssert.eq(message.len, 4, "b receives the whole datagram")
-    testAssert.eq(buffer:readstring(0, 4), "ping", "into the storage it offered")
-    testAssert.eq(message.address.port, a:port(), "carrying the peer that sent it")
-    testAssert.eq(message.truncated, false, "and it was not truncated")
+    assert.eq(message.len, 4, "b receives the whole datagram")
+    assert.eq(buffer:readstring(0, 4), "ping", "into the storage it offered")
+    assert.eq(message.address.port, a:port(), "carrying the peer that sent it")
+    assert.eq(message.truncated, false, "and it was not truncated")
     buffer:close()
     b:close()
     a:close()
@@ -284,8 +284,8 @@ function M.aDatagramLargerThanTheStorageIsReportedTruncated(): nil
     local buffer = loader("bytes").Buffer.create(2048)
     assert(a:sendto({host = "127.0.0.1", port = b:port()}, ("x"):rep(600)), "a sends 600 bytes")
     local message = assert(b:receivefrom(buffer, 100))
-    testAssert.eq(message.len, 100, "b takes what it offered room for")
-    testAssert.eq(message.truncated, true, "and is told the rest is gone")
+    assert.eq(message.len, 100, "b takes what it offered room for")
+    assert.eq(message.truncated, true, "and is told the rest is gone")
     buffer:close()
     b:close()
     a:close()
@@ -296,9 +296,9 @@ function M.anEmptyDatagramArrivesAsAMessage(): nil
     local buffer = loader("bytes").Buffer.create(2048)
     assert(a:sendto({host = "127.0.0.1", port = b:port()}, ""), "a sends an empty datagram")
     local message = assert(b:receivefrom(buffer, 2048))
-    testAssert.eq(message.len, 0, "which arrives as zero bytes")
-    testAssert.eq(message.address.port, a:port(), "still carrying its peer")
-    testAssert.eq(message.truncated, false, "and nothing was dropped")
+    assert.eq(message.len, 0, "which arrives as zero bytes")
+    assert.eq(message.address.port, a:port(), "still carrying its peer")
+    assert.eq(message.truncated, false, "and nothing was dropped")
     buffer:close()
     b:close()
     a:close()
@@ -315,7 +315,7 @@ function M.datagramsKeepTheirBoundaries(): nil
     local seen: any = {}
     for _ = 1, 3 do
         local message = assert(b:receivefrom(buffer, 2048))
-        testAssert.eq(message.len, 2, "each receive is one whole message")
+        assert.eq(message.len, 2, "each receive is one whole message")
         seen[buffer:readstring(0, 2)] = true
     end
     for index = 1, 3 do
@@ -344,9 +344,9 @@ function M.aConnectGivesUpOnItsDeadline(): nil
     -- and is not routed, which is what makes it reliably silent.
     local started = os.clock()
     local stream, why = net.connect({host = "203.0.113.1", port = 9, timeoutms = 250,})
-    testAssert.eq(stream, nil, "the connect gives up rather than hanging")
+    assert.eq(stream, nil, "the connect gives up rather than hanging")
     assert(why ~= nil, "and says why")
-    testAssert.eq(why.kind, "timeout", "as a timeout: " .. tostring(why))
+    assert.eq(why.kind, "timeout", "as a timeout: " .. tostring(why))
     assert(os.clock() - started < 10, "well before anything else would time it out")
 end
 
@@ -390,7 +390,7 @@ end
 -- A socket path under the system temporary directory, unique to this run.
 local function socketPath(label: any)
     if WINDOWS then
-        test.suite.skip("Unix domain sockets are unavailable on Windows")
+        assert.suite.skip("Unix domain sockets are unavailable on Windows")
     end
     local base = os.getenv("TMPDIR") or "/tmp/"
     if base:sub(-1) ~= "/" then
@@ -411,12 +411,12 @@ function M.aUnixSocketCarriesBytesAndHalfClosesLikeATcpOne(): nil
     local served = assert(listener:accept())
 
     assert(client:write("over a path"), "the client writes")
-    testAssert.eq(assert(served:read(64)), "over a path", "and the server reads it back")
+    assert.eq(assert(served:read(64)), "over a path", "and the server reads it back")
     assert(client:shutdownwrite(), "the client ends its sending half")
-    testAssert.eq(assert(served:read(64)), "", "which the server reads as the end")
+    assert.eq(assert(served:read(64)), "", "which the server reads as the end")
     assert(served:isended(), "and says the peer is done")
     assert(served:write("ack"), "while the other direction still writes")
-    testAssert.eq(assert(client:read(64)), "ack", "and is still read")
+    assert.eq(assert(client:read(64)), "ack", "and is still read")
 
     served:close()
     client:close()
@@ -428,14 +428,14 @@ function M.aUnixListenerHasNoPort(): nil
     local path = socketPath("noport")
     os.remove(path)
     local listener = assert(net.listen({path = path}))
-    testAssert.eq(listener:port(), -1, "a listener bound to a name has no port to report")
+    assert.eq(listener:port(), -1, "a listener bound to a name has no port to report")
     listener:close()
     os.remove(path)
 end
 
 function M.connectingToAPathThatIsNotThereReportsWhy(): nil
     local stream, why = net.connect({path = socketPath("absent")})
-    testAssert.eq(stream, nil, "a connect to a name nobody is listening on answers nil")
+    assert.eq(stream, nil, "a connect to a name nobody is listening on answers nil")
     assert(why ~= nil, "and says why")
 end
 
@@ -446,15 +446,15 @@ function M.namingBothFormsIsAMistakeAtTheCallSite(): nil
     local both = pcall(function()
         return net.listen({host = "127.0.0.1", port = 0, path = "/tmp/x.sock"})
     end)
-    testAssert.eq(both, false, "naming a host and a path together is refused")
+    assert.eq(both, false, "naming a host and a path together is refused")
     local neither = pcall(function()
         return net.listen({backlog = 8})
     end)
-    testAssert.eq(neither, false, "and so is naming neither")
+    assert.eq(neither, false, "and so is naming neither")
     local connectBoth = pcall(function()
         return net.connect({host = "127.0.0.1", port = 1, path = "/tmp/x.sock"})
     end)
-    testAssert.eq(connectBoth, false, "connecting is the same")
+    assert.eq(connectBoth, false, "connecting is the same")
 end
 
 function M.aConnectionKnowsWhoIsAtTheOtherEnd(): nil
@@ -464,9 +464,9 @@ function M.aConnectionKnowsWhoIsAtTheOtherEnd(): nil
     local listener, client, served = pair()
     local peer = served:peeraddress()
     assert(peer ~= nil, "an accepted connection knows its peer")
-    testAssert.eq(peer.host, "127.0.0.1", "which is where it came from")
-    testAssert.eq(peer.port, client:localaddress().port, "and the port is the one the client is using")
-    testAssert.eq(client:peeraddress().port, listener:port(), "and the client's peer is the listener")
+    assert.eq(peer.host, "127.0.0.1", "which is where it came from")
+    assert.eq(peer.port, client:localaddress().port, "and the port is the one the client is using")
+    assert.eq(client:peeraddress().port, listener:port(), "and the client's peer is the listener")
     served:close()
     client:close()
     listener:close()
@@ -478,7 +478,7 @@ function M.aUnixConnectionHasNoPeerAddress(): nil
     local listener = assert(net.listen({path = path}))
     local client = assert(net.connect({path = path}))
     local served = assert(listener:accept())
-    testAssert.eq(served:peeraddress(), nil, "a filesystem name is not a peer address, and none is invented for it")
+    assert.eq(served:peeraddress(), nil, "a filesystem name is not a peer address, and none is invented for it")
     served:close()
     client:close()
     listener:close()
@@ -493,7 +493,7 @@ function M.socketOptionsAreSetOnRealConnections(): nil
     assert(served:setkeepalive(false, 1000), "and off")
     -- Still a working connection afterwards.
     assert(client:write("after options"), "the connection still writes")
-    testAssert.eq(assert(served:read(64)), "after options", "and still reads")
+    assert.eq(assert(served:read(64)), "after options", "and still reads")
     served:close()
     client:close()
     listener:close()
@@ -503,7 +503,7 @@ function M.optionsOnAClosedConnectionReportRatherThanCrash(): nil
     local listener, client, served = pair()
     served:close()
     local ok, why = served:setnodelay(true)
-    testAssert.eq(ok, false, "an option on a released connection is refused")
+    assert.eq(ok, false, "an option on a released connection is refused")
     assert(why ~= nil, "with a reason")
     client:close()
     listener:close()
@@ -517,7 +517,7 @@ function M.datagramOptionsAreSet(): nil
     local bad = pcall(function()
         return socket:setmulticastttl(0)
     end)
-    testAssert.eq(bad, false, "a hop limit outside 1 through 255 is a mistake at the call site")
+    assert.eq(bad, false, "a hop limit outside 1 through 255 is a mistake at the call site")
     socket:close()
 end
 
@@ -546,10 +546,10 @@ function M.linesComeOffAConnectionThroughTheSharedReader(): nil
     assert(client:shutdownwrite(), "and ends its sending half")
 
     local lines = served:asreader():lines()
-    testAssert.eq(assert(lines:read()), "first", "CRLF ends a line and is not part of it")
-    testAssert.eq(assert(lines:read()), "second", "and so does a bare LF")
-    testAssert.eq(assert(lines:read()), "third without a terminator", "and what is left at the end is still a line")
-    testAssert.eq(lines:read(), nil, "then the end")
+    assert.eq(assert(lines:read()), "first", "CRLF ends a line and is not part of it")
+    assert.eq(assert(lines:read()), "second", "and so does a bare LF")
+    assert.eq(assert(lines:read()), "third without a terminator", "and what is left at the end is still a line")
+    assert.eq(lines:read(), nil, "then the end")
     lines:close()
 
     served:close()
@@ -569,8 +569,8 @@ function M.flushWaitsForAcceptedBytesToLeave(): nil
     local payload = ("payload"):rep(64)
     assert(client:write(payload), "a value is written")
     assert(client:flush(), "and the flush waits for it")
-    testAssert.eq(client:pending(), 0, "so nothing this process held is left")
-    testAssert.eq(assert(served:read(#payload)), payload, "and it all arrived")
+    assert.eq(client:pending(), 0, "so nothing this process held is left")
+    assert.eq(assert(served:read(#payload)), payload, "and it all arrived")
     served:close()
     client:close()
     listener:close()
@@ -582,11 +582,11 @@ function M.aSendBoundOfZeroIsRefused(): nil
     local ok = pcall(function()
         return net.connect({host = "127.0.0.1", port = 1, sendhighwater = 0})
     end)
-    testAssert.eq(ok, false, "a bound of zero is a mistake at the call site")
+    assert.eq(ok, false, "a bound of zero is a mistake at the call site")
     local negative = pcall(function()
         return net.connect({host = "127.0.0.1", port = 1, sendhighwater = -1})
     end)
-    testAssert.eq(negative, false, "and so is a negative one")
+    assert.eq(negative, false, "and so is a negative one")
 end
 
 function M.moreThanTheReceiveBoundStillArrivesWhole(): nil
@@ -627,7 +627,7 @@ function M.moreThanTheReceiveBoundStillArrivesWhole(): nil
         end
         got = got + #chunk
     end
-    testAssert.eq(got, total, "and every byte arrived despite the pauses")
+    assert.eq(got, total, "and every byte arrived despite the pauses")
 
     served:close()
     client:close()
@@ -648,7 +648,7 @@ function M.connectingFallsBackToAWorkingAddress(): nil
     end
     local served = assert(listener:accept())
     assert(stream:write("through the second address"), "the connection works")
-    testAssert.eq(assert(served:read(64)), "through the second address", "and carries bytes")
+    assert.eq(assert(served:read(64)), "through the second address", "and carries bytes")
     served:close()
     stream:close()
     listener:close()
@@ -710,10 +710,10 @@ function M.lineLimitsHoldWhereverTheStreamSplits(): nil
         local label, chunks, limit = row[1], row[2], row[3]
         local lines = chunkedReader(chunks, row.endless):lines(limit)
         for _, wanted in ipairs(row.lines or {}) do
-            testAssert.eq(assert(lines:read()), wanted, label .. ": the line is accepted")
+            assert.eq(assert(lines:read()), wanted, label .. ": the line is accepted")
         end
         local line, why = lines:read()
-        testAssert.eq(line, nil, label .. ": " .. (row.refused and "the read is refused" or "then the end"))
+        assert.eq(line, nil, label .. ": " .. (row.refused and "the read is refused" or "then the end"))
         if row.refused then
             assert(why ~= nil and why:find("longer than the limit", 1, true) ~= nil, label .. ": " .. tostring(why))
         end
@@ -733,12 +733,12 @@ function M.aBorrowedWriterFlushesTheSameQueue(): nil
     local writer = client:aswriter()
     assert(writer:write("through the view"), "the view writes")
     assert(writer:flush(), "and can wait for it to leave")
-    testAssert.eq(client:pending(), 0, "so nothing is left held")
+    assert.eq(client:pending(), 0, "so nothing is left held")
     writer:close()
     client:close()
 
-    testAssert.eq(assert(served:read(64)), "through the view", "the bytes arrived")
-    testAssert.eq(assert(served:read(64)), "", "and the peer saw the direction end")
+    assert.eq(assert(served:read(64)), "through the view", "the bytes arrived")
+    assert.eq(assert(served:read(64)), "", "and the peer saw the direction end")
     served:close()
     listener:close()
 end
@@ -760,7 +760,7 @@ function M.aPartiallyConsumedStreamStillDeliversEverything(): nil
             end
             taken = taken + #chunk
         end
-        testAssert.eq(taken, #block, "every byte of the block arrived")
+        assert.eq(taken, #block, "every byte of the block arrived")
     end
     assert(client:shutdownwrite(), "the sender finishes")
     served:close()
@@ -790,19 +790,19 @@ function M.aLinkLocalPeerCanBeAnswered(): nil
     -- the scope it arrived with, so the reply has to carry it back.
     local zoned = linkLocalAddress()
     if not zoned then
-        test.suite.skip("this machine holds no link-local IPv6 address")
+        assert.suite.skip("this machine holds no link-local IPv6 address")
     end
     local a = assert(net.bind({host = "::", port = 0}))
     local b = assert(net.bind({host = "::", port = 0}))
     local buffer = loader("bytes").Buffer.create(64)
     assert(a:sendto({host = zoned, port = b:port()}, "ping"), "a sends to its own link-local address")
     local message = assert(b:receivefrom(buffer, 64))
-    testAssert.eq(buffer:readstring(0, message.len), "ping", "b receives it")
+    assert.eq(buffer:readstring(0, message.len), "ping", "b receives it")
     assert(message.address.host:find("%", 1, true) ~= nil, "the peer arrives with its scope")
     local replied, why = b:sendto(message.address, "pong")
     assert(replied, "b answers the peer it heard from: " .. tostring(why))
     local answer = assert(a:receivefrom(buffer, 64))
-    testAssert.eq(buffer:readstring(0, answer.len), "pong", "and a receives the answer")
+    assert.eq(buffer:readstring(0, answer.len), "pong", "and a receives the answer")
     buffer:close()
     b:close()
     a:close()
@@ -848,13 +848,13 @@ function M.streamReadLeasesCommitPartialProgressAndPreserveBytesOnFailure(): nil
         assert(count and count > 0, reason)
         total = total + count
     end
-    test.eq(server:readinto(output:reserve(12)), 0)
-    test.eq(output:tostring(), "prefixabc")
+    assert.eq(server:readinto(output:reserve(12)), 0)
+    assert.eq(output:tostring(), "prefixabc")
     server:close()
     local count, failure = server:readinto(output:reserve(12))
-    test.eq(count, nil)
+    assert.eq(count, nil)
     assert(type(failure) == "string" and #failure > 0, tostring(failure))
-    test.eq(output:tostring(), "prefixabc")
+    assert.eq(output:tostring(), "prefixabc")
     output:close()
     client:close()
     listener:close()

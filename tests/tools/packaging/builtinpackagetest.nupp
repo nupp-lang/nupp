@@ -7,6 +7,8 @@
 -- binaries over a fixture builtin on the pinned ISA-L CRC library, one calling it
 -- and one not. The bridge itself links no builtin's library on any platform, which
 -- is read from the scripts that build it.
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local json: any = loader("testjson")
@@ -56,7 +58,7 @@ local function packaged(store: any, steps: any): any
         },
         {env = {NUPP_CACHE_HOME = store, NUPP_PACKAGE_STEPS = steps}}
     )
-    require("assert").eq(status, 0, output)
+    assert.eq(status, 0, output)
 
     return output
 end
@@ -141,7 +143,7 @@ end
 function M.identicalProjectsReuseTheProgramBeforeLowering(): nil
     local why = closure.unavailable()
     if why then
-        return require("assert").suite.skip(why)
+        return assert.suite.skip(why)
     end
     local dir = scratch()
 
@@ -186,7 +188,7 @@ end
 function M.aBundleThatBindsTheLibraryStagesItWithItsNotices(): nil
     local why = closure.unavailable()
     if why then
-        return require("assert").suite.skip(why)
+        return assert.suite.skip(why)
     end
     local directory = project("uses")
     local report, built, errors = closure.build(directory, "", fixture())
@@ -219,7 +221,7 @@ end
 function M.aBundleThatBindsNothingStagesNoneOfIt(): nil
     local why = closure.unavailable()
     if why then
-        return require("assert").suite.skip(why)
+        return assert.suite.skip(why)
     end
     local directory = project("hello")
     local report, built, errors = closure.build(directory, "", fixture())
@@ -250,7 +252,7 @@ end
 function M.aProgramThatCompilesCarriesTheCompiler(): nil
     local why = closure.unavailable()
     if why then
-        return require("assert").suite.skip(why)
+        return assert.suite.skip(why)
     end
     local directory = scratch()
     scratchdir.copyTree(loader("tests.helpers.paths").absoluteTests .. "/tools/packaging/fixtures/compiles", directory)
@@ -306,7 +308,7 @@ end
 
 function M.theBridgeRefusesToStageABuiltinsLibrary(): nil
     if package.config:sub(1, 1) == "\\" then
-        return require("assert").suite.skip("the refusal is read by sh from POSIX paths")
+        return assert.suite.skip("the refusal is read by sh from POSIX paths")
     end
     local directory = scratch()
     local registry = directory .. "/builtins.nupp"

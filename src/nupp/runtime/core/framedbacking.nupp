@@ -16,13 +16,12 @@ while a region is open may belong to a table from before it, so each store says
 which table it is of, by the table's depth on the stack, and a region's close
 keeps the ones of tables it does not free.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const frames = require("nupp.runtime.core.frames")
-const datastacks = require("nupp.runtime.core.datastacks")
-const storagelayout = require("nupp.runtime.core.storagelayout")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.frames
+import nupp.runtime.core.datastacks
+import nupp.runtime.core.storagelayout
+import nupp.runtime.vm.intrinsics
 
 const WORD_BYTES: uint64 = 8ULL
 
@@ -63,7 +62,7 @@ const NO_POOL: uint64 = 1ULL
 --- The owner of the backing of the table whose prefix is at `address`; `raw` for one
 --- whose words are no values.
 export function ownerOf(address: uint64, raw: boolean): uint64
-    return address | FRAMED | native.chooseWord(raw, RAW, 0ULL)
+    return address | FRAMED | intrinsics.chooseWord(raw, RAW, 0ULL)
 end
 
 --- Whether `owner`, of some table's backing, is a table on a data stack.
@@ -78,23 +77,23 @@ export function heapOf(owner: uint64): uint64
         return owner
     end
 
-    return native.load64(native.pointer(owner & ~OWNER_BITS), HEAP)
+    return intrinsics.load64(intrinsics.pointer(owner & ~OWNER_BITS), HEAP)
 end
 
 -- The values stack of `state` (datastacks.VALUES or OTHER) `address` is on below its
 -- cursor, or datastacks.VALUE_STACKS.
 local function stackHolding(state: voidptr, address: uint64): uint64
-    local data = native.load64(state, native.fieldOffset<frames.State>("data"))
+    local data = intrinsics.load64(state, intrinsics.fieldOffset<frames.State>("data"))
     if data == 0ULL then
         return datastacks.VALUE_STACKS
     end
     local which: uint64 = 0ULL
     while which < datastacks.VALUE_STACKS do
-        local stack = native.pointer(data + which * native.sizeOf<frames.DataStack>())
-        local base = native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
+        local stack = intrinsics.pointer(data + which * intrinsics.sizeOf<frames.DataStack>())
+        local base = intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("base"))
         if base ~= 0ULL
             and address >= base
-            and address < native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))
+            and address < intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("cursor"))
         then
             return which
         end
@@ -112,18 +111,21 @@ export function take(owner: uint64, words: uint64): uint64
         return 0ULL
     end
     local table = owner & ~OWNER_BITS
-    local state = native.loadPointer(native.pointer(table), STATE)
+    local state = intrinsics.loadPointer(intrinsics.pointer(table), STATE)
     local which = stackHolding(state, table)
     if which == datastacks.VALUE_STACKS then
         return 0ULL
     end
-    local stack = native.pointer(
-        native.load64(state, native.fieldOffset<frames.State>("data")) + which * native.sizeOf<frames.DataStack>()
+    local stack = intrinsics.pointer(
+        intrinsics.load64(
+            state,
+            intrinsics.fieldOffset<frames.State>("data")
+        ) + which * intrinsics.sizeOf<frames.DataStack>()
     )
-    local room = native.load64(
+    local room = intrinsics.load64(
         stack,
-        native.fieldOffset<frames.DataStack>("limit")
-    ) - native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))
+        intrinsics.fieldOffset<frames.DataStack>("limit")
+    ) - intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("cursor"))
     if room < SPARE then
         return 0ULL
     end
@@ -131,28 +133,28 @@ export function take(owner: uint64, words: uint64): uint64
     if address == 0ULL then
         return 0ULL
     end
-    local depth = table - native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
+    local depth = table - intrinsics.load64(stack, intrinsics.fieldOffset<frames.DataStack>("base"))
     local raws: uint64 = 0ULL
     if owner & RAW ~= 0ULL then
         raws = 1ULL
     end
-    local store = native.pointer(address)
-    native.store64(store, 0, storagelayout.layoutWord(storagelayout.CLASS_STORE, 0ULL, raws))
-    native.store64(store, STORE_WORDS, values.TAG_INTEGER | words)
-    native.store64(store, STORE_POOL, NO_POOL)
-    native.store64(store, STORE_TABLE, values.TAG_INTEGER | depth)
+    local store = intrinsics.pointer(address)
+    intrinsics.store64(store, 0, storagelayout.layoutWord(storagelayout.CLASS_STORE, 0ULL, raws))
+    intrinsics.store64(store, STORE_WORDS, values.TAG_INTEGER | words)
+    intrinsics.store64(store, STORE_POOL, NO_POOL)
+    intrinsics.store64(store, STORE_TABLE, values.TAG_INTEGER | depth)
 
     return address + heap.HEADER_BYTES
 end
 
 --- Whether the backing whose words start at `base` is on a data stack.
 export function holds(base: uint64): boolean
-    return native.load64(native.pointer(base - POOL_BYTES), 0) == NO_POOL
+    return intrinsics.load64(intrinsics.pointer(base - POOL_BYTES), 0) == NO_POOL
 end
 
 --- The words of the store whose header is at `store`.
 export function capacity(store: uint64): uint64
-    return native.load64(native.pointer(store), STORE_WORDS) & values.PAYLOAD
+    return intrinsics.load64(intrinsics.pointer(store), STORE_WORDS) & values.PAYLOAD
 end
 
 --- Clears the words of the store whose header is at `store`, which its table is done
@@ -161,7 +163,11 @@ export function clear(store: uint64): nil
     local words = capacity(store)
     local index: uint64 = 0ULL
     while index < words do
-        native.store64(native.pointer(store), native.index(heap.HEADER_BYTES + index * WORD_BYTES), values.NIL)
+        intrinsics.store64(
+            intrinsics.pointer(store),
+            intrinsics.index(heap.HEADER_BYTES + index * WORD_BYTES),
+            values.NIL
+        )
         index = index + 1ULL
     end
 end

@@ -1,4 +1,33 @@
-local cliModule = require("io.cli")
+import io.cli
+
+import nupp.tools.cli.initcommand
+import nupp.tools.cli.ast
+import nupp.tools.cli.bc
+import nupp.tools.cli.check
+import nupp.tools.cli.duplicates
+import nupp.tools.cli.fmt
+import nupp.tools.cli.grep
+import nupp.tools.cli.build
+import nupp.tools.cli.clean
+import nupp.tools.cli.bench
+import nupp.tools.cli.lints
+import nupp.tools.cli.ownershipaudit
+import nupp.tools.cli.explain
+import nupp.tools.cli.reference
+import nupp.tools.cli.completionscommand
+import nupp.tools.cli.test
+import nupp.tools.cli.task
+import nupp.tools.cli.doc
+import nupp.tools.cli.fixpoint
+import nupp.tools.cli.run
+import nupp.tools.cli.debug
+import nupp.tools.cli.mcp
+import nupp.tools.cli.importc
+import nupp.tools.cli.migrate
+import nupp.tools.cli.exportc
+import nupp.tools.cli.lsp
+import nupp.tools.cli.snapshot
+import nupp.tools.cli.version
 
 --- Nupp compiler and project tool.
 ---
@@ -8,7 +37,7 @@ local cliModule = require("io.cli")
 ---     nupp build
 ---     nupp run src/main.nupp
 @cli(name = "nupp", group = true)
-@derive(cliModule.command)
+@derive(cli.command)
 export record Root
 end
 
@@ -22,7 +51,7 @@ end
 ---     nupp help build
 ---     nupp help lsp rename
 @cli("help")
-@derive(cliModule.command)
+@derive(cli.command)
 export record Help
     --- Command path to describe.
     @cli(remainder = true, value = "COMMAND")
@@ -34,36 +63,36 @@ function Help.run(self): integer
 end
 
 --- Returns Nupp's top-level commands in help order.
-function Root.subcommands(): {cliModule.CommandType}
+function Root.subcommands(): {cli.CommandType}
     return {
-        require("nupp.tools.cli.initcommand").commandType,
-        require("nupp.tools.cli.ast").commandType,
-        require("nupp.tools.cli.bc").commandType,
-        require("nupp.tools.cli.check").commandType,
-        require("nupp.tools.cli.duplicates").commandType,
-        require("nupp.tools.cli.fmt").commandType,
-        require("nupp.tools.cli.grep").commandType,
-        require("nupp.tools.cli.build").commandType,
-        require("nupp.tools.cli.clean").commandType,
-        require("nupp.tools.cli.bench").commandType,
-        require("nupp.tools.cli.lints").commandType,
-        require("nupp.tools.cli.ownershipaudit").commandType,
-        require("nupp.tools.cli.explain").commandType,
-        require("nupp.tools.cli.reference").commandType,
-        require("nupp.tools.cli.completionscommand").commandType,
-        require("nupp.tools.cli.test").commandType,
-        require("nupp.tools.cli.task").commandType,
-        require("nupp.tools.cli.doc").commandType,
-        require("nupp.tools.cli.fixpoint").commandType,
-        require("nupp.tools.cli.run").commandType,
-        require("nupp.tools.cli.debug").commandType,
-        require("nupp.tools.cli.mcp").commandType,
-        require("nupp.tools.cli.importc").commandType,
-        require("nupp.tools.cli.migrate").commandType,
-        require("nupp.tools.cli.exportc").commandType,
-        require("nupp.tools.cli.lsp").commandType,
-        require("nupp.tools.cli.snapshot").commandType,
-        require("nupp.tools.cli.version").commandType,
+        initcommand.commandType,
+        ast.commandType,
+        bc.commandType,
+        check.commandType,
+        duplicates.commandType,
+        fmt.commandType,
+        grep.commandType,
+        build.commandType,
+        clean.commandType,
+        bench.commandType,
+        lints.commandType,
+        ownershipaudit.commandType,
+        explain.commandType,
+        reference.commandType,
+        completionscommand.commandType,
+        test.commandType,
+        task.commandType,
+        doc.commandType,
+        fixpoint.commandType,
+        run.commandType,
+        debug.commandType,
+        mcp.commandType,
+        importc.commandType,
+        migrate.commandType,
+        exportc.commandType,
+        lsp.commandType,
+        snapshot.commandType,
+        version.commandType,
         Help,
     }
 end

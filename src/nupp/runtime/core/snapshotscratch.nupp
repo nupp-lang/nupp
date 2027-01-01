@@ -6,8 +6,8 @@
 --
 -- Nothing here is a root. The encoder holds object words only while the
 -- collector is paused (guestsnapshotencode), and the identity is bytes.
-const native = require("nupp.runtime.vm.intrinsics")
-const os = require("nupp.runtime.vm.os")
+import nupp.runtime.vm.os
+import nupp.runtime.vm.intrinsics
 
 cdef function memcpy(borrows target: voidptr, borrows source: voidptr, count: uint64): voidptr
 cdef function memset(borrows target: voidptr, value: int32, count: uint64): voidptr
@@ -128,48 +128,48 @@ local function mapped(bytes: uint64): uint64
         error("snapshot: the system refused a mapping")
     end
 
-    return native.address(base)
+    return intrinsics.address(base)
 end
 
 local function unmap(base: uint64, bytes: uint64): nil
     if base ~= 0ULL then
-        os.unmapPages(native.pointer(base), pages(bytes))
+        os.unmapPages(intrinsics.pointer(base), pages(bytes))
     end
 end
 
 -- The address of the Scratch whose address `slot` holds, mapped on first
 -- use.
 export function at(slot: voidptr): uint64
-    local address = native.load64(slot, 0)
+    local address = intrinsics.load64(slot, 0)
     if address == 0ULL then
-        address = mapped(native.sizeOf<Scratch>() + IDENTITY_HEX)
-        native.store64(slot, 0, address)
+        address = mapped(intrinsics.sizeOf<Scratch>() + IDENTITY_HEX)
+        intrinsics.store64(slot, 0, address)
     end
 
     return address
 end
 
 export function identity(scratch: voidptr): voidptr
-    return native.offset(scratch, native.fieldOffset<Scratch>("identity"))
+    return intrinsics.offset(scratch, intrinsics.fieldOffset<Scratch>("identity"))
 end
 
 -- Where the identity's hex digits are kept.
 export function identityHex(scratch: voidptr): voidptr
-    return native.offset(scratch, native.index(native.sizeOf<Scratch>()))
+    return intrinsics.offset(scratch, intrinsics.index(intrinsics.sizeOf<Scratch>()))
 end
 
 -- ---- runs ---------------------------------------------------------------
 
 export function runBase(run: voidptr): uint64
-    return native.load64(run, native.fieldOffset<Run>("base"))
+    return intrinsics.load64(run, intrinsics.fieldOffset<Run>("base"))
 end
 
 export function runLength(run: voidptr): uint64
-    return native.load64(run, native.fieldOffset<Run>("length"))
+    return intrinsics.load64(run, intrinsics.fieldOffset<Run>("length"))
 end
 
 export function setRunLength(run: voidptr, length: uint64): nil
-    native.store64(run, native.fieldOffset<Run>("length"), length)
+    intrinsics.store64(run, intrinsics.fieldOffset<Run>("length"), length)
 end
 
 -- Room for `more` bytes past the run's length; answers the run's base,
@@ -177,7 +177,7 @@ end
 export function reserve(run: voidptr, more: uint64, first: uint64): uint64
     local base = runBase(run)
     local length = runLength(run)
-    local capacity = native.load64(run, native.fieldOffset<Run>("capacity"))
+    local capacity = intrinsics.load64(run, intrinsics.fieldOffset<Run>("capacity"))
     if length + more <= capacity then
         return base
     end
@@ -190,11 +190,11 @@ export function reserve(run: voidptr, more: uint64, first: uint64): uint64
     end
     local fresh = mapped(wanted)
     if length ~= 0ULL then
-        local _ = memcpy(native.pointer(fresh), native.pointer(base), length)
+        local _ = memcpy(intrinsics.pointer(fresh), intrinsics.pointer(base), length)
     end
     unmap(base, capacity)
-    native.store64(run, native.fieldOffset<Run>("base"), fresh)
-    native.store64(run, native.fieldOffset<Run>("capacity"), wanted)
+    intrinsics.store64(run, intrinsics.fieldOffset<Run>("base"), fresh)
+    intrinsics.store64(run, intrinsics.fieldOffset<Run>("capacity"), wanted)
 
     return fresh
 end
@@ -208,18 +208,18 @@ end
 export function push(run: voidptr, word: uint64): uint64
     local base = reserve(run, WORD_BYTES, FIRST_WORDS * WORD_BYTES)
     local length = runLength(run)
-    native.store64(native.pointer(base), native.index(length), word)
+    intrinsics.store64(intrinsics.pointer(base), intrinsics.index(length), word)
     setRunLength(run, length + WORD_BYTES)
 
     return length // WORD_BYTES
 end
 
 export function wordAt(run: voidptr, index: uint64): uint64
-    return native.load64(native.pointer(runBase(run)), native.index(index * WORD_BYTES))
+    return intrinsics.load64(intrinsics.pointer(runBase(run)), intrinsics.index(index * WORD_BYTES))
 end
 
 export function setWordAt(run: voidptr, index: uint64, word: uint64): nil
-    native.store64(native.pointer(runBase(run)), native.index(index * WORD_BYTES), word)
+    intrinsics.store64(intrinsics.pointer(runBase(run)), intrinsics.index(index * WORD_BYTES), word)
 end
 
 export function words(run: voidptr): uint64
@@ -227,10 +227,10 @@ export function words(run: voidptr): uint64
 end
 
 export function releaseRun(run: voidptr): nil
-    unmap(runBase(run), native.load64(run, native.fieldOffset<Run>("capacity")))
-    native.store64(run, native.fieldOffset<Run>("base"), 0ULL)
-    native.store64(run, native.fieldOffset<Run>("length"), 0ULL)
-    native.store64(run, native.fieldOffset<Run>("capacity"), 0ULL)
+    unmap(runBase(run), intrinsics.load64(run, intrinsics.fieldOffset<Run>("capacity")))
+    intrinsics.store64(run, intrinsics.fieldOffset<Run>("base"), 0ULL)
+    intrinsics.store64(run, intrinsics.fieldOffset<Run>("length"), 0ULL)
+    intrinsics.store64(run, intrinsics.fieldOffset<Run>("capacity"), 0ULL)
 end
 
 -- ---- word maps -------------------------------------------------------------
@@ -241,17 +241,17 @@ local function home(key: uint64, mask: uint64): uint64
 end
 
 local function slotAddress(map: voidptr, index: uint64): voidptr
-    return native.pointer(native.load64(map, native.fieldOffset<WordMap>("base")) + index * SLOT_BYTES)
+    return intrinsics.pointer(intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("base")) + index * SLOT_BYTES)
 end
 
 -- The first slot of `key`'s probe that holds `key` or is empty; the map
 -- has room for one more.
 export function probe(map: voidptr, key: uint64): voidptr
-    local mask = native.load64(map, native.fieldOffset<WordMap>("mask"))
+    local mask = intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("mask"))
     local index = home(key, mask)
     while true do
         local slot = slotAddress(map, index)
-        local found = native.load64(slot, 0)
+        local found = intrinsics.load64(slot, 0)
         if found == key or found == 0ULL then
             return slot
         end
@@ -263,52 +263,56 @@ end
 
 -- The next slot along a probe after `slot`.
 export function following(map: voidptr, slot: voidptr): voidptr
-    local base = native.load64(map, native.fieldOffset<WordMap>("base"))
-    local mask = native.load64(map, native.fieldOffset<WordMap>("mask"))
-    local index = ((native.address(slot) - base) // SLOT_BYTES + 1ULL) & mask
+    local base = intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("base"))
+    local mask = intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("mask"))
+    local index = ((intrinsics.address(slot) - base) // SLOT_BYTES + 1ULL) & mask
 
     return slotAddress(map, index)
 end
 
 -- The first slot of `key`'s probe.
 export function first(map: voidptr, key: uint64): voidptr
-    return slotAddress(map, home(key, native.load64(map, native.fieldOffset<WordMap>("mask"))))
+    return slotAddress(map, home(key, intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("mask"))))
 end
 
 local function slotsOf(map: voidptr): uint64
-    if native.load64(map, native.fieldOffset<WordMap>("base")) == 0ULL then
+    if intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("base")) == 0ULL then
         return 0ULL
     end
 
-    return native.load64(map, native.fieldOffset<WordMap>("mask")) + 1ULL
+    return intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("mask")) + 1ULL
 end
 
 -- Stores `value` under `key` in `slot`, which `probe` found empty, and grows
 -- the map once it is half full.
 export function fill(map: voidptr, slot: voidptr, key: uint64, value: uint64): nil
-    native.store64(slot, 0, key)
-    native.store64(slot, native.index(WORD_BYTES), value)
-    local count = native.load64(map, native.fieldOffset<WordMap>("count")) + 1ULL
-    native.store64(map, native.fieldOffset<WordMap>("count"), count)
+    intrinsics.store64(slot, 0, key)
+    intrinsics.store64(slot, intrinsics.index(WORD_BYTES), value)
+    local count = intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("count")) + 1ULL
+    intrinsics.store64(map, intrinsics.fieldOffset<WordMap>("count"), count)
     local slots = slotsOf(map)
     if count * 2ULL < slots then
         return
     end
-    local oldBase = native.load64(map, native.fieldOffset<WordMap>("base"))
+    local oldBase = intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("base"))
     local size = slots * 2ULL
-    native.store64(map, native.fieldOffset<WordMap>("base"), mapped(size * SLOT_BYTES))
-    native.store64(map, native.fieldOffset<WordMap>("mask"), size - 1ULL)
+    intrinsics.store64(map, intrinsics.fieldOffset<WordMap>("base"), mapped(size * SLOT_BYTES))
+    intrinsics.store64(map, intrinsics.fieldOffset<WordMap>("mask"), size - 1ULL)
     local index: uint64 = 0ULL
     while index < slots do
-        local old = native.pointer(oldBase + index * SLOT_BYTES)
-        local oldKey = native.load64(old, 0)
+        local old = intrinsics.pointer(oldBase + index * SLOT_BYTES)
+        local oldKey = intrinsics.load64(old, 0)
         if oldKey ~= 0ULL then
             local target = slotAddress(map, home(oldKey, size - 1ULL))
-            while native.load64(target, 0) ~= 0ULL do
+            while intrinsics.load64(target, 0) ~= 0ULL do
                 target = following(map, target)
             end
-            native.store64(target, 0, oldKey)
-            native.store64(target, native.index(WORD_BYTES), native.load64(old, native.index(WORD_BYTES)))
+            intrinsics.store64(target, 0, oldKey)
+            intrinsics.store64(
+                target,
+                intrinsics.index(WORD_BYTES),
+                intrinsics.load64(old, intrinsics.index(WORD_BYTES))
+            )
         end
         index = index + 1ULL
     end
@@ -319,83 +323,87 @@ end
 -- passed it so that each is still found.
 export function remove(map: voidptr, key: uint64): nil
     local hole = probe(map, key)
-    if native.load64(hole, 0) == 0ULL then
+    if intrinsics.load64(hole, 0) == 0ULL then
         return
     end
-    local mask = native.load64(map, native.fieldOffset<WordMap>("mask"))
-    local base = native.load64(map, native.fieldOffset<WordMap>("base"))
-    local gap = (native.address(hole) - base) // SLOT_BYTES
+    local mask = intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("mask"))
+    local base = intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("base"))
+    local gap = (intrinsics.address(hole) - base) // SLOT_BYTES
     local index = (gap + 1ULL) & mask
     while true do
         local slot = slotAddress(map, index)
-        local found = native.load64(slot, 0)
+        local found = intrinsics.load64(slot, 0)
         if found == 0ULL then
             break
         end
         -- It may fill the gap when its probe starts at or before it.
         if (index - home(found, mask)) & mask >= (index - gap) & mask then
             local target = slotAddress(map, gap)
-            native.store64(target, 0, found)
-            native.store64(target, native.index(WORD_BYTES), native.load64(slot, native.index(WORD_BYTES)))
+            intrinsics.store64(target, 0, found)
+            intrinsics.store64(
+                target,
+                intrinsics.index(WORD_BYTES),
+                intrinsics.load64(slot, intrinsics.index(WORD_BYTES))
+            )
             gap = index
         end
         index = (index + 1ULL) & mask
     end
-    native.store64(slotAddress(map, gap), 0, 0ULL)
-    native.store64(
+    intrinsics.store64(slotAddress(map, gap), 0, 0ULL)
+    intrinsics.store64(
         map,
-        native.fieldOffset<WordMap>("count"),
-        native.load64(map, native.fieldOffset<WordMap>("count")) - 1ULL
+        intrinsics.fieldOffset<WordMap>("count"),
+        intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("count")) - 1ULL
     )
 end
 
 -- Empties the map, keeping its room.
 export function clear(map: voidptr): nil
-    local base = native.load64(map, native.fieldOffset<WordMap>("base"))
+    local base = intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("base"))
     if base == 0ULL then
-        native.store64(map, native.fieldOffset<WordMap>("base"), mapped(FIRST_SLOTS * SLOT_BYTES))
-        native.store64(map, native.fieldOffset<WordMap>("mask"), FIRST_SLOTS - 1ULL)
-    elseif native.load64(map, native.fieldOffset<WordMap>("count")) ~= 0ULL then
-        local _ = memset(native.pointer(base), 0, slotsOf(map) * SLOT_BYTES)
+        intrinsics.store64(map, intrinsics.fieldOffset<WordMap>("base"), mapped(FIRST_SLOTS * SLOT_BYTES))
+        intrinsics.store64(map, intrinsics.fieldOffset<WordMap>("mask"), FIRST_SLOTS - 1ULL)
+    elseif intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("count")) ~= 0ULL then
+        local _ = memset(intrinsics.pointer(base), 0, slotsOf(map) * SLOT_BYTES)
     end
-    native.store64(map, native.fieldOffset<WordMap>("count"), 0ULL)
+    intrinsics.store64(map, intrinsics.fieldOffset<WordMap>("count"), 0ULL)
 end
 
 export function releaseMap(map: voidptr): nil
-    unmap(native.load64(map, native.fieldOffset<WordMap>("base")), slotsOf(map) * SLOT_BYTES)
-    native.store64(map, native.fieldOffset<WordMap>("base"), 0ULL)
-    native.store64(map, native.fieldOffset<WordMap>("mask"), 0ULL)
-    native.store64(map, native.fieldOffset<WordMap>("count"), 0ULL)
+    unmap(intrinsics.load64(map, intrinsics.fieldOffset<WordMap>("base")), slotsOf(map) * SLOT_BYTES)
+    intrinsics.store64(map, intrinsics.fieldOffset<WordMap>("base"), 0ULL)
+    intrinsics.store64(map, intrinsics.fieldOffset<WordMap>("mask"), 0ULL)
+    intrinsics.store64(map, intrinsics.fieldOffset<WordMap>("count"), 0ULL)
 end
 
 -- Copies `count` bytes; the ranges may not overlap.
 export function copy(target: uint64, source: uint64, count: uint64): nil
     if count ~= 0ULL then
-        local _ = memcpy(native.pointer(target), native.pointer(source), count)
+        local _ = memcpy(intrinsics.pointer(target), intrinsics.pointer(source), count)
     end
 end
 
 local function releaseEncoder(e: voidptr): nil
-    releaseRun(native.offset(e, native.fieldOffset<Encoder>("objects")))
-    releaseRun(native.offset(e, native.fieldOffset<Encoder>("marks")))
-    releaseRun(native.offset(e, native.fieldOffset<Encoder>("slots")))
-    releaseRun(native.offset(e, native.fieldOffset<Encoder>("shapeWords")))
-    releaseRun(native.offset(e, native.fieldOffset<Encoder>("body")))
-    releaseRun(native.offset(e, native.fieldOffset<Encoder>("serials")))
-    releaseRun(native.offset(e, native.fieldOffset<Encoder>("spare")))
-    releaseRun(native.offset(e, native.fieldOffset<Encoder>("queue")))
-    releaseMap(native.offset(e, native.fieldOffset<Encoder>("ids")))
-    releaseMap(native.offset(e, native.fieldOffset<Encoder>("texts")))
+    releaseRun(intrinsics.offset(e, intrinsics.fieldOffset<Encoder>("objects")))
+    releaseRun(intrinsics.offset(e, intrinsics.fieldOffset<Encoder>("marks")))
+    releaseRun(intrinsics.offset(e, intrinsics.fieldOffset<Encoder>("slots")))
+    releaseRun(intrinsics.offset(e, intrinsics.fieldOffset<Encoder>("shapeWords")))
+    releaseRun(intrinsics.offset(e, intrinsics.fieldOffset<Encoder>("body")))
+    releaseRun(intrinsics.offset(e, intrinsics.fieldOffset<Encoder>("serials")))
+    releaseRun(intrinsics.offset(e, intrinsics.fieldOffset<Encoder>("spare")))
+    releaseRun(intrinsics.offset(e, intrinsics.fieldOffset<Encoder>("queue")))
+    releaseMap(intrinsics.offset(e, intrinsics.fieldOffset<Encoder>("ids")))
+    releaseMap(intrinsics.offset(e, intrinsics.fieldOffset<Encoder>("texts")))
 end
 
 -- Unmaps the Scratch whose address `slot` holds and everything it holds.
 export function release(slot: voidptr): nil
-    local address = native.load64(slot, 0)
+    local address = intrinsics.load64(slot, 0)
     if address == 0ULL then
         return
     end
-    releaseEncoder(native.offset(native.pointer(address), native.fieldOffset<Scratch>("encoder")))
-    releaseEncoder(native.offset(native.pointer(address), native.fieldOffset<Scratch>("recorder")))
-    unmap(address, native.sizeOf<Scratch>() + IDENTITY_HEX)
-    native.store64(slot, 0, 0ULL)
+    releaseEncoder(intrinsics.offset(intrinsics.pointer(address), intrinsics.fieldOffset<Scratch>("encoder")))
+    releaseEncoder(intrinsics.offset(intrinsics.pointer(address), intrinsics.fieldOffset<Scratch>("recorder")))
+    unmap(address, intrinsics.sizeOf<Scratch>() + IDENTITY_HEX)
+    intrinsics.store64(slot, 0, 0ULL)
 end

@@ -1,10 +1,11 @@
 -- The public JSON policy is fixed by Nupp rather than inherited from a provider's
 -- build options. These checks exercise the shipped Nupp provider directly.
+import assert
+
 local loader: any = require
 
 local legacy: any = require("tests.helpers.legacymetatables")
 local json: any = loader("serde.json")
-local test = require("assert")
 local corpus: any = loader("tests.stdlib.serde.json.jsoncorpus")
 
 local M = {}
@@ -376,17 +377,17 @@ function M.nonFiniteNumbersAreRefusedByEveryProvider(): nil
             for _, decode in ipairs(decoders) do
                 local ok, problem = pcall(decode, row[1])
                 assert(not ok, ("%s accepted %q"):format(name, row[1]))
-                test.eq(
+                assert.eq(
                     tostring(problem),
                     ("invalid JSON at byte %d: number is out of range"):format(row[2]),
                     name .. " " .. row[1]
                 )
             end
         end
-        test.eq(provider.decode("1e-400"), 0, name .. " underflow")
-        test.eq(1 / provider.decode("-1e-400"), -math.huge, name .. " negative underflow")
-        test.eq(provider.decode("[1.7976931348623157e308]")[1], 1.7976931348623157e308, name .. " largest double")
-        test.eq(provider.decode("1e308"), 1e308, name .. " 1e308")
+        assert.eq(provider.decode("1e-400"), 0, name .. " underflow")
+        assert.eq(1 / provider.decode("-1e-400"), -math.huge, name .. " negative underflow")
+        assert.eq(provider.decode("[1.7976931348623157e308]")[1], 1.7976931348623157e308, name .. " largest double")
+        assert.eq(provider.decode("1e308"), 1e308, name .. " 1e308")
     end
 end
 
@@ -427,7 +428,7 @@ function M.duplicateMemberNamesAreRefusedByEveryProvider(): nil
             for _, decode in ipairs(decoders) do
                 local ok, problem = pcall(decode, row[1])
                 assert(not ok, ("%s accepted %q"):format(name, row[1]))
-                test.eq(
+                assert.eq(
                     tostring(problem),
                     ("invalid JSON at byte %d: duplicate member name"):format(row[2]),
                     name .. " " .. row[1]
@@ -436,9 +437,9 @@ function M.duplicateMemberNamesAreRefusedByEveryProvider(): nil
         end
         -- The same name in two objects is two members.
         local value = provider.decode("[{\"a\":1},{\"a\":2},{\"a\":null},{\"a\":3}]")
-        test.eq(value[1].a, 1, name)
-        test.eq(value[4].a, 3, name)
-        test.eq(provider.decode("{\"a\":{\"a\":{\"a\":1}}}").a.a.a, 1, name)
+        assert.eq(value[1].a, 1, name)
+        assert.eq(value[4].a, 3, name)
+        assert.eq(provider.decode("{\"a\":{\"a\":{\"a\":1}}}").a.a.a, 1, name)
     end
 end
 
@@ -499,12 +500,12 @@ function M.everyCorpusDocumentDecodesToItsRecordedValue(): nil
     for _, row in ipairs(corpus.accepted) do
         local text, kept, dropped = row[1], row[2], row[3] or row[2]
         local value = provider.decode(text, provider.NULL)
-        test.eq(rendered(provider, value, true), kept, ("%q"):format(text))
-        test.eq(rendered(provider, provider.decode(text), true), dropped, ("%q without nulls"):format(text))
+        assert.eq(rendered(provider, value, true), kept, ("%q"):format(text))
+        assert.eq(rendered(provider, provider.decode(text), true), dropped, ("%q without nulls"):format(text))
         -- What it encodes to reads back as the same value. A float with no
         -- fraction is written as an integer is, so the kinds are not compared.
         local again = provider.decode(provider.encode(value), provider.NULL)
-        test.eq(rendered(provider, again, false), rendered(provider, value, false), ("%q written again"):format(text))
+        assert.eq(rendered(provider, again, false), rendered(provider, value, false), ("%q written again"):format(text))
     end
 end
 
@@ -514,7 +515,7 @@ function M.everyMalformedCorpusDocumentIsRefusedWhereItWasNoticed(): nil
         for _, null in ipairs({false, provider.NULL}) do
             local ok, problem = pcall(provider.decode, row[1], null or nil)
             assert(not ok, ("%q was accepted"):format(row[1]))
-            test.eq(tostring(problem), row[2], ("%q"):format(row[1]))
+            assert.eq(tostring(problem), row[2], ("%q"):format(row[1]))
         end
     end
 end
@@ -530,7 +531,7 @@ function M.nestingIsRefusedOnePastTheLimit(): nil
     for _, open in ipairs({"[", "{\"a\":"}) do
         local ok, problem = pcall(provider.decode, string.rep(open, 1025))
         assert(not ok)
-        test.eq(
+        assert.eq(
             tostring(problem),
             ("invalid JSON at byte %d: too deeply nested json (> 1024)"):format(#open * 1024 + 2)
         )
@@ -556,17 +557,17 @@ function M.numbersAndStringsAreWrittenOneWay(): nil
         {"caf\195\169", "\"caf\195\169\""},
     }
     for _, row in ipairs(tokens) do
-        test.eq(provider.encode(row[1]), row[2])
-        test.eq(provider.encode({row[1]}), "[" .. row[2] .. "]")
+        assert.eq(provider.encode(row[1]), row[2])
+        assert.eq(provider.encode({row[1]}), "[" .. row[2] .. "]")
     end
     for _, value in ipairs({math.huge, -math.huge, 0 / 0}) do
         local ok, problem = pcall(provider.encode, value)
         assert(not ok)
-        test.eq(tostring(problem), "invalid number")
+        assert.eq(tostring(problem), "invalid number")
     end
     local ok, problem = pcall(provider.encode, print)
     assert(not ok)
-    test.eq(tostring(problem), "invalid type value")
+    assert.eq(tostring(problem), "invalid type value")
 end
 
 return M

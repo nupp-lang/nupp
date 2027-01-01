@@ -1,4 +1,5 @@
-local testAssert = require("assert")
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -13,9 +14,9 @@ local env = envMod.new(HERE .. "/..")
 -- Check, then lower under the module name a logged line should carry.
 local function checked(src: any, moduleName: any)
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    assert.eq(#result.errors, 0, "syntax errors in test source")
     local diags = check.check(result, "test.nupp", env)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check diagnostics")
+    assert.eq(#diags, 0, diags[1] and diags[1].message or "check diagnostics")
     result.moduleName = moduleName or "test"
 
     return result
@@ -32,7 +33,7 @@ end
 
 local function codesOf(src: any)
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    assert.eq(#result.errors, 0, "syntax errors in test source")
     local out: any = {}
     for _, d in ipairs(check.check(result, "test.nupp", env)) do
         out[#out + 1] = d.code
@@ -59,7 +60,7 @@ end
 local M = {}
 
 function M.severityContainsOnlyEmittedLevels(): nil
-    testAssert.eq(codesOf("local level: debug.log.Severity = 4"), "")
+    assert.eq(codesOf("local level: debug.log.Severity = 4"), "")
     assert(codesOf("local level: debug.log.Severity = 5"):find("NUPP2001"))
 end
 
@@ -87,15 +88,15 @@ return true
 end
 
 function M.formatDirectivesAreCheckedAtTheCallSite(): nil
-    testAssert.eq(codesOf("debug.log.error(\"id %d\", 3)"), "", "a well-formed call is clean")
-    testAssert.eq(codesOf("debug.log.error(\"id %d\")"), "NUPP2006", "a directive with no argument is reported")
-    testAssert.eq(
+    assert.eq(codesOf("debug.log.error(\"id %d\", 3)"), "", "a well-formed call is clean")
+    assert.eq(codesOf("debug.log.error(\"id %d\")"), "NUPP2006", "a directive with no argument is reported")
+    assert.eq(
         codesOf("debug.log.info(\"%s and %d\", \"a\", \"b\")"),
         "NUPP2006",
         "an argument of the wrong type is reported"
     )
-    testAssert.eq(codesOf("debug.log.debug(\"plain\")"), "", "a format with no directives is clean")
-    testAssert.eq(
+    assert.eq(codesOf("debug.log.debug(\"plain\")"), "", "a format with no directives is clean")
+    assert.eq(
         codesOf(
             table.concat(
                 {"@derive(types.debug)", "local record Value end", "debug.log.debug(\"value=%?\", Value())",},
@@ -105,12 +106,8 @@ function M.formatDirectivesAreCheckedAtTheCallSite(): nil
         "",
         "a debug directive accepts types.Debug"
     )
-    testAssert.eq(
-        codesOf("debug.log.debug(\"value=%?\", \"wrong\")"),
-        "NUPP2006",
-        "a debug directive requires types.Debug"
-    )
-    testAssert.eq(
+    assert.eq(codesOf("debug.log.debug(\"value=%?\", \"wrong\")"), "NUPP2006", "a debug directive requires types.Debug")
+    assert.eq(
         codesOf(
             table.concat({"local logger = debug.log.named(\"named\")", "logger:debug(\"value=%?\", \"wrong\")",}, "\n")
         ),
@@ -120,10 +117,10 @@ function M.formatDirectivesAreCheckedAtTheCallSite(): nil
 end
 
 function M.levelNamesAreCheckedAtTheCallSite(): nil
-    testAssert.eq(codesOf("debug.log.setlevel(\"debug\")"), "", "a known level is clean")
-    testAssert.eq(codesOf("debug.log.setmodulelevel(\"game.physics\", \"debug\")"), "", "a module level is checked")
-    testAssert.eq(codesOf("debug.log.setmodulelevel(\"game.physics\", \"inherit\")"), "", "an override can be removed")
-    testAssert.eq(codesOf("debug.log.enabled(\"warn\")"), "", "enabled takes the same names")
+    assert.eq(codesOf("debug.log.setlevel(\"debug\")"), "", "a known level is clean")
+    assert.eq(codesOf("debug.log.setmodulelevel(\"game.physics\", \"debug\")"), "", "a module level is checked")
+    assert.eq(codesOf("debug.log.setmodulelevel(\"game.physics\", \"inherit\")"), "", "an override can be removed")
+    assert.eq(codesOf("debug.log.enabled(\"warn\")"), "", "enabled takes the same names")
     assert(
         codesOf("debug.log.setlevel(\"verbose\")"):find("NUPP2006") ~= nil,
         "an unknown level is not one of the level names"
@@ -149,11 +146,11 @@ end
 
 function M.aStatementCallWithALiteralFormatIsLowered(): nil
     local lines = logged("debug.log.error(\"id %d\", 3)")
-    testAssert.eq(#lines, 1, "the site emitted")
-    testAssert.eq(lines[1].level, 1, "at its own severity")
-    testAssert.eq(lines[1].line, 1, "the line is a constant")
-    testAssert.eq(lines[1].module, "amb", "the module name is the compiled module's")
-    testAssert.eq(lines[1].message, "id 3", "the message is built at the site")
+    assert.eq(#lines, 1, "the site emitted")
+    assert.eq(lines[1].level, 1, "at its own severity")
+    assert.eq(lines[1].line, 1, "the line is a constant")
+    assert.eq(lines[1].module, "amb", "the module name is the compiled module's")
+    assert.eq(lines[1].message, "id 3", "the message is built at the site")
 end
 
 function M.aDebugDirectiveLowersInsideTheLevelGuard(): nil
@@ -162,10 +159,11 @@ function M.aDebugDirectiveLowersInsideTheLevelGuard(): nil
             "local renders = 0",
             "local calls: integer = 0",
             "local record Value",
-            "    function debug(self): string",
-            "        renders += 1",
-            "        return \"v\"",
-            "    end",
+            "end",
+            "",
+            "function Value.debug(self): string",
+            "    renders += 1",
+            "    return \"v\"",
             "end",
             "local function expensive(): integer",
             "    calls += 1",
@@ -178,15 +176,15 @@ function M.aDebugDirectiveLowersInsideTheLevelGuard(): nil
         "\n"
     )
     local lines, renders, calls = logged(src, "warn")
-    testAssert.eq(#lines, 0, "a filtered site reaches no sink")
-    testAssert.eq(renders, 0, "debug formatting is lazy")
-    testAssert.eq(calls, 0, "a filtered site evaluates none of its arguments")
+    assert.eq(#lines, 0, "a filtered site reaches no sink")
+    assert.eq(renders, 0, "debug formatting is lazy")
+    assert.eq(calls, 0, "a filtered site evaluates none of its arguments")
 
     lines, renders, calls = logged(src, "debug")
-    testAssert.eq(renders, 1, "an admitted site renders once")
-    testAssert.eq(calls, 1, "an admitted site evaluates its arguments once")
-    testAssert.eq(lines[1].message, "value=v", "%? formats what debug returned")
-    testAssert.eq(lines[2].message, "n=1", "and %d formats the evaluated argument")
+    assert.eq(renders, 1, "an admitted site renders once")
+    assert.eq(calls, 1, "an admitted site evaluates its arguments once")
+    assert.eq(lines[1].message, "value=v", "%? formats what debug returned")
+    assert.eq(lines[2].message, "n=1", "and %d formats the evaluated argument")
 end
 
 function M.debugDirectivesRunThroughDirectAndMethodFormattingCalls(): nil
@@ -204,14 +202,14 @@ function M.debugDirectivesRunThroughDirectAndMethodFormattingCalls(): nil
         ),
         "amb"
     )
-    testAssert.eq(direct, "direct=Value { name = \"ready\" }")
-    testAssert.eq(method, "method=Value { name = \"ready\" }")
+    assert.eq(direct, "direct=Value { name = \"ready\" }")
+    assert.eq(method, "method=Value { name = \"ready\" }")
 end
 
 function M.eachSeverityCarriesItsOwnIndex(): nil
     for index, name in ipairs({"error", "warn", "info", "debug"}) do
         local lines = logged(("debug.log.%s(\"m\")"):format(name))
-        testAssert.eq(lines[1].level, index, name .. " tests its own level")
+        assert.eq(lines[1].level, index, name .. " tests its own level")
     end
 end
 
@@ -239,9 +237,9 @@ end
 -- `?`, and evaluates its arguments.
 local function assertOrdinaryCall(src: any, message: any, why: any)
     local lines = logged(src)
-    testAssert.eq(#lines, 1, why .. ": the call emitted")
-    testAssert.eq(lines[1].module, "?", why)
-    testAssert.eq(lines[1].message, message, why .. ": with its message")
+    assert.eq(#lines, 1, why .. ": the call emitted")
+    assert.eq(lines[1].module, "?", why)
+    assert.eq(lines[1].message, message, why .. ": with its message")
 end
 
 function M.whatIsNotLoweredStaysAnOrdinaryCall(): nil
@@ -249,14 +247,17 @@ function M.whatIsNotLoweredStaysAnOrdinaryCall(): nil
     assertOrdinaryCall("local f = debug.log.error\nf(\"id %d\", 3)", "id 3", "reading the function is not calling it")
 
     local lines, ok = logged("local ok = debug.log.enabled(\"warn\")\nreturn ok")
-    testAssert.eq(ok, true, "a call in value position keeps its value")
-    testAssert.eq(#lines, 0, "and logs nothing")
+    assert.eq(ok, true, "a call in value position keeps its value")
+    assert.eq(#lines, 0, "and logs nothing")
 
     assertOrdinaryCall(
         table.concat(
             {
                 "local record Value",
-                "    function debug(self): string return \"v\" end",
+                "end",
+                "",
+                "function Value.debug(self): string",
+                "    return \"v\"",
                 "end",
                 "local ignored = debug.log.debug(\"value=%?\", Value())",
             },
@@ -277,8 +278,8 @@ function M.whatIsNotLoweredStaysAnOrdinaryCall(): nil
             "\n"
         )
     )
-    testAssert.eq(answer, "m", "a local called debug is the one that was written")
-    testAssert.eq(#reached, 0, "and the logger is not reached")
+    assert.eq(answer, "m", "a local called debug is the one that was written")
+    assert.eq(#reached, 0, "and the logger is not reached")
 end
 
 function M.aNamedArgumentKeepsTheOrdinaryCall(): nil
@@ -319,12 +320,12 @@ function M.aNamedLoggerDefersDebugFormattingUntilTheLevelIsEnabled(): nil
     }
     local logger = log.named("named")
     logger:debug("value=%?", value)
-    testAssert.eq(calls, 0, "a disabled named logger does not call debug")
+    assert.eq(calls, 0, "a disabled named logger does not call debug")
 
     log.setlevel("debug")
     logger:debug("value=%?", value)
-    testAssert.eq(calls, 1, "an enabled named logger calls debug once")
-    testAssert.eq(lines[1].message, "value=rendered", "the debug value reaches the sink")
+    assert.eq(calls, 1, "an enabled named logger calls debug once")
+    assert.eq(lines[1].message, "value=rendered", "the debug value reaches the sink")
     log.setsink(previous):close()
 end
 
@@ -352,19 +353,19 @@ end
 function M.settersAnswerWhatTheyReplaced(): nil
     local log = runtime()
     log.setlevel("warn")
-    testAssert.eq(log.setlevel("info"), "warn", "the level setter answers the previous level")
-    testAssert.eq(log.level(), "info", "and reading does not change it")
+    assert.eq(log.setlevel("info"), "warn", "the level setter answers the previous level")
+    assert.eq(log.level(), "info", "and reading does not change it")
 
     local _, sink = recorder()
     local previousSink = log.setsink(sink)
     assert(previousSink ~= nil, "the sink setter answers the previous target")
     local replaced = log.setsink(previousSink)
-    testAssert.eq(replaced, sink, "the returned sink is the one installed")
+    assert.eq(replaced, sink, "the returned sink is the one installed")
     replaced:close()
 
     local previousFormat = log.settimestampformat("%H ")
     assert(previousFormat ~= nil, "the timestamp format setter answers the previous one")
-    testAssert.eq(log.timestampformat(), "%H ", "and the new one is in force")
+    assert.eq(log.timestampformat(), "%H ", "and the new one is in force")
 end
 
 function M.anUnknownLevelRaisesWhereItIsNotALiteral(): nil
@@ -390,11 +391,11 @@ function M.theTimestampIsCachedToTheSecond(): nil
     while os.time() == tick do
     end
     local first = log.timestamp()
-    testAssert.eq(log.timestamp(), first, "two reads in one second answer one string")
+    assert.eq(log.timestamp(), first, "two reads in one second answer one string")
     assert(#first > 0, "and it is not empty")
 
     log.settimestampformat("")
-    testAssert.eq(log.timestamp(), "", "an empty format turns timestamps off")
+    assert.eq(log.timestamp(), "", "an empty format turns timestamps off")
 
     log.settimestampformat("%H:%M:%S ")
     assert(log.timestamp() ~= first, "changing the format drops the cached value")
@@ -430,10 +431,10 @@ function M.writerSinksOwnTheirFormatterAndWriter(): nil
     log.emit(2, "amb", 14, "restored")
     local restored = log.setsink(original)
     restored:close()
-    testAssert.eq(closed, 2, "each writer closes when its sink is dropped")
-    testAssert.eq(written[1], "<2|amb|13|custom|>\n")
-    testAssert.eq(written[2], "error amb:12: default\n")
-    testAssert.eq(written[3], "<2|amb|14|restored|>\n")
+    assert.eq(closed, 2, "each writer closes when its sink is dropped")
+    assert.eq(written[1], "<2|amb|13|custom|>\n")
+    assert.eq(written[2], "error amb:12: default\n")
+    assert.eq(written[3], "<2|amb|14|restored|>\n")
 end
 
 function M.theDefaultSinkCanBeRestored(): nil
@@ -460,8 +461,8 @@ function M.theDefaultSinkCanBeRestored(): nil
         local replaced = log.setsink(default)
         replaced:close()
         log.emit(2, "sample", 0, "restored")
-        testAssert.eq(written[1], "warn sample:7: first\n")
-        testAssert.eq(written[2], "warn sample: restored\n")
+        assert.eq(written[1], "warn sample:7: first\n")
+        assert.eq(written[2], "warn sample: restored\n")
     end)
     streams.stderr, package.loaded["debug.log"] = previousError, previousLog
     -- Reloading debug.log also replaces the global warning function.
@@ -476,12 +477,12 @@ function M.aNamedLoggerCarriesItsNameAndNoLine(): nil
     log.setlevel("debug")
 
     local physics = log.named("physics")
-    testAssert.eq(log.named("physics"), physics, "a repeated name answers the same logger")
+    assert.eq(log.named("physics"), physics, "a repeated name answers the same logger")
     physics:warn("step %d", 3)
-    testAssert.eq(#lines, 1, "the named logger emitted")
-    testAssert.eq(lines[1].module, "physics", "under its own name")
-    testAssert.eq(lines[1].line, 0, "with no line to attribute")
-    testAssert.eq(lines[1].message, "step 3", "and its formatted message")
+    assert.eq(#lines, 1, "the named logger emitted")
+    assert.eq(lines[1].module, "physics", "under its own name")
+    assert.eq(lines[1].line, 0, "with no line to attribute")
+    assert.eq(lines[1].message, "step 3", "and its formatted message")
     assert(physics:enabled("debug"), "and answers about its own levels")
     log.setsink(previous):close()
 end
@@ -493,24 +494,20 @@ function M.aModuleLevelOverridesOnlyThatExactModule(): nil
     local physics = log.formodule("test.scoped.physics")
     local collision = log.formodule("test.scoped.physics.collision")
     local render = log.formodule("test.scoped.render")
-    testAssert.eq(log.formodule("test.scoped.physics"), physics, "a module view is cached")
+    assert.eq(log.formodule("test.scoped.physics"), physics, "a module view is cached")
 
-    testAssert.eq(log.setmodulelevel("test.scoped.physics", "debug"), "warn", "setting answers the inherited level")
+    assert.eq(log.setmodulelevel("test.scoped.physics", "debug"), "warn", "setting answers the inherited level")
     assert(physics.on[4], "the selected module admits debug")
     assert(not collision.on[4], "a child module does not inherit an exact override")
     assert(not render.on[4], "an unrelated module keeps the global level")
-    testAssert.eq(log.modulelevel("test.scoped.physics"), "debug", "the effective override can be read")
+    assert.eq(log.modulelevel("test.scoped.physics"), "debug", "the effective override can be read")
 
     log.setlevel("error")
     assert(physics.on[4], "a global change leaves the override in place")
     assert(collision.on[1] and not collision.on[2], "an inheriting module follows the global change")
 
-    testAssert.eq(
-        log.setmodulelevel("test.scoped.physics", "inherit"),
-        "debug",
-        "inherit answers the replaced override"
-    )
-    testAssert.eq(log.modulelevel("test.scoped.physics"), "error", "inherit restores the effective global level")
+    assert.eq(log.setmodulelevel("test.scoped.physics", "inherit"), "debug", "inherit answers the replaced override")
+    assert.eq(log.modulelevel("test.scoped.physics"), "error", "inherit restores the effective global level")
     assert(physics.on[1] and not physics.on[2], "the existing view resumes inheritance")
 
     log.setmodulelevel("test.scoped.physics", "off")
@@ -541,26 +538,26 @@ function M.aNamedLoggerUsesTheLevelForItsName(): nil
     log.setmodulelevel(name, "debug")
     assert(logger:enabled("debug"), "the named logger sees its override")
     logger:debug("selected")
-    testAssert.eq(#lines, 1, "the override admits the named logger")
+    assert.eq(#lines, 1, "the override admits the named logger")
 
     log.setmodulelevel(name, "inherit")
     assert(not logger:enabled("debug"), "the named logger resumes inheritance")
     logger:debug("filtered")
-    testAssert.eq(#lines, 1, "the inherited global level filters it again")
+    assert.eq(#lines, 1, "the inherited global level filters it again")
     log.setsink(previous):close()
 end
 
 function M.levelNamesRoundTrip(): nil
     local log = runtime()
     for index, name in ipairs({"error", "warn", "info", "debug"}) do
-        testAssert.eq(log.levelname(index), name, "severity " .. index .. " names itself")
+        assert.eq(log.levelname(index), name, "severity " .. index .. " names itself")
     end
-    testAssert.eq(log.levelname(0), "off", "and zero is off")
+    assert.eq(log.levelname(0), "off", "and zero is off")
 end
 
 function M.theLoggingViewLandsOnlyInModulesThatLog(): nil
     local without = compile("local m = {}\nreturn m", "amb")
-    testAssert.eq(without:find("log", 1, true), nil, "a module that never logs requires no logging module")
+    assert.eq(without:find("log", 1, true), nil, "a module that never logs requires no logging module")
 end
 
 -- Every call written through the `log` path runs from a generated module rather
@@ -611,17 +608,17 @@ function M.everyPathCallRunsFromAModule(): nil
     log.setlevel("warn")
     local want: any = {"warn", "debug", "debug", "error", "error", true, saved.stamp, "", "", "info",}
     for index, value in ipairs(want) do
-        testAssert.eq(answers[index], value, "path call " .. index)
+        assert.eq(answers[index], value, "path call " .. index)
     end
-    testAssert.eq(#lines, 2, "the named logger and the lowered site both reached the sink")
-    testAssert.eq(lines[1].module, "amb.named", "the named logger carries its name")
-    testAssert.eq(lines[2].module, "amb", "the lowered site carries the module")
+    assert.eq(#lines, 2, "the named logger and the lowered site both reached the sink")
+    assert.eq(lines[1].module, "amb.named", "the named logger carries its name")
+    assert.eq(lines[2].module, "amb", "the lowered site carries the module")
 end
 
 function M.precedingModuleViewFactoryIsAbsent(): nil
     local log = loader("debug.log")
-    testAssert.eq(log.forModule, nil)
-    testAssert.eq(type(log.formodule), "function")
+    assert.eq(log.forModule, nil)
+    assert.eq(type(log.formodule), "function")
 end
 
 function M.theFormerGlobalIsUnavailable(): nil

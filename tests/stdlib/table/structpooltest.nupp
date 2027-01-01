@@ -1,7 +1,7 @@
 -- table.Pool: zero-filled struct rows leased from pages that never move.
 import tests.helpers.allocation
 
-local test = require("assert")
+import assert
 
 local M = {}
 
@@ -19,20 +19,20 @@ end
 
 function M.newWarmsOneBatchAndGrowsWithoutMovingRows(): nil
     local rows = table.Pool(Row, 4)
-    test.eq(rows.capacity, 4)
-    test.eq(rows:pages(), 1)
-    test.eq(rows:used(), 0)
-    test.eq(rows:live(), 0)
+    assert.eq(rows.capacity, 4)
+    assert.eq(rows:pages(), 1)
+    assert.eq(rows:used(), 0)
+    assert.eq(rows:live(), 0)
     for _ = 1, 4 do
         rows:acquire()
     end
-    test.eq(rows:pages(), 1, "the batch holds exactly its initial size")
+    assert.eq(rows:pages(), 1, "the batch holds exactly its initial size")
     rows:acquire()
-    test.eq(rows:pages(), 2, "the fifth row needs a second page")
-    test.eq(rows:used(), 5)
-    test.eq(rows:live(), 5)
-    test.eq(table.Pool(Row).capacity, 32)
-    test.raises(
+    assert.eq(rows:pages(), 2, "the fifth row needs a second page")
+    assert.eq(rows:used(), 5)
+    assert.eq(rows:live(), 5)
+    assert.eq(table.Pool(Row).capacity, 32)
+    assert.raises(
         function()
             table.Pool(Row, -1)
         end,
@@ -46,8 +46,8 @@ function M.rowsAreStructReferencesIntoThePage(): nil
     first.x = 1.5
     local second = rows:acquire()
     second.x = 2.5
-    test.eq(first.x, 1.5, "rows do not alias")
-    test.eq(second.x, 2.5)
+    assert.eq(first.x, 1.5, "rows do not alias")
+    assert.eq(second.x, 2.5)
 end
 
 function M.nestedAcquiresGiveDistinctRows(): nil
@@ -59,17 +59,17 @@ function M.nestedAcquiresGiveDistinctRows(): nil
     local innermost = rows:acquire()
     innermost.x = 3
     assert(not same(outer, inner) and not same(inner, innermost))
-    test.eq(outer.x, 1)
-    test.eq(inner.x, 2)
-    test.eq(innermost.x, 3)
+    assert.eq(outer.x, 1)
+    assert.eq(inner.x, 2)
+    assert.eq(innermost.x, 3)
     rows:release(innermost)
     rows:release(inner)
     rows:release(outer)
-    test.eq(rows:live(), 0)
-    test.eq(rows:used(), 3, "release preserves the acquisition count")
+    assert.eq(rows:live(), 0)
+    assert.eq(rows:used(), 3, "release preserves the acquisition count")
     local reused = rows:acquire()
     assert(same(reused, outer), "a released row is reusable immediately")
-    test.eq(reused.x, 0, "a reused row is zero-filled")
+    assert.eq(reused.x, 0, "a reused row is zero-filled")
     rows:release(reused)
 end
 
@@ -101,18 +101,18 @@ function M.resetWithLiveLeasesRaisesAndChangesNothing(): nil
     local first = rows:acquire()
     local second = rows:acquire()
     second.x = 9
-    test.raises(
+    assert.raises(
         function()
             rows:reset()
         end,
         "live"
     )
-    test.eq(rows:used(), 2)
-    test.eq(rows:live(), 2)
-    test.eq(rows:pages(), 1)
+    assert.eq(rows:used(), 2)
+    assert.eq(rows:live(), 2)
+    assert.eq(rows:pages(), 1)
     local third = rows:acquire()
     assert(not same(third, first) and not same(third, second), "the cursor did not rewind")
-    test.eq(second.x, 9)
+    assert.eq(second.x, 9)
     rows:release(first)
     rows:release(second)
     rows:release(third)
@@ -127,24 +127,24 @@ function M.resetRewindsToPageOneAndRowsReadAsZero(): nil
     second.x = 9
     local third = rows:acquire()
     third.y = 10
-    test.eq(rows:pages(), 2)
+    assert.eq(rows:pages(), 2)
     rows:release(first)
     rows:release(second)
     rows:release(third)
     rows:reset()
-    test.eq(rows:used(), 0)
-    test.eq(rows:live(), 0)
-    test.eq(rows:pages(), 2, "a reset keeps the pages")
+    assert.eq(rows:used(), 0)
+    assert.eq(rows:live(), 0)
+    assert.eq(rows:pages(), 2, "a reset keeps the pages")
 
     local again = rows:acquire()
     assert(same(again, first), "the first lease after a reset is the first row of page one")
-    test.eq(again.x, 0)
-    test.eq(again.y, 0)
+    assert.eq(again.x, 0)
+    assert.eq(again.y, 0)
     assert(same(rows:acquire(), second))
     local reused = rows:acquire()
     assert(same(reused, third), "page two is reused rather than allocated")
-    test.eq(reused.y, 0)
-    test.eq(rows:pages(), 2)
+    assert.eq(reused.y, 0)
+    assert.eq(rows:pages(), 2)
 end
 
 function M.pagesNeverMoveWhenThePoolGrows(): nil
@@ -162,10 +162,10 @@ function M.pagesNeverMoveWhenThePoolGrows(): nil
             pageStarts[#pageStarts + 1] = row
         end
     end
-    test.eq(rows:pages(), 4)
-    test.eq(first.x, 3, "a write through the old reference still lands in its page")
+    assert.eq(rows:pages(), 4)
+    assert.eq(first.x, 3, "a write through the old reference still lands in its page")
     for index = 1, 8 do
-        test.eq(kept[index].x, index + 2)
+        assert.eq(kept[index].x, index + 2)
     end
     for index = 1, 8 do
         rows:release(kept[index])
@@ -174,7 +174,7 @@ function M.pagesNeverMoveWhenThePoolGrows(): nil
     for page = 1, 4 do
         local row = rows:acquire()
         assert(same(row, pageStarts[page]), "page " .. tostring(page) .. " is where it was")
-        test.eq(row.x, 0, "and its row reads as zero again")
+        assert.eq(row.x, 0, "and its row reads as zero again")
         rows:acquire()
     end
 end
@@ -183,7 +183,7 @@ function M.releaseWithoutALeaseRaises(): nil
     local rows = table.Pool(Row, 2)
     local row = rows:acquire()
     rows:release(row)
-    test.raises(
+    assert.raises(
         function()
             rows:release(row)
         end,
@@ -196,14 +196,14 @@ function M.releaseTracksTheExactLeasedRow(): nil
     local first = rows:acquire()
     local second = rows:acquire()
     rows:release(first)
-    test.raises(
+    assert.raises(
         function()
             rows:release(first)
         end,
         "not live in this pool"
     )
-    test.eq(rows:live(), 1, "a duplicate release does not spend another row's lease")
-    test.raises(
+    assert.eq(rows:live(), 1, "a duplicate release does not spend another row's lease")
+    assert.raises(
         function()
             rows:reset()
         end,
@@ -212,13 +212,13 @@ function M.releaseTracksTheExactLeasedRow(): nil
 
     local other = table.Pool(Row, 1)
     local foreign = other:acquire()
-    test.raises(
+    assert.raises(
         function()
             rows:release(foreign)
         end,
         "not live in this pool"
     )
-    test.eq(rows:live(), 1, "a foreign row does not spend this pool's lease")
+    assert.eq(rows:live(), 1, "a foreign row does not spend this pool's lease")
 
     rows:release(second)
     rows:reset()

@@ -17,28 +17,28 @@ Workers load the same immutable artifact in fresh Lua states. Each consumer
 binds its implementation during initialization; provider state remains in its
 lane.
 ]]
+import nupp.suspension
+import nupp.suspension.cancellation
+import nupp.workers.contracts
+import nupp.workers.inspection
+import nupp.internal.metatable
+import bytes
+import nupp.runtime.browser.effects
+import nupp.workers.internal.valuecodec
+import nupp.runtime.browser.channels
+import nupp.workers.internal.support
 
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = "@requires-dynamically nothing"
 
-local byteapi = require("bytes")
-local browserEffects = require("nupp.runtime.browser.effects")
-local codec = require("nupp.workers.internal.valuecodec")
-local appchannels = require("nupp.runtime.browser.channels")
-local suspension = require("nupp.suspension")
-local cancellation = require("nupp.suspension.cancellation")
-local common = require("nupp.workers.internal.support")
 local workers = {}
 
-local contracts = require("nupp.workers.contracts")
-local inspection = require("nupp.workers.inspection")
-local metatable = require("nupp.internal.metatable")
 local type Callable = function(...: any): any
 type workers.Worker = contracts.Worker
 type workers.Task<F is Callable> = contracts.Task<F>
-local type Packed = common.Packed
+local type Packed = support.Packed
 
-local pack = common.pack
+local pack = support.pack
 
 local type SendableDescriptor = {
     module: string,
@@ -54,7 +54,7 @@ end
 local sendableDescriptors = registeredSendables as {[any]: SendableDescriptor}
 local outlinedSendables: {[string]: any} = {}
 
-local sendableKey = common.sendableKey
+local sendableKey = support.sendableKey
 
 --- Compiler hook: publishes an outlined body when its module loads in this Lua state.
 local function defineSendable(moduleName: string, member: string, fn: any): nil
@@ -76,7 +76,7 @@ workers.describesendable = describeSendable
 local scannedAddresses: {[any]: {string}} = metatable.weak("k") as {[any]: {string}}
 
 local function callableAddress(fn: any): (string?, string?)
-    return common.callableAddress(fn, sendableDescriptors, scannedAddresses, package.loaded)
+    return support.callableAddress(fn, sendableDescriptors, scannedAddresses, package.loaded)
 end
 
 --- The runtime state of a child computation.
@@ -101,16 +101,8 @@ local record TaskImpl
     _after: any
     _times: inspection.Times?
     inspectionId: integer?
-
-    --- Waits for the child and returns exactly the values its function returned.
-    await: function(TaskImpl): ...any
-
-    --- Whether the child has settled and its reply has reached this Lua state.
     isdone: @nosuspend function(TaskImpl): boolean
-
     status: @nosuspend function(TaskImpl): string
-    inspect: function(TaskImpl): inspection.TaskSnapshot
-
     cancel: @nosuspend function(TaskImpl, string?): boolean
 end
 
@@ -182,9 +174,9 @@ end
 -- leaves the list as it settles and keeps its outcome for whoever holds it. The
 -- native provider keeps the same list; this lane carries no moved allocations.
 
-local enlist = common.enlist
+local enlist = support.enlist
 
-local delist = common.delist
+local delist = support.delist
 
 -- Takes a settled task off its scope's list unless closing would still owe it.
 local function leave(task: any): nil
@@ -200,7 +192,7 @@ local function leave(task: any): nil
 end
 
 -- The listed tasks, copied so settling them cannot move the walk.
-local listed = common.listed
+local listed = support.listed
 
 local function release(task: any): nil
     if unsettled[task._id] == nil then
@@ -223,7 +215,7 @@ local function settle(task: any, value: any): nil
     end
     local status = value ~= nil and value.status or nil
     if status == "done" then
-        local packed = codec.decode((assert(byteapi.base64decode(value.payload as string))))
+        local packed = valuecodec.decode((assert(bytes.base64decode(value.payload as string))))
         task._values = packed.values
         task._count = packed.count
         task._state = "done"
@@ -247,7 +239,7 @@ end
 --- Queues a pool request. The browser effect layer sends it with whatever else is
 --- queued at the next park, so submission itself never waits.
 local function poolRequest(payload: any, resume: function(any): nil): function()
-    return browserEffects.request("workers", payload, resume)
+    return effects.request("workers", payload, resume)
 end
 
 -- Submissions made between two parks travel as one request rather than one each.
@@ -303,13 +295,13 @@ local function submit(entry: Submission): nil
     tasks[#tasks + 1] = entry
 end
 
-function TaskImpl:isdone(): boolean
+function TaskImpl.isdone(self): boolean
     return self._state == "done" or self._state == "failed" or self._state == "cancelled"
 end
 
 TaskImpl.isdone = TaskImpl.isdone as any
 
-function TaskImpl:status(): string
+function TaskImpl.status(self): string
     return self._state
 end
 
@@ -326,11 +318,11 @@ local function describe(task: TaskImpl, captured: number?): inspection.TaskSnaps
     )
 end
 
-function TaskImpl:inspect(): inspection.TaskSnapshot
+function TaskImpl.inspect(self): inspection.TaskSnapshot
     return describe(self, inspection.now())
 end
 
-function TaskImpl:cancel(reason: string?): boolean
+function TaskImpl.cancel(self, reason: string?): boolean
     if self:isdone() or self._requested then
         return false
     end
@@ -431,7 +423,7 @@ end
 
 workers.settle = settleForScope
 
-function TaskImpl:await(): ...any
+function TaskImpl.await(self): ...any
     self._observed = true
     awaitSettlement(self)
     leave(self)
@@ -461,7 +453,7 @@ local function submitImpl(self: workers.Scope, dedicated: boolean, fn: any, ...:
     local seen: {[any]: boolean} = {}
     for index = 1, arguments.count do
         local value = arguments.values[index]
-        local direction, owner, live = appchannels.identify(value)
+        local direction, owner, live = channels.identify(value)
         if direction ~= nil then
             if not live then
                 error("nupp: invalid or moved channel endpoint", 2)
@@ -478,9 +470,9 @@ local function submitImpl(self: workers.Scope, dedicated: boolean, fn: any, ...:
             copied.values[index] = value
         end
     end
-    codec.validate(captures, copied)
-    local submitted = common.concatenate(captures, copied)
-    local payload = byteapi.base64encode(codec.encode(submitted))
+    valuecodec.validate(captures, copied)
+    local submitted = support.concatenate(captures, copied)
+    local payload = bytes.base64encode(valuecodec.encode(submitted))
     if dedicated then
         if dedicatedCount >= MAX_DEDICATED or dedicatedBytes + #payload > MAX_UNSETTLED_BYTES then
             error("nupp: dedicated worker admission limit reached (64 workers, 256 MiB)", 2)
@@ -527,7 +519,7 @@ local function submitImpl(self: workers.Scope, dedicated: boolean, fn: any, ...:
     for _, transfer in ipairs(transfers) do
         attached[
             #attached + 1
-        ] = {argument = transfer.argument, handle = appchannels.claim(transfer.value, self._channelOwner or self)}
+        ] = {argument = transfer.argument, handle = channels.claim(transfer.value, self._channelOwner or self)}
     end
     submit({
         task = id,
@@ -547,13 +539,13 @@ local function submitImpl(self: workers.Scope, dedicated: boolean, fn: any, ...:
 end
 
 local function submitOwned(self: workers.Scope, dedicated: boolean, fn: any, ...: any): any
-    if not appchannels.contains(...) then
+    if not channels.contains(...) then
         return submitImpl(self, dedicated, fn, ...)
     end
     local ok, task = pcall(submitImpl, self, dedicated, fn, ...)
     if not ok then
         for index = 1, select("#", ...) do
-            appchannels.cleanup(select(index, ...), 0)
+            channels.cleanup(select(index, ...), 0)
         end
         error(task, 2)
     end
@@ -627,7 +619,7 @@ local function closeScope(borrows self: workers.Scope): nil
     end
     self._closed = true
     local firstFailure = settleAll(listed(self), awaitSettlement)
-    appchannels.closeScope(self)
+    channels.closeScope(self)
     if firstFailure ~= nil then
         error(firstFailure, 2)
     end
@@ -695,12 +687,12 @@ local function openScope(deadline: number?, observer: any): workers.Scope
 end
 
 workers.openscope = openScope
-workers.channel = appchannels.create
-workers.closechannels = appchannels.closeScope
-workers.ownsarguments = appchannels.contains
+workers.channel = channels.create
+workers.closechannels = channels.closeScope
+workers.ownsarguments = channels.contains
 workers.cleanuparguments = function(...: any): nil
     for index = 1, select("#", ...) do
-        appchannels.cleanup(select(index, ...), 0)
+        channels.cleanup(select(index, ...), 0)
     end
 end
 
@@ -716,7 +708,7 @@ end)
 --- Exchanges a lane frame with the host: an optional reply, then the next task.
 local function laneExchange(payload: any): any
     local answer: any = suspension.suspend("worker lane", function(resume: function(any): nil): function()
-        return browserEffects.request("lane", payload, resume)
+        return effects.request("lane", payload, resume)
     end)
 
     return answered(answer)
@@ -753,8 +745,8 @@ local function runFrame(frame: any): any
         function(): Packed
             local moduleName = frame.module as string
             local member = frame.member as string
-            local callable = common.resolve(moduleName, member, outlinedSendables, require)
-            local arguments = codec.decode((assert(byteapi.base64decode(frame.payload as string))))
+            local callable = support.resolve(moduleName, member, outlinedSendables, require)
+            local arguments = valuecodec.decode((assert(bytes.base64decode(frame.payload as string))))
             if #(frame.endpoints or {}) > 0 then
                 startup = arguments
             end
@@ -767,7 +759,7 @@ local function runFrame(frame: any): any
                 then
                     error("nupp: invalid channel endpoint startup slot", 0)
                 end
-                arguments.values[index] = appchannels.plant(descriptor)
+                arguments.values[index] = channels.plant(descriptor)
             end
 
             return pack(callable(unpack(arguments.values, 1, arguments.count)))
@@ -775,7 +767,7 @@ local function runFrame(frame: any): any
         workerFailure
     )
     if startup ~= nil then
-        appchannels.cleanup(startup.values, 0)
+        channels.cleanup(startup.values, 0)
     end
     if not ok then
         if cancellation.is(answer) then
@@ -792,7 +784,7 @@ local function runFrame(frame: any): any
     end
     local produced = answer as Packed
     local transfer = {seen = {}, records = nil, addresses = nil}
-    local rejected = codec.unsendable(produced.values, "results", 0, transfer)
+    local rejected = valuecodec.unsendable(produced.values, "results", 0, transfer)
     if rejected ~= nil then
         return {
             operation = "reply",
@@ -806,7 +798,7 @@ local function runFrame(frame: any): any
         operation = "reply",
         task = frame.task,
         status = "done",
-        payload = byteapi.base64encode(codec.encode(produced)),
+        payload = bytes.base64encode(valuecodec.encode(produced)),
     }
 end
 

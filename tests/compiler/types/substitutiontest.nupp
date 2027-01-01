@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- Substitution has two jobs. Rebinding `self` over a member must preserve every
 -- other binder; specializing a call must materialize the ones inference never
 -- reached, as `any`. One operation did both, and the preserving callers silently
@@ -17,7 +18,7 @@ local env = envMod.new(HERE .. "/..")
 local function diagnostics(source: any): ...any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
-    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
+    assert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
     return check.check(parsed, "test.nupp", env)
 end
 
@@ -31,11 +32,11 @@ local function codes(source: any): ...any
 end
 
 local function clean(source: any): any
-    testAssert.eq(codes(source), "", "expected clean check for:\n" .. source)
+    assert.eq(codes(source), "", "expected clean check for:\n" .. source)
 end
 
 local function reports(source: any, want: any): any
-    testAssert.eq(codes(source), want, "for:\n" .. source)
+    assert.eq(codes(source), want, "for:\n" .. source)
 end
 
 local M = {}
@@ -43,14 +44,19 @@ local M = {}
 function M.nominalArgumentsRetainTheirCleanupIdentityDuringInference(): nil
     local source = [[
 local record Resource is own.Closeable
-    function close(takes self): nil end
 end
+
+function Resource.close(takes self): nil
+end
+
 local record Key<V>
     witness: (function(value: V): V)?
 end
+
 local function read<V>(key: Key<V>): alias(V)
     return nil as any
 end
+
 local key: Key<affine(Resource, Resource.close)> = nil as any
 local value: alias(affine(Resource, Resource.close)) = read(key)
 ]]
@@ -103,9 +109,10 @@ function M.aGenericMethodPreservesItsOwnBinder(): nil
     local body = table.concat(
         {
             "local record Box",
-            "   function idOf<C>(self, value: C): C",
-            "      return value",
-            "   end",
+            "end",
+            "",
+            "function Box.idOf<C>(self, value: C): C",
+            "    return value",
             "end",
             "local box = Box()",
         },
@@ -121,9 +128,12 @@ function M.aGenericDefaultMethodPreservesItsOwnBinder(): nil
     local body = table.concat(
         {
             "local interface Source",
-            "   function idOf<C>(self, value: C): C",
-            "      return value",
-            "   end",
+            "    idOf: function<C>(self, value: C): C",
+            "end",
+            "",
+            "@default",
+            "function Source.idOf<C>(self, value: C): C",
+            "    return value",
             "end",
             "local record Box is Source",
             "end",
@@ -141,13 +151,15 @@ function M.anInstantiatedRecordKeepsBothBinders(): nil
     local body = table.concat(
         {
             "local record Cell<T>",
-            "   held: T",
-            "   function get(self): T",
-            "      return self.held",
-            "   end",
-            "   function swap<U>(self, other: U): U",
-            "      return other",
-            "   end",
+            "    held: T",
+            "end",
+            "",
+            "function Cell.get(self): T",
+            "    return self.held",
+            "end",
+            "",
+            "function Cell.swap<U>(self, other: U): U",
+            "    return other",
             "end",
             "local cell: Cell<string> = nil as any",
         },
@@ -164,9 +176,12 @@ function M.anInheritedSelfFollowsTheReceiver(): nil
     local body = table.concat(
         {
             "local interface Chainable",
-            "   function chain(self): self",
-            "      return self",
-            "   end",
+            "    chain: function(self): self",
+            "end",
+            "",
+            "@default",
+            "function Chainable.chain(self): self",
+            "    return self",
             "end",
             "local record Node is Chainable",
             "   value: integer",
@@ -444,11 +459,11 @@ function M.anUninferredResultParameterIsAnError(): nil
     -- leaves it, is a different binder: the diagnostic below names T, not A.
     local renamed = body:gsub("<T>%(%): T", "<A>(): A")
     local earlier = diagnostics(renamed .. "local value = make()\n")
-    testAssert.eq(#earlier, 1, "one uninferred parameter")
+    assert.eq(#earlier, 1, "one uninferred parameter")
     assert(earlier[1].message:find("parameter A ", 1, true), earlier[1].message)
     local found = diagnostics(body .. "local value = make()\n")
-    testAssert.eq(#found, 1, "one uninferred parameter")
-    testAssert.eq(found[1].code, "NUPP2148")
+    assert.eq(#found, 1, "one uninferred parameter")
+    assert.eq(found[1].code, "NUPP2148")
     assert(found[1].message:find("parameter T ", 1, true), "diagnostic names the parameter: " .. found[1].message)
     assert(found[1].message:find("make", 1, true), "diagnostic names the callee")
     assert(found[1].help and found[1].help:find("make<T>(...)", 1, true), "help shows the explicit form")
@@ -521,10 +536,11 @@ function M.anArgumentIsADestination(): nil
             "   return 3",
             "end",
             "local record Holder",
-            "   n: integer",
-            "   function put(self, xs: {integer}): integer",
-            "      return #xs + self.n",
-            "   end",
+            "    n: integer",
+            "end",
+            "",
+            "function Holder.put(self, xs: {integer}): integer",
+            "    return #xs + self.n",
             "end",
         },
         "\n"
@@ -618,7 +634,12 @@ function M.genericConstructionsNeedInferenceEvidence(): nil
     reports(body .. "local value = Empty(tag = \"x\")\nreturn value\n", "NUPP2148")
     clean(body .. "local value = Empty<integer>(tag = \"x\")\nreturn value\n")
     local declared = table.concat(
-        {"local record Made<T>", "   tag: string", "   constructor(self, tag: string) self.tag = tag end", "end",},
+        {
+            "local record Made<T>",
+            "   tag: string",
+            "end",
+            "function Made.constructor(self, tag: string) self.tag = tag end",
+        },
         "\n"
     ) .. "\n"
     reports(declared .. "local value = Made(\"x\")\nreturn value\n", "NUPP2148")
@@ -627,7 +648,7 @@ end
 
 function M.genericMethodsNeedInferenceEvidence(): nil
     local body = table.concat(
-        {"local record Holder", "   function pick<T>(self): T? return nil end", "end", "local holder = Holder()",},
+        {"local record Holder", "end", "function Holder.pick<T>(self): T? return nil end", "local holder = Holder()",},
         "\n"
     ) .. "\n"
     reports(body .. "local value = holder:pick()\n", "NUPP2148")
@@ -719,15 +740,11 @@ end
     for index, source in ipairs(revisions) do
         local parsed = parser.parse(source, "generic-bound-edit.nupp")
         retained[index] = parsed
-        testAssert.eq(#parsed.errors, 0, "revision syntax")
+        assert.eq(#parsed.errors, 0, "revision syntax")
         local diagnostics = check.check(parsed, "generic-bound-edit.nupp", revisionEnv)
-        testAssert.eq(
-            #diagnostics,
-            0,
-            "revision " .. index .. ": " .. (diagnostics[1] and diagnostics[1].message or "")
-        )
+        assert.eq(#diagnostics, 0, "revision " .. index .. ": " .. (diagnostics[1] and diagnostics[1].message or ""))
     end
-    testAssert.eq(#retained, 2, "both checked revisions remain live")
+    assert.eq(#retained, 2, "both checked revisions remain live")
 end
 
 -- A table written with positional entries where a tuple result is declared is that

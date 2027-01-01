@@ -21,14 +21,14 @@ local log = ""
 
 local record File
     id: integer
+end
 
-    constructor(self, id: integer): affine(File, File.destroy)
-        self.id = id
-    end
+function File.constructor(self, id: integer): affine(File, File.destroy)
+    self.id = id
+end
 
-    function destroy(takes self): nil
-        log = log .. tostring(self.id)
-    end
+function File.destroy(takes self): nil
+    log = log .. tostring(self.id)
 end
 
 -- What `work` answers or raises for each of two arguments, and what was destroyed.
@@ -39,9 +39,9 @@ local function tried(work: any, first: any, second: any): string
         out = out .. tostring(ok) .. " " .. tostring(answer) .. " [" .. log .. "] "
         log = ""
     end
+
     return out
 end
-
 ]]
         .. body
 end
@@ -285,15 +285,15 @@ local closed: integer = 0
 
 local record Handle
     id: integer
+end
 
-    constructor(self, id: integer): affine(Handle, Handle.close)
-        self.id = id
-        opened = opened + 1
-    end
+function Handle.constructor(self, id: integer): affine(Handle, Handle.close)
+    self.id = id
+    opened = opened + 1
+end
 
-    function close(takes self): nil
-        closed = closed + 1
-    end
+function Handle.close(takes self): nil
+    closed = closed + 1
 end
 
 local function sum(pair: Pair): integer
@@ -308,11 +308,13 @@ end
 
 -- Calls itself until it is `limit` deep, where the owner's function runs.
 local depth: integer = 0
+
 local function dig(n: integer, limit: integer): integer
     depth = n
     if n == limit then
         return guarded(1) + 0
     end
+
     return dig(n + 1, limit) + 0
 end
 
@@ -392,16 +394,16 @@ local log = ""
 
 local record Bad
     id: integer
+end
 
-    constructor(self, id: integer): affine(Bad, Bad.close)
-        self.id = id
-    end
+function Bad.constructor(self, id: integer): affine(Bad, Bad.close)
+    self.id = id
+end
 
-    function close(takes self): nil
-        log = log .. tostring(self.id)
-        if self.id > 1 then
-            error("close " .. tostring(self.id), 0)
-        end
+function Bad.close(takes self): nil
+    log = log .. tostring(self.id)
+    if self.id > 1 then
+        error("close " .. tostring(self.id), 0)
     end
 end
 
@@ -412,6 +414,7 @@ local function work(n: integer): integer
     if n > 2 then
         error("work", 0)
     end
+
     return one.id + two.id + three.id
 end
 

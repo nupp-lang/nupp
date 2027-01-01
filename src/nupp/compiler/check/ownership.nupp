@@ -8,20 +8,19 @@ what has already happened to it, not what type an expression has.
 
 See `docs/learn/runtime/ownership/borrowing.md`.
 ]]
-
-local apiidentity = require("nupp.compiler.apiidentity")
-local builtinExtensions = require("nupp.compiler.builtinextensions")
-local T = require("nupp.compiler.types")
-local relations = require("nupp.compiler.types.relations")
-local state = require("nupp.compiler.check.state")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local F = require("nupp.compiler.syntax.syntaxfields")
+import nupp.compiler.apiidentity
+import nupp.compiler.types.relations
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.builtinextensions
+import nupp.compiler.types
+import nupp.compiler.syntax.syntaxfields
+import nupp.compiler.check.state.{Checker}
 
 local isA = relations.isA
-local rawType = T.unwrapOwnership
+local rawType = types.unwrapOwnership
 
 --- A type, as nupp.compiler.types builds them.
-local type Type = T.Type
+local type Type = types.Type
 
 local COPIED_SCALARS: {
     [string]: boolean
@@ -72,14 +71,14 @@ export type Ops = {
 
     --- The canonical capability carried by a type and, when supplied, its
     --- current flow entry.
-    capabilityOf: function(t: Type?, entry: any?): T.Capability,
+    capabilityOf: function(t: Type?, entry: any?): types.Capability,
 
     --- The authoritative mutable facts from which `capabilityOf` is projected.
-    capabilityFacts: function(entry: any, result: integer?, create: boolean?): T.CapabilityFacts,
+    capabilityFacts: function(entry: any, result: integer?, create: boolean?): types.CapabilityFacts,
 
-    holdSourceLoans: function(entry: any, site: any, loans: {T.Loan}),
-    sourceLoansOf: function(expr: any, result: integer?): {T.Loan}?,
-    extendSourceLoans: function(facts: T.CapabilityFacts, added: {T.Loan}): nil,
+    holdSourceLoans: function(entry: any, site: any, loans: {types.Loan}),
+    sourceLoansOf: function(expr: any, result: integer?): {types.Loan}?,
+    extendSourceLoans: function(facts: types.CapabilityFacts, added: {types.Loan}): nil,
 
     -- Carry foreign loans through an opaque consuming transformation.
     retainConsumedLoans: function(
@@ -88,8 +87,8 @@ export type Ops = {
         results: {Type},
         exclusive: boolean?,
         inputs: {any}?,
-        pack: T.Pack?,
-        loans: {T.Loan}?
+        pack: types.Pack?,
+        loans: {types.Loan}?
     ),
 
     inputDependenciesOf: function(expr: any, result: integer?): {any},
@@ -110,7 +109,7 @@ export type Ops = {
     validateCleanups: function(valueT: Type?, cleanups: any, at: any, code: string?),
 
     --- Resolves free cleanup names once, where their contract is declared.
-    resolveCleanups: function(cleanups: any, at: any, registrationNode: any?): {T.Cleanup},
+    resolveCleanups: function(cleanups: any, at: any, registrationNode: any?): {types.Cleanup},
 
     --- The stable key a named cleanup is registered and compared under, with
     --- the declaration it named. Marks that declaration for runtime
@@ -199,7 +198,7 @@ export type Ops = {
 ---
 --- @param c the run's state
 --- @return the operations the walk calls
-export function install(c: state.Checker): Ops
+export function install(c: Checker): Ops
     local own = {}
     local pendingGenericCleanupBounds: {{
         at: any,
@@ -208,7 +207,7 @@ export function install(c: state.Checker): Ops
         code: any,
         value: Type
     }} = {}
-    local emptyCapabilityFacts = T.CapabilityFacts()
+    local emptyCapabilityFacts = types.CapabilityFacts()
     local activeSourceHolders = 0
 
     ---------------------------------------------------------------------
@@ -221,7 +220,7 @@ export function install(c: state.Checker): Ops
             return emptyCapabilityFacts
         end
         if not entry.capabilityFacts and create ~= false then
-            entry.capabilityFacts = T.CapabilityFacts()
+            entry.capabilityFacts = types.CapabilityFacts()
         end
         if result then
             local existing = entry.resultCapabilityFacts and entry.resultCapabilityFacts[result]
@@ -231,7 +230,7 @@ export function install(c: state.Checker): Ops
                 return result == 1 and entry.capabilityFacts or emptyCapabilityFacts
             end
             entry.resultCapabilityFacts = entry.resultCapabilityFacts or {}
-            entry.resultCapabilityFacts[result] = (result == 1 and entry.capabilityFacts) or T.CapabilityFacts()
+            entry.resultCapabilityFacts[result] = (result == 1 and entry.capabilityFacts) or types.CapabilityFacts()
             return entry.resultCapabilityFacts[result]
         end
 
@@ -240,13 +239,13 @@ export function install(c: state.Checker): Ops
 
     function own.capabilityOf(t, entry)
         entry = own.ownershipState(entry)
-        t = t or (entry and entry.t) or T.any
+        t = t or (entry and entry.t) or types.any
 
-        return T.capability(t, entry and own.capabilityFacts(entry, nil, false) or nil)
+        return types.capability(t, entry and own.capabilityFacts(entry, nil, false) or nil)
     end
 
     function own.ownershipKind(t)
-        return t and T.capabilityKind(own.capabilityOf(t)) or nil
+        return t and types.capabilityKind(own.capabilityOf(t)) or nil
     end
 
     function own.ownershipState(entry)
@@ -269,14 +268,14 @@ export function install(c: state.Checker): Ops
     --- Whether values of this type are pointers at run time.
     function own.pointerShaped(t: Type): boolean
         t = rawType(t)
-        if t.tag == "ptr" or t.tag == "carray" or t == T.cstring or t == T.voidptr then
+        if t.tag == "ptr" or t.tag == "carray" or t == types.cstring or t == types.voidptr then
             return true
         end
         -- A union of pointers is one pointer at run time, whichever member it
         -- holds; with nil among them, NULL is one of its values.
         if t.tag == "union" then
             for _, member in ipairs(t.members) do
-                if member ~= T.nil_ and not own.pointerShaped(member) then
+                if member ~= types.nil_ and not own.pointerShaped(member) then
                     return false
                 end
             end
@@ -298,7 +297,7 @@ export function install(c: state.Checker): Ops
         local resource = rawType(t)
         if resource.tag == "union" then
             for _, member in ipairs(resource.members) do
-                if member ~= T.nil_ then
+                if member ~= types.nil_ then
                     return member
                 end
             end
@@ -402,7 +401,7 @@ export function install(c: state.Checker): Ops
         if publicPath then
             root, suffix = publicPath:match("^([^.]+)%.(.+)$")
         end
-        local implementation = root and builtinExtensions.implementation(c.env, root) or nil
+        local implementation = root and builtinextensions.implementation(c.env, root) or nil
         if implementation and suffix and c.env and c.env.resolveModuleExports then
             local exports = c.env.resolveModuleExports(c.env, implementation)
             local value, definition = nil, nil
@@ -501,7 +500,7 @@ export function install(c: state.Checker): Ops
         local key = cleanupKey(origin, entry.canonicalName or name, definition)
         local bound = entry and entry.t or nil
         if bound and bound.tag == "func" then
-            addRegistration(definition.token, T.functionCleanup(key, name, bound), false)
+            addRegistration(definition.token, types.functionCleanup(key, name, bound), false)
         end
 
         return key, entry
@@ -516,7 +515,7 @@ export function install(c: state.Checker): Ops
             and t.paramPack.tail == nil
             and t.paramModes ~= nil
             and t.paramModes[1] == "takes"
-            and (#t.rets == 0 or #t.rets == 1 and t.rets[1] == T.nil_)
+            and (#t.rets == 0 or #t.rets == 1 and t.rets[1] == types.nil_)
             and t.retPack.tail == nil
     end
 
@@ -540,7 +539,7 @@ export function install(c: state.Checker): Ops
                     and c.env.moduleNameForPath(c.env, definition.filename)
                 local origin = stableOrigin(definitionModule or definition.filename)
                 local key = cleanupKey(origin, name, definition)
-                addRegistration(definition.token, T.functionCleanup(key, name, t), false)
+                addRegistration(definition.token, types.functionCleanup(key, name, t), false)
             end
         end
     end
@@ -556,8 +555,8 @@ export function install(c: state.Checker): Ops
         if a.tag ~= "nominal" or b.tag ~= "nominal" then
             return false
         end
-        local declaration = (a.origin or a) as T.Nominal
-        if declaration ~= ((b.origin or b) as T.Nominal) then
+        local declaration = (a.origin or a) as types.Nominal
+        if declaration ~= ((b.origin or b) as types.Nominal) then
             return false
         end
         -- Only the declaration standing for itself. Any other application is a
@@ -591,14 +590,14 @@ export function install(c: state.Checker): Ops
             definitionModule or definition and definition.filename or c.result.moduleName or c.filename or "<module>"
         )
         local key = cleanupKey(origin, entry and entry.canonicalName or name, definition)
-        local cleanup = T.functionCleanup(key, name, knownType or entry and entry.t or nil)
+        local cleanup = types.functionCleanup(key, name, knownType or entry and entry.t or nil)
         addRegistration(registrationNode, cleanup, after == true)
 
         return cleanup
     end
 
     function own.resolveCleanups(cleanups, at, registrationNode)
-        local resolved: {T.Cleanup} = {}
+        local resolved: {types.Cleanup} = {}
         registrationNode = registrationNode or at and at.cleanupRegistrationNode or nil
         for j, cleanup in ipairs(cleanups or {}) do
             if type(cleanup) == "table" and cleanup.kind then
@@ -624,11 +623,11 @@ export function install(c: state.Checker): Ops
         if cleanupValue.tag == "union" and cleanupValue.hasNil then
             local present = {}
             for _, member in ipairs(cleanupValue.members) do
-                if member ~= T.nil_ then
+                if member ~= types.nil_ then
                     present[#present + 1] = member
                 end
             end
-            cleanupValue = T.union(present)
+            cleanupValue = types.union(present)
         end
         local signature = {cleanupValue.id}
         for _, cleanup in ipairs(cleanups or {}) do
@@ -702,7 +701,7 @@ export function install(c: state.Checker): Ops
                                 #pendingGenericCleanupBounds + 1
                             ] = {cleanup = cleanup, value = cleanupValue, bound = genericBound, at = at, code = code,}
                         end
-                    elseif cleanupT and cleanupT ~= T.any and not cleanupFunc then
+                    elseif cleanupT and cleanupT ~= types.any and not cleanupFunc then
                         c.diag(code, at, ("terminal %q must be a function"):format(cleanup.name))
                     elseif cleanupFunc
                         and (
@@ -719,7 +718,7 @@ export function install(c: state.Checker): Ops
                         c.diag(
                             code,
                             at,
-                            ("terminal %q must take exactly %s"):format(cleanup.name, T.tostring(cleanupValue))
+                            ("terminal %q must take exactly %s"):format(cleanup.name, types.tostring(cleanupValue))
                         )
                     elseif cleanupFunc
                         and (
@@ -727,7 +726,7 @@ export function install(c: state.Checker): Ops
                             and (
                                 #cleanupFunc.rets ~= 1
                                 or cleanupFunc.retPack.tail ~= nil
-                                or cleanupFunc.rets[1] ~= T.nil_
+                                or cleanupFunc.rets[1] ~= types.nil_
                             )
                         )
                     then
@@ -753,7 +752,7 @@ export function install(c: state.Checker): Ops
                     pending.at,
                     (
                         "cleanup %q requires %s to satisfy %s"
-                    ):format(pending.cleanup.name, T.tostring(pending.value), T.tostring(pending.bound))
+                    ):format(pending.cleanup.name, types.tostring(pending.value), types.tostring(pending.bound))
                 )
             end
         end
@@ -766,15 +765,15 @@ export function install(c: state.Checker): Ops
     function own.ownershipEntry(expr)
         while expr
             and (
-                F.Paren.is(c.view, expr)
-                or F.CastExpr.is(c.view, expr)
-                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
+                syntaxfields.Paren.is(c.view, expr)
+                or syntaxfields.CastExpr.is(c.view, expr)
+                or (syntaxfields.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = F.OrExitExpr.is(c.view, expr) and F.OrExitExpr.operand(c.view, expr)
+            expr = syntaxfields.OrExitExpr.is(c.view, expr) and syntaxfields.OrExitExpr.operand(c.view, expr)
                 or syntaxview.read(c.view, expr, "expr")
         end
-        if expr and F.NameExpr.is(c.view, expr) then
-            return own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text)), expr
+        if expr and syntaxfields.NameExpr.is(c.view, expr) then
+            return own.ownershipState(c.lookupEntry(syntaxfields.NameExpr.token(c.view, expr).text)), expr
         end
 
         return nil, expr
@@ -782,36 +781,36 @@ export function install(c: state.Checker): Ops
 
     function own.pathBase(expr)
         while expr do
-            if F.Paren.is(c.view, expr) or F.CastExpr.is(c.view, expr) then
+            if syntaxfields.Paren.is(c.view, expr) or syntaxfields.CastExpr.is(c.view, expr) then
                 expr = syntaxview.read(c.view, expr, "expr")
-            elseif F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected then
+            elseif syntaxfields.OrExitExpr.is(c.view, expr) and not expr.orExitProtected then
                 expr = syntaxview.read(c.view, expr, "operand")
-            elseif F.DotIndex.is(c.view, expr)
-                or F.SafeIndex.is(c.view, expr)
-                or F.BracketIndex.is(c.view, expr)
-                or F.SafeBracket.is(c.view, expr)
+            elseif syntaxfields.DotIndex.is(c.view, expr)
+                or syntaxfields.SafeIndex.is(c.view, expr)
+                or syntaxfields.BracketIndex.is(c.view, expr)
+                or syntaxfields.SafeBracket.is(c.view, expr)
             then
                 expr = syntaxview.read(c.view, expr, "obj")
             else
                 break
             end
         end
-        if expr and F.NameExpr.is(c.view, expr) then
-            return own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
+        if expr and syntaxfields.NameExpr.is(c.view, expr) then
+            return own.ownershipState(c.lookupEntry(syntaxfields.NameExpr.token(c.view, expr).text))
         end
 
         return nil
     end
 
     function own.regionsOverlap(left, right)
-        return T.regionsOverlap(left, right)
+        return types.regionsOverlap(left, right)
     end
 
     function own.regionContains(parent, child)
-        return T.regionContains(parent, child)
+        return types.regionContains(parent, child)
     end
 
-    local function includesRoot(loan: T.Loan, root: any): boolean
+    local function includesRoot(loan: types.Loan, root: any): boolean
         for _, owner in ipairs(loan.roots) do
             if owner == root then
                 return true
@@ -821,7 +820,7 @@ export function install(c: state.Checker): Ops
         return false
     end
 
-    local function sourceLoanOverlaps(loan: T.Loan, root: any, path: string?, exclusiveOnly: boolean?): boolean
+    local function sourceLoanOverlaps(loan: types.Loan, root: any, path: string?, exclusiveOnly: boolean?): boolean
         if exclusiveOnly and loan.access ~= "exclusive" then
             return false
         end
@@ -988,18 +987,18 @@ export function install(c: state.Checker): Ops
 
     -- The type of an index's key. A key already checked is not checked again, which
     -- would move the owners it takes twice.
-    local function keyType(key: any): T.Type
+    local function keyType(key: any): types.Type
         return key.inferredType or c.infer(key)
     end
 
     function own.regionOf(expr)
         while expr
             and (
-                F.Paren.is(c.view, expr)
-                or F.CastExpr.is(c.view, expr)
-                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
+                syntaxfields.Paren.is(c.view, expr)
+                or syntaxfields.CastExpr.is(c.view, expr)
+                or (syntaxfields.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = F.OrExitExpr.is(c.view, expr) and F.OrExitExpr.operand(c.view, expr)
+            expr = syntaxfields.OrExitExpr.is(c.view, expr) and syntaxfields.OrExitExpr.operand(c.view, expr)
                 or syntaxview.read(c.view, expr, "expr")
         end
         if not expr then
@@ -1009,8 +1008,8 @@ export function install(c: state.Checker): Ops
         if exprFacts.regionRoot then
             return exprFacts.regionRoot, exprFacts.regionPath or ""
         end
-        if F.NameExpr.is(c.view, expr) then
-            local entry = own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
+        if syntaxfields.NameExpr.is(c.view, expr) then
+            local entry = own.ownershipState(c.lookupEntry(syntaxfields.NameExpr.token(c.view, expr).text))
             if entry then
                 local facts = own.capabilityFacts(entry, nil, false)
                 if facts.loans then
@@ -1023,7 +1022,7 @@ export function install(c: state.Checker): Ops
                     or own.borrowRoot(facts.roots and facts.roots[1] or entry), facts.regionPath
                     or ""
             end
-        elseif F.DotIndex.is(c.view, expr) or F.SafeIndex.is(c.view, expr) then
+        elseif syntaxfields.DotIndex.is(c.view, expr) or syntaxfields.SafeIndex.is(c.view, expr) then
             if expr.indexedField
                 and syntaxview.field(c.view, expr, "obj")
                 and syntaxview.field(c.view, expr, "obj").indexedAccess
@@ -1031,7 +1030,7 @@ export function install(c: state.Checker): Ops
             then
                 local root, path = own.regionOf(syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "obj"))
                 if root then
-                    path = T.regionField(path, expr.indexedField.name)
+                    path = types.regionField(path, expr.indexedField.name)
                     local key = syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "expr")
                         and keyType(syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "expr"))
                         or nil
@@ -1041,17 +1040,17 @@ export function install(c: state.Checker): Ops
                         and key.constant % 1 == 0
                         and key.constant
                         or nil
-                    return root, T.regionIndex(path, exact)
+                    return root, types.regionIndex(path, exact)
                 end
             end
             local root, path = own.regionOf(syntaxview.field(c.view, expr, "obj"))
             local objectRef = c.refType(syntaxview.field(c.view, expr, "obj"))
             local objectType = objectRef and rawType(objectRef) or nil
             if root and objectType and objectType.tag == "ptr" then
-                path = T.regionDeref(path)
+                path = types.regionDeref(path)
             end
             local fields = syntaxview.field(c.view, expr, "obj").partitionFields
-            if not fields and F.NameExpr.is(c.view, syntaxview.field(c.view, expr, "obj")) then
+            if not fields and syntaxfields.NameExpr.is(c.view, syntaxview.field(c.view, expr, "obj")) then
                 local entry = own.ownershipState(
                     c.lookupEntry(syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "token").text)
                 )
@@ -1061,12 +1060,12 @@ export function install(c: state.Checker): Ops
             if root and suffix then
                 own.capabilityFacts(expr).exclusive = true
                 local side = suffix == "L" and "left" or suffix == "R" and "right" or suffix
-                return root, T.regionPartition(path, side)
+                return root, types.regionPartition(path, side)
             elseif root then
-                return root, T.regionField(path, syntaxview.field(c.view, expr, "name").text)
+                return root, types.regionField(path, syntaxview.field(c.view, expr, "name").text)
             end
             return root, path
-        elseif F.BracketIndex.is(c.view, expr) or F.SafeBracket.is(c.view, expr) then
+        elseif syntaxfields.BracketIndex.is(c.view, expr) or syntaxfields.SafeBracket.is(c.view, expr) then
             local root, path = own.regionOf(syntaxview.field(c.view, expr, "obj"))
             if root then
                 local key = syntaxview.field(c.view, expr, "expr") and keyType(syntaxview.field(c.view, expr, "expr"))
@@ -1080,12 +1079,12 @@ export function install(c: state.Checker): Ops
                 local referenced = c.refType(syntaxview.field(c.view, expr, "obj"))
                 local objectType = referenced and rawType(referenced) or nil
                 if objectType and objectType.tag == "tuple" and exact and exact >= 1 and exact <= #objectType.elems then
-                    return root, T.regionTupleSlot(path, exact)
+                    return root, types.regionTupleSlot(path, exact)
                 end
                 if objectType and objectType.tag == "ptr" then
-                    path = T.regionDeref(path)
+                    path = types.regionDeref(path)
                 end
-                return root, T.regionIndex(path, exact)
+                return root, types.regionIndex(path, exact)
             end
             return root, path
         end
@@ -1110,11 +1109,11 @@ export function install(c: state.Checker): Ops
         end
         while expr
             and (
-                F.Paren.is(c.view, expr)
-                or F.CastExpr.is(c.view, expr)
-                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
+                syntaxfields.Paren.is(c.view, expr)
+                or syntaxfields.CastExpr.is(c.view, expr)
+                or (syntaxfields.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = F.OrExitExpr.is(c.view, expr) and F.OrExitExpr.operand(c.view, expr)
+            expr = syntaxfields.OrExitExpr.is(c.view, expr) and syntaxfields.OrExitExpr.operand(c.view, expr)
                 or syntaxview.read(c.view, expr, "expr")
         end
         local roots = expr and own.capabilityFacts(expr, nil, false).roots or nil
@@ -1125,11 +1124,12 @@ export function install(c: state.Checker): Ops
     function own.rootsOf(expr)
         while expr
             and (
-                F.Paren.is(c.view, expr)
-                or F.CastExpr.is(c.view, expr)
-                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
+                syntaxfields.Paren.is(c.view, expr)
+                or syntaxfields.CastExpr.is(c.view, expr)
+                or (syntaxfields.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected) and F.OrExitExpr.operand(c.view, expr)
+            expr = (syntaxfields.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
+                and syntaxfields.OrExitExpr.operand(c.view, expr)
                 or syntaxview.read(c.view, expr, "expr")
         end
         local out, seen = {}, {}
@@ -1152,13 +1152,13 @@ export function install(c: state.Checker): Ops
         local exprRoots = own.capabilityFacts(expr, nil, false).roots
         if exprRoots then
             add(exprRoots)
-        elseif F.NameExpr.is(c.view, expr) then
-            local entry = own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
+        elseif syntaxfields.NameExpr.is(c.view, expr) then
+            local entry = own.ownershipState(c.lookupEntry(syntaxfields.NameExpr.token(c.view, expr).text))
             add(entry and own.capabilityFacts(entry, nil, false).roots or nil)
-        elseif F.DotIndex.is(c.view, expr)
-            or F.SafeIndex.is(c.view, expr)
-            or F.BracketIndex.is(c.view, expr)
-            or F.SafeBracket.is(c.view, expr)
+        elseif syntaxfields.DotIndex.is(c.view, expr)
+            or syntaxfields.SafeIndex.is(c.view, expr)
+            or syntaxfields.BracketIndex.is(c.view, expr)
+            or syntaxfields.SafeBracket.is(c.view, expr)
         then
             return own.rootsOf(syntaxview.field(c.view, expr, "obj"))
         end
@@ -1172,11 +1172,11 @@ export function install(c: state.Checker): Ops
     function own.inputDependenciesOf(expr, result)
         while expr
             and (
-                F.Paren.is(c.view, expr)
-                or F.CastExpr.is(c.view, expr)
-                or F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected
+                syntaxfields.Paren.is(c.view, expr)
+                or syntaxfields.CastExpr.is(c.view, expr)
+                or syntaxfields.OrExitExpr.is(c.view, expr) and not expr.orExitProtected
             ) do
-            expr = F.OrExitExpr.is(c.view, expr) and F.OrExitExpr.operand(c.view, expr)
+            expr = syntaxfields.OrExitExpr.is(c.view, expr) and syntaxfields.OrExitExpr.operand(c.view, expr)
                 or syntaxview.read(c.view, expr, "expr")
         end
         if not expr then
@@ -1184,7 +1184,7 @@ export function install(c: state.Checker): Ops
         end
         local valueType = expr.inferredType
         if result and result > 1 then
-            valueType = expr.valuePack and T.packAt(expr.valuePack, result) or nil
+            valueType = expr.valuePack and types.packAt(expr.valuePack, result) or nil
         end
         -- Scalar field reads copy their value rather than the owner's storage.
         -- Expanded calls must classify the selected result, not their first slot.
@@ -1194,16 +1194,16 @@ export function install(c: state.Checker): Ops
         local facts = own.capabilityFacts(expr, result, false)
         if facts.inputDependencies ~= nil then
             return facts.inputDependencies
-        elseif F.NameExpr.is(c.view, expr) and F.NameExpr.token(c.view, expr) then
-            local entry = own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
+        elseif syntaxfields.NameExpr.is(c.view, expr) and syntaxfields.NameExpr.token(c.view, expr) then
+            local entry = own.ownershipState(c.lookupEntry(syntaxfields.NameExpr.token(c.view, expr).text))
             return entry and own.capabilityFacts(entry, nil, false).inputDependencies or {}
-        elseif F.DotIndex.is(c.view, expr)
-            or F.BracketIndex.is(c.view, expr)
-            or F.SafeIndex.is(c.view, expr)
-            or F.SafeBracket.is(c.view, expr)
+        elseif syntaxfields.DotIndex.is(c.view, expr)
+            or syntaxfields.BracketIndex.is(c.view, expr)
+            or syntaxfields.SafeIndex.is(c.view, expr)
+            or syntaxfields.SafeBracket.is(c.view, expr)
         then
             return own.inputDependenciesOf(syntaxview.field(c.view, expr, "obj"))
-        elseif F.FuncExpr.is(c.view, expr) or F.Shortfn.is(c.view, expr) then
+        elseif syntaxfields.FuncExpr.is(c.view, expr) or syntaxfields.Shortfn.is(c.view, expr) then
             local inputs = {}
             for _, capture in ipairs((syntaxview.field(c.view, expr, "body") or expr).takenCaptures or {}) do
                 for _, input in ipairs(capture.facts and capture.facts.inputDependencies or {}) do
@@ -1245,7 +1245,7 @@ export function install(c: state.Checker): Ops
         if not facts.loans and facts.roots and #facts.roots > 0 then
             loans[
                 #loans + 1
-            ] = T.Loan(
+            ] = types.Loan(
                 roots = facts.roots,
                 access = facts.exclusive and "exclusive" or "shared",
                 regionRoot = facts.regionRoot,
@@ -1288,7 +1288,7 @@ export function install(c: state.Checker): Ops
                     own.extendSourceLoans(facts, loans or {})
                     if #roots > 0 then
                         own.extendSourceLoans(facts, {
-                            T.Loan(roots = roots, access = exclusive and "exclusive" or "shared", regionPath = "")
+                            types.Loan(roots = roots, access = exclusive and "exclusive" or "shared", regionPath = "")
                         })
                     end
                 else
@@ -1321,11 +1321,12 @@ export function install(c: state.Checker): Ops
     function own.provenanceOwner(expr)
         while expr
             and (
-                F.Paren.is(c.view, expr)
-                or F.CastExpr.is(c.view, expr)
-                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
+                syntaxfields.Paren.is(c.view, expr)
+                or syntaxfields.CastExpr.is(c.view, expr)
+                or (syntaxfields.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected) and F.OrExitExpr.operand(c.view, expr)
+            expr = (syntaxfields.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
+                and syntaxfields.OrExitExpr.operand(c.view, expr)
                 or syntaxview.read(c.view, expr, "expr")
         end
         if not expr then
@@ -1342,30 +1343,30 @@ export function install(c: state.Checker): Ops
         if origin then
             return own.borrowRoot(origin)
         end
-        if F.NameExpr.is(c.view, expr) then
-            local entry = own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
+        if syntaxfields.NameExpr.is(c.view, expr) then
+            local entry = own.ownershipState(c.lookupEntry(syntaxfields.NameExpr.token(c.view, expr).text))
             local roots = entry and own.capabilityFacts(entry, nil, false).roots or nil
             return own.borrowRoot(entry and (roots and roots[1] or entry))
-        elseif F.DotIndex.is(c.view, expr)
-            or F.SafeIndex.is(c.view, expr)
-            or F.BracketIndex.is(c.view, expr)
-            or F.SafeBracket.is(c.view, expr)
+        elseif syntaxfields.DotIndex.is(c.view, expr)
+            or syntaxfields.SafeIndex.is(c.view, expr)
+            or syntaxfields.BracketIndex.is(c.view, expr)
+            or syntaxfields.SafeBracket.is(c.view, expr)
         then
             return own.provenanceOwner(syntaxview.field(c.view, expr, "obj"))
-        elseif F.TableExpr.is(c.view, expr) then
-            for _, field in ipairs(F.TableExpr.fields(c.view, expr) or {}) do
+        elseif syntaxfields.TableExpr.is(c.view, expr) then
+            for _, field in ipairs(syntaxfields.TableExpr.fields(c.view, expr) or {}) do
                 local owner = own.provenanceOwner(field.value)
                 if owner then
                     return owner
                 end
             end
-        elseif F.Binop.is(c.view, expr) then
-            local owner = own.provenanceOwner(F.Binop.lhs(c.view, expr))
+        elseif syntaxfields.Binop.is(c.view, expr) then
+            local owner = own.provenanceOwner(syntaxfields.Binop.lhs(c.view, expr))
             if owner then
                 return owner
             end
-            return own.provenanceOwner(F.Binop.rhs(c.view, expr))
-        elseif F.Call.is(c.view, expr) and expr.recordConstruct then
+            return own.provenanceOwner(syntaxfields.Binop.rhs(c.view, expr))
+        elseif syntaxfields.Call.is(c.view, expr) and expr.recordConstruct then
             for _, binding in ipairs(expr.recordFields or {}) do
                 local owner = own.provenanceOwner(binding.node)
                 if owner then
@@ -1403,20 +1404,20 @@ export function install(c: state.Checker): Ops
         if one and not seen[one] then
             seen[one], out[#out + 1] = true, one
         end
-        if F.TableExpr.is(c.view, expr) then
-            for _, field in ipairs(F.TableExpr.fields(c.view, expr) or {}) do
+        if syntaxfields.TableExpr.is(c.view, expr) then
+            for _, field in ipairs(syntaxfields.TableExpr.fields(c.view, expr) or {}) do
                 own.provenanceOwners(field.value, out, seen)
             end
-        elseif F.Call.is(c.view, expr) and expr.recordConstruct then
+        elseif syntaxfields.Call.is(c.view, expr) and expr.recordConstruct then
             -- The fields the checker resolved, rather than the arguments as written:
             -- a value named by its field and one placed by its order fill the same
             -- slot, and what a construction carries in is what landed in a field.
             for _, binding in ipairs(expr.recordFields or {}) do
                 own.provenanceOwners(binding.node, out, seen)
             end
-        elseif F.Binop.is(c.view, expr) then
-            own.provenanceOwners(F.Binop.lhs(c.view, expr), out, seen)
-            own.provenanceOwners(F.Binop.rhs(c.view, expr), out, seen)
+        elseif syntaxfields.Binop.is(c.view, expr) then
+            own.provenanceOwners(syntaxfields.Binop.lhs(c.view, expr), out, seen)
+            own.provenanceOwners(syntaxfields.Binop.rhs(c.view, expr), out, seen)
         end
 
         return out
@@ -1430,7 +1431,7 @@ export function install(c: state.Checker): Ops
                 if state and not seen[state] and (state.functionDepth or 0) == c.functionDepth and not state.moved then
                     seen[state] = true
                     local capability = own.capabilityOf(state.t, state)
-                    if T.capabilityHasMovable(capability)
+                    if types.capabilityHasMovable(capability)
                         or #capability.loans > 0
                         or (state.activeBorrows or 0) > 0
                     then
@@ -1444,7 +1445,7 @@ export function install(c: state.Checker): Ops
         return nil
     end
 
-    local function sourceLoanOwners(loans: {T.Loan}): ({any}, {[any]: boolean})
+    local function sourceLoanOwners(loans: {types.Loan}): ({any}, {[any]: boolean})
         local roots, owners, seen = {}, {}, {}
         for _, loan in ipairs(loans) do
             local exclusive = loan.access == "exclusive"
@@ -1579,11 +1580,12 @@ export function install(c: state.Checker): Ops
     local function temporaryNode(node)
         while node
             and (
-                F.Paren.is(c.view, node)
-                or F.CastExpr.is(c.view, node)
-                or (F.OrExitExpr.is(c.view, node) and not node.orExitProtected)
+                syntaxfields.Paren.is(c.view, node)
+                or syntaxfields.CastExpr.is(c.view, node)
+                or (syntaxfields.OrExitExpr.is(c.view, node) and not node.orExitProtected)
             ) do
-            node = (F.OrExitExpr.is(c.view, node) and not node.orExitProtected) and F.OrExitExpr.operand(c.view, node)
+            node = (syntaxfields.OrExitExpr.is(c.view, node) and not node.orExitProtected)
+                and syntaxfields.OrExitExpr.operand(c.view, node)
                 or syntaxview.read(c.view, node, "expr")
         end
 
@@ -1665,21 +1667,21 @@ export function install(c: state.Checker): Ops
         if dropOperation
             and expectedKind == "affine"
             and expr
-            and F.NameExpr.is(c.view, expr)
-            and F.NameExpr.token(c.view, expr)
-            and F.NameExpr.token(c.view, expr).text == dropOperation.root
+            and syntaxfields.NameExpr.is(c.view, expr)
+            and syntaxfields.NameExpr.token(c.view, expr)
+            and syntaxfields.NameExpr.token(c.view, expr).text == dropOperation.root
         then
             dropOperation.wholeMoved = true
         end
         if dropOperation
             and expectedKind == "affine"
             and expr
-            and F.DotIndex.is(c.view, expr)
-            and F.DotIndex.obj(c.view, expr)
-            and F.NameExpr.is(c.view, F.DotIndex.obj(c.view, expr))
-            and syntaxview.read(c.view, F.DotIndex.obj(c.view, expr), "token").text == dropOperation.root
+            and syntaxfields.DotIndex.is(c.view, expr)
+            and syntaxfields.DotIndex.obj(c.view, expr)
+            and syntaxfields.NameExpr.is(c.view, syntaxfields.DotIndex.obj(c.view, expr))
+            and syntaxview.read(c.view, syntaxfields.DotIndex.obj(c.view, expr), "token").text == dropOperation.root
         then
-            local field = F.DotIndex.name(c.view, expr).text
+            local field = syntaxfields.DotIndex.name(c.view, expr).text
             if dropOperation.allowed[field] then
                 -- Recorded on the parameter's state rather than on the operation, so a
                 -- loop's back edge and a branch's join compare the field like any
@@ -1724,11 +1726,15 @@ export function install(c: state.Checker): Ops
             c.diag("NUPP2602", expr, (reason or "ownership transfer") .. " requires a " .. expectedKind .. " value")
             return false
         end
-        if expr and F.DotIndex.is(c.view, expr) and expectedKind == "affine" and not expr.soaFieldProjection then
-            local container = F.DotIndex.obj(c.view, expr)
-                and own.ownershipState((own.ownershipEntry(F.DotIndex.obj(c.view, expr))))
+        if expr
+            and syntaxfields.DotIndex.is(c.view, expr)
+            and expectedKind == "affine"
+            and not expr.soaFieldProjection
+        then
+            local container = syntaxfields.DotIndex.obj(c.view, expr)
+                and own.ownershipState((own.ownershipEntry(syntaxfields.DotIndex.obj(c.view, expr))))
                 or nil
-            local field = F.DotIndex.name(c.view, expr) and F.DotIndex.name(c.view, expr).text
+            local field = syntaxfields.DotIndex.name(c.view, expr) and syntaxfields.DotIndex.name(c.view, expr).text
             -- An optional owner's field is reached only once the owner is known to be
             -- present -- the index would have been refused otherwise -- so the field
             -- is declared on the record behind the nil.
@@ -1785,7 +1791,7 @@ export function install(c: state.Checker): Ops
                             help = (
                                 "declare the field optional (`%s: %s?`) so moving it leaves nil, "
                                 .. "or consume the record whole"
-                            ):format(field, T.tostring(held)),
+                            ):format(field, types.tostring(held)),
                         }
                     )
                     return false
@@ -1811,7 +1817,7 @@ export function install(c: state.Checker): Ops
             end
             return true
         elseif expr
-            and F.BracketIndex.is(c.view, expr)
+            and syntaxfields.BracketIndex.is(c.view, expr)
             and expectedKind == "affine"
             and not expr.soaFieldProjection
         then

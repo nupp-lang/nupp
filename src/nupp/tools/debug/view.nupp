@@ -5,9 +5,8 @@ levels of what they hold, and how much more there is.
 At the `structure` level this is where a program's values stop: a value is its type and
 its size, and the only names from the program are ones its source has.
 ]]
-
-local paths = require("nupp.tools.debug.paths")
-local reports = require("nupp.tools.debug.report")
+import nupp.tools.debug.paths
+import nupp.tools.debug
 
 --- How much an answer may show of a program.
 export type Level = "structure" | "values"
@@ -99,7 +98,7 @@ local function number(value: any): string
     return tostring(value)
 end
 
-local function typeOf(value: reports.Value, object: reports.Object?): string
+local function typeOf(value: debug.report.Value, object: debug.report.Object?): string
     if value.kind ~= "object" then
         return value.kind == "text" and "string" or value.kind
     elseif object == nil then
@@ -116,8 +115,8 @@ local function typeOf(value: reports.Value, object: reports.Object?): string
 end
 
 -- The string `value` is, and how long it was, or nil when it isn't one.
-local function stringOf(report: reports.Report, value: reports.Value): (string?, integer)
-    local held, object = reports.resolve(report, value)
+local function stringOf(report: debug.report.Report, value: debug.report.Value): (string?, integer)
+    local held, object = debug.report.resolve(report, value)
     if held.kind == "text" then
         return held.value as string, #(held.value as string)
     elseif object ~= nil and object.kind == "string" then
@@ -146,13 +145,19 @@ export function place(path: string, line: integer): string?
     return name((path:gsub("^@", ""))) .. ":" .. tostring(line)
 end
 
-local function entryCount(object: reports.Object): integer
+local function entryCount(object: debug.report.Object): integer
     return ((object.elementCount or 0) + (object.entryCount or 0)) as integer
 end
 
 --- What `value` is, as far as `limits` go. `after` skips that many of its own entries.
-export function show(report: reports.Report, value: reports.Value, level: Level, limits: Limits, after: integer?): Shown
-    local held, object = reports.resolve(report, value)
+export function show(
+    report: debug.report.Report,
+    value: debug.report.Value,
+    level: Level,
+    limits: Limits,
+    after: integer?
+): Shown
+    local held, object = debug.report.resolve(report, value)
     if held.kind == "withheld" or object ~= nil and object.kind == "withheld" then
         return {type = "unknown", missing = "withheld"}
     elseif held.kind == "unavailable" then
@@ -197,7 +202,7 @@ export function show(report: reports.Report, value: reports.Value, level: Level,
         return shown
     end
     -- Below here a table's entries count from 0, its elements first.
-    local elements, entries = object.elements as {reports.Value}, object.entries as {reports.Entry}
+    local elements, entries = object.elements as {debug.report.Value}, object.entries as {debug.report.Entry}
     local skipped = after or 0
     local kept: integer = #elements + #entries
     local last: integer = math.min(kept, skipped + limits.entries)
@@ -240,20 +245,24 @@ export function show(report: reports.Report, value: reports.Value, level: Level,
     return shown
 end
 
-local function sameKey(report: reports.Report, key: reports.Value, step: paths.Step): boolean
+local function sameKey(report: debug.report.Report, key: debug.report.Value, step: paths.Step): boolean
     if step.key ~= nil then
         local text, size = stringOf(report, key)
 
         return text == step.key and size == #(step.key as string)
     end
-    local held = reports.resolve(report, key)
+    local held = debug.report.resolve(report, key)
 
     return (held.kind == "integer" or held.kind == "number") and held.value == step.index
 end
 
 -- The value one step from `value`, or nil and why there is none.
-local function follow(report: reports.Report, value: reports.Value, step: paths.Step): (reports.Value?, string?)
-    local held, object = reports.resolve(report, value)
+local function follow(
+    report: debug.report.Report,
+    value: debug.report.Value,
+    step: paths.Step
+): (debug.report.Value?, string?)
+    local held, object = debug.report.resolve(report, value)
     if held.kind == "withheld" or object ~= nil and object.kind == "withheld" then
         return nil, "is withheld"
     elseif held.kind == "unavailable" then
@@ -263,7 +272,7 @@ local function follow(report: reports.Report, value: reports.Value, step: paths.
     elseif object == nil or object.kind ~= "table" then
         return nil, "is a " .. typeOf(held, object) .. " and holds nothing"
     end
-    local elements, entries = object.elements as {reports.Value}, object.entries as {reports.Entry}
+    local elements, entries = object.elements as {debug.report.Value}, object.entries as {debug.report.Entry}
     if step.index ~= nil and elements[step.index as integer] ~= nil then
         return elements[step.index as integer], nil
     end
@@ -283,8 +292,8 @@ end
 
 --- The variable `wanted` in `frame`: the last one declared by that name that holds
 --- something, which is the one the frame's position sees.
-export function variable(frame: reports.Frame, wanted: string): reports.Variable?
-    local found: reports.Variable? = nil
+export function variable(frame: debug.report.Frame, wanted: string): debug.report.Variable?
+    local found: debug.report.Variable? = nil
     for _, candidate in ipairs(frame.variables) do
         if candidate.name == wanted and (found == nil or candidate.value.kind ~= "unavailable") then
             found = candidate
@@ -297,11 +306,11 @@ end
 --- What `steps` lead to from `start`, or nil and what stops them, naming the first part
 --- of the path that isn't there.
 export function reach(
-    report: reports.Report,
-    start: reports.Value,
+    report: debug.report.Report,
+    start: debug.report.Value,
     named: string,
     steps: {paths.Step}
-): (reports.Value?, string?)
+): (debug.report.Value?, string?)
     local value, path = start, named
     for _, step in ipairs(steps) do
         local nextPath = step.key ~= nil and paths.field(path, step.key as string)
@@ -310,7 +319,7 @@ export function reach(
         if found == nil then
             return nil, "no " .. name(nextPath) .. ": " .. name(path) .. " " .. (problem as string)
         end
-        value = found as reports.Value
+        value = found as debug.report.Value
         path = nextPath
     end
 

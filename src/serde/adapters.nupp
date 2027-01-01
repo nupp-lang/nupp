@@ -29,49 +29,57 @@ end
 local record Draft is own.Closeable
     title: string?
     tags: {string}?
-    function close(takes self): nil
-    end
 end
+
+function Draft.close(takes self): nil
+end
+
 local record Construction is adapters.Construction<Book, Draft>
-    function begin(self): Draft
-        return Draft()
-    end
-    function finish(self, takes draft: Draft): Book
-        local owned: Draft = draft
-        local book = Book(title = assert(owned.title, "title is required"), tags = owned.tags or {})
-        owned:close()
-        return book
-    end
+end
+
+function Construction.begin(self): Draft
+    return Draft()
+end
+
+function Construction.finish(self, takes draft: Draft): Book
+    local owned: Draft = draft
+    local book = Book(title = assert(owned.title, "title is required"), tags = owned.tags or {})
+    owned:close()
+    return book
 end
 
 local title = Member(name = "title")
 local tags = Member(name = "tags")
-local book = adapters.structure(Member(name = "Book"), {
-    adapters.field<Book, Draft, string, Member>(
-        title,
-        function(borrows value: Book): string borrows (value)
-            return value.title
-        end,
-        function(exclusive draft: Draft, value: string): nil
-            draft.title = value
-        end,
-        adapters.text(title),
-        true,
-        false
-    ),
-    adapters.field<Book, Draft, {string}, Member>(
-        tags,
-        function(borrows value: Book): {string} borrows (value)
-            return value.tags
-        end,
-        function(exclusive draft: Draft, value: {string}): nil
-            draft.tags = value
-        end,
-        adapters.list(tags, Member(name = "tag"), adapters.text(Member(name = "tag"))),
-        false,
-        true
-    )
-}, Construction())
+local book = adapters.structure(
+    Member(name = "Book"),
+    {
+        adapters.field<Book, Draft, string, Member>(
+            title,
+            function(borrows value: Book): string borrows (value)
+                return value.title
+            end,
+            function(exclusive draft: Draft, value: string): nil
+                draft.title = value
+            end,
+            adapters.text(title),
+            true,
+            false
+        ),
+        adapters.field<Book, Draft, {string}, Member>(
+            tags,
+            function(borrows value: Book): {string} borrows (value)
+                return value.tags
+            end,
+            function(exclusive draft: Draft, value: {string}): nil
+                draft.tags = value
+            end,
+            adapters.list(tags, Member(name = "tag"), adapters.text(Member(name = "tag"))),
+            false,
+            true
+        )
+    },
+    Construction()
+)
 local books: serde.Binding<Book> = serde.Bound<Book, Member>(adapter = book)
 
 local bytes = plain:encode(books, Book(title = "Dune", tags = {"sf"}))

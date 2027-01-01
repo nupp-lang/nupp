@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- The compiler reference, held to what the compiler actually does.
 --
 -- A reference is read as authoritative, so an example that stopped compiling is
@@ -119,7 +120,7 @@ end
 
 function M.theSkillCarriesLoadableFrontmatter(): nil
     local skill = reference.skill()
-    testAssert.eq(skill:sub(1, 4), "---\n", "opens with frontmatter")
+    assert.eq(skill:sub(1, 4), "---\n", "opens with frontmatter")
     assert(skill:find("\nname: nupp\n", 1, true), "names itself")
     assert(skill:find("description:", 1, true), "says when to load it")
     local closing = skill:find("\n---\n", 4, true)
@@ -134,13 +135,13 @@ end
 function M.aSectionCanBeEjectedAsASkill(): nil
     local text, ok = runCommand(HERE .. "/..", "--section types --format skill")
     assert(ok, "the section renders as a skill: " .. text)
-    testAssert.eq(text:sub(1, 4), "---\n", "opens with frontmatter")
+    assert.eq(text:sub(1, 4), "---\n", "opens with frontmatter")
     assert(text:find("\nname: nupp-types\n", 1, true), "names itself after the section")
     local closing = text:find("\n---\n", 4, true)
     assert(closing, "closes its frontmatter")
     assert(text:find("# Types", closing, true), "the section follows the frontmatter")
     local byCode = runCommand(HERE .. "/..", "--for NUPP2004 --skill")
-    testAssert.eq(byCode:sub(1, 4), "---\n", "--for honours the format too")
+    assert.eq(byCode:sub(1, 4), "---\n", "--for honours the format too")
 end
 
 function M.chaptersAreDiscoverableAndFocused(): nil
@@ -174,7 +175,7 @@ function M.allJsonListsEverySectionItsMarkdownContains(): nil
     for _, chapter in ipairs(reference.chapters) do
         expected = expected + #chapter.sections
     end
-    testAssert.eq(#payload.sections, expected, "the flat section index agrees with the chapter index")
+    assert.eq(#payload.sections, expected, "the flat section index agrees with the chapter index")
     local byTitle = {}
     for _, section in ipairs(payload.sections) do
         byTitle[section.title] = true
@@ -188,7 +189,7 @@ end
 
 function M.everyReferenceOutputBranchReportsWriteFailure(): nil
     if package.config:sub(1, 1) == "\\" then
-        require("assert").suite.skip("POSIX paths provide this failure seam")
+        assert.suite.skip("POSIX paths provide this failure seam")
     end
     local dir = os.tmpname()
     os.remove(dir)

@@ -1,9 +1,9 @@
 @!internal
+import nupp.runtime.contracts
+import nupp.runtime.target
+import nupp.runtime.timeprovider
 
-local contracts = require("nupp.runtime.contracts")
-
-local target = require("nupp.runtime.target")
-const provider: contracts.ClockProvider = require("nupp.runtime.timeprovider").provider ?? do
+const provider: contracts.ClockProvider = timeprovider.provider ?? do
     if target.host == "native" then
         yield _G.require("nupp.runtime.provider.nativetime") as contracts.ClockProvider
     end

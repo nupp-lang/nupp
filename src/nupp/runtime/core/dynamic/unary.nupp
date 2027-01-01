@@ -2,42 +2,41 @@
 Lua's operators on one dynamic value, for native code, as
 nupp.runtime.core.dynamic.binary has those on two.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
-const nativeclaims = require("nupp.runtime.core.claims")
-const bitlibrary = require("nupp.runtime.core.bitlibrary")
-const strings = require("nupp.runtime.core.corestrings")
-const tables = require("nupp.runtime.core.coretables")
-const call = require("nupp.runtime.core.dynamic.call")
-const dynamicvalues = require("nupp.runtime.core.dynamic")
-const guesterrors = require("nupp.runtime.core.guesterrors")
-const guestlib = require("nupp.runtime.core.guestlib")
-const guestmeta = require("nupp.runtime.core.guestmeta")
-const guestoperators = require("nupp.runtime.core.guestoperators")
-const numbers = require("nupp.runtime.core.guestnumbers")
-const guestscope = require("nupp.runtime.core.guestscope")
-const librarycalls = require("nupp.runtime.core.librarycalls")
-const nativestate = require("nupp.runtime.core.nativestate")
-const guestvalues = require("nupp.runtime.core.guestvalues")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.values
+import nupp.runtime.core.bitlibrary
+import nupp.runtime.core.dynamic.call
+import nupp.runtime.core.guesterrors
+import nupp.runtime.core.guestlib
+import nupp.runtime.core.guestmeta
+import nupp.runtime.core.guestoperators
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.librarycalls
+import nupp.runtime.core.nativestate
+import nupp.runtime.core.guestvalues
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.claims
+import nupp.runtime.core.corestrings
+import nupp.runtime.core.coretables
+import nupp.runtime.core.dynamic
+import nupp.runtime.core.guestnumbers
 
 local function gives(ctx: voidptr, value: uint64): uint64
-    native.store64(ctx, nativestate.resultAt(0ULL), nativestate.taken(ctx, value))
+    intrinsics.store64(ctx, nativestate.resultAt(0ULL), nativestate.taken(ctx, value))
 
     return 0ULL
 end
 
 -- Runs the metamethod `callee`, which has the operand twice as Lua gives it.
 local function asks(ctx: voidptr, callee: uint64, a: uint64): uint64
-    nativeclaims.claimAny(ctx, a)
-    nativeclaims.claimAny(ctx, a)
+    claims.claimAny(ctx, a)
+    claims.claimAny(ctx, a)
 
     return call.metamethod(ctx, callee, 2ULL, a, a, values.NIL)
 end
 
 export function unm(ctx: voidptr, operand: uint64): uint64
-    local a = dynamicvalues.plain(operand)
+    local a = dynamic.plain(operand)
     local callee = guestmeta.binaryMeta(ctx, guestmeta.META_UNM, a, a)
     if callee ~= 0ULL then
         return asks(ctx, callee, a)
@@ -47,37 +46,37 @@ export function unm(ctx: voidptr, operand: uint64): uint64
 end
 
 export function bnot(ctx: voidptr, operand: uint64): uint64
-    local a = dynamicvalues.plain(operand)
+    local a = dynamic.plain(operand)
     local callee = guestmeta.binaryMeta(ctx, guestmeta.META_BNOT, a, a)
     if callee ~= 0ULL then
         return asks(ctx, callee, a)
     end
 
-    return gives(ctx, numbers.bitcall(ctx, bitlibrary.BNOT, a, a))
+    return gives(ctx, guestnumbers.bitcall(ctx, bitlibrary.BNOT, a, a))
 end
 
 --- `math.floor` of `operand`, which the checker has seen is a number.
 export function floor(ctx: voidptr, operand: uint64): uint64
-    return gives(ctx, guestoperators.floor(dynamicvalues.plain(operand)))
+    return gives(ctx, guestoperators.floor(dynamic.plain(operand)))
 end
 
 export function len(ctx: voidptr, a: uint64): uint64
     local held = guestmeta.tableof(a)
     if held ~= 0ULL then
-        if not tables.isSet(held) then
+        if not coretables.isSet(held) then
             local callee = guestmeta.binaryMeta(ctx, guestmeta.META_LEN, a, values.NIL)
             if callee ~= 0ULL then
                 return asks(ctx, callee, a)
             end
         end
 
-        return gives(ctx, values.TAG_INTEGER | tables.length(held))
+        return gives(ctx, values.TAG_INTEGER | coretables.length(held))
     end
-    local text = strings.header(a)
+    local text = corestrings.header(a)
     if text ~= 0ULL then
-        return gives(ctx, values.TAG_INTEGER | strings.length(text))
-    elseif guestvalues.objkind(a) == heap.KIND_NATIVE and not dynamicvalues.callable(a) then
-        return gives(ctx, values.TAG_INTEGER | @unsafe(native.pointer(a & values.PAYLOAD) as heap.Header*).auxLen)
+        return gives(ctx, values.TAG_INTEGER | corestrings.length(text))
+    elseif guestvalues.objkind(a) == heap.KIND_NATIVE and not dynamic.callable(a) then
+        return gives(ctx, values.TAG_INTEGER | @unsafe(intrinsics.pointer(a & values.PAYLOAD) as heap.Header*).auxLen)
     end
     guesterrors.raiseFault(ctx, guestscope.FAULT_LENGTH, a, values.NIL)
     error("library error")

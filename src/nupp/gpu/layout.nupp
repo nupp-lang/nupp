@@ -20,23 +20,23 @@ export record Layout
     @private @readonly _injective: boolean
 
     @readonly count: integer
+end
 
-    --- Validates a layout and copies its shape and strides.
-    --- @raises string when shape, strides, or offset do not describe a valid layout
-    constructor(self, shape: {integer}, strides: {integer}, offset: integer?)
-        offset = offset ?? 0
-        if type(offset) ~= "number" or math.tointeger(offset) == nil or offset < 0 or offset > 4294967295 then
-            error("nupp: GPU tensor layout offset exceeds uint32", 2)
-        end
-        local count, extent, dense, injective = layoutfacts.layoutFacts(shape, strides, 2)
-        self._offset = offset
-        self._shape = copied(shape)
-        self._strides = copied(strides)
-        self._extent = extent
-        self._dense = dense
-        self._injective = injective
-        self.count = count
+--- Validates a layout and copies its shape and strides.
+--- @raises string when shape, strides, or offset do not describe a valid layout
+function Layout.constructor(self, shape: {integer}, strides: {integer}, offset: integer?)
+    offset = offset ?? 0
+    if type(offset) ~= "number" or math.tointeger(offset) == nil or offset < 0 or offset > 4294967295 then
+        error("nupp: GPU tensor layout offset exceeds uint32", 2)
     end
+    local count, extent, dense, injective = layoutfacts.layoutFacts(shape, strides, 2)
+    self._offset = offset
+    self._shape = copied(shape)
+    self._strides = copied(strides)
+    self._extent = extent
+    self._dense = dense
+    self._injective = injective
+    self.count = count
 end
 
 --- The element offset of the layout's first element.

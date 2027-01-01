@@ -1,6 +1,7 @@
+import assert
+
 local loader: any = require
 local places: any = loader("tests.helpers.places")
-local testAssert = require("assert")
 local assertions: any = loader("tests.helpers.assertions")
 -- Literal types, unions of them, and interface conformance.
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -12,7 +13,7 @@ local env = envMod.new(HERE .. "/..")
 
 local function diagsOf(src: any): any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
+    assert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local out = {}
     for j, d in ipairs(check.check(result, "test.nupp", env)) do
         out[j] = d.code .. ":" .. places.line(d, src)
@@ -32,7 +33,7 @@ local M = {}
 function M.literalUnionMembersAssignDirectly(): nil
     assertClean(COLOR .. "\nlocal c: Color = \"red\"")
     assertClean(COLOR .. "\nlocal c: Color = \"blue\"")
-    testAssert.eq(diagsOf(COLOR .. "\nlocal c: Color = \"purple\""), "NUPP2001:2")
+    assert.eq(diagsOf(COLOR .. "\nlocal c: Color = \"purple\""), "NUPP2001:2")
     -- the message names the offending value and the members it is not one of
     local result = parser.parse(COLOR .. "\nlocal c: Color = \"purple\"", "t")
     local d = check.check(result, "t.nupp", env)[1]
@@ -47,7 +48,7 @@ end
 
 function M.literalUnionMembersFlowThroughCalls(): nil
     assertClean(COLOR .. table.concat({"", "local function paint(c: Color): nil end", "paint(\"green\")",}, "\n"))
-    testAssert.eq(
+    assert.eq(
         diagsOf(COLOR .. table.concat({"", "local function paint(c: Color): nil end", "paint(\"mauve\")",}, "\n")),
         "NUPP2006:3"
     )
@@ -58,7 +59,7 @@ function M.literalsAreStringsButInferredBindingsWiden(): nil
     -- an inferred binding holds a string, not that one string
     assertClean("local s = \"a\"\ns = \"b\"")
     -- an annotated literal type keeps its exact value
-    testAssert.eq(diagsOf(COLOR .. "\nlocal c: Color = \"red\"\nc = \"purple\""), "NUPP2001:3")
+    assert.eq(diagsOf(COLOR .. "\nlocal c: Color = \"red\"\nc = \"purple\""), "NUPP2001:3")
 end
 
 function M.literalsStillConvertAtTheCBoundary(): nil
@@ -87,20 +88,20 @@ end
 function M.interfaceConformanceIsChecked(): nil
     local wrongShape = table.concat({"local record Square", "    side: number", "end",}, "\n")
     local d = diagsOf(SHAPE .. "\n" .. wrongShape .. "\nlocal s: Shape = Square(side = 1)")
-    testAssert.eq(d, "NUPP2001:7")
+    assert.eq(d, "NUPP2001:7")
     -- a member with the wrong type is caught too
     local badArea = table.concat(
         {"local record Blob", "    n: number", "end", "function Blob:area(): string", "    return \"nope\"", "end",},
         "\n"
     )
-    testAssert.eq(diagsOf(SHAPE .. "\n" .. badArea .. "\nlocal s: Shape = Blob(n = 1)"), "NUPP2001:10")
+    assert.eq(diagsOf(SHAPE .. "\n" .. badArea .. "\nlocal s: Shape = Blob(n = 1)"), "NUPP2001:10")
 end
 
 function M.interfacesAcceptPlainShapes(): nil
     assertClean(
         table.concat({"local interface Named", "    name: string", "end", "local n: Named = {name = \"x\"}",}, "\n")
     )
-    testAssert.eq(
+    assert.eq(
         diagsOf(
             table.concat({"local interface Named", "    name: string", "end", "local n: Named = {name = 1}",}, "\n")
         ),
@@ -113,8 +114,8 @@ function M.unknownNamesAreReported(): nil
     -- an unknown name is an error, while known names stay quiet
     local result = parser.parse(src, "test.nupp")
     local diags = check.check(result, "test.nupp", env)
-    testAssert.eq(#diags, 1, "one unknown name")
-    testAssert.eq(diags[1].code, "NUPP2105")
+    assert.eq(#diags, 1, "one unknown name")
+    assert.eq(diags[1].code, "NUPP2105")
     assert(diags[1].message:find("undefinedThing", 1, true), "names the variable: " .. diags[1].message)
 end
 
@@ -131,7 +132,7 @@ function M.declaredAndStdlibNamesAreKnown(): nil
         "test"
     )
     local diags = check.check(result, "test.nupp", env)
-    testAssert.eq(#diags, 0, "declared locals and the stdlib are known: " .. (diags[1] and diags[1].message or ""))
+    assert.eq(#diags, 0, "declared locals and the stdlib are known: " .. (diags[1] and diags[1].message or ""))
 end
 
 local BOX = table.concat({"local record Box<T>", "    @readonly value: T", "end",}, "\n")
@@ -143,12 +144,12 @@ end
 
 function M.typeArgumentsSubstituteIntoFields(): nil
     assertClean(BOX .. "\nlocal b: Box<number> = Box(value = 0)\nlocal n: number = b.value")
-    testAssert.eq(diagsOf(BOX .. "\nlocal b: Box<number> = Box(value = 0)\nlocal s: string = b.value"), "NUPP2001:5")
+    assert.eq(diagsOf(BOX .. "\nlocal b: Box<number> = Box(value = 0)\nlocal s: string = b.value"), "NUPP2001:5")
     assertClean(BOX .. "\nlocal b: Box<string> = Box(value = \"x\")\nlocal s: string = b.value")
 end
 
 function M.differentArgumentsAreDifferentTypes(): nil
-    testAssert.eq(
+    assert.eq(
         diagsOf(BOX .. table.concat({"", "local n: Box<number> = Box(value = 0)", "local s: Box<string> = n",}, "\n")),
         "NUPP2001:5"
     )
@@ -162,7 +163,7 @@ function M.constructionInfersTheArgument(): nil
     -- An integer argument infers a read-only property a number box accepts.
     assertClean(BOX .. "\nlocal b: Box<number> = Box(value = 1)")
     assertClean(BOX .. "\nlocal b: Box<string> = Box(value = \"x\")")
-    testAssert.eq(diagsOf(BOX .. "\nlocal b: Box<string> = Box(value = 1)"), "NUPP2001:4")
+    assert.eq(diagsOf(BOX .. "\nlocal b: Box<string> = Box(value = 1)"), "NUPP2001:4")
 end
 
 return M

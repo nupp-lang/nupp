@@ -1,4 +1,5 @@
-local test = require("assert")
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -13,7 +14,7 @@ local M = {}
 
 local function compile(source: any)
     local parsed = parser.parse(source, "math-namespace.nupp")
-    test.eq(#parsed.errors, 0)
+    assert.eq(#parsed.errors, 0)
     for _, diagnostic in ipairs(check.check(parsed, "math-namespace.nupp", env)) do
         assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
@@ -32,10 +33,10 @@ function M.unsupportedMathMembersAreRejectedAsCallsAndValues(): nil
         for _, expression in ipairs({field .. args, field}) do
             local source = "print(" .. expression .. ")"
             local parsed = parser.parse(source, "math-namespace.nupp")
-            test.eq(#parsed.errors, 0)
+            assert.eq(#parsed.errors, 0)
             local diagnostics = check.check(parsed, "math-namespace.nupp", env)
-            test.eq(#diagnostics, 1, source)
-            test.eq(diagnostics[1].code, "NUPP2004", source)
+            assert.eq(#diagnostics, 1, source)
+            assert.eq(diagnostics[1].code, "NUPP2004", source)
         end
     end
 end
@@ -52,9 +53,9 @@ return wrapped, bits, math.lerp(10, 20, 0.25)
     )
     assert(parsed.effects["stdlib.math"], "the final surface retains its runtime dependency")
     local wrapped, bits, interpolated = code()
-    test.eq(wrapped, 1)
-    test.eq(bits, 0x3f800000)
-    test.eq(interpolated, 12.5)
+    assert.eq(wrapped, 1)
+    assert.eq(bits, 0x3f800000)
+    assert.eq(interpolated, 12.5)
 end
 
 -- The C-library math functions (#296), each with arguments its direct call
@@ -100,7 +101,7 @@ return probe(%s), math.%s(%s)
         ):format(case.name, table.concat(params, ", "), expression, case.args, case.name, case.args)
         local _, code = compile(source)
         local got, want = code()
-        test.eq(got, want, form .. " for math." .. case.name)
+        assert.eq(got, want, form .. " for math." .. case.name)
     end
 end
 
@@ -108,8 +109,8 @@ function M.libraryMathFunctionsAreValues(): nil
     for _, case in ipairs(LIBRARY_MATH) do
         local _, code = compile("local f = math." .. case.name .. "\nreturn type(f), f == math." .. case.name)
         local kind, same = code()
-        test.eq(kind, "function", "math." .. case.name .. " read as a value")
-        test.eq(same, true, "math." .. case.name .. " is one value")
+        assert.eq(kind, "function", "math." .. case.name .. " read as a value")
+        assert.eq(same, true, "math." .. case.name .. " is one value")
     end
 end
 
@@ -175,12 +176,12 @@ assert(math.vec2.signedanglebetween(1, 2, 0, 0) == 0)
 return true
 ]]
     )
-    test.eq(code(), true)
+    assert.eq(code(), true)
 end
 
 local function runNumericForms(source: any)
     local _, code = compile(source)
-    test.eq(code(), true)
+    assert.eq(code(), true)
 end
 
 -- base-passes: math.f32 already rounds fma once and mul and add separately.
@@ -266,7 +267,7 @@ local nan = power(-1, 0.5)
 return nan ~= nan
 ]]
     )
-    test.eq(code(), true)
+    assert.eq(code(), true)
 end
 
 function M.shadowedMathCallsRemainOrdinaryCalls(): nil
@@ -276,13 +277,13 @@ local math = {u32 = {add = function(a: number, b: number): number return a + b +
 return math.u32.add(1, 2)
 ]]
     )
-    test.eq(parsed.effects and parsed.effects["stdlib.math"], nil)
-    test.eq(code(), 43)
+    assert.eq(parsed.effects and parsed.effects["stdlib.math"], nil)
+    assert.eq(code(), 43)
 end
 
 function M.ordinaryMathDoesNotSelectTheExtensionRuntime(): nil
     local parsed = compile("return math.sqrt(9)")
-    test.eq(parsed.effects and parsed.effects["stdlib.math"], nil)
+    assert.eq(parsed.effects and parsed.effects["stdlib.math"], nil)
 end
 
 function M.onlyTheFinalMathSurfaceIsInstalled(): nil
@@ -295,10 +296,10 @@ function M.onlyTheFinalMathSurfaceIsInstalled(): nil
     local ok, problem = pcall(function()
         legacy.rawset(_G, "nupp", {})
         assert(loadstring(stdlib.bootstrap({["stdlib.math"] = true})))()
-        test.eq(legacy.rawget(nupp, "math"), nil, "the old public math table is not installed")
-        test.eq(legacy.rawget(math, "wrapAngle"), nil)
-        test.eq(legacy.rawget(math, "deltaAngle"), nil)
-        test.eq(legacy.rawget(math, "deltaangle"), nil)
+        assert.eq(legacy.rawget(nupp, "math"), nil, "the old public math table is not installed")
+        assert.eq(legacy.rawget(math, "wrapAngle"), nil)
+        assert.eq(legacy.rawget(math, "deltaAngle"), nil)
+        assert.eq(legacy.rawget(math, "deltaangle"), nil)
         for _, name in ipairs(names) do
             assert((math as any)[name] ~= nil, name .. " is installed on the math table")
         end

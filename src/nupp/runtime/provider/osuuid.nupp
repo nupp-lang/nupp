@@ -12,17 +12,16 @@ The [](nupp.runtime.uuidprovider) facade retains the selected functions once.
 UUID randomness is supplied by the operating system rather than Lua's random
 seed, so a restored checkpoint repeats none.
 ]]
-
-const entropy = require("nupp.runtime.provider.osentropy")
-const spelling = require("nupp.runtime.uuidspelling")
-const clock = require("nupp.vm.clock")
+import nupp.vm.clock
+import nupp.runtime.provider.osentropy
+import nupp.runtime.uuidspelling
 
 --- Generates a random version 4 UUID.
 ---
 --- @return the UUID, hyphenated and lowercase
 --- @raises string when the system has no randomness to draw on
 export function uuid4(): string
-    return spelling.spell(entropy.randombytes(spelling.RANDOM_BYTES), 4)
+    return uuidspelling.spell(osentropy.randombytes(uuidspelling.RANDOM_BYTES), 4)
 end
 
 --- Generates a time-ordered version 7 UUID.
@@ -32,5 +31,5 @@ end
 export function uuid7(): string
     local milliseconds = math.floor(clock.wallTime()) as integer
 
-    return spelling.spell(entropy.randombytes(spelling.RANDOM_BYTES), 7, milliseconds)
+    return uuidspelling.spell(osentropy.randombytes(uuidspelling.RANDOM_BYTES), 7, milliseconds)
 end

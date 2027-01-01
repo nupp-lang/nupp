@@ -15,12 +15,11 @@ as it is. So does a loop in which nothing writes at all: `hoist-invariants` move
 turns share ahead of it, and `ranges` and `vectorize-loops` prove its index from the
 constant it starts at, which the turns after a first one don't have.
 ]]
-
-const flat = require("nupp.compiler.vm.graphflat")
-const flows = require("nupp.core.optimize.flow")
-const numbering = require("nupp.core.optimize.numbering")
-const {type Flow} = require("nupp.core.optimize.flow")
-const {type Graph} = require("nupp.compiler.vm.graphflat")
+import nupp.core.optimize.numbering
+import nupp.compiler.vm.graphflat
+import nupp.core.optimize
+import nupp.core.optimize.flow.{Flow}
+import nupp.compiler.vm.graphflat.{Graph}
 
 -- The most instructions a copied loop has, and all of them that a graph has.
 const LOOP_INSTRUCTIONS = 1600
@@ -89,7 +88,7 @@ local function wayAround(
     local function targets(at: integer): {integer}
         local found: {integer} = {}
         for index = 1, g.edgeCounts[at] do
-            found[index] = g.targets[flat.edgeOf(g, at, index)]
+            found[index] = g.targets[graphflat.edgeOf(g, at, index)]
         end
 
         return found
@@ -146,22 +145,22 @@ local function copyInstructions(g: Graph, from: integer, to: integer, named: {[i
     local copies: {[integer]: integer} = {}
     local id = g.heads[from]
     while id ~= 0 do
-        local operation = flat.operationNamed(g.operations[id])
+        local operation = graphflat.operationNamed(g.operations[id])
         local operands: {any} = {}
         for index = 1, g.argumentCounts[id] do
-            local operand = flat.argument(g, id, index)
-            if flat.isValueClass(flat.operandClass(operation, index)) then
+            local operand = graphflat.argument(g, id, index)
+            if graphflat.isValueClass(graphflat.operandClass(operation, index)) then
                 operand = named[operand as integer] or operand
             end
             operands[index] = operand
         end
         local result = g.results[id]
         local kind = result ~= 0 and g.kinds[result] or nil
-        local made = flat.appendList(g, to, g.operations[id], kind, g.positions[id], operands)
+        local made = graphflat.appendList(g, to, g.operations[id], kind, g.positions[id], operands)
         g.states[made] = g.states[id]
         copies[id] = made
         if g.facts[id] ~= 0 then
-            flat.cite(g, made, copies[g.facts[id]] or g.facts[id])
+            graphflat.cite(g, made, copies[g.facts[id]] or g.facts[id])
         end
         if result ~= 0 then
             named[result] = g.results[made]
@@ -175,12 +174,12 @@ end
 local function copyBlocks(g: Graph, blocks: {integer}, named: {[integer]: {[integer]: integer}}): Turn
     local turn: Turn = {}
     for _, at in ipairs(blocks) do
-        local made = flat.block(g)
+        local made = graphflat.block(g)
         turn[at] = made
         local names: {[integer]: integer} = {}
         for index = 1, g.parameterCounts[at] do
-            local id = flat.parameterOf(g, at, index)
-            names[id] = flat.parameter(g, made, g.kinds[id])
+            local id = graphflat.parameterOf(g, at, index)
+            names[id] = graphflat.parameter(g, made, g.kinds[id])
         end
         named[at] = names
         copyInstructions(g, at, made, names)
@@ -207,15 +206,15 @@ local function copyEnds(
         end
         local targets: {integer} = {}
         for index = 1, g.edgeCounts[at] do
-            local target = g.targets[flat.edgeOf(g, at, index)]
+            local target = g.targets[graphflat.edgeOf(g, at, index)]
             targets[index] = target == around.header and again or turn[target] or target
         end
-        flat.terminate(g, made, g.terminators[at], values, targets, g.terminatorPositions[at])
+        graphflat.terminate(g, made, g.terminators[at], values, targets, g.terminatorPositions[at])
         for index = 1, g.edgeCounts[at] do
-            local edge = flat.edgeOf(g, at, index)
+            local edge = graphflat.edgeOf(g, at, index)
             for place = 1, g.carriedCounts[edge] do
-                local id = flat.carriedOf(g, edge, place)
-                flat.carry(g, flat.edgeOf(g, made, index), names[id] or id)
+                local id = graphflat.carriedOf(g, edge, place)
+                graphflat.carry(g, graphflat.edgeOf(g, made, index), names[id] or id)
             end
         end
     end
@@ -237,7 +236,7 @@ end
 
 --- Splits off the turns that write nothing. Answers whether there were any.
 export function run(g: Graph): boolean
-    local flow = flows.of(g)
+    local flow = optimize.flow.of(g)
     local quiet = quietBlocks(g, flow)
     -- By block, the quiet blocks that go back to it.
     local latches: {[integer]: {integer}} = {}
@@ -275,10 +274,10 @@ export function run(g: Graph): boolean
     end
     if size > 0 then
         -- The header is reached no more, and what only it led to.
-        flow = flows.of(g)
+        flow = optimize.flow.of(g)
         for at = 1, #g.heads do
             if flow.places[at] == 0 then
-                flat.empty(g, at)
+                graphflat.empty(g, at)
             end
         end
     end

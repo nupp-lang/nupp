@@ -17,8 +17,7 @@ Descriptor and row identities remain local to the module's Lua state. Public
 struct types are owned by their declarations; providers implement their storage
 without introducing competing nominal types.
 ]]
-
-local metatable = require("nupp.internal.metatable")
+import nupp.internal.metatable
 
 export const referencevalued = true
 

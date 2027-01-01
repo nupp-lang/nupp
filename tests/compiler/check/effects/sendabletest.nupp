@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- S1: `@sendable function(...)`.
 --
 -- The guarantee that another isolated Lua state can reproduce a callable. Asserted
@@ -18,7 +19,7 @@ local sharedEnv = envMod.new(HERE)
 local function diagnose(body: any): any
     local env = sharedEnv
     local result = parser.parse(body .. "\nreturn m\n", "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    assert.eq(#result.errors, 0, "syntax errors in test source")
     local errors = {}
     for _, diag in ipairs(check.check(result, "test.nupp", env)) do
         if diag.severity ~= "warning" then
@@ -32,7 +33,7 @@ end
 local function diagnoseDeclared(body: any): any
     local env = sharedEnv
     local result = parser.parse("" .. body, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors in declared module")
+    assert.eq(#result.errors, 0, "syntax errors in declared module")
     local errors = {}
     for _, diag in ipairs(check.check(result, "test.nupp", env)) do
         if diag.severity ~= "warning" then
@@ -52,12 +53,12 @@ local WANT = "local slot: @sendable function(string): string = "
 local M = {}
 
 function M.acceptsAMemberOfAModule(): nil
-    testAssert.eq(#diagnose(MODULE .. WANT .. "m.hash"), 0, "a module member is sendable")
+    assert.eq(#diagnose(MODULE .. WANT .. "m.hash"), 0, "a module member is sendable")
 end
 
 function M.refusesAPrivateFunction(): nil
     local errors = diagnose(MODULE .. PRIVATE .. WANT .. "priv")
-    testAssert.eq(#errors, 1, "one refusal")
+    assert.eq(#errors, 1, "one refusal")
     assert(
         errors[1].message:find("another Lua state cannot reproduce it", 1, true) ~= nil,
         "it says why: " .. errors[1].message
@@ -73,7 +74,7 @@ export function apply(prefix: string, value: string): string
 end
 ]]
     )
-    testAssert.eq(#errors, 0, "a literal with an immutable capture is sendable")
+    assert.eq(#errors, 0, "a literal with an immutable capture is sendable")
 end
 
 function M.acceptsAnEffectivelyFinalCapture(): nil
@@ -87,7 +88,7 @@ export function apply(value: string): string
 end
 ]]
     )
-    testAssert.eq(#errors, 0, "one initialization assignment is effectively final")
+    assert.eq(#errors, 0, "one initialization assignment is effectively final")
 end
 
 function M.refusesAReassignedCapture(): nil
@@ -100,7 +101,7 @@ export function apply(prefix: string, value: string): string
 end
 ]]
     )
-    testAssert.eq(#errors, 1, "a reassigned capture is refused once")
+    assert.eq(#errors, 1, "a reassigned capture is refused once")
     assert(
         errors[1].message:find("capture \"prefix\" is reassigned", 1, true) ~= nil,
         "the capture is named: " .. errors[1].message
@@ -115,7 +116,7 @@ export function hold(value: thread): @sendable function(): thread
 end
 ]]
     )
-    testAssert.eq(#errors, 1, "an uncopyable capture is refused once")
+    assert.eq(#errors, 1, "an uncopyable capture is refused once")
     assert(
         errors[1].message:find("capture \"value\" is a thread", 1, true) ~= nil,
         "the capture type is named: " .. errors[1].message
@@ -126,13 +127,13 @@ function M.ridesOnABinding(): nil
     -- The fact is minted at the read and carried by the type, so a value that reached
     -- the slot through a local is as sendable as one written there directly.
     local src = MODULE .. "const held = m.hash\n" .. WANT .. "held"
-    testAssert.eq(#diagnose(src), 0, "a binding keeps the guarantee")
+    assert.eq(#diagnose(src), 0, "a binding keeps the guarantee")
 end
 
 function M.satisfiesAPlainSlot(): nil
     -- One-directional: a guarantee is spare where none was asked for.
     local src = MODULE .. "local plain: function(string): string = m.hash\n"
-    testAssert.eq(#diagnose(src), 0, "a @sendable function is still a function")
+    assert.eq(#diagnose(src), 0, "a @sendable function is still a function")
 end
 
 function M.staysCallableAcrossABranch(): nil
@@ -142,7 +143,7 @@ function M.staysCallableAcrossABranch(): nil
         .. PRIVATE
         .. "local selected: boolean = nil as any\n"
         .. "local chosen = selected and m.hash or priv\nlocal out = chosen(\"a\")\n"
-    testAssert.eq(#diagnose(src), 0, "the join is callable")
+    assert.eq(#diagnose(src), 0, "the join is callable")
 end
 
 function M.dropsTheGuaranteeAcrossABranch(): nil
@@ -153,7 +154,7 @@ function M.dropsTheGuaranteeAcrossABranch(): nil
         .. "local chosen = selected and m.hash or priv\n"
         .. WANT
         .. "chosen"
-    testAssert.eq(#diagnose(src), 1, "an unnamed alternative loses the guarantee")
+    assert.eq(#diagnose(src), 1, "an unnamed alternative loses the guarantee")
 end
 
 function M.composesWithNosuspend(): nil
@@ -162,7 +163,7 @@ function M.composesWithNosuspend(): nil
     local errors = diagnose(MODULE .. both)
     -- `m.hash` is not proved quiet here, so both slots refuse it for that reason and
     -- neither refuses it for its address: the modifiers parsed in either order.
-    testAssert.eq(#errors, 2, "two suspension refusals")
+    assert.eq(#errors, 2, "two suspension refusals")
     for _, diag in ipairs(errors) do
         assert(diag.message:find("may suspend", 1, true) ~= nil, "refused for suspension only: " .. diag.message)
     end
@@ -172,7 +173,7 @@ end
 -- a module member carries survives into the specialized signature.
 function M.survivesGenericInstantiation(): nil
     local generic = "local m = {}\n" .. "function m.first<T>(xs: {T}): T?\n    return xs[1]\nend\n"
-    testAssert.eq(
+    assert.eq(
         #diagnose(generic .. "local slot: @sendable function(xs: {integer}): integer? = m.first"),
         0,
         "a generic module member is sendable once instantiated"
@@ -187,12 +188,12 @@ function M.anInterfaceMemberHoldsImplementorsToIt(): nil
     local good = contract
         .. "record m.Good\n    run: @sendable function(self: m.Good): nil\nend\n"
         .. "local job: m.Job = m.Good(run = nil as any)\nprint(job)"
-    testAssert.eq(#diagnose(good), 0, "a sendable member conforms")
+    assert.eq(#diagnose(good), 0, "a sendable member conforms")
     local bad = contract
         .. "record m.Bad\n    run: function(self: m.Bad): nil\nend\n"
         .. "local job: m.Job = m.Bad(run = nil as any)\nprint(job)"
     local errors = diagnose(bad)
-    testAssert.eq(#errors, 1, "one refusal")
+    assert.eq(#errors, 1, "one refusal")
     assert(
         errors[1].message:find("read member \"run\" does not match", 1, true) ~= nil,
         "refused on the member: " .. errors[1].message

@@ -8,8 +8,9 @@
 --
 -- So the two are compared directly: an environment that was forbidden the cache
 -- against one that used it, root by root.
+import assert
+
 local loader: any = require
-local test = require("assert")
 local envMod: any = loader("nupp.compiler.project.env")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -43,7 +44,7 @@ end
 --- Every code the checker reports for one source in one environment.
 local function codes(env: any, source: any): ...any
     local parsed = parser.parse(source, "prelude-cache.nupp")
-    test.eq(#parsed.errors, 0, "the sample parses")
+    assert.eq(#parsed.errors, 0, "the sample parses")
     local out = {}
     for _, diagnostic in ipairs(check.check(parsed, "prelude-cache.nupp", env)) do
         out[#out + 1] = diagnostic.code
@@ -124,30 +125,34 @@ function M.aCachedPreludeAnswersLikeAFreshlyCheckedOne(): nil
     assert(afterOne > before, "an environment declares the prelude's nominals")
     assert(afterTwo > afterOne, "and a second environment declares its own rather than sharing them")
 
-    test.eq(names(cached.globals), names(fresh.globals), "the same globals")
-    test.eq(names(cached.globalTypes), names(fresh.globalTypes), "the same global types")
-    test.eq(names(cached.globalTypeDefs), names(fresh.globalTypeDefs), "the same declaration sites")
-    test.eq(names(cached.preludeComptimeFunctions), names(fresh.preludeComptimeFunctions), "the same comptime helpers")
-    test.eq(names(cached.annotations.byname), names(fresh.annotations.byname), "the same built-in annotations")
+    assert.eq(names(cached.globals), names(fresh.globals), "the same globals")
+    assert.eq(names(cached.globalTypes), names(fresh.globalTypes), "the same global types")
+    assert.eq(names(cached.globalTypeDefs), names(fresh.globalTypeDefs), "the same declaration sites")
+    assert.eq(
+        names(cached.preludeComptimeFunctions),
+        names(fresh.preludeComptimeFunctions),
+        "the same comptime helpers"
+    )
+    assert.eq(names(cached.annotations.byname), names(fresh.annotations.byname), "the same built-in annotations")
     assert(cached.stringLib ~= nil, "the string library survives")
-    test.eq(names(cached.stringLib.fields), names(fresh.stringLib.fields), "with the same members")
+    assert.eq(names(cached.stringLib.fields), names(fresh.stringLib.fields), "with the same members")
 
     for _, source in ipairs(SAMPLES) do
-        test.eq(codes(cached, source), codes(fresh, source), "the same diagnostics for:\n" .. source)
+        assert.eq(codes(cached, source), codes(fresh, source), "the same diagnostics for:\n" .. source)
     end
 
     local one, other = anyArena(fresh), anyArena(cached)
     assert(one ~= nil, "the checked prelude carries trivia to compare against")
     assert(other ~= nil, "the cached prelude carries trivia")
-    test.eq(other.source, one.source, "the arena keeps the source it indexes")
-    test.eq(other.count, one.count, "and every record in it")
+    assert.eq(other.source, one.source, "the arena keeps the source it indexes")
+    assert.eq(other.count, one.count, "and every record in it")
     local kind, offset, length, line, col = other:record(1)
     local wantKind, wantOffset, wantLength, wantLine, wantCol = one:record(1)
-    test.eq(kind, wantKind)
-    test.eq(offset, wantOffset)
-    test.eq(length, wantLength)
-    test.eq(line, wantLine)
-    test.eq(col, wantCol)
+    assert.eq(kind, wantKind)
+    assert.eq(offset, wantOffset)
+    assert.eq(length, wantLength)
+    assert.eq(line, wantLine)
+    assert.eq(col, wantCol)
 
     -- Two environments must not share the tables they are about to add
     -- declarations to, or one project's globals would appear in another's.
@@ -229,7 +234,7 @@ function M.nativeCacheRejectsMalformedPlainData(): nil
         damage(image)
         local ok, decoded = pcall(cache.decode, image)
         assert(ok, "malformed native image " .. index .. " raised: " .. tostring(decoded))
-        test.eq(decoded, nil, "malformed native image " .. index .. " is a cache miss")
+        assert.eq(decoded, nil, "malformed native image " .. index .. " is a cache miss")
     end
 end
 
@@ -255,7 +260,7 @@ function M.nativeCacheValidatesEveryRootBeforeAdoptingTypes(): nil
     local ok, decoded = pcall(cache.decode, image)
     types.interned, types.adopt, types.resumeIdentity = oldInterned, oldAdopt, oldResume
     assert(ok, decoded)
-    test.eq(decoded, nil, "an incomplete root list is refused")
+    assert.eq(decoded, nil, "an incomplete root list is refused")
     assert(not adopted and not resumed, "a refused native image changed type identity")
 end
 

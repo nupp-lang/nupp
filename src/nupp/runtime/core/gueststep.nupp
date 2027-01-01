@@ -16,20 +16,19 @@ built with `step` as a handler so that its calls are part of the service
 closure, and a derived handler is issued as a graph of it; nothing dispatches
 to `step` itself.
 ]]
-
-const native = require("nupp.runtime.vm.intrinsics")
-const program = require("nupp.runtime.vm.program")
-const slots = require("nupp.runtime.vm.slots")
-const values = require("nupp.runtime.vm.values")
-const heap = require("nupp.runtime.vm.heap")
-const context = require("nupp.runtime.core.context")
-const ops = require("nupp.runtime.core.guestops")
-const frames = require("nupp.runtime.core.frames")
-const access = require("nupp.runtime.core.frameaccess")
-const guestscope = require("nupp.runtime.core.guestscope")
-const guestarith = require("nupp.runtime.core.guestarith")
-const guestindex = require("nupp.runtime.core.guestindex")
-const chunkopcodes = require("nupp.runtime.core.chunkopcodes")
+import nupp.runtime.vm.program
+import nupp.runtime.vm.slots
+import nupp.runtime.vm.values
+import nupp.runtime.vm.heap
+import nupp.runtime.core.context
+import nupp.runtime.core.frames
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.guestarith
+import nupp.runtime.core.guestindex
+import nupp.runtime.core.chunkopcodes
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestops
+import nupp.runtime.core.frameaccess
 
 -- The opcodes derived here, as nupp.compiler.vm.corebytecode numbers them.
 export const MOVE = 1
@@ -50,7 +49,7 @@ end
 -- The instruction after the one at `pc`. Admission keeps an instruction that
 -- falls through off its function's last (chunkadmission): the next one is there.
 local function following(pc: voidptr): voidptr
-    return native.pointer(native.address(pc) + ops.INSTRUCTION_BYTES)
+    return intrinsics.pointer(intrinsics.address(pc) + guestops.INSTRUCTION_BYTES)
 end
 
 -- Charges the budget for a back edge inline where nothing is pending, as
@@ -58,15 +57,18 @@ end
 -- (it records why). The call stays in step's own body: a scoped call's
 -- failure exit belongs to the graph step's derived handlers are issued as.
 local function pending(ctx: voidptr): boolean
-    local remaining = native.load64(ctx, context.REMAINING)
+    local remaining = intrinsics.load64(ctx, context.REMAINING)
     -- Branch-free, so a back edge costs one test.
-    if native.either(
-        native.either(native.load64(ctx, context.STATUS) ~= 0ULL, native.load64(ctx, context.CANCELLED) ~= 0ULL),
+    if intrinsics.either(
+        intrinsics.either(
+            intrinsics.load64(ctx, context.STATUS) ~= 0ULL,
+            intrinsics.load64(ctx, context.CANCELLED) ~= 0ULL
+        ),
         remaining == 0ULL
     ) then
         return true
     elseif remaining ~= context.UNLIMITED then
-        native.store64(ctx, context.REMAINING, remaining - 1ULL)
+        intrinsics.store64(ctx, context.REMAINING, remaining - 1ULL)
     end
 
     return false
@@ -85,16 +87,16 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
     elseif opcode == NOT then
         local dst, src = program.readByte(pc, 1), program.readByte(pc, 2)
         local value = slots.readValue(frame, regs, src)
-        slots.writeValue(frame, regs, dst, native.chooseWord(falsy(value), values.TRUE, values.FALSE))
+        slots.writeValue(frame, regs, dst, intrinsics.chooseWord(falsy(value), values.TRUE, values.FALSE))
     elseif opcode == GET_CELL then
         local dst, src = program.readByte(pc, 1), program.readByte(pc, 2)
-        local header = ops.cellHeader(slots.readValue(frame, regs, src))
+        local header = guestops.cellHeader(slots.readValue(frame, regs, src))
         if header == 0ULL then
-            ops.fail(ctx, frame, pc, ops.INVALID)
-            return native.fail()
+            guestops.fail(ctx, frame, pc, guestops.INVALID)
+            return intrinsics.fail()
         end
-        local body = native.load64(native.pointer(header), native.fieldOffset<heap.Header>("auxPtr"))
-        slots.writeValue(frame, regs, dst, native.load64(native.pointer(body), 0))
+        local body = intrinsics.load64(intrinsics.pointer(header), intrinsics.fieldOffset<heap.Header>("auxPtr"))
+        slots.writeValue(frame, regs, dst, intrinsics.load64(intrinsics.pointer(body), 0))
     elseif opcode == EQ then
         -- Admission keeps every register operand in the window (chunkadmission).
         local dst, lhs, rhs = program.readByte(pc, 1), program.readByte(pc, 2), program.readByte(pc, 3)
@@ -109,99 +111,104 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             result = values.TRUE
         elseif left & values.TAG_MASK == values.TAG_OBJ and right & values.TAG_MASK == values.TAG_OBJ then
             -- Two objects may be equal strings, or have an __eq.
-            result = guestindex.equal(ctx, frame, pc, left, right, native.word(dst))
+            result = guestindex.equal(ctx, frame, pc, left, right, intrinsics.word(dst))
         end
         if result == guestindex.FAILED then
-            return native.fail()
+            return intrinsics.fail()
         elseif result == guestindex.CALLED then
             -- A metamethod's frame is active now.
-            local s = native.pointer(ops.state(ctx))
-            local current = native.pointer(access.active(s))
-            local currentValues = native.pointer(access.values(s, current))
-            local currentIntegers = native.pointer(access.integers(s, current))
-            local currentFloats = native.pointer(access.floats(s, current))
-            local currentPC = native.pointer(access.pc(s, current))
-            access.refresh(s, current, ctx)
-            return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            local s = intrinsics.pointer(guestops.state(ctx))
+            local current = intrinsics.pointer(frameaccess.active(s))
+            local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+            local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+            local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+            local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+            frameaccess.refresh(s, current, ctx)
+            return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
         end
         slots.writeValue(frame, regs, dst, result)
     elseif opcode == SET_CELL then
         local cell = program.readByte(pc, 1)
         local src = program.readByte(pc, 2)
         -- Admission keeps every register operand in the window (chunkadmission).
-        local header = ops.cellHeader(slots.readValue(frame, regs, cell))
+        local header = guestops.cellHeader(slots.readValue(frame, regs, cell))
         if header == 0ULL then
-            ops.fail(ctx, frame, pc, ops.INVALID)
-            return native.fail()
+            guestops.fail(ctx, frame, pc, guestops.INVALID)
+            return intrinsics.fail()
         end
         guestscope.store(ctx, header, 0ULL, slots.readValue(frame, regs, src))
         -- Admission keeps an instruction that falls through off its function's
         -- last (chunkadmission): the next one is there.
-        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+        local nextPC = intrinsics.address(pc) + guestops.INSTRUCTION_BYTES
 
-        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+        return intrinsics.dispatch(intrinsics.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == GET_UPVAL then
         local dst = program.readByte(pc, 1)
         local index = program.readSigned32(pc, 4)
-        if native.word(dst) >= native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")) or index < 0 then
-            ops.fail(ctx, frame, pc, ops.INVALID)
-            return native.fail()
-        end
-        local closure = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
-        if closure & values.TAG_MASK ~= values.TAG_OBJ then
-            ops.fail(ctx, frame, pc, ops.INVALID)
-            return native.fail()
-        end
-        local header = native.pointer(closure & values.PAYLOAD)
-        local length = native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
-        local own = native.word(index) == chunkopcodes.OWN_CLOSURE
-        if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE
-            or not own and native.word(index) + 1ULL >= length
+        if intrinsics.word(dst) >= intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("valueCount"))
+            or index < 0
         then
-            ops.fail(ctx, frame, pc, ops.INVALID)
-            return native.fail()
+            guestops.fail(ctx, frame, pc, guestops.INVALID)
+            return intrinsics.fail()
         end
-        local body = native.load64(header, native.fieldOffset<heap.Header>("auxPtr"))
+        local closure = intrinsics.load64(frame, intrinsics.fieldOffset<frames.Frame>("closureRoot"))
+        if closure & values.TAG_MASK ~= values.TAG_OBJ then
+            guestops.fail(ctx, frame, pc, guestops.INVALID)
+            return intrinsics.fail()
+        end
+        local header = intrinsics.pointer(closure & values.PAYLOAD)
+        local length = intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxLen"))
+        local own = intrinsics.word(index) == chunkopcodes.OWN_CLOSURE
+        if intrinsics.word(intrinsics.load8(header, intrinsics.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE
+            or not own and intrinsics.word(index) + 1ULL >= length
+        then
+            guestops.fail(ctx, frame, pc, guestops.INVALID)
+            return intrinsics.fail()
+        end
+        local body = intrinsics.load64(header, intrinsics.fieldOffset<heap.Header>("auxPtr"))
         local value = closure
         if not own then
-            value = native.load64(native.pointer(body), native.index((native.word(index) + 1ULL) * 8ULL))
+            value = intrinsics.load64(
+                intrinsics.pointer(body),
+                intrinsics.index((intrinsics.word(index) + 1ULL) * 8ULL)
+            )
         end
         slots.writeValue(frame, regs, dst, value)
         -- Admission keeps an instruction that falls through off its function's
         -- last (chunkadmission): the next one is there.
-        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
+        local nextPC = intrinsics.address(pc) + guestops.INSTRUCTION_BYTES
 
-        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+        return intrinsics.dispatch(intrinsics.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == GET_IDX then
         -- guestops.charge records why.
-        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
-            return native.fail()
+        if pending(ctx) and guestops.charge(ctx, frame, pc) ~= 1ULL then
+            return intrinsics.fail()
         end
         -- Admission keeps every register operand in the window (chunkadmission).
         local dst, object, key = program.readByte(pc, 1), program.readByte(pc, 2), program.readByte(pc, 3)
         local subject, keyValue = slots.readValue(frame, regs, object), slots.readValue(frame, regs, key)
         local value = guestindex.direct(ctx, pc, subject, keyValue)
         if value == guestindex.MISSING then
-            value = guestindex.read(ctx, frame, pc, subject, keyValue, native.word(dst))
+            value = guestindex.read(ctx, frame, pc, subject, keyValue, intrinsics.word(dst))
         end
         if value == guestindex.FAILED then
-            return native.fail()
+            return intrinsics.fail()
         elseif value == guestindex.CALLED then
             -- A metamethod's frame is active now.
-            local s = native.pointer(ops.state(ctx))
-            local current = native.pointer(access.active(s))
-            local currentValues = native.pointer(access.values(s, current))
-            local currentIntegers = native.pointer(access.integers(s, current))
-            local currentFloats = native.pointer(access.floats(s, current))
-            local currentPC = native.pointer(access.pc(s, current))
-            access.refresh(s, current, ctx)
-            return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            local s = intrinsics.pointer(guestops.state(ctx))
+            local current = intrinsics.pointer(frameaccess.active(s))
+            local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+            local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+            local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+            local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+            frameaccess.refresh(s, current, ctx)
+            return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
         end
         slots.writeValue(frame, regs, dst, value)
     elseif opcode == SET_IDX then
         -- guestops.charge records why.
-        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
-            return native.fail()
+        if pending(ctx) and guestops.charge(ctx, frame, pc) ~= 1ULL then
+            return intrinsics.fail()
         end
         -- Admission keeps every register operand in the window (chunkadmission).
         local object, key, src = program.readByte(pc, 1), program.readByte(pc, 2), program.readByte(pc, 3)
@@ -214,24 +221,24 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             slots.readValue(frame, regs, src)
         )
         if stored == guestindex.FAILED then
-            return native.fail()
+            return intrinsics.fail()
         elseif stored == guestindex.CALLED then
             -- A metamethod's frame is active now.
-            local s = native.pointer(ops.state(ctx))
-            local current = native.pointer(access.active(s))
-            local currentValues = native.pointer(access.values(s, current))
-            local currentIntegers = native.pointer(access.integers(s, current))
-            local currentFloats = native.pointer(access.floats(s, current))
-            local currentPC = native.pointer(access.pc(s, current))
-            access.refresh(s, current, ctx)
-            return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+            local s = intrinsics.pointer(guestops.state(ctx))
+            local current = intrinsics.pointer(frameaccess.active(s))
+            local currentValues = intrinsics.pointer(frameaccess.values(s, current))
+            local currentIntegers = intrinsics.pointer(frameaccess.integers(s, current))
+            local currentFloats = intrinsics.pointer(frameaccess.floats(s, current))
+            local currentPC = intrinsics.pointer(frameaccess.pc(s, current))
+            frameaccess.refresh(s, current, ctx)
+            return intrinsics.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
         end
     else
         -- A byte no arm takes: Invalid's handler, which records the
         -- invalid instruction.
-        ops.fail(ctx, frame, pc, ops.INVALID)
-        return native.fail()
+        guestops.fail(ctx, frame, pc, guestops.INVALID)
+        return intrinsics.fail()
     end
 
-    return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(following(pc), regs, ints, floats, ctx, frame)
 end

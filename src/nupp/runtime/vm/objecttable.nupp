@@ -1,16 +1,16 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const objecthash = require("nupp.runtime.vm.objecthash")
-const values = require("nupp.runtime.vm.values")
-const heap = require("nupp.runtime.vm.heap")
-const backing = require("nupp.runtime.vm.backing")
-const arena = require("nupp.runtime.vm.arena")
-const framedbacking = require("nupp.runtime.core.framedbacking")
+import nupp.runtime.vm.objecthash
+import nupp.runtime.vm.values
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.backing
+import nupp.runtime.vm.arena
+import nupp.runtime.core.framedbacking
+import nupp.runtime.vm.intrinsics
 
 -- One canonical probe for hash tables and record overflow. A deleted value
 -- keeps its key, so only a NIL key terminates the search. The returned bucket
 -- either holds the key or is empty; MAX means no valid bucket was available.
 export function tableProbe(table: voidptr, capacity: uint64, mask: uint64, key: uint64): uint64
-    if native.address(table) == 0ULL then
+    if intrinsics.address(table) == 0ULL then
         return 0xffffffffffffffffULL
     end
     if key == values.NIL then
@@ -33,7 +33,7 @@ export function tableProbe(table: voidptr, capacity: uint64, mask: uint64, key: 
     local bucket: uint64 = objecthash.slotHash(key) & mask
     local probes: uint64 = 0ULL
     while probes < capacity do
-        local found = native.load64(table, native.index(bucket * 16ULL))
+        local found = intrinsics.load64(table, intrinsics.index(bucket * 16ULL))
         if found == key then
             return bucket
         end
@@ -87,7 +87,7 @@ export function tableNeedsGrowth(length: uint64, capacity: uint64): uint64
 end
 
 export function tableInitialize(table: voidptr, capacity: uint64): uint64
-    if native.address(table) == 0ULL then
+    if intrinsics.address(table) == 0ULL then
         return 0xffffffffffffffffULL
     end
     if capacity < 8ULL then
@@ -103,8 +103,8 @@ export function tableInitialize(table: voidptr, capacity: uint64): uint64
     end
     local bucket: uint64 = 0ULL
     while bucket < capacity do
-        native.store64(table, native.index(bucket * 16ULL), values.NIL)
-        native.store64(table, native.index(bucket * 16ULL + 8ULL), 0ULL)
+        intrinsics.store64(table, intrinsics.index(bucket * 16ULL), values.NIL)
+        intrinsics.store64(table, intrinsics.index(bucket * 16ULL + 8ULL), 0ULL)
         bucket = bucket + 1ULL
     end
 
@@ -120,10 +120,10 @@ export function tableLiveCount(table: voidptr, order: voidptr, length: uint64, c
     if length > capacity then
         return 0xffffffffffffffffULL
     end
-    if native.address(table) == 0ULL then
+    if intrinsics.address(table) == 0ULL then
         return 0xffffffffffffffffULL
     end
-    if native.address(order) == 0ULL then
+    if intrinsics.address(order) == 0ULL then
         return 0xffffffffffffffffULL
     end
     if capacity < 8ULL then
@@ -140,14 +140,14 @@ export function tableLiveCount(table: voidptr, order: voidptr, length: uint64, c
     local index: uint64 = 0ULL
     local live: uint64 = 0ULL
     while index < length do
-        local bucket = native.word(native.load32(order, native.index(index * 4ULL))) & values.LOW_WORD
+        local bucket = intrinsics.word(intrinsics.load32(order, intrinsics.index(index * 4ULL))) & values.LOW_WORD
         if bucket >= capacity then
             return 0xffffffffffffffffULL
         end
-        if native.load64(table, native.index(bucket * 16ULL)) == values.NIL then
+        if intrinsics.load64(table, intrinsics.index(bucket * 16ULL)) == values.NIL then
             return 0xffffffffffffffffULL
         end
-        if native.load64(table, native.index(bucket * 16ULL + 8ULL)) ~= values.NIL then
+        if intrinsics.load64(table, intrinsics.index(bucket * 16ULL + 8ULL)) ~= values.NIL then
             live = live + 1ULL
         end
         index = index + 1ULL
@@ -169,16 +169,16 @@ export function tableRehash(
     targetRank: voidptr,
     targetCapacity: uint64
 ): uint64
-    if native.address(target) == 0ULL then
+    if intrinsics.address(target) == 0ULL then
         return 0xffffffffffffffffULL
     end
-    if native.address(targetOrder) == 0ULL then
+    if intrinsics.address(targetOrder) == 0ULL then
         return 0xffffffffffffffffULL
     end
-    if native.address(targetRank) == 0ULL then
+    if intrinsics.address(targetRank) == 0ULL then
         return 0xffffffffffffffffULL
     end
-    if native.address(source) == native.address(target) then
+    if intrinsics.address(source) == intrinsics.address(target) then
         return 0xffffffffffffffffULL
     end
     if targetCapacity < 8ULL then
@@ -205,7 +205,7 @@ export function tableRehash(
     end
     local index: uint64 = 0ULL
     while index < targetCapacity do
-        if native.load64(target, native.index(index * 16ULL)) ~= values.NIL then
+        if intrinsics.load64(target, intrinsics.index(index * 16ULL)) ~= values.NIL then
             return 0xffffffffffffffffULL
         end
         index = index + 1ULL
@@ -213,15 +213,15 @@ export function tableRehash(
     index = 0ULL
     local copied: uint64 = 0ULL
     while index < length do
-        local bucket = native.word(native.load32(order, native.index(index * 4ULL))) & values.LOW_WORD
-        local value = native.load64(source, native.index(bucket * 16ULL + 8ULL))
+        local bucket = intrinsics.word(intrinsics.load32(order, intrinsics.index(index * 4ULL))) & values.LOW_WORD
+        local value = intrinsics.load64(source, intrinsics.index(bucket * 16ULL + 8ULL))
         if value ~= values.NIL then
-            local key = native.load64(source, native.index(bucket * 16ULL))
+            local key = intrinsics.load64(source, intrinsics.index(bucket * 16ULL))
             local next = tableProbe(target, targetCapacity, mask, key)
-            native.store64(target, native.index(next * 16ULL), key)
-            native.store64(target, native.index(next * 16ULL + 8ULL), value)
-            native.store32(targetOrder, native.index(copied * 4ULL), native.index(next))
-            native.store32(targetRank, native.index(next * 4ULL), native.index(copied))
+            intrinsics.store64(target, intrinsics.index(next * 16ULL), key)
+            intrinsics.store64(target, intrinsics.index(next * 16ULL + 8ULL), value)
+            intrinsics.store32(targetOrder, intrinsics.index(copied * 4ULL), intrinsics.index(next))
+            intrinsics.store32(targetRank, intrinsics.index(next * 4ULL), intrinsics.index(copied))
             copied = copied + 1ULL
         end
         index = index + 1ULL
@@ -256,7 +256,7 @@ export function coredeadkeys(h: heap.Heap*, o: heap.Header*, first: uint64, last
         return
     end
     @unsafe do
-        local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
+        local t = intrinsics.pointer(intrinsics.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
         if t.hashPtr == 0ULL then
             return
         end
@@ -265,12 +265,12 @@ export function coredeadkeys(h: heap.Heap*, o: heap.Header*, first: uint64, last
         end
         local bucket = first
         while bucket < last do
-            local offset = native.index(bucket * 16ULL)
-            local key = native.load64(native.pointer(t.hashPtr), offset)
-            if native.load64(native.pointer(t.hashPtr), native.index(bucket * 16ULL + 8ULL)) == values.NIL
+            local offset = intrinsics.index(bucket * 16ULL)
+            local key = intrinsics.load64(intrinsics.pointer(t.hashPtr), offset)
+            if intrinsics.load64(intrinsics.pointer(t.hashPtr), intrinsics.index(bucket * 16ULL + 8ULL)) == values.NIL
                 and key & values.TAG_MASK == values.TAG_OBJ
             then
-                native.store64(native.pointer(t.hashPtr), offset, DEAD_KEY | (key & values.PAYLOAD))
+                intrinsics.store64(intrinsics.pointer(t.hashPtr), offset, DEAD_KEY | (key & values.PAYLOAD))
             end
             bucket = bucket + 1ULL
         end
@@ -283,7 +283,9 @@ local function corestring(key: uint64): uint64
     end
     local address = key & values.PAYLOAD
     if address == 0ULL
-        or native.word(native.load8(native.pointer(address), native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_STR
+        or intrinsics.word(
+            intrinsics.load8(intrinsics.pointer(address), intrinsics.fieldOffset<heap.Header>("kind"))
+        ) ~= heap.KIND_STR
     then
         return 0ULL
     end
@@ -292,9 +294,9 @@ local function corestring(key: uint64): uint64
 end
 
 local function corestringhash(address: uint64): uint64
-    return native.load64(
-        native.pointer(address + native.sizeOf<heap.Header>()),
-        native.fieldOffset<heap.StringBody>("hash")
+    return intrinsics.load64(
+        intrinsics.pointer(address + intrinsics.sizeOf<heap.Header>()),
+        intrinsics.fieldOffset<heap.StringBody>("hash")
     )
 end
 
@@ -319,20 +321,20 @@ local function coreequal(left: uint64, right: uint64): boolean
     if a == 0ULL or b == 0ULL then
         return false
     end
-    local length = native.load64(native.pointer(a), native.fieldOffset<heap.Header>("auxLen"))
-    if length ~= native.load64(native.pointer(b), native.fieldOffset<heap.Header>("auxLen"))
+    local length = intrinsics.load64(intrinsics.pointer(a), intrinsics.fieldOffset<heap.Header>("auxLen"))
+    if length ~= intrinsics.load64(intrinsics.pointer(b), intrinsics.fieldOffset<heap.Header>("auxLen"))
         or corestringhash(a) ~= corestringhash(b)
     then
         return false
     end
-    local bytesA = native.load64(native.pointer(a), native.fieldOffset<heap.Header>("auxPtr"))
-    local bytesB = native.load64(native.pointer(b), native.fieldOffset<heap.Header>("auxPtr"))
+    local bytesA = intrinsics.load64(intrinsics.pointer(a), intrinsics.fieldOffset<heap.Header>("auxPtr"))
+    local bytesB = intrinsics.load64(intrinsics.pointer(b), intrinsics.fieldOffset<heap.Header>("auxPtr"))
     local index: uint64 = 0ULL
     while index < length do
-        if native.load8(
-            native.pointer(bytesA),
-            native.index(index)
-        ) ~= native.load8(native.pointer(bytesB), native.index(index)) then
+        if intrinsics.load8(
+            intrinsics.pointer(bytesA),
+            intrinsics.index(index)
+        ) ~= intrinsics.load8(intrinsics.pointer(bytesB), intrinsics.index(index)) then
             return false
         end
         index = index + 1ULL
@@ -343,7 +345,7 @@ end
 
 -- Content-key variants are outside the frozen VM's raw leaf contract.
 export function coreprobe(table: voidptr, capacity: uint64, mask: uint64, key: uint64): uint64
-    if native.address(table) == 0ULL then
+    if intrinsics.address(table) == 0ULL then
         return NO_BUCKET
     end
     if key == values.NIL then
@@ -370,13 +372,13 @@ export function coreprobe(table: voidptr, capacity: uint64, mask: uint64, key: u
     -- Those probes compare words and never read the resident key's header.
     local text = corestring(key)
     if text == 0ULL
-        or native.word(native.load8(native.pointer(text), native.fieldOffset<heap.Header>("flags")))
+        or intrinsics.word(intrinsics.load8(intrinsics.pointer(text), intrinsics.fieldOffset<heap.Header>("flags")))
         & heap.F_INTERNED ~= 0ULL
     then
         local dead = DEAD_KEY | (key & values.PAYLOAD)
         local object = key & values.TAG_MASK == values.TAG_OBJ
         while probes < capacity do
-            local found = native.load64(table, native.index(bucket * 16ULL))
+            local found = intrinsics.load64(table, intrinsics.index(bucket * 16ULL))
             if found == key or found == values.NIL or object and found == dead then
                 return bucket
             end
@@ -391,7 +393,7 @@ export function coreprobe(table: voidptr, capacity: uint64, mask: uint64, key: u
     -- left, so the marker answers only when no resident key does.
     local marker = NO_BUCKET
     while probes < capacity do
-        local found = native.load64(table, native.index(bucket * 16ULL))
+        local found = intrinsics.load64(table, intrinsics.index(bucket * 16ULL))
         if found == values.NIL then
             if marker ~= NO_BUCKET then
                 return marker
@@ -421,16 +423,16 @@ export function corerehash(
     targetRank: voidptr,
     targetCapacity: uint64
 ): uint64
-    if native.address(target) == 0ULL then
+    if intrinsics.address(target) == 0ULL then
         return NO_BUCKET
     end
-    if native.address(targetOrder) == 0ULL then
+    if intrinsics.address(targetOrder) == 0ULL then
         return NO_BUCKET
     end
-    if native.address(targetRank) == 0ULL then
+    if intrinsics.address(targetRank) == 0ULL then
         return NO_BUCKET
     end
-    if native.address(source) == native.address(target) then
+    if intrinsics.address(source) == intrinsics.address(target) then
         return NO_BUCKET
     end
     if targetCapacity < 8ULL then
@@ -457,7 +459,7 @@ export function corerehash(
     end
     local index: uint64 = 0ULL
     while index < targetCapacity do
-        if native.load64(target, native.index(index * 16ULL)) ~= values.NIL then
+        if intrinsics.load64(target, intrinsics.index(index * 16ULL)) ~= values.NIL then
             return NO_BUCKET
         end
         index = index + 1ULL
@@ -465,15 +467,15 @@ export function corerehash(
     index = 0ULL
     local copied: uint64 = 0ULL
     while index < length do
-        local bucket = native.word(native.load32(order, native.index(index * 4ULL))) & values.LOW_WORD
-        local value = native.load64(source, native.index(bucket * 16ULL + 8ULL))
+        local bucket = intrinsics.word(intrinsics.load32(order, intrinsics.index(index * 4ULL))) & values.LOW_WORD
+        local value = intrinsics.load64(source, intrinsics.index(bucket * 16ULL + 8ULL))
         if value ~= values.NIL then
-            local key = native.load64(source, native.index(bucket * 16ULL))
+            local key = intrinsics.load64(source, intrinsics.index(bucket * 16ULL))
             local next = coreprobe(target, targetCapacity, mask, key)
-            native.store64(target, native.index(next * 16ULL), key)
-            native.store64(target, native.index(next * 16ULL + 8ULL), value)
-            native.store32(targetOrder, native.index(copied * 4ULL), native.index(next))
-            native.store32(targetRank, native.index(next * 4ULL), native.index(copied))
+            intrinsics.store64(target, intrinsics.index(next * 16ULL), key)
+            intrinsics.store64(target, intrinsics.index(next * 16ULL + 8ULL), value)
+            intrinsics.store32(targetOrder, intrinsics.index(copied * 4ULL), intrinsics.index(next))
+            intrinsics.store32(targetRank, intrinsics.index(next * 4ULL), intrinsics.index(copied))
             copied = copied + 1ULL
         end
         index = index + 1ULL
@@ -520,19 +522,19 @@ local function tableOwnedValid(t: heap.ValueTable*): boolean
 end
 
 local function tableOwnedTake(owner: uint64, capacity: uint64): uint64
-    local h = native.pointer(owner) as heap.Heap*
+    local h = intrinsics.pointer(owner) as heap.Heap*
     local base = backing.wordBackingTake(h, capacity * 3ULL)
     if base == 0ULL then
         return 0ULL
     end
-    if tableInitialize(native.pointer(base), capacity) ~= 0ULL then
+    if tableInitialize(intrinsics.pointer(base), capacity) ~= 0ULL then
         backing.wordBackingRelease(base)
         return 0ULL
     end
     local i: uint64 = 0ULL
     while i < capacity do
-        native.store32(native.pointer(base + capacity * 16ULL), native.index(i * 4ULL), 0)
-        native.store32(native.pointer(base + capacity * 20ULL), native.index(i * 4ULL), 0)
+        intrinsics.store32(intrinsics.pointer(base + capacity * 16ULL), intrinsics.index(i * 4ULL), 0)
+        intrinsics.store32(intrinsics.pointer(base + capacity * 20ULL), intrinsics.index(i * 4ULL), 0)
         i = i + 1ULL
     end
 
@@ -544,14 +546,14 @@ end
 local function tableOwnedGive(owner: uint64, capacity: uint64, base: uint64): nil
     if base ~= 0ULL then
         backing.wordBackingRelease(base)
-        heap.accountResize(native.pointer(owner) as heap.Heap*, capacity * 24ULL, 0ULL)
+        heap.accountResize(intrinsics.pointer(owner) as heap.Heap*, capacity * 24ULL, 0ULL)
     end
 end
 
 -- Initialization accepts a fresh empty descriptor only. Invalid extents do not
 -- write it. A backing refusal leaves a valid empty descriptor with its owner.
 export function tableOwnedInitialize(t: heap.ValueTable*, owner: heap.Heap*, wanted: uint64): uint64
-    local address = native.address(owner as voidptr)
+    local address = intrinsics.address(owner as voidptr)
     local capacity = tableCapacity(wanted)
     if address == 0ULL or (wanted ~= 0ULL and capacity == 0ULL) then
         return 1ULL
@@ -590,7 +592,7 @@ local function ownedgrow(t: heap.ValueTable*, core: boolean): uint64
         return 1ULL
     end
     @unsafe do
-        local live = tableLiveCount(native.pointer(t.ptr), native.pointer(t.order), t.length, t.capacity)
+        local live = tableLiveCount(intrinsics.pointer(t.ptr), intrinsics.pointer(t.order), t.length, t.capacity)
         if live == 0xffffffffffffffffULL then
             return 1ULL
         end
@@ -607,24 +609,24 @@ local function ownedgrow(t: heap.ValueTable*, core: boolean): uint64
         local copied: uint64 = 0ULL
         if core then
             copied = corerehash(
-                native.pointer(t.ptr),
-                native.pointer(t.order),
+                intrinsics.pointer(t.ptr),
+                intrinsics.pointer(t.order),
                 t.length,
                 t.capacity,
-                native.pointer(base),
-                native.pointer(order),
-                native.pointer(rank),
+                intrinsics.pointer(base),
+                intrinsics.pointer(order),
+                intrinsics.pointer(rank),
                 capacity
             )
         else
             copied = tableRehash(
-                native.pointer(t.ptr),
-                native.pointer(t.order),
+                intrinsics.pointer(t.ptr),
+                intrinsics.pointer(t.order),
                 t.length,
                 t.capacity,
-                native.pointer(base),
-                native.pointer(order),
-                native.pointer(rank),
+                intrinsics.pointer(base),
+                intrinsics.pointer(order),
+                intrinsics.pointer(rank),
                 capacity
             )
         end
@@ -647,10 +649,10 @@ end
 -- and owned insertion. The caller has reserved room and applied GC barriers.
 export function tableWriteEntry(t: heap.ValueTable*, key: uint64, value: uint64, bucket: uint64): nil
     @unsafe do
-        native.store64(native.pointer(t.ptr), native.index(bucket * 16ULL), key)
-        native.store64(native.pointer(t.ptr), native.index(bucket * 16ULL + 8ULL), value)
-        native.store32(native.pointer(t.order), native.index(t.length * 4ULL), native.index(bucket))
-        native.store32(native.pointer(t.rank), native.index(bucket * 4ULL), native.index(t.length))
+        intrinsics.store64(intrinsics.pointer(t.ptr), intrinsics.index(bucket * 16ULL), key)
+        intrinsics.store64(intrinsics.pointer(t.ptr), intrinsics.index(bucket * 16ULL + 8ULL), value)
+        intrinsics.store32(intrinsics.pointer(t.order), intrinsics.index(t.length * 4ULL), intrinsics.index(bucket))
+        intrinsics.store32(intrinsics.pointer(t.rank), intrinsics.index(bucket * 4ULL), intrinsics.index(t.length))
         t.length = t.length + 1ULL
     end
 end
@@ -698,7 +700,7 @@ local function allocateListedPool(borrows a: arena.Arena*, entries: uint64): uin
         return 0ULL
     end
     @unsafe do
-        return native.address(pool as voidptr)
+        return intrinsics.address(pool as voidptr)
     end
 end
 
@@ -713,15 +715,15 @@ local function listedPool(owner: uint64, entries: uint64): uint64
         class = entries >> 1ULL
     end
     @unsafe do
-        local h = native.pointer(owner) as heap.Heap*
-        local at = native.index(class * native.sizeOf<heap.ArrayPoolSlot>())
-        local address = native.load64(native.pointer(h.listedPools), at)
+        local h = intrinsics.pointer(owner) as heap.Heap*
+        local at = intrinsics.index(class * intrinsics.sizeOf<heap.ArrayPoolSlot>())
+        local address = intrinsics.load64(intrinsics.pointer(h.listedPools), at)
         if address == 0ULL then
             address = allocateListedPool(h.grayPool.arena, entries)
             if address == 0ULL then
                 return 0ULL
             end
-            native.store64(native.pointer(h.listedPools), at, address)
+            intrinsics.store64(intrinsics.pointer(h.listedPools), at, address)
         end
 
         return address
@@ -737,9 +739,9 @@ local function listedGive(owner: uint64, entries: uint64, base: uint64): nil
     local pool = listedPool(owner, entries)
     if pool ~= 0ULL then
         @unsafe do
-            local currentPool = native.pointer(pool) as arena.Pool*
-            arena.give(currentPool, native.pointer(base))
-            heap.accountResize(native.pointer(owner) as heap.Heap*, entries * 16ULL, 0ULL)
+            local currentPool = intrinsics.pointer(pool) as arena.Pool*
+            arena.give(currentPool, intrinsics.pointer(base))
+            heap.accountResize(intrinsics.pointer(owner) as heap.Heap*, entries * 16ULL, 0ULL)
         end
     end
 end
@@ -755,14 +757,14 @@ local function listedRaw(owner: uint64, entries: uint64): uint64
         return 0ULL
     end
     @unsafe do
-        local currentPool = native.pointer(pool) as arena.Pool*
+        local currentPool = intrinsics.pointer(pool) as arena.Pool*
         local raw = arena.take(currentPool)
         if raw == nil then
             return 0ULL
         end
-        heap.accountResize(native.pointer(owner) as heap.Heap*, 0ULL, entries * 16ULL)
+        heap.accountResize(intrinsics.pointer(owner) as heap.Heap*, 0ULL, entries * 16ULL)
 
-        return native.address(raw as voidptr)
+        return intrinsics.address(raw as voidptr)
     end
 end
 
@@ -773,8 +775,8 @@ local function listedTake(owner: uint64, entries: uint64): uint64
     end
     local i: uint64 = 0ULL
     while i < entries do
-        native.store64(native.pointer(base), native.index(i * 16ULL), values.NIL)
-        native.store64(native.pointer(base), native.index(i * 16ULL + 8ULL), 0ULL)
+        intrinsics.store64(intrinsics.pointer(base), intrinsics.index(i * 16ULL), values.NIL)
+        intrinsics.store64(intrinsics.pointer(base), intrinsics.index(i * 16ULL + 8ULL), 0ULL)
         i = i + 1ULL
     end
 
@@ -793,7 +795,9 @@ local function listedFind(t: heap.ValueTable*, key: uint64): uint64
         -- uninterned string's.
         local words = true
         if text ~= 0ULL then
-            local flags = native.word(native.load8(native.pointer(text), native.fieldOffset<heap.Header>("flags")))
+            local flags = intrinsics.word(
+                intrinsics.load8(intrinsics.pointer(text), intrinsics.fieldOffset<heap.Header>("flags"))
+            )
             words = flags & heap.F_INTERNED ~= 0ULL
         end
         local dead = DEAD_KEY | (key & values.PAYLOAD)
@@ -803,7 +807,7 @@ local function listedFind(t: heap.ValueTable*, key: uint64): uint64
         local marker = NO_BUCKET
         local i: uint64 = 0ULL
         while i < length do
-            local found = native.load64(native.pointer(base), native.index(i * 16ULL))
+            local found = intrinsics.load64(intrinsics.pointer(base), intrinsics.index(i * 16ULL))
             if found == key then
                 return i
             end
@@ -830,7 +834,7 @@ local function listedGrow(t: heap.ValueTable*): uint64
         local live: uint64 = 0ULL
         local i: uint64 = 0ULL
         while i < t.length do
-            if native.load64(native.pointer(old), native.index(i * 16ULL + 8ULL)) ~= values.NIL then
+            if intrinsics.load64(intrinsics.pointer(old), intrinsics.index(i * 16ULL + 8ULL)) ~= values.NIL then
                 live = live + 1ULL
             end
             i = i + 1ULL
@@ -845,11 +849,11 @@ local function listedGrow(t: heap.ValueTable*): uint64
             local kept: uint64 = 0ULL
             i = 0ULL
             while i < length do
-                local value = native.load64(native.pointer(old), native.index(i * 16ULL + 8ULL))
+                local value = intrinsics.load64(intrinsics.pointer(old), intrinsics.index(i * 16ULL + 8ULL))
                 if value ~= values.NIL then
-                    local key = native.load64(native.pointer(old), native.index(i * 16ULL))
-                    native.store64(native.pointer(base), native.index(kept * 16ULL), key)
-                    native.store64(native.pointer(base), native.index(kept * 16ULL + 8ULL), value)
+                    local key = intrinsics.load64(intrinsics.pointer(old), intrinsics.index(i * 16ULL))
+                    intrinsics.store64(intrinsics.pointer(base), intrinsics.index(kept * 16ULL), key)
+                    intrinsics.store64(intrinsics.pointer(base), intrinsics.index(kept * 16ULL + 8ULL), value)
                     kept = kept + 1ULL
                 end
                 i = i + 1ULL
@@ -877,10 +881,10 @@ local function listedGrow(t: heap.ValueTable*): uint64
         t.rank = base + capacity * 20ULL
         i = 0ULL
         while i < length do
-            local value = native.load64(native.pointer(old), native.index(i * 16ULL + 8ULL))
+            local value = intrinsics.load64(intrinsics.pointer(old), intrinsics.index(i * 16ULL + 8ULL))
             if value ~= values.NIL then
-                local key = native.load64(native.pointer(old), native.index(i * 16ULL))
-                tableWriteEntry(t, key, value, coreprobe(native.pointer(base), capacity, capacity - 1ULL, key))
+                local key = intrinsics.load64(intrinsics.pointer(old), intrinsics.index(i * 16ULL))
+                tableWriteEntry(t, key, value, coreprobe(intrinsics.pointer(base), capacity, capacity - 1ULL, key))
             end
             i = i + 1ULL
         end
@@ -895,7 +899,7 @@ export function coreinitialize(t: heap.ValueTable*, owner: heap.Heap*, wanted: u
     if wanted == 0ULL or wanted > LISTED_ENTRIES then
         return tableOwnedInitialize(t, owner, wanted)
     end
-    local address = native.address(owner as voidptr)
+    local address = intrinsics.address(owner as voidptr)
     if address == 0ULL then
         return 1ULL
     end
@@ -929,11 +933,11 @@ local function listedInsert(t: heap.ValueTable*, key: uint64, value: uint64): ui
     @unsafe do
         local position = listedFind(t, key)
         if position ~= NO_BUCKET then
-            local entry = native.pointer(t.ptr + position * 16ULL)
-            if value ~= values.NIL and native.load64(entry, 0) & 0xffff000000000000ULL == DEAD_KEY then
-                native.store64(entry, 0, key)
+            local entry = intrinsics.pointer(t.ptr + position * 16ULL)
+            if value ~= values.NIL and intrinsics.load64(entry, 0) & 0xffff000000000000ULL == DEAD_KEY then
+                intrinsics.store64(entry, 0, key)
             end
-            native.store64(entry, 8, value)
+            intrinsics.store64(entry, 8, value)
             return 0ULL
         end
         if value == values.NIL then
@@ -945,7 +949,7 @@ local function listedInsert(t: heap.ValueTable*, key: uint64, value: uint64): ui
                 return status
             end
             if not listed(t) then
-                local bucket = coreprobe(native.pointer(t.ptr), t.capacity, t.mask, key)
+                local bucket = coreprobe(intrinsics.pointer(t.ptr), t.capacity, t.mask, key)
                 if bucket == NO_BUCKET then
                     return 1ULL
                 end
@@ -953,9 +957,9 @@ local function listedInsert(t: heap.ValueTable*, key: uint64, value: uint64): ui
                 return 0ULL
             end
         end
-        local entry = native.pointer(t.ptr + t.length * 16ULL)
-        native.store64(entry, 0, key)
-        native.store64(entry, 8, value)
+        local entry = intrinsics.pointer(t.ptr + t.length * 16ULL)
+        intrinsics.store64(entry, 0, key)
+        intrinsics.store64(entry, 8, value)
         t.length = t.length + 1ULL
         return 0ULL
     end
@@ -988,16 +992,16 @@ local function ownedinsert(t: heap.ValueTable*, key: uint64, value: uint64, core
         return 0ULL
     end
     @unsafe do
-        local bucket = ownedprobe(native.pointer(t.ptr), t.capacity, t.mask, key, core)
+        local bucket = ownedprobe(intrinsics.pointer(t.ptr), t.capacity, t.mask, key, core)
         if bucket ~= 0xffffffffffffffffULL then
-            local resident = native.load64(native.pointer(t.ptr), native.index(bucket * 16ULL))
+            local resident = intrinsics.load64(intrinsics.pointer(t.ptr), intrinsics.index(bucket * 16ULL))
             if ownedequal(resident, key, core) then
                 -- A dead identity match becomes traceable before publication.
                 -- Live replacements keep their original resident key and rank.
                 if core and value ~= values.NIL and resident & 0xffff000000000000ULL == DEAD_KEY then
-                    native.store64(native.pointer(t.ptr), native.index(bucket * 16ULL), key)
+                    intrinsics.store64(intrinsics.pointer(t.ptr), intrinsics.index(bucket * 16ULL), key)
                 end
-                native.store64(native.pointer(t.ptr), native.index(bucket * 16ULL + 8ULL), value)
+                intrinsics.store64(intrinsics.pointer(t.ptr), intrinsics.index(bucket * 16ULL + 8ULL), value)
                 return 0ULL
             end
         end
@@ -1009,7 +1013,7 @@ local function ownedinsert(t: heap.ValueTable*, key: uint64, value: uint64, core
             if status ~= 0ULL then
                 return status
             end
-            bucket = ownedprobe(native.pointer(t.ptr), t.capacity, t.mask, key, core)
+            bucket = ownedprobe(intrinsics.pointer(t.ptr), t.capacity, t.mask, key, core)
         end
         if bucket == 0xffffffffffffffffULL then
             return 1ULL
@@ -1023,18 +1027,20 @@ local function ownedgetslot(t: heap.ValueTable*, key: uint64, core: boolean): ui
     @unsafe do
         if core and listed(t) then
             local position = listedFind(t, key)
-            if position == NO_BUCKET or native.load64(native.pointer(t.ptr + position * 16ULL), 8) == values.NIL then
+            if position == NO_BUCKET
+                or intrinsics.load64(intrinsics.pointer(t.ptr + position * 16ULL), 8) == values.NIL
+            then
                 return 0ULL
             end
             return t.ptr + position * 16ULL + 8ULL
         end
-        local bucket = ownedprobe(native.pointer(t.ptr), t.capacity, t.mask, key, core)
+        local bucket = ownedprobe(intrinsics.pointer(t.ptr), t.capacity, t.mask, key, core)
         if bucket == 0xffffffffffffffffULL then
             return 0ULL
         end
         local address = t.ptr + bucket * 16ULL
-        if not ownedequal(native.load64(native.pointer(address), 0), key, core)
-            or native.load64(native.pointer(address), 8) == values.NIL
+        if not ownedequal(intrinsics.load64(intrinsics.pointer(address), 0), key, core)
+            or intrinsics.load64(intrinsics.pointer(address), 8) == values.NIL
         then
             return 0ULL
         end
@@ -1051,7 +1057,9 @@ export function tableOwnedEntryBucket(t: heap.ValueTable*, position: uint64): ui
         if listed(t) then
             return position
         end
-        local bucket = native.word(native.load32(native.pointer(t.order), native.index(position * 4ULL)))
+        local bucket = intrinsics.word(
+            intrinsics.load32(intrinsics.pointer(t.order), intrinsics.index(position * 4ULL))
+        )
             & values.LOW_WORD
         if bucket >= t.capacity then
             return 0xffffffffffffffffULL
@@ -1065,14 +1073,19 @@ local function ownedposition(t: heap.ValueTable*, key: uint64, core: boolean): u
         if core and listed(t) then
             return listedFind(t, key)
         end
-        local bucket = ownedprobe(native.pointer(t.ptr), t.capacity, t.mask, key, core)
+        local bucket = ownedprobe(intrinsics.pointer(t.ptr), t.capacity, t.mask, key, core)
         if bucket == 0xffffffffffffffffULL then
             return bucket
         end
-        if not ownedequal(native.load64(native.pointer(t.ptr), native.index(bucket * 16ULL)), key, core) then
+        if not ownedequal(
+            intrinsics.load64(intrinsics.pointer(t.ptr), intrinsics.index(bucket * 16ULL)),
+            key,
+            core
+        ) then
             return 0xffffffffffffffffULL
         end
-        return native.word(native.load32(native.pointer(t.rank), native.index(bucket * 4ULL))) & values.LOW_WORD
+        return intrinsics.word(intrinsics.load32(intrinsics.pointer(t.rank), intrinsics.index(bucket * 4ULL)))
+            & values.LOW_WORD
     end
 end
 
@@ -1084,7 +1097,7 @@ export function tableOwnedNextPosition(t: heap.ValueTable*, start: uint64): uint
             if bucket == 0xffffffffffffffffULL then
                 return bucket
             end
-            if native.load64(native.pointer(t.ptr), native.index(bucket * 16ULL + 8ULL)) ~= values.NIL then
+            if intrinsics.load64(intrinsics.pointer(t.ptr), intrinsics.index(bucket * 16ULL + 8ULL)) ~= values.NIL then
                 return position
             end
             position = position + 1ULL
@@ -1167,11 +1180,13 @@ export function coregetvalue(t: heap.ValueTable*, key: uint64): uint64
             if position == NO_BUCKET then
                 return values.NIL
             end
-            return native.load64(native.pointer(t.ptr + position * 16ULL), 8)
+            return intrinsics.load64(intrinsics.pointer(t.ptr + position * 16ULL), 8)
         end
         local text = corestring(key)
         if text ~= 0ULL
-            and native.word(native.load8(native.pointer(text), native.fieldOffset<heap.Header>("flags")))
+            and intrinsics.word(
+                intrinsics.load8(intrinsics.pointer(text), intrinsics.fieldOffset<heap.Header>("flags"))
+            )
             & heap.F_INTERNED == 0ULL
         then
             local slot = ownedgetslot(t, key, true)
@@ -1179,7 +1194,7 @@ export function coregetvalue(t: heap.ValueTable*, key: uint64): uint64
                 return values.NIL
             end
 
-            return native.load64(native.pointer(slot), 0)
+            return intrinsics.load64(intrinsics.pointer(slot), 0)
         end
         local base = t.ptr
         local mask = t.mask
@@ -1192,9 +1207,9 @@ export function coregetvalue(t: heap.ValueTable*, key: uint64): uint64
         local probes: uint64 = 0ULL
         while probes < t.capacity do
             local entry = base + bucket * 16ULL
-            local found = native.load64(native.pointer(entry), 0)
+            local found = intrinsics.load64(intrinsics.pointer(entry), 0)
             if found == key then
-                return native.load64(native.pointer(entry), 8)
+                return intrinsics.load64(intrinsics.pointer(entry), 8)
             end
             if found == values.NIL then
                 return values.NIL
@@ -1222,26 +1237,26 @@ export function corereplace(t: heap.ValueTable*, copy: voidptr): boolean
     @unsafe do
         local index: uint64 = 0ULL
         while index < t.length do
-            local entry = native.pointer(t.ptr + tableOwnedEntryBucket(t, index) * 16ULL)
-            native.store64(copy, native.index(index * 16ULL), native.load64(entry, 0))
-            native.store64(copy, native.index(index * 16ULL + 8ULL), native.load64(entry, 8))
+            local entry = intrinsics.pointer(t.ptr + tableOwnedEntryBucket(t, index) * 16ULL)
+            intrinsics.store64(copy, intrinsics.index(index * 16ULL), intrinsics.load64(entry, 0))
+            intrinsics.store64(copy, intrinsics.index(index * 16ULL + 8ULL), intrinsics.load64(entry, 8))
             index = index + 1ULL
         end
         local count = t.length
-        if count * 4ULL > t.capacity * 3ULL or tableInitialize(native.pointer(t.ptr), t.capacity) ~= 0ULL then
+        if count * 4ULL > t.capacity * 3ULL or tableInitialize(intrinsics.pointer(t.ptr), t.capacity) ~= 0ULL then
             return false
         end
         t.length = 0ULL
         index = 0ULL
         while index < count do
-            local key = native.load64(copy, native.index(index * 16ULL))
-            local bucket = coreprobe(native.pointer(t.ptr), t.capacity, t.mask, key)
+            local key = intrinsics.load64(copy, intrinsics.index(index * 16ULL))
+            local bucket = coreprobe(intrinsics.pointer(t.ptr), t.capacity, t.mask, key)
             if bucket == NO_BUCKET
-                or native.load64(native.pointer(t.ptr), native.index(bucket * 16ULL)) ~= values.NIL
+                or intrinsics.load64(intrinsics.pointer(t.ptr), intrinsics.index(bucket * 16ULL)) ~= values.NIL
             then
                 return false
             end
-            tableWriteEntry(t, key, native.load64(copy, native.index(index * 16ULL + 8ULL)), bucket)
+            tableWriteEntry(t, key, intrinsics.load64(copy, intrinsics.index(index * 16ULL + 8ULL)), bucket)
             index = index + 1ULL
         end
 
@@ -1259,6 +1274,6 @@ export function corebucket(t: heap.ValueTable*, key: uint64): uint64
         if listed(t) then
             return listedFind(t, key)
         end
-        return coreprobe(native.pointer(t.ptr), t.capacity, t.mask, key)
+        return coreprobe(intrinsics.pointer(t.ptr), t.capacity, t.mask, key)
     end
 end

@@ -352,7 +352,6 @@ end
 
 --- What every unit's program declares, after `say` and `log`.
 export const PROLOGUE = [[
-
 cdef function labs(n: int64): int64
 cdef function strlen(s: cstring): uint64
 
@@ -368,16 +367,17 @@ end
 
 local record Twice is Scaler
     by: int64
+end
 
-    function scale(self, n: int64): int64
-        return n * self.by
-    end
+function Twice.scale(self, n: int64): int64
+    return n * self.by
 end
 
 local record Turned is Scaler
-    function scale(self, n: int64): int64
-        return n * -3
-    end
+end
+
+function Turned.scale(self, n: int64): int64
+    return n * -3
 end
 
 local twice: Scaler = Twice(by = 2)

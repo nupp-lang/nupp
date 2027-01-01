@@ -1,6 +1,7 @@
 -- The bytes a save is kept as (nupp.runtime.compactsave): the snapshot codec's
 -- graph encoded small, and the same graph again from those bytes.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local saves: any = loader("nupp.runtime.compactsave")
 local host: any = loader("nupp.vm.snapshot")
@@ -24,8 +25,8 @@ end
 
 local function returns(value: any): nil
     local graph = graphOf(value)
-    test.eq(saves.decode(saves.encode(graph)), graph)
-    test.eq(saves.unpack(saves.pack(graph)), graph)
+    assert.eq(saves.decode(saves.encode(graph)), graph)
+    assert.eq(saves.unpack(saves.pack(graph)), graph)
 end
 
 local function actors(count: integer): {Actor}
@@ -113,7 +114,7 @@ local function typedObjects(): (any, {[any]: any})
             functionId = |value: any| -> held[value] ~= nil and -3 or nil,
             capture = |value: any, slot: integer| -> held[value][slot],
             newObject = function(id: integer, size: integer): any
-                test.eq(id, -3)
+                assert.eq(id, -3)
 
                 local function made(): integer
                     return size
@@ -142,20 +143,20 @@ function M.aTypedObjectKeepsItsReferencesAndItsNumbers(): nil
     held[inner] = {[0] = 0, [-1] = numbers}
     held[outer] = {[0] = 2, "name", inner, [-1] = ""}
     local graph = codec.encode({outer, inner}, false, options)
-    test.eq(saves.decode(saves.encode(graph)), graph)
+    assert.eq(saves.decode(saves.encode(graph)), graph)
 
     local list = codec.decode(graph, options)
     local object, number = held[list[1]], held[list[2]]
-    test.eq(object[1], "name")
-    test.eq(object[2], list[2], "both name one object")
-    test.eq(object[-1], "")
-    test.eq(number[0], 0)
-    test.eq(number[-1], numbers)
-    test.eq(list[1](), 2)
-    test.eq(list[2](), 3 << 24)
+    assert.eq(object[1], "name")
+    assert.eq(object[2], list[2], "both name one object")
+    assert.eq(object[-1], "")
+    assert.eq(number[0], 0)
+    assert.eq(number[-1], numbers)
+    assert.eq(list[1](), 2)
+    assert.eq(list[2](), 3 << 24)
 
     local base = loader("nupp.runtime.basedsave")
-    test(base.baseOf(graph) ~= nil, "a base reads one")
+    assert(base.baseOf(graph) ~= nil, "a base reads one")
 end
 
 function M.numericStorageReturnsAndItsIntegersAreAColumn(): nil

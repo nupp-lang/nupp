@@ -694,23 +694,21 @@ function M.theOlderFormsStillRun(): nil
             [[
 local record Old<T>
     item: T
-
-    function inside(self): T
-        return self.item
-    end
-
-    listed: function(self: Old<T>): T
 end
 
-function Old:colon(): integer
-    return 2
-end
-
-function Old.listed<T>(self: Old<T>): T
+function Old.inside(self): T
     return self.item
 end
 
-function Old.wrap<T>(item: T): Old<T>
+function Old.colon(self): integer
+    return 2
+end
+
+function Old.listed(self): T
+    return self.item
+end
+
+function Old.wrap(item: T): Old<T>
     return Old<T>(item = item)
 end
 

@@ -1042,6 +1042,11 @@ export record Checker
     --- its body, and returns whether that changed it.
     preclaimAffine: function(stat: any, n: any): boolean
 
+    --- Refuses each store of an owner in a constructor's field that a loop or a `goto`
+    --- comes back to. For the body of a constructor written after its type's block,
+    --- whose stores are known only once that body is checked.
+    refuseRepeatedConstructorStores: function(body: any)
+
     --- Checks a record, interface, struct or alias declaration.
     checkTypedecl: function(stat: any)
 

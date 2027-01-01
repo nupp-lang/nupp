@@ -138,10 +138,22 @@ export function pathBound(c: state.Checker, name: string): string?
     return path
 end
 
+-- The libraries every file has in scope without importing them. None is a module of
+-- its own, so an import of one would bind the name to nothing and hide the library.
+local BUILT_IN: {
+    [string]: boolean
+} = {coroutine = true, debug = true, io = true, math = true, os = true, string = true, table = true,}
+
 -- Whether any module lies below `path`.
 local function hasChildren(c: state.Checker, path: string): boolean
     local prefix = path .. "."
-    local registry = c.env and c.env.ensureProjectIndex and c.env.ensureProjectIndex(c.env)
+    -- A session answers for the project one path at a time, so the importer depends
+    -- on this answer alone and not on every file the project holds.
+    local asked = c.env and c.env.projectModuleChildren
+    if asked ~= nil and asked(c.env, path) then
+        return true
+    end
+    local registry = asked == nil and c.env and c.env.ensureProjectIndex and c.env.ensureProjectIndex(c.env) or nil
     for _, modules in ipairs({registry and registry.modules or {}, c.env and c.env.bundled or {}}) do
         for name, known in pairs(modules as any) do
             if known and name:sub(1, #prefix) == prefix then
@@ -171,8 +183,33 @@ export function settle(c: state.Checker, stat: any): boolean
         return false
     end
     local path = pathOf(stat)
+    local here = c.result.moduleName or c.result.declaredModuleName
+    if not stat.pattern and here ~= nil and path == here then
+        -- Loading the module would load it again, without end where each load is a
+        -- new copy.
+        c.diag(
+            "NUPP2167",
+            stat.importPath[1],
+            ("`%s` is this module, and a module does not import itself"):format(path),
+            nil,
+            {
+                help = "import the module below it that is meant, by its whole path, or name what this file declares as it is"
+            }
+        )
+        stat.importRefused = true
+
+        return true
+    end
     if env.resolveModule(env, path) or env.findModulePath(env, path) then
         return false
+    end
+    if BUILT_IN[path] then
+        c.diag("NUPP2167", stat.importPath[1], ("`%s` is always in scope and is not imported"):format(path), nil, {
+            help = ("delete the import and use `%s` as it is; import a module below it by its whole path"):format(path)
+        })
+        stat.importRefused = true
+
+        return true
     end
     if not stat.pattern and hasChildren(c, path) then
         stat.namespaceOnly = true

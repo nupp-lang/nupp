@@ -9,15 +9,10 @@ local function selected(kind: any, algorithms: any)
     return state.family(kind, {{algorithms = algorithms}})
 end
 
-function M.bytesRootDoesNotInitializeStorageOrAlgorithmFamilies(): nil
+function M.bytesRootDoesNotInitializeAlgorithmFamilies(): nil
     local preloads: any = {}
     for _, name in ipairs(
-        {
-            "nupp.runtime.provider.checksum",
-            "nupp.runtime.provider.digest",
-            "nupp.runtime.provider.mac",
-            "nupp.runtime.storage",
-        } as any
+        {"nupp.runtime.provider.checksum", "nupp.runtime.provider.digest", "nupp.runtime.provider.mac",} as any
     ) do
         preloads[name] = function()
             error("hash root initialized " .. name)

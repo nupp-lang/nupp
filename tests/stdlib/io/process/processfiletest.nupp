@@ -1,6 +1,7 @@
+import assert
+
 local loader: any = require
 local file: any = loader("io.internal.fileformat")
-local testAssert = require("assert")
 local rawtmpfile: any = (io as any).tmpfile
 local M = {}
 
@@ -29,19 +30,19 @@ local function child(text: any, limit: any)
 end
 
 local function same(expected: any, actual: any)
-    testAssert.eq(actual.n, expected.n)
+    assert.eq(actual.n, expected.n)
     for index = 1, expected.n do
         if type(expected[index]) == "number" and expected[index] ~= expected[index] then
-            testAssert.eq(actual[index] ~= actual[index], true)
+            assert.eq(actual[index] ~= actual[index], true)
         else
-            testAssert.eq(actual[index], expected[index])
+            assert.eq(actual[index], expected[index])
         end
     end
 end
 
 -- The reference is the host's own Lua file, which needs `io.tmpfile`.
 local function reference(text: any, action: any)
-    testAssert.suite.requirecapability("io.tmpfile", rawtmpfile ~= nil)
+    assert.suite.requirecapability("io.tmpfile", rawtmpfile ~= nil)
     local raw: any = assert(rawtmpfile())
     assert(raw:write(text))
     assert(raw:seek("set"))
@@ -141,14 +142,14 @@ end
 
 function M.linesKeepFormatsResultsAndSharedStreamCursor(): nil
     local value = child("head\n12 foo\n34 bar\n")
-    testAssert.eq(file.read(value), "head")
+    assert.eq(file.read(value), "head")
     local nextline = file.lines(value, "*n", "*l")
     same({n = 2, 12, " foo"}, packed(nextline()))
     same({n = 2, 34, " bar"}, packed(nextline()))
     same({n = 1}, packed(nextline()))
     local retained = child("line\nremainder")
-    testAssert.eq(file.lines(retained)(), "line")
-    testAssert.eq(retained.stdout:read(99), "remainder")
+    assert.eq(file.lines(retained)(), "line")
+    assert.eq(retained.stdout:read(99), "remainder")
 end
 
 function M.writeForwardsAllArgumentsAndReturnsTheProcess(): nil
@@ -163,10 +164,10 @@ function M.writeForwardsAllArgumentsAndReturnsTheProcess(): nil
         return true
     end
 
-    testAssert.eq(file.write(value, "a", 12, "b", 0.25), value)
-    testAssert.eq(table.concat(output), "a12b0.25")
-    testAssert.eq(file.write(value), value)
-    testAssert.eq(file.flush(value), true)
+    assert.eq(file.write(value, "a", 12, "b", 0.25), value)
+    assert.eq(table.concat(output), "a12b0.25")
+    assert.eq(file.write(value), value)
+    assert.eq(file.flush(value), true)
     function value.stdin:write()
         return false, "broken pipe"
     end
@@ -192,32 +193,32 @@ function M.bufferModesFlushOnlyAtTheirConfiguredBoundaries(): nil
     end
 
     local value: any = {state = {reaped = false}, stdin = output}
-    testAssert.eq(file.write(value, "ab"), value)
-    testAssert.eq(#sent, 0)
-    testAssert.eq(file.write(value, "cdefgh"), value)
-    testAssert.eq(table.concat(sent), "abcdefgh")
-    testAssert.eq(file.write(value, "ij"), value)
-    testAssert.eq(table.concat(sent), "abcdefgh")
-    testAssert.eq(file.setvbuf(value, "line", 32), true)
-    testAssert.eq(table.concat(sent), "abcdefghij")
-    testAssert.eq(file.write(value, "one\ntail"), value)
-    testAssert.eq(sent[#sent], "one\n")
-    testAssert.eq(output.filepending, "tail")
-    testAssert.eq(file.write(value, " next\nlast"), value)
-    testAssert.eq(sent[#sent], "tail next\n")
-    testAssert.eq(output.filepending, "last")
-    testAssert.eq(output:write(" direct"), true)
-    testAssert.eq(sent[#sent], "last direct")
-    testAssert.eq(output.filepending, "")
-    testAssert.eq(file.setvbuf(value, "no"), true)
-    testAssert.eq(file.write(value, "now"), value)
-    testAssert.eq(sent[#sent], "now")
-    testAssert.eq(file.setvbuf(value, "full", 8), true)
-    testAssert.eq(file.write(value, "end"), value)
-    testAssert.eq(output.filepending, "end")
-    testAssert.eq(file.flush(value), true)
-    testAssert.eq(sent[#sent], "end")
-    testAssert.eq(output.filepending, "")
+    assert.eq(file.write(value, "ab"), value)
+    assert.eq(#sent, 0)
+    assert.eq(file.write(value, "cdefgh"), value)
+    assert.eq(table.concat(sent), "abcdefgh")
+    assert.eq(file.write(value, "ij"), value)
+    assert.eq(table.concat(sent), "abcdefgh")
+    assert.eq(file.setvbuf(value, "line", 32), true)
+    assert.eq(table.concat(sent), "abcdefghij")
+    assert.eq(file.write(value, "one\ntail"), value)
+    assert.eq(sent[#sent], "one\n")
+    assert.eq(output.filepending, "tail")
+    assert.eq(file.write(value, " next\nlast"), value)
+    assert.eq(sent[#sent], "tail next\n")
+    assert.eq(output.filepending, "last")
+    assert.eq(output:write(" direct"), true)
+    assert.eq(sent[#sent], "last direct")
+    assert.eq(output.filepending, "")
+    assert.eq(file.setvbuf(value, "no"), true)
+    assert.eq(file.write(value, "now"), value)
+    assert.eq(sent[#sent], "now")
+    assert.eq(file.setvbuf(value, "full", 8), true)
+    assert.eq(file.write(value, "end"), value)
+    assert.eq(output.filepending, "end")
+    assert.eq(file.flush(value), true)
+    assert.eq(sent[#sent], "end")
+    assert.eq(output.filepending, "")
 end
 
 function M.bufferedWritesRejectClosedOrGoneStdinImmediately(): nil
@@ -241,7 +242,7 @@ function M.bufferedWritesRejectClosedOrGoneStdinImmediately(): nil
         local value: any = {state = {reaped = false}, stdin = output}
         same({n = 2, nil, state.reason}, packed(file.write(value, "small")))
         same({n = 2, nil, state.reason}, packed(file.write(value)))
-        testAssert.eq(output.filepending, "retained")
+        assert.eq(output.filepending, "retained")
     end
 end
 
@@ -250,7 +251,7 @@ function M.drainPreservesDataBufferedWhileTheUnderlyingWriteSuspends(): nil
     local paused = false
     local output: any = {filepending = "", filemode = "line", filesize = 8192}
     function output:write(bytes: any)
-        testAssert.eq(self.filepending, "")
+        assert.eq(self.filepending, "")
         sent[#sent + 1] = bytes
         if not paused then
             paused = true
@@ -265,15 +266,15 @@ function M.drainPreservesDataBufferedWhileTheUnderlyingWriteSuspends(): nil
         return file.write(value, "prefix\noriginal tail")
     end)
     same({n = 2, true, "writing"}, packed(coroutine.resume(writing)))
-    testAssert.eq(sent[1], "prefix\n")
-    testAssert.eq(file.write(value, " later tail"), value)
-    testAssert.eq(output.filepending, " later tail")
+    assert.eq(sent[1], "prefix\n")
+    assert.eq(file.write(value, " later tail"), value)
+    assert.eq(output.filepending, " later tail")
     same({n = 2, true, value}, packed(coroutine.resume(writing)))
-    testAssert.eq(coroutine.status(writing), "dead")
-    testAssert.eq(output.filepending, "original tail later tail")
-    testAssert.eq(file.write(value, "\n"), value)
-    testAssert.eq(sent[2], "original tail later tail\n")
-    testAssert.eq(output.filepending, "")
+    assert.eq(coroutine.status(writing), "dead")
+    assert.eq(output.filepending, "original tail later tail")
+    assert.eq(file.write(value, "\n"), value)
+    assert.eq(sent[2], "original tail later tail\n")
+    assert.eq(output.filepending, "")
 end
 
 local function textchild(text: any, limit: any)
@@ -292,48 +293,48 @@ function M.windowsTextReadsTranslateSplitCrlfAndPreserveLoneCarriageReturns(): n
     local reads = 0
     function available.stdout:read()
         reads += 1
-        testAssert.eq(reads, 1)
+        assert.eq(reads, 1)
         return "available\r\n"
     end
 
-    testAssert.eq(file.read(available), "available")
-    testAssert.eq(reads, 1)
+    assert.eq(file.read(available), "available")
+    assert.eq(reads, 1)
     local binary = child("one\r\n\026two\r")
     same({n = 2, "one\r\n", "\026two\r"}, packed(file.read(binary, "*L", "*a")))
 end
 
 function M.windowsTextLookaheadRestoresPhysicalBytesToTheSharedReader(): nil
     local zero = textchild("\r\nraw", 1)
-    testAssert.eq(file.read(zero, 0), "")
-    testAssert.eq(zero.stdout.pending, "\r\nraw")
+    assert.eq(file.read(zero, 0), "")
+    assert.eq(zero.stdout.pending, "\r\nraw")
     local line = textchild("line\r\nraw\r\ntail")
-    testAssert.eq(file.read(line, "*L"), "line\n")
-    testAssert.eq(line.stdout:read(99), "raw\r\ntail")
+    assert.eq(file.read(line, "*L"), "line\n")
+    assert.eq(line.stdout:read(99), "raw\r\ntail")
     local number = textchild("12e+\r\nraw")
-    testAssert.eq(file.read(number, "*n"), 12)
-    testAssert.eq(number.stdout:read(99), "e+\r\nraw")
+    assert.eq(file.read(number, "*n"), 12)
+    assert.eq(number.stdout:read(99), "e+\r\nraw")
     local counted = textchild("\r\nraw")
-    testAssert.eq(file.read(counted, 1), "\n")
-    testAssert.eq(counted.stdout:read(99), "raw")
+    assert.eq(file.read(counted, 1), "\n")
+    assert.eq(counted.stdout:read(99), "raw")
 end
 
 function M.windowsTextCtrlZStopsFormattedReadsWithoutHidingRawRemainder(): nil
     local value = textchild("first\r\nlast\026raw\r\n")
-    testAssert.eq(file.read(value), "first")
-    testAssert.eq(file.read(value), "last")
-    testAssert.eq(file.read(value), nil)
-    testAssert.eq(file.read(value, 0), nil)
-    testAssert.eq(file.read(value, "*a"), "")
-    testAssert.eq(value.stdout:read(99), "raw\r\n")
+    assert.eq(file.read(value), "first")
+    assert.eq(file.read(value), "last")
+    assert.eq(file.read(value), nil)
+    assert.eq(file.read(value, 0), nil)
+    assert.eq(file.read(value, "*a"), "")
+    assert.eq(value.stdout:read(99), "raw\r\n")
     local number = textchild("12e\026tail")
-    testAssert.eq(file.read(number, "*n"), 12)
-    testAssert.eq(number.state.filetexteof, false)
-    testAssert.eq(file.read(number), "e")
-    testAssert.eq(file.read(number), nil)
-    testAssert.eq(number.stdout:read(99), "tail")
+    assert.eq(file.read(number, "*n"), 12)
+    assert.eq(number.state.filetexteof, false)
+    assert.eq(file.read(number), "e")
+    assert.eq(file.read(number), nil)
+    assert.eq(number.stdout:read(99), "tail")
     local raw = textchild("12e\026tail")
-    testAssert.eq(file.read(raw, "*n"), 12)
-    testAssert.eq(raw.stdout:read(99), "e\026tail")
+    assert.eq(file.read(raw, "*n"), 12)
+    assert.eq(raw.stdout:read(99), "e\026tail")
 end
 
 function M.windowsTextWritesTranslateNewlinesOnlyForTheFileView(): nil
@@ -345,13 +346,13 @@ function M.windowsTextWritesTranslateNewlinesOnlyForTheFileView(): nil
     end
 
     local value: any = {state = {reaped = false, filetext = true}, stdin = output}
-    testAssert.eq(file.write(value, "one\ntwo\r\n", 12), value)
-    testAssert.eq(table.concat(sent), "one\r\ntwo\r\r\n12")
-    testAssert.eq(output:write("raw\n"), true)
-    testAssert.eq(sent[#sent], "raw\n")
+    assert.eq(file.write(value, "one\ntwo\r\n", 12), value)
+    assert.eq(table.concat(sent), "one\r\ntwo\r\r\n12")
+    assert.eq(output:write("raw\n"), true)
+    assert.eq(sent[#sent], "raw\n")
     value.state.filetext = false
-    testAssert.eq(file.write(value, "binary\n"), value)
-    testAssert.eq(sent[#sent], "binary\n")
+    assert.eq(file.write(value, "binary\n"), value)
+    assert.eq(sent[#sent], "binary\n")
 end
 
 function M.fileErrorsAndClosedStateArePreserved(): nil
@@ -361,19 +362,19 @@ function M.fileErrorsAndClosedStateArePreserved(): nil
     end
 
     same({n = 2, nil, "read failed"}, packed(file.read(value)))
-    testAssert.eq(pcall(file.lines(value) as any), false)
-    testAssert.eq(file.seek(value), nil)
+    assert.eq(pcall(file.lines(value) as any), false)
+    assert.eq(file.seek(value), nil)
     for _, mode in ipairs({"no", "full", "line"}) do
-        testAssert.eq(file.setvbuf(value, mode, 0), true)
+        assert.eq(file.setvbuf(value, mode, 0), true)
     end
-    testAssert.eq(pcall(file.setvbuf, value, "invalid"), false)
-    testAssert.eq(pcall(file.read, value, "*invalid"), false)
+    assert.eq(pcall(file.setvbuf, value, "invalid"), false)
+    assert.eq(pcall(file.read, value, "*invalid"), false)
     value.stdin = {
         write = function()
             return true
         end
     }
-    testAssert.eq(pcall(file.write, value, {}), false)
+    assert.eq(pcall(file.write, value, {}), false)
     value.state.reaped = true
     for _, action in ipairs(
         {
@@ -398,24 +399,24 @@ function M.fileErrorsAndClosedStateArePreserved(): nil
         } as any
     ) do
         local ok, reason = pcall(action)
-        testAssert.eq(ok, false)
-        testAssert.eq(tostring(reason):find("closed file", 1, true) ~= nil, true)
+        assert.eq(ok, false)
+        assert.eq(tostring(reason):find("closed file", 1, true) ~= nil, true)
     end
 end
 
 function M.windowsTextEmptyRollbackPreservesThePhysicalEofBoundary(): nil
     local value = child("line\r\n\026tail")
     value.state.filetext = true
-    testAssert.eq(file.read(value, "*l"), "line")
-    testAssert.eq(value.stdout:read(99), "\026tail")
+    assert.eq(file.read(value, "*l"), "line")
+    assert.eq(value.stdout:read(99), "\026tail")
     local numeric = child("12\026tail")
     numeric.state.filetext = true
-    testAssert.eq(file.read(numeric, "*n"), 12)
-    testAssert.eq(numeric.stdout:read(99), "\026tail")
+    assert.eq(file.read(numeric, "*n"), 12)
+    assert.eq(numeric.stdout:read(99), "\026tail")
     local consumed = child("all\026tail")
     consumed.state.filetext = true
     same({n = 2, "all", nil}, packed(file.read(consumed, "*a", "*n")))
-    testAssert.eq(consumed.stdout:read(99), "tail")
+    assert.eq(consumed.stdout:read(99), "tail")
 end
 
 return M

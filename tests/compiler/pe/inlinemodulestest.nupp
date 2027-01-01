@@ -3,7 +3,8 @@
 -- body its module's interface names.
 import tests.helpers.places
 
-local test = require("assert")
+import assert
+
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("nupp.compiler.check")
@@ -59,7 +60,7 @@ local function checked(sources: any): ...any
     for index, source in ipairs(sources) do
         local path = "=" .. source[1] .. ".nupp"
         local parsed = parser.parse(source[2], path)
-        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
+        assert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
         local diagnostics, moduleType = checker.check(parsed, path, env, {
             moduleName = source[1],
             strict = false,
@@ -109,10 +110,10 @@ end
 
 function M.noCallIsLeftInAnyFile(): nil
     local modules, messages = checked({{"inlining.shapes", SHAPES}, {"inlining.main", MAIN}})
-    test.eq(messages, "")
+    assert.eq(messages, "")
     local catalog = program.describe(recordfactory.inputs(modules, "inlining.main"), "inlining.main")
-    test.eq(called(catalog, "inlining.main"), "")
-    test.eq(called(catalog, "inlining.shapes"), "")
+    assert.eq(called(catalog, "inlining.main"), "")
+    assert.eq(called(catalog, "inlining.shapes"), "")
     local built = program.compile(catalog, route.profile())
     local seen = 0
     for index, owner in ipairs(built.catalog.owners) do
@@ -126,7 +127,7 @@ function M.noCallIsLeftInAnyFile(): nil
             end
         end
     end
-    test.eq(seen, 5)
+    assert.eq(seen, 5)
 end
 
 function M.anImportOfWhatOnlyHoldsModulesLoadsNothing(): nil
@@ -137,16 +138,16 @@ function M.anImportOfWhatOnlyHoldsModulesLoadsNothing(): nil
             "import holding\nexport function through(value: integer): integer\n    return holding.shapes.scaled(value)\nend\n"
         }
     })
-    test.eq(messages, "")
+    assert.eq(messages, "")
     local catalog = program.describe(recordfactory.inputs(modules, "holding.main"), "holding.main")
-    test.eq(called(catalog, "holding.main"), "field")
+    assert.eq(called(catalog, "holding.main"), "field")
     local loaded: any = {}
     for _, required in ipairs(catalog.requires) do
         if catalog.owners[required.owner + 1].scope.name == "holding.main" and not loaded[required.module] then
             loaded[required.module], loaded[#loaded + 1] = true, required.module
         end
     end
-    test.eq(table.concat(loaded, " "), "holding.shapes")
+    assert.eq(table.concat(loaded, " "), "holding.shapes")
     assert(program.compile(catalog, route.profile()) ~= nil)
 end
 
@@ -163,26 +164,26 @@ function M.anImporterNeedsTheTreeOfTheModule(): nil
         end
     end
     local ok, problem = pcall(program.describe, inputs, "inlining.main")
-    test.eq(ok, false)
-    test.eq(stubmodules.needed(problem), "inlining.shapes")
+    assert.eq(ok, false)
+    assert.eq(stubmodules.needed(problem), "inlining.shapes")
 end
 
 function M.aBodyIsPartOfItsModulesInterface(): ...any
     local function digest(text: any): ...any
         local _, messages, found = checked({{"inlining.shapes", text}})
-        test.eq(messages, "")
+        assert.eq(messages, "")
 
         return found
     end
 
     local before = digest(SHAPES)
-    test.eq(digest((SHAPES:gsub("local half", "-- A comment.\n    local half"))), before)
+    assert.eq(digest((SHAPES:gsub("local half", "-- A comment.\n    local half"))), before)
     local body = SHAPES:gsub("return low\n", "return low + 1\n")
     assert(digest(body) ~= before, "a body edit keeps the interface")
     local constant = SHAPES:gsub("SCALE = 3", "SCALE = 4")
     assert(digest(constant) ~= before, "a constant's edit keeps the interface")
     -- Without `@inline` a body is no one else's business.
-    test.eq(digest((body:gsub("@inline\n", ""))), digest((SHAPES:gsub("@inline\n", ""))))
+    assert.eq(digest((body:gsub("@inline\n", ""))), digest((SHAPES:gsub("@inline\n", ""))))
 end
 
 function M.anExportedBodyReadsNothingPrivate(): ...any
@@ -195,7 +196,7 @@ function M.anExportedBodyReadsNothingPrivate(): ...any
         "^4 NUPP2158: .*reads count"
     )
     matches(body("local function g(): nil end\n@inline\nexport function f(): nil\ng()\nend"), "^4 NUPP2158: .*reads g")
-    test.eq(body("@inline\nexport function f(x: integer): string\nreturn tostring(math.max(x, 1))\nend"), "")
+    assert.eq(body("@inline\nexport function f(x: integer): string\nreturn tostring(math.max(x, 1))\nend"), "")
 end
 
 function M.anImportedInlineFunctionIsOnlyCalled(): ...any
@@ -211,7 +212,7 @@ function M.anImportedInlineFunctionIsOnlyCalled(): ...any
         "^3 NUPP2158: .*not used as a value"
     )
     matches(uses("print(shapes.halves(3))"), "^2 NUPP2158: .*gives 2 results")
-    test.eq(uses("print((shapes.halves(3)), shapes.scaled(2))"), "")
+    assert.eq(uses("print((shapes.halves(3)), shapes.scaled(2))"), "")
 end
 
 return M

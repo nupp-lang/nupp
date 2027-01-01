@@ -1,18 +1,18 @@
 import io.http
 import bytes.span
 
-local byteapi = require("bytes")
+import assert
 
-const assert2 = require("assert")
+local byteapi = require("bytes")
 
 local tests = {}
 
 function tests.uploadBodiesUseTheSharedReaderContract(): nil
     local body = http.reader(io.Reader.of("abcdef"), 6)
     local destination = byteapi.Buffer.create()
-    assert2(body.reader:readinto(destination, 0, 3) == 3)
-    assert2(destination:tostring() == "abc")
-    assert2(body.reader:read(3) == "def")
+    assert(body.reader:readinto(destination, 0, 3) == 3)
+    assert(destination:tostring() == "abc")
+    assert(body.reader:read(3) == "def")
     body:close()
 end
 
@@ -25,14 +25,14 @@ function tests.aNanOfAnyPayloadReadsAsANumber(): nil
         for payload = 240, 255 do
             buffer:writestring(0, "\1\0\0\0\0\0" .. string.char(payload, sign))
             local wide: any = buffer:readf64(0)
-            assert2(type(wide) == "number" and wide ~= wide)
-            assert2(type(math.floor(wide)) == "number")
+            assert(type(wide) == "number" and wide ~= wide)
+            assert(type(math.floor(wide)) == "number")
         end
         for payload = 129, 255 do
             buffer:writestring(0, "\0\0" .. string.char(payload, sign))
             local narrow: any = buffer:readf32(0)
-            assert2(type(narrow) == "number" and narrow ~= narrow)
-            assert2(type(math.floor(narrow)) == "number")
+            assert(type(narrow) == "number" and narrow ~= narrow)
+            assert(type(math.floor(narrow)) == "number")
         end
     end
 end
@@ -41,15 +41,15 @@ function tests.byteReadersBorrowBuffersAndSpans(): nil
     local buffer = byteapi.Buffer.create("before")
     do
         local reader = io.Reader.of(buffer)
-        assert2(reader:read(2) == "be")
+        assert(reader:read(2) == "be")
     end
-    assert2(buffer:tostring() == "fore")
+    assert(buffer:tostring() == "fore")
     do
         local view = buffer:span()
         local reader = io.Reader.of(view)
-        assert2(reader:read(4) == "fore")
+        assert(reader:read(4) == "fore")
     end
-    assert2(buffer:tostring() == "fore")
+    assert(buffer:tostring() == "fore")
     buffer:reset()
 end
 
@@ -57,10 +57,10 @@ function tests.byteWriterExclusivelyBorrowsAndAppendsToItsBuffer(): nil
     local buffer = byteapi.Buffer.create("old")
     do
         local writer = io.Writer.of(buffer)
-        assert2(writer:write("new"))
-        assert2(writer:flush())
+        assert(writer:write("new"))
+        assert(writer:flush())
     end
-    assert2(buffer:tostring() == "oldnew")
+    assert(buffer:tostring() == "oldnew")
 end
 
 local record CustomReader is io.Reader
@@ -90,38 +90,38 @@ end
 function tests.customSourcesImplementReader(): nil
     local state = {bytes = "abcdef", closes = 0}
     local reader = CustomReader(state = state)
-    assert2(reader:read(3) == "abc")
-    assert2(state.bytes == "def")
-    assert2(reader:read(3) == "def")
-    assert2(state.bytes == "")
+    assert(reader:read(3) == "abc")
+    assert(state.bytes == "def")
+    assert(reader:read(3) == "def")
+    assert(state.bytes == "")
     reader:close()
-    assert2(state.closes == 1)
+    assert(state.closes == 1)
 end
 
 function tests.scalarReadersAcceptCustomReaders(): nil
     local state = {bytes = "\1\2\3\4", closes = 0}
     local reader = CustomReader(state = state):scalar()
-    assert2(reader:remaining() == nil)
-    assert2(reader:readuint32() == 67305985)
-    assert2(state.bytes == "")
+    assert(reader:remaining() == nil)
+    assert(reader:readuint32() == 67305985)
+    assert(state.bytes == "")
     reader:close()
-    assert2(state.closes == 1)
+    assert(state.closes == 1)
 end
 
 function tests.customReadersFillBuffersAndWritableSpans(): nil
     local state = {bytes = "abcdef", closes = 0}
     local reader = CustomReader(state = state)
     local destination = byteapi.Buffer.create(8)
-    assert2(reader:readinto(destination, 0, 3) == 3)
+    assert(reader:readinto(destination, 0, 3) == 3)
     local lease = destination:reserve(3)
     do
         local output = lease:span()
-        assert2(reader:readspan(output) == 3)
+        assert(reader:readspan(output) == 3)
         own.drop(output)
     end
     lease:commit(3)
-    assert2(destination:tostring() == "abcdef")
-    assert2(reader:read(1) == "")
+    assert(destination:tostring() == "abcdef")
+    assert(reader:read(1) == "")
 end
 
 function tests.stringReadersFillWritableSpans(): nil
@@ -130,60 +130,60 @@ function tests.stringReadersFillWritableSpans(): nil
     local lease = destination:reserve(3)
     do
         local output = lease:span()
-        assert2(reader:readspan(output) == 3)
+        assert(reader:readspan(output) == 3)
         own.drop(output)
     end
     lease:commit(3)
-    assert2(destination:tostring() == "abc")
+    assert(destination:tostring() == "abc")
 end
 
 function tests.buffersAppendConsumeAndBorrow(): nil
     local buffer = byteapi.Buffer.create(4)
     buffer:put("ab", 12)
     buffer:putf("-%02d", 3)
-    assert2(buffer:tostring() == "ab12-03")
-    assert2(tostring(buffer) == "ab12-03")
-    assert2(#buffer == 7)
-    assert2(buffer:get(2) == "ab")
+    assert(buffer:tostring() == "ab12-03")
+    assert(tostring(buffer) == "ab12-03")
+    assert(#buffer == 7)
+    assert(buffer:get(2) == "ab")
     buffer:skip(1)
-    assert2(buffer:tostring() == "2-03")
+    assert(buffer:tostring() == "2-03")
     do
         local bytes = buffer:span(2, 3)
-        assert2(#bytes == 2 and bytes[1] == 45 and bytes[2] == 48)
+        assert(#bytes == 2 and bytes[1] == 45 and bytes[2] == 48)
     end
     do
         local writer = buffer:writer()
-        assert2(writer:write("!"))
+        assert(writer:write("!"))
     end
-    assert2(buffer:get() == "2-03!")
-    assert2(buffer:len() == 0)
+    assert(buffer:get() == "2-03!")
+    assert(buffer:len() == 0)
     buffer:reset():put("new")
-    assert2(buffer:get(99) == "new")
+    assert(buffer:get(99) == "new")
 end
 
 function tests.bufferScalarRangesAndEndianAreExplicit(): nil
     local buffer = byteapi.Buffer.create()
     buffer:resize(16)
     buffer:writeu16be(0, 0x1234)
-    assert2(buffer:readstring(0, 2) == "\18\52")
-    assert2(buffer:readu16be(0) == 0x1234)
+    assert(buffer:readstring(0, 2) == "\18\52")
+    assert(buffer:readu16be(0) == 0x1234)
     buffer:writef64be(4, 1.5)
-    assert2(buffer:readf64be(4) == 1.5)
+    assert(buffer:readf64be(4) == 1.5)
     buffer:writebits(15, 12, 0xabc)
-    assert2(buffer:readbits(15, 12) == 0xabc)
-    assert2(buffer:readu8(0) == 0x12)
+    assert(buffer:readbits(15, 12) == 0xabc)
+    assert(buffer:readu8(0) == 0x12)
     buffer:fill(12, 255, 4)
-    assert2(buffer:readstring(12, 4) == string.rep("\255", 4))
+    assert(buffer:readstring(12, 4) == string.rep("\255", 4))
 end
 
 function tests.customReadersCanSupplyUploadBodiesWithInheritedReadinto(): nil
     local state = {bytes = "abc", closes = 0}
     local body = http.reader(CustomReader(state = state), 3)
     local destination = byteapi.Buffer.create("head")
-    assert2(body.reader:readinto(destination:reserve(10)) == 3)
-    assert2(destination:tostring() == "headabc")
+    assert(body.reader:readinto(destination:reserve(10)) == 3)
+    assert(destination:tostring() == "headabc")
     body:close()
-    assert2(state.closes == 1)
+    assert(state.closes == 1)
 end
 
 return tests

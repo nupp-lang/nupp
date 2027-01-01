@@ -1,7 +1,8 @@
 -- How a template's directory tree is walked: repository stores are pruned,
 -- links are reported rather than followed, a manifest is required, and no path
 -- may leave the destination.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local fixture: any = loader("tests.helpers.templatefixture")
 local template: any = fixture.template
@@ -22,10 +23,10 @@ function M.gitDirectoriesArePrunedAtEveryDepth(): nil
     for _, file in ipairs(plan.files) do
         seen[file.output] = true
     end
-    test.truthy(seen["keep.txt"], "an ordinary file is carried")
-    test.truthy(seen[".gitignore"], "a .gitignore is carried, being a project file")
-    test.falsy(seen[".git/config"], "the root repository store is pruned")
-    test.falsy(seen["vendor/.git/config"], "and so is a nested one")
+    assert.truthy(seen["keep.txt"], "an ordinary file is carried")
+    assert.truthy(seen[".gitignore"], "a .gitignore is carried, being a project file")
+    assert.falsy(seen[".git/config"], "the root repository store is pruned")
+    assert.falsy(seen["vendor/.git/config"], "and so is a nested one")
     fixture.remove(dir)
 end
 
@@ -50,14 +51,14 @@ function M.aSymlinkIsReportedRatherThanFollowed(): nil
     -- asserting on it would be asserting on the copy.
     if not holdsLink(dir) then
         fixture.remove(dir)
-        test.suite.skip("this platform has no unprivileged symbolic link")
+        assert.suite.skip("this platform has no unprivileged symbolic link")
     end
 
     local into: string = fixture.tempDirectory()
     local plan, err = template.plan({kind = "directory", path = dir}, into)
-    test.eq(plan, nil, "a tree holding a link produces no plan")
-    test.contains(err, "symbolic link")
-    test.falsy(fixture.exists(into), "and nothing was written")
+    assert.eq(plan, nil, "a tree holding a link produces no plan")
+    assert.contains(err, "symbolic link")
+    assert.falsy(fixture.exists(into), "and nothing was written")
     fixture.remove(dir)
 end
 
@@ -65,8 +66,8 @@ end
 function M.aDirectoryWithoutATemplateManifestIsNotATemplate(): nil
     local dir: string = fixture.templateDirectory({["some.txt"] = "x"})
     local plan, err = template.plan({kind = "directory", path = dir}, fixture.tempDirectory())
-    test.eq(plan, nil, "no manifest, no plan")
-    test.contains(err, "template.nupp")
+    assert.eq(plan, nil, "no manifest, no plan")
+    assert.contains(err, "template.nupp")
     fixture.remove(dir)
 end
 

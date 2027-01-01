@@ -29,7 +29,7 @@ local record Single
     first: any
 end
 
-function Single.constructor(self, first: integer, ...: any)
+function Single.constructor(self, first: any, ...: any)
     self.first = first
     self.count = select("#", ...)
 end

@@ -3,7 +3,7 @@
 -- form out without a word, so a run could pass every suite and have tried nothing new.
 import tests.helpers.typedchunks
 
-local test = require("assert")
+import assert
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
@@ -30,7 +30,7 @@ function M.programsAreTypedWhenTheRunIs(): nil
     local bytes, problem = corechunk.compileProgram(SOURCE, "mode.nupp", "@mode.nupp", "mode")
     assert(bytes, problem)
     local typed = #typedchunks.typedFunctions(bytes as string)
-    test.eq(typed > 0, executable.typedRequested(), "the programs hold typed functions")
+    assert.eq(typed > 0, executable.typedRequested(), "the programs hold typed functions")
 end
 
 return M

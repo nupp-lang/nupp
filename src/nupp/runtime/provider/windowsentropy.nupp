@@ -1,8 +1,7 @@
 @!internal
 --[[Windows secure random bytes: `BCryptGenRandom` with the system-preferred
 generator, which needs no algorithm handle.]]
-
-const entropybytes = require("nupp.runtime.provider.entropybytes")
+import nupp.runtime.provider.entropybytes
 
 cdef function BCryptGenRandom(
     algorithm: voidptr?,

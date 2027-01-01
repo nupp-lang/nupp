@@ -1,4 +1,5 @@
 import nupp.runtime.setoperators
+import nupp.runtime.storage
 
 const BITS_PER_WORD = 32
 const WORD_SHIFT = 5
@@ -80,7 +81,6 @@ function Bitset.constructor(self, capacitybits: integer?)
         error("nupp: bitset cannot hold more than 2^31 bits", 2)
     end
     local words = wordsFor(bits)
-    local storage = require("nupp.runtime.storage")
     self.words = storage.allocateArray(storage.scalar("uint32"), words) as uint32[?]
     self.capacity = words
     self.used = 0
@@ -105,7 +105,6 @@ function Bitset.reserve(self, bits: number): nil
 
     local doubled = self.capacity * 2
     local grown = needed > doubled ? needed : doubled
-    local storage = require("nupp.runtime.storage")
     local fresh = storage.allocateArray(storage.scalar("uint32"), grown) as uint32[?]
     storage.copy(fresh as any, self.words as any, self.capacity * 4)
     self.words = fresh
@@ -316,7 +315,6 @@ end
 --- allocating once it has reached its peak.
 function Bitset.clearall(self): nil
     if self.used > 0 then
-        local storage = require("nupp.runtime.storage")
         storage.fill(self.words as any, self.used * 4, 0)
         self.used = 0
     end
@@ -535,7 +533,6 @@ function Bitset.copyfrom(self, other: Bitset): nil
     end
 
     if otherUsed > 0 then
-        local storage = require("nupp.runtime.storage")
         storage.copy(self.words as any, other.words as any, otherUsed * 4)
     end
     local words = self.words

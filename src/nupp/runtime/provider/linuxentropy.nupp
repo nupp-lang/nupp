@@ -1,8 +1,7 @@
 @!internal
 --[[Linux secure random bytes: `getrandom` from the urandom source, which fills a
 request of up to 256 bytes whole and a longer one possibly in part.]]
-
-const entropybytes = require("nupp.runtime.provider.entropybytes")
+import nupp.runtime.provider.entropybytes
 
 cdef function getrandom(borrows buffer: uint8* countedBy(size), size: uint64, flags: uint32): int64
 

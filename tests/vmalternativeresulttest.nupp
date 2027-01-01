@@ -86,28 +86,48 @@ function M.methodsAndFallthroughUseTheSameExistingPackTransport(): nil
     local p, fixture = checked(
         [[
 local record Result
-    function values(self, which: integer): (() | (nil) | (integer, string))
-        if which == 0 then return end
-        if which == 1 then return nil end
-        return 29, "method"
-    end
-    function consume(self, ...: any): integer
-        return select("#", ...)
-    end
 end
+
+function Result.values(self, which: integer): (() | (nil) | (integer, string))
+    if which == 0 then
+        return
+    end
+    if which == 1 then
+        return nil
+    end
+
+    return 29, "method"
+end
+
+function Result.consume(self, ...: any): integer
+    return select("#", ...)
+end
+
 local function target(which: integer): (() | (nil) | (integer, string))
-    if which == 0 then return end
+    if which == 0 then
+        return
+    end
     return Result():values(which)
 end
+
 local function nested(which: integer): integer
     return Result():consume(19, Result():values(which))
 end
+
 local function protectedTail(): integer
-    return Result():consume(pcall(function(): integer return 23 end))
+    return Result():consume(
+        pcall(function(): integer
+            return 23
+        end)
+    )
 end
+
 local function falling(which: integer): (() | (integer, string))
-    if which ~= 0 then return 31, "falling" end
+    if which ~= 0 then
+        return 31, "falling"
+    end
 end
+
 return 0
 ]]
     )
@@ -157,23 +177,71 @@ function M.methodResultShapesReachEveryOpenConsumer(): nil
     local p = checked(
         [[
 local record Values
-    function empty(self): () end
-    function one(self): integer return 7 end
-    function pair(self): (integer, integer) return 11, 13 end
-    function many(self): ...integer return 17, 19, 23 end
-    function consume(self, ...: any): integer return select("#", ...) end
 end
-local function target(): integer return select("#", Values():many()) end
-local function tableTail(): {integer} return {Values():pair()} end
-local function forwarded(): ...integer return Values():many() end
-local function nested(): integer return Values():consume(29, Values():empty()) end
-local function dynamic(value: any): ...any return value:many() end
-local function anyTail(value: any): integer return Values():consume(value:many()) end
-local function anyTable(value: any): {any} return {value:many()} end
-local function anySelect(value: any): integer return select("#", value:many()) end
-local function parentheses(): integer return Values():consume((Values():pair())) end
-local function single(): integer return Values():consume(Values():one()) end
-local function nonfinal(): {integer} return {Values():pair(), 31} end
+
+function Values.empty(self): ()
+end
+
+function Values.one(self): integer
+    return 7
+end
+
+function Values.pair(self): (integer, integer)
+    return 11, 13
+end
+
+function Values.many(self): ...integer
+    return 17, 19, 23
+end
+
+function Values.consume(self, ...: any): integer
+    return select("#", ...)
+end
+
+local function target(): integer
+    return select("#", Values():many())
+end
+
+local function tableTail(): {integer}
+    return {Values():pair()}
+end
+
+local function forwarded(): ...integer
+    return Values():many()
+end
+
+local function nested(): integer
+    return Values():consume(29, Values():empty())
+end
+
+local function dynamic(value: any): ...any
+    return value:many()
+end
+
+local function anyTail(value: any): integer
+    return Values():consume(value:many())
+end
+
+local function anyTable(value: any): {any}
+    return {value:many()}
+end
+
+local function anySelect(value: any): integer
+    return select("#", value:many())
+end
+
+local function parentheses(): integer
+    return Values():consume((Values():pair()))
+end
+
+local function single(): integer
+    return Values():consume(Values():one())
+end
+
+local function nonfinal(): {integer}
+    return {Values():pair(), 31}
+end
+
 return 0
 ]]
     )

@@ -2,7 +2,7 @@
 import nupp.snapshot
 import tests.stdlib.snapshot.channelpolicy
 
-local test = require("assert")
+import assert
 
 local M = {}
 
@@ -42,12 +42,12 @@ function M.sizesCoverRootsTypesAndPaths(): nil
     local bytes = snapshot.save(world(100))
     local sizes = snapshot.sizes(bytes)
     assert(sizes.bytes == #bytes and sizes.encoded > sizes.bytes)
-    test.eq(#sizes.roots, 1)
-    test.eq(row(sizes.roots, "value").bytes, sizes.encoded)
-    test.eq(row(sizes.types, "Actor").count, 100)
-    test.eq(row(sizes.paths, "value.actors[]").count, row(sizes.paths, "value.actors").count - 1)
-    test.eq(row(sizes.paths, "value.actors[].name").count, 100)
-    test.eq(row(sizes.paths, "value.places").count, 1)
+    assert.eq(#sizes.roots, 1)
+    assert.eq(row(sizes.roots, "value").bytes, sizes.encoded)
+    assert.eq(row(sizes.types, "Actor").count, 100)
+    assert.eq(row(sizes.paths, "value.actors[]").count, row(sizes.paths, "value.actors").count - 1)
+    assert.eq(row(sizes.paths, "value.actors[].name").count, 100)
+    assert.eq(row(sizes.paths, "value.places").count, 1)
     assert(row(sizes.paths, "value.actors").bytes > row(sizes.paths, "value.actors[].name").bytes)
     local total: integer = 0
     for index, size in ipairs(sizes.types) do
@@ -61,7 +61,7 @@ end
 function M.typesAreNamedAsTheProgramNamesThem(): nil
     local own, other = Marker(label = "verse"), channelpolicy.Marker(beat = 4)
     local alone = snapshot.sizes(snapshot.save({own, own, Marker(label = "bridge")}))
-    test.eq(row(alone.types, "Marker").count, 2)
+    assert.eq(row(alone.types, "Marker").count, 2)
 
     local both = snapshot.sizes(snapshot.save({own, other}))
     local markers: integer = 0
@@ -95,9 +95,9 @@ function M.aDurableSavesSectionsAreRoots(): nil
         end
     })
     local sizes = snapshot.sizes(bytes)
-    test.eq(#sizes.roots, 2)
+    assert.eq(#sizes.roots, 2)
     assert(row(sizes.roots, "root").bytes > row(sizes.roots, "section first").bytes)
-    test.eq(row(sizes.paths, "section first.name").count, 1)
+    assert.eq(row(sizes.paths, "section first.name").count, 1)
 end
 
 -- What a program's own test does to keep its saves small.

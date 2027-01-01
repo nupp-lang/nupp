@@ -3,7 +3,8 @@
 -- into its queue, become slots and typed events. The first case assumes no pad
 -- is attached to the machine. Without the library the cases are skipped, and
 -- NUPP_REQUIRE_SDL3 makes that a failure.
-local assertions = require("assert")
+import assert
+
 local loader: any = require
 local gamepad: any = loader("io.gamepad")
 local bindings: any = loader("nupp.runtime.bindings.gamepad")
@@ -21,7 +22,7 @@ end
 local function live()
     if not set("NUPP_SDL3_LIBRARY") then
         assert(not set("NUPP_REQUIRE_SDL3"), "NUPP_REQUIRE_SDL3 is set and NUPP_SDL3_LIBRARY is not")
-        assertions.suite.skip("NUPP_SDL3_LIBRARY names no SDL3 library")
+        assert.suite.skip("NUPP_SDL3_LIBRARY names no SDL3 library")
     end
 end
 

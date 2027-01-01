@@ -1,4 +1,5 @@
-local testAssert = require("assert")
+import assert
+
 -- Restore policies: `nupp.snapshot.policy<T, D>(...)` is resolved by the type it
 -- covers, one per type, in the package that declares the type, and a descriptor
 -- that reaches another covered type puts that type's policy first.
@@ -69,7 +70,7 @@ local function checked(dir: any, path: any, code: any): ...any
     local source = handle:read("*a")
     handle:close()
     local parsed = parser.parse(source, dir .. "/" .. path)
-    testAssert.eq(#parsed.errors, 0, "syntax errors in " .. path)
+    assert.eq(#parsed.errors, 0, "syntax errors in " .. path)
     local diags = check.check(parsed, dir .. "/" .. path, env)
     local found, errors = {}, {}
     for _, diag in ipairs(diags) do
@@ -79,7 +80,7 @@ local function checked(dir: any, path: any, code: any): ...any
             errors[#errors + 1] = diag.code .. " " .. diag.message
         end
     end
-    testAssert.eq(#errors, 0, "unexpected errors: " .. table.concat(errors, "; "))
+    assert.eq(#errors, 0, "unexpected errors: " .. table.concat(errors, "; "))
 
     return parsed, found
 end
@@ -98,10 +99,10 @@ local M = {}
 function M.resolvesAUserTypesPolicyAndPreparesWhatItsDescriptorReachesFirst(): nil
     project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = RESTORE}, function(dir: any): any
         local parsed, found = checked(dir, "game/restore.nupp", "NUPP2833")
-        testAssert.eq(#found, 0, "one policy per type")
-        testAssert.eq(labels(parsed.restorePolicies), "Handle,Atlas", "the handle's policy is prepared first")
-        testAssert.eq(parsed.restorePolicies[1].moduleName, "game.restore", "the policy's module")
-        testAssert.eq(parsed.restorePolicies[1].name, "handle", "the policy's constant")
+        assert.eq(#found, 0, "one policy per type")
+        assert.eq(labels(parsed.restorePolicies), "Handle,Atlas", "the handle's policy is prepared first")
+        assert.eq(parsed.restorePolicies[1].moduleName, "game.restore", "the policy's module")
+        assert.eq(parsed.restorePolicies[1].name, "handle", "the policy's constant")
     end)
 end
 
@@ -147,9 +148,9 @@ end
         },
         function(dir: any): nil
             local marked = markedIn(dir, "game/main.nupp")
-            testAssert.eq(marked.Handle, true, "the policy is found without requiring its module")
-            testAssert.eq(marked.Score, false, "a type with no policy")
-            testAssert.eq(markedIn(dir, "game/restore.nupp").Atlas, true, "beside the policy itself")
+            assert.eq(marked.Handle, true, "the policy is found without requiring its module")
+            assert.eq(marked.Score, false, "a type with no policy")
+            assert.eq(markedIn(dir, "game/restore.nupp").Atlas, true, "beside the policy itself")
         end
     )
 end
@@ -171,9 +172,9 @@ function M.resolvingPoliciesAgainAnswersTheSame(): nil
         for _ = 1, 2 do
             local diags = finish()
             for _, diag in ipairs(diags) do
-                testAssert.ne(diag.severity, "error", diag.code .. " " .. diag.message)
+                assert.ne(diag.severity, "error", diag.code .. " " .. diag.message)
             end
-            testAssert.eq(labels(parsed.restorePolicies), "Handle,Atlas", "each policy once, in order")
+            assert.eq(labels(parsed.restorePolicies), "Handle,Atlas", "each policy once, in order")
         end
     end)
 end
@@ -230,8 +231,8 @@ function M.aRecordHasOneKeyInItsModuleAndInThoseThatImportIt(): nil
         end
 
         policies(parsed.root)
-        testAssert.eq(bound.Handle, expected.Handle, "the policy's key for Handle")
-        testAssert.eq(bound.Atlas, expected.Atlas, "the policy's key for Atlas")
+        assert.eq(bound.Handle, expected.Handle, "the policy's key for Handle")
+        assert.eq(bound.Atlas, expected.Atlas, "the policy's key for Atlas")
     end)
 end
 
@@ -265,8 +266,8 @@ export const scene = snapshot.policy<Scene, SceneState>({
         },
         function(dir: any): any
             local parsed = checked(dir, "game/scene.nupp", "NUPP2833")
-            testAssert.eq(labels(parsed.restorePolicies), "Handle,Atlas,Scene", "reached policies come first")
-            testAssert.eq(parsed.restorePolicies[2].moduleName, "game.restore", "found in its own module")
+            assert.eq(labels(parsed.restorePolicies), "Handle,Atlas,Scene", "reached policies come first")
+            assert.eq(parsed.restorePolicies[2].moduleName, "game.restore", "found in its own module")
         end
     )
 end
@@ -293,7 +294,7 @@ export const handle = snapshot.policy<world.Handle, integer>({
         },
         function(dir: any): any
             local _, found = checked(dir, "game/again.nupp", "NUPP2833")
-            testAssert.eq(#found, 1, "the second policy is refused")
+            assert.eq(#found, 1, "the second policy is refused")
             assert(found[1].message:find("in module \"game.restore\"", 1, true), found[1].message)
         end
     )
@@ -329,9 +330,9 @@ export const handle = snapshot.policy<world.Handle, integer>({
 ]]
     project({["game/world.nupp"] = WORLD, ["mods/fix.nupp"] = foreign}, function(dir: any): any
         local parsed, found = checked(dir, "mods/fix.nupp", "NUPP2832")
-        testAssert.eq(#found, 1, "another package cannot supply the policy")
+        assert.eq(#found, 1, "another package cannot supply the policy")
         assert(found[1].message:find("package \"game\"", 1, true), found[1].message)
-        testAssert.eq(#parsed.restorePolicies, 0, "nothing is declared")
+        assert.eq(#parsed.restorePolicies, 0, "nothing is declared")
     end)
 end
 
@@ -358,7 +359,7 @@ export const made = make
 ]]
     project({["game/inner.nupp"] = inner}, function(dir: any): any
         local _, found = checked(dir, "game/inner.nupp", "NUPP2830")
-        testAssert.eq(#found, 1, "a policy is an exported module constant")
+        assert.eq(#found, 1, "a policy is an exported module constant")
     end)
 end
 
@@ -402,7 +403,7 @@ export const right = snapshot.policy<Right, RightState>({
 ]]
     project({["game/cycle.nupp"] = cycle}, function(dir: any): any
         local _, found = checked(dir, "game/cycle.nupp", "NUPP2834")
-        testAssert.eq(#found, 1, "descriptors that reach each other have no order")
+        assert.eq(#found, 1, "descriptors that reach each other have no order")
     end)
 end
 
@@ -428,8 +429,8 @@ export const random = snapshot.policy<math.Random, integer>({
             errors[#errors + 1] = diag.code .. " " .. diag.message
         end
     end
-    testAssert.eq(#errors, 0, table.concat(errors, "; "))
-    testAssert.eq(labels(parsed.restorePolicies), "Random", "the standard type's policy")
+    assert.eq(#errors, 0, table.concat(errors, "; "))
+    assert.eq(labels(parsed.restorePolicies), "Random", "the standard type's policy")
 end
 
 local GAME = [[
@@ -470,12 +471,8 @@ end
 
 function M.refusesACaptureThatReachesATypeNoPolicyCovers(): nil
     local found = captureDiags(GAME)
-    testAssert.eq(#found, 1, "the socket is refused once")
-    testAssert.eq(
-        found[1].message,
-        "world.players[*].conn: Socket has no restore policy",
-        "names the field path and type"
-    )
+    assert.eq(#found, 1, "the socket is refused once")
+    assert.eq(found[1].message, "world.players[*].conn: Socket has no restore policy", "names the field path and type")
     assert(found[1].help:find("in package \"game\"", 1, true), found[1].help)
 end
 
@@ -500,7 +497,7 @@ export const socket = snapshot.policy<Socket, SocketState>({
 export function save]],
         1
     )
-    testAssert.eq(#captureDiags(covered), 0, "a covered type is captured")
+    assert.eq(#captureDiags(covered), 0, "a covered type is captured")
 end
 
 -- base-passes: it holds the capture check to no false refusals of what needs no policy.
@@ -525,7 +522,7 @@ export function save(state: State): string
     return snapshot.save(state)
 end
 ]]
-    testAssert.eq(#captureDiags(plain), 0, "nothing here reaches outside the heap")
+    assert.eq(#captureDiags(plain), 0, "nothing here reaches outside the heap")
 end
 
 function M.aStructPointerIsCapturedWhenItsTypeSaysWhatItPointsAt(): nil
@@ -550,9 +547,9 @@ export function save(state: State): string
     return snapshot.save(state)
 end
 ]]
-    testAssert.eq(#captureDiags(source:format("")), 0, "typed pointers are remapped")
+    assert.eq(#captureDiags(source:format("")), 0, "typed pointers are remapped")
     for _, field in ipairs({"raw: voidptr", "name: cstring", "handle: Opaque*"}) do
-        testAssert.eq(#captureDiags(source:format(field)), 1, field .. " reaches outside the heap")
+        assert.eq(#captureDiags(source:format(field)), 1, field .. " reaches outside the heap")
     end
 end
 
@@ -571,9 +568,9 @@ end
 ]]
     project({["game/net.nupp"] = override}, function(dir: any): any
         local _, found = checked(dir, "game/net.nupp", "NUPP2522")
-        testAssert.eq(#found, 1, "the transient list is reported")
-        testAssert.eq(found[1].lint, "snapshot-field-override", "lint name")
-        testAssert.eq(found[1].severity, "warning", "default level")
+        assert.eq(#found, 1, "the transient list is reported")
+        assert.eq(found[1].lint, "snapshot-field-override", "lint name")
+        assert.eq(found[1].severity, "warning", "default level")
     end)
 end
 
@@ -631,7 +628,7 @@ function M.preparationMayReopenReadAndAllocate(): nil
         again:close()
         assert(#lines >= 0, tostring(math.max(1, #lines)))]]
     )
-    testAssert.eq(#found, 0, "a reopen without truncation, reads and allocation are reversible")
+    assert.eq(#found, 0, "a reopen without truncation, reads and allocation are reversible")
 end
 
 function M.preparationMayIterateSortAndShowValuesOfAnyType(): nil
@@ -645,14 +642,14 @@ function M.preparationMayIterateSortAndShowValuesOfAnyType(): nil
         local list: {any} = {3, 1}
         table.sort(list)]]
     )
-    testAssert.eq(#found, 0, "the calls the checker writes for a value's methods are not the program's")
+    assert.eq(#found, 0, "the calls the checker writes for a value's methods are not the program's")
 end
 
 function M.whatALoopOverAnUntypedValueCallsIsStillJudged(): nil
     local found = prepareDiags([[
         for _ in os.execute("echo restored") as any do
         end]])
-    testAssert.eq(#found, 1, "the call written in the loop, and nothing the loop itself does")
+    assert.eq(#found, 1, "the call written in the loop, and nothing the loop itself does")
     assert(found[1].message:find("preparing Log spawns a process", 1, true), found[1].message)
 end
 
@@ -670,7 +667,7 @@ function M.preparationMayNotWriteRequestOrSpawn(): nil
         messages[index] = diag.message
     end
     local text = table.concat(messages, "\n")
-    testAssert.eq(#found, 4, text)
+    assert.eq(#found, 4, text)
     assert(text:find("preparing Log opens a file in a mode that can create or truncate it", 1, true), text)
     assert(text:find("preparing Log writes a file", 1, true), text)
     assert(text:find("preparing Log spawns a process", 1, true), text)
@@ -694,7 +691,7 @@ end
         messages[index] = diag.message
     end
     local text = table.concat(messages, "\n")
-    testAssert.eq(#found, 2, text)
+    assert.eq(#found, 2, text)
     assert(text:find("opens a file in a mode nothing proves", 1, true), text)
     assert(text:find("preparing Log spawns a process", 1, true), text)
 end
@@ -754,7 +751,7 @@ end
         local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
         found = diags
     end)
-    testAssert.eq(#found, 1, "a helper prepare calls is walked")
+    assert.eq(#found, 1, "a helper prepare calls is walked")
     assert(found[1].message:find("can create or truncate", 1, true), found[1].message)
 end
 
@@ -790,7 +787,7 @@ end
                 found = diags
             end
         )
-        testAssert.eq(#found, expected, "a helper opening with " .. mode)
+        assert.eq(#found, expected, "a helper opening with " .. mode)
     end
 end
 
@@ -806,7 +803,7 @@ function M.preparationMayNotPassALastingFunctionOrAppend(): nil
         messages[index] = diag.message
     end
     local text = table.concat(messages, "\n")
-    testAssert.eq(#found, 2, text)
+    assert.eq(#found, 2, text)
     assert(text:find("passes os.execute, which spawns a process", 1, true), text)
     assert(text:find("a mode that can create or truncate it", 1, true), text)
 end
@@ -825,7 +822,7 @@ function M.aLocalFunctionPassedAsAValueIsWalked(): nil
         local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
         found = diags
     end)
-    testAssert.eq(#found, 1, "a function pcall runs is judged as called")
+    assert.eq(#found, 1, "a function pcall runs is judged as called")
     assert(found[1].message:find("can create or truncate", 1, true), found[1].message)
 end
 
@@ -846,7 +843,7 @@ function M.aFunctionPassedThroughAnotherNameIsRefused(): nil
             found = diags
         end
     )
-    testAssert.eq(#found, 3, "values pcall and xpcall run that nothing proves")
+    assert.eq(#found, 3, "values pcall and xpcall run that nothing proves")
     for _, diag in ipairs(found) do
         assert(diag.message:find("passes a function whose effects nothing proves", 1, true), diag.message)
     end
@@ -879,7 +876,7 @@ end
         local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
         found = diags
     end)
-    testAssert.eq(#found, 1, "the named prepare is walked")
+    assert.eq(#found, 1, "the named prepare is walked")
     assert(found[1].message:find("preparing Log opens a file", 1, true), found[1].message)
 end
 
@@ -900,7 +897,7 @@ local helpers = require("game.helpers")
             found = diags
         end
     )
-    testAssert.eq(#found, 1, "a prepare named from another module")
+    assert.eq(#found, 1, "a prepare named from another module")
     assert(found[1].message:find("names a function whose body the checker cannot see", 1, true), found[1].message)
 end
 
@@ -909,7 +906,7 @@ function M.aPolicyNamesItsTypeAsDeclared(): nil
         :gsub("policy<world%.Handle,", "policy<Grip,", 1)
     project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = aliased}, function(dir: any): any
         local _, found = checked(dir, "game/restore.nupp", "NUPP2830")
-        testAssert.eq(#found, 1, "the index finds a policy by its type's name")
+        assert.eq(#found, 1, "the index finds a policy by its type's name")
         assert(found[1].message:find("as it was declared, \"Handle\"", 1, true), found[1].message)
     end)
 end
@@ -964,7 +961,7 @@ function M.aPolicySpelledThroughAnotherNameIsRefused(): nil
                 refused = refused + 1
             end
         end
-        testAssert.eq(refused, 1, "only the module's own spelling is indexed")
+        assert.eq(refused, 1, "only the module's own spelling is indexed")
     end)
 end
 

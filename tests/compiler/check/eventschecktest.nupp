@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 -- The checker rules supporting typed events: closure literals adopting
 -- the modes of the slot they are passed to, pack binders forwarding the contracts
 -- of the arguments that bound them, a declaration's construction contract as a
@@ -29,7 +30,7 @@ local function diagnostics(source: any): any
     env.loaded = {}
     local filename = ("eventscheck-%d.nupp"):format(run)
     local parsed = parser.parse(source, filename)
-    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
+    assert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
 
     return check.check(parsed, filename, env)
 end
@@ -45,7 +46,7 @@ end
 
 local function clean(source: any): any
     local found = diagnostics(source)
-    testAssert.eq(
+    assert.eq(
         #found,
         0,
         "expected a clean check, got " .. (found[1] and (found[1].code .. ": " .. found[1].message) or "")
@@ -69,10 +70,10 @@ local type Observer = function(borrows event: Damage, exclusive world: World): n
 
 local record Bus
     handlers: {Observer}
+end
 
-    function observe(self, callback: Observer): nil
-        self.handlers[#self.handlers + 1] = callback
-    end
+function Bus.observe(self, callback: Observer): nil
+    self.handlers[#self.handlers + 1] = callback
 end
 
 local bus = Bus(handlers = {})
@@ -81,7 +82,7 @@ local bus = Bus(handlers = {})
 local M = {}
 
 function M.busStateIsPrivate(): nil
-    testAssert.eq(
+    assert.eq(
         codes(
             [[
 local events = require("events")
@@ -118,7 +119,7 @@ bus:observe(|event| -> print(event.amount))
 end
 
 function M.anAdoptedBorrowCannotBeStored(): nil
-    testAssert.eq(
+    assert.eq(
         codes(OBSERVED .. [[
 local kept: {Damage} = {}
 bus:observe(|event| -> do
@@ -131,7 +132,7 @@ end)
 end
 
 function M.anAdoptedBorrowCannotBeReturnedFromANestedFunction(): nil
-    testAssert.eq(
+    assert.eq(
         codes(
             OBSERVED
             .. [[
@@ -157,7 +158,7 @@ bus:observe(function(borrows event: Damage, world: World): nil
     world.frame = 1
 end)
 ]])
-    testAssert.eq(
+    assert.eq(
         codes(
             OBSERVED
             .. [[
@@ -172,14 +173,15 @@ end)
 end
 
 function M.takesIsNeverAdopted(): nil
-    testAssert.eq(
+    assert.eq(
         codes(
             [[
 local record Token
     closed: boolean
-    function drop(takes self): nil
-        self.closed = true
-    end
+end
+
+function Token.drop(takes self): nil
+    self.closed = true
 end
 
 local function consume(callback: function(takes token: Token): nil): nil
@@ -207,7 +209,7 @@ bus:observe(f)
 bus:observe(g)
 ]]
     )
-    testAssert.eq(
+    assert.eq(
         codes(
             OBSERVED
             .. [[
@@ -237,10 +239,10 @@ end
 
 local record Bus
     frame: number
+end
 
-    function send(exclusive self, amount: number, source: integer, kind: string?): nil
-        self.frame = self.frame + amount + source + #(kind or "")
-    end
+function Bus.send(exclusive self, amount: number, source: integer, kind: string?): nil
+    self.frame = self.frame + amount + source + #(kind or "")
 end
 
 local function each<E>(event: Type<E>, bus: Bus, callback: function(borrows event: E, exclusive bus: Bus): nil): nil
@@ -275,7 +277,7 @@ end
 print(observe)
 ]]
     )
-    testAssert.eq(
+    assert.eq(
         codes(
             [[
 local record Damage
@@ -352,7 +354,7 @@ end
 print(describe(Down(kind = "down")))
 ]]
     )
-    testAssert.eq(
+    assert.eq(
         codes(
             [[
 local record Down
@@ -410,7 +412,7 @@ end
 end
 
 function M.aForwardedViewHoldsTheCalleeToItsMode(): nil
-    testAssert.eq(
+    assert.eq(
         codes(
             FORWARDED
             .. [[
@@ -459,13 +461,15 @@ end
 local record Diagonal
     x: integer
     y: integer
-    constructor(self, at: integer)
-        self.x = at
-        self.y = at
-    end
 end
 
-@comptime local function Construction(E: type): typepack
+function Diagonal.constructor(self, at: integer)
+    self.x = at
+    self.y = at
+end
+
+@comptime
+local function Construction(E: type): typepack
     return types.construction(E)
 end
 
@@ -488,7 +492,7 @@ print(count(Diagonal, 4))
 end
 
 function M.aComputedTailRefusesAnUnknownName(): nil
-    testAssert.eq(
+    assert.eq(
         codes(CONSTRUCTED .. [[
 print(count(Damage, amount = 1, sauce = 2))
 ]]),
@@ -498,7 +502,7 @@ print(count(Damage, amount = 1, sauce = 2))
 end
 
 function M.aComputedTailRefusesAMissingRequiredSlot(): nil
-    testAssert.eq(codes(CONSTRUCTED .. [[
+    assert.eq(codes(CONSTRUCTED .. [[
 print(count(Damage, amount = 1))
 ]]), "NUPP2125", "an omitted required slot")
 end
@@ -508,15 +512,18 @@ function M.severalConstructorsHaveNoContract(): nil
         [[
 local record Overloaded
     x: integer
-    constructor(self, x: integer)
-        self.x = x
-    end
-    constructor(self, x: integer, y: integer)
-        self.x = x + y
-    end
 end
 
-@comptime local function Construction(E: type): typepack
+function Overloaded.constructor(self, x: integer)
+    self.x = x
+end
+
+function Overloaded.constructor(self, x: integer, y: integer)
+    self.x = x + y
+end
+
+@comptime
+local function Construction(E: type): typepack
     return types.construction(E)
 end
 
@@ -541,7 +548,7 @@ function M.theConsumerFixtureChecksStrictlyAndRuns(): nil
     assert(checked == 0, checkOutput)
     local ran, output = nupp({"run", consumer})
     assert(ran == 0, output)
-    testAssert.eq(
+    assert.eq(
         output,
         table.concat(
             {

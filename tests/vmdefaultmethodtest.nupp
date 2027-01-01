@@ -31,12 +31,20 @@ local function source(kind: string): string
         "local fractional: number = 0.5",
         "local " .. kind .. " Defaults",
     }
+    if kind == "interface" then
+        for index = 1, METHODS do
+            lines[#lines + 1] = ("value%d: function(self): (string, integer, number, any)"):format(index)
+        end
+    end
+    lines[#lines + 1] = "end"
     for index = 1, METHODS do
-        lines[#lines + 1] = ("function value%d(self): (string, integer, number, any)"):format(index)
+        if kind == "interface" then
+            lines[#lines + 1] = "@default"
+        end
+        lines[#lines + 1] = ("function Defaults.value%d(self): (string, integer, number, any)"):format(index)
         lines[#lines + 1] = ("return label, integral + %d, fractional + %d, _G[\"marker\"]"):format(index, index)
         lines[#lines + 1] = "end"
     end
-    lines[#lines + 1] = "end"
     if kind == "interface" then
         lines[#lines + 1] = "local record Instance is Defaults end"
     end

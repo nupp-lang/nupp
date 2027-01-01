@@ -321,12 +321,14 @@ function M.inlineMethodsAndConstructorsOwnTheirCheckedBodies()
         [[
 local record Point
     x: integer
-    constructor(self, x: integer)
-        self.x = x
-    end
-    function answer(self): integer
-        return self.x + 42
-    end
+end
+
+function Point.constructor(self, x: integer)
+    self.x = x
+end
+
+function Point.answer(self): integer
+    return self.x + 42
 end
 return Point
 ]]
@@ -987,8 +989,8 @@ end
 -- built) leaves the first program's construction callsites naming it.
 function M.constructionCallsitesKeepTheirConstructorAcrossDescriptions()
     local input = checked(
-        "local record Box\n    value: integer\n"
-        .. "    constructor(self, value: integer)\n        self.value = value\n    end\nend\n"
+        "local record Box\n    value: integer\nend\n"
+        .. "function Box.constructor(self, value: integer)\n    self.value = value\nend\n"
         .. "return Box(4).value"
     )
     local first = recordfactory.describe({input}, input.name)
@@ -1238,12 +1240,14 @@ function M.qualifiedRecordMethodsCaptureTheirInitializedClass()
 local box = {}
 record box.R
     value: integer
-    constructor(self, value: integer)
-        self.value = value
-    end
-    function copy(self): box.R
-        return box.R(self.value)
-    end
+end
+
+function box.R.constructor(self, value: integer)
+    self.value = value
+end
+
+function box.R.copy(self): box.R
+    return box.R(self.value)
 end
 return box.R(4):copy().value
 ]]
@@ -1833,7 +1837,10 @@ end
 function M.importedMethodSignaturesResolveToTheirCheckedBodies()
     local dependency = checked([[
 export record Box
-    function value(self): integer return 42 end
+end
+
+function Box.value(self): integer
+    return 42
 end
 ]], "methodsource")
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
@@ -2036,15 +2043,22 @@ local function leaf(level: integer): nil error("tail", level) end
 local function plain(level: integer): nil return leaf(level) end
 local function parenthesized(level: integer): nil return (leaf(level)) end
 local record Guard
-    constructor(self): affine(Guard, Guard.destroy) end
-    function destroy(takes self): nil end
+end
+
+function Guard.constructor(self): affine(Guard, Guard.destroy)
+end
+
+function Guard.destroy(takes self): nil
 end
 local function guarded(level: integer): nil
     const guard = Guard()
     return leaf(level)
 end
 local record Box
-    function ping(self, level: integer): nil leaf(level) end
+end
+
+function Box.ping(self, level: integer): nil
+    leaf(level)
 end
 local function method(box: Box, level: integer): nil return box:ping(level) end
 return plain, parenthesized, guarded, method
@@ -2227,8 +2241,18 @@ function M.foreignDefaultsIssueOneAnchoredRequirePerCheckedMember()
     local dependency = checked(
         [[
 export interface Defaults
-    function first(self): integer return 1 end
-    function second(self): integer return 2 end
+    first: function(self): integer
+    second: function(self): integer
+end
+
+@default
+function Defaults.first(self): integer
+    return 1
+end
+
+@default
+function Defaults.second(self): integer
+    return 2
 end
 ]],
         "defaultsource"

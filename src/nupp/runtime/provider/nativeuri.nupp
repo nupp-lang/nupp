@@ -5,12 +5,11 @@ provider, over the VM's `nupp.vm.uri` primitive rather than the native
 library's C ABI. Absent components stay distinct from present empty strings,
 and parsing errors return `nil, message`.
 ]]
-
-local contracts = require("io.internal.contracts")
-const host = require("nupp.vm.uri")
+import io.internal.contracts
+import nupp.vm.uri
 
 local function parseUri(text: string): (contracts.UriParts?, string?)
-    local raw, problem = host.parse(text)
+    local raw, problem = uri.parse(text)
     if raw == nil then
         return nil, problem
     end

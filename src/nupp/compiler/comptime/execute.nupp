@@ -7,21 +7,21 @@ environment it reads names from, and the host its calls go through. The host
 holds the limits, which count calls and loop iterations and never time, and
 sites every failure on the checked tree.
 ]]
-
-local cst = require("nupp.compiler.syntax.cst")
-local materializeProviders = require("nupp.compiler.comptime.materialize.providers")
-local metatable = require("nupp.internal.metatable")
-local numeric = require("nupp.compiler.pe.numeric")
-local policy = require("nupp.compiler.pe.policy")
-local renderer = require("nupp.compiler.comptime.render")
-const chunkcode = require("nupp.runtime.chunkcode")
-const hosted = require("nupp.core.ir.hosted")
-const engine = require("nupp.compiler.queries.engine")
-const dispatch = require("nupp.compiler.queries.dispatch")
-const numbers = require("nupp.compiler.queries.kindnumbers")
-const comptimeKind = require("nupp.compiler.queries.kinds.comptime")
-const {type Engine} = require("nupp.compiler.queries.engine")
-const {type Chunk} = require("nupp.compiler.queries.kinds.comptime")
+import nupp.compiler.syntax.cst
+import nupp.internal.metatable
+import nupp.compiler.pe.numeric
+import nupp.compiler.pe.policy
+import nupp.runtime.chunkcode
+import nupp.core.ir.hosted
+import nupp.compiler.queries.engine
+import nupp.compiler.queries.dispatch
+import nupp.compiler.comptime.materialize.providers
+import nupp.compiler.comptime.render
+import nupp.compiler.queries.kindnumbers
+import nupp.compiler.queries.kinds.comptime
+import nupp.compiler.vm.corechunk
+import nupp.compiler.queries.engine.{Engine}
+import nupp.compiler.queries.kinds.comptime.{Chunk}
 
 local isToken = cst.isToken
 
@@ -154,17 +154,15 @@ local function chunkOf(text: string): (string?, string?)
         bodies, held = engine.new(dispatch.KINDS, function(source: string): (string?, string?)
             -- The chunk compiler checks what it compiles, and the checker is what
             -- evaluates, so it is loaded when a body first runs.
-            local chunks = require(
-                "nupp.compiler.vm.corechunk"
-            ) as {compileClosed: function(string, string, boolean): (string?, string?)}
+            local chunks = corechunk as {compileClosed: function(string, string, boolean): (string?, string?)}
 
             return chunks.compileClosed(source, CHUNK, TYPED)
         end), 0
     end
     local e = bodies as Engine
-    local before = engine.counts(e, numbers.COMPTIME)
-    local chunk = engine.get(e, numbers.COMPTIME, comptimeKind.contentKey(text)) as Chunk
-    held += engine.counts(e, numbers.COMPTIME) - before
+    local before = engine.counts(e, kindnumbers.COMPTIME)
+    local chunk = engine.get(e, kindnumbers.COMPTIME, comptime.contentKey(text)) as Chunk
+    held += engine.counts(e, kindnumbers.COMPTIME) - before
 
     return chunk.bytes, chunk.problem
 end
@@ -175,7 +173,7 @@ local function compiled(node: any, params: {any}, body: any): Compiled
     if found ~= nil then
         return found
     end
-    local rendered = renderer.render(params, body, cst.firstToken(key))
+    local rendered = render.render(params, body, cst.firstToken(key))
     local bytes, problem = chunkOf(rendered.text)
     if bytes == nil then
         fail("NUPP2412", node, "a comptime body does not compile: " .. tostring(problem))
@@ -401,7 +399,7 @@ local function typed(state: any, node: any, callee: any, arguments: any, second:
             fail("NUPP2418", node, "types.reflect type information is unavailable in this comptime evaluation")
         end
 
-        return materializeProviders.reflect(state, descriptor, node)
+        return providers.reflect(state, descriptor, node)
     end
     local layoutOf = callee ~= nil and state.layoutIntrinsics[callee] or nil
     if layoutOf ~= nil then
@@ -439,10 +437,10 @@ local function typed(state: any, node: any, callee: any, arguments: any, second:
 end
 
 local function method(state: any, node: any, object: any, name: string, args: any): any
-    if materializeProviders.isOpaque(state, object) then
+    if providers.isOpaque(state, object) then
         charge(state, node)
         state.at = node
-        local value, failure = materializeProviders.method(state, object, name, args, node)
+        local value, failure = providers.method(state, object, name, args, node)
         if failure then
             fail(failure.code, node, failure.message, failure.help)
         end
@@ -464,7 +462,7 @@ end
 ----------------------------------------------------------------------------
 
 local function operated(state: any, op: string, left: any, right: any, node: any): any
-    local value, failure = materializeProviders.operator(state, op, left, right, node or state.at)
+    local value, failure = providers.operator(state, op, left, right, node or state.at)
     if failure then
         if node ~= nil then
             fail(failure.code, node, failure.message, failure.help)
@@ -499,7 +497,7 @@ local OPERATORS: {
 local function handleBehavior(state: any): any
     local behavior: any = {
         __index = function(handle: any, key: any): any
-            local value, failure = materializeProviders.index(state, handle, key, state.at)
+            local value, failure = providers.index(state, handle, key, state.at)
             if failure then
                 failWhereItStands(state, failure.code, failure.message, failure.help)
             end
@@ -626,7 +624,7 @@ local function operation(
             end
 
             return numeric.established(made, apply(a, b))
-        elseif materializeProviders.isOpaque(state, left) or materializeProviders.isOpaque(state, right) then
+        elseif providers.isOpaque(state, left) or providers.isOpaque(state, right) then
             return operated(state, op, left, right, node)
         end
         local side, refused = "left", left
@@ -649,7 +647,7 @@ local function ordering(state: any, op: string, apply: function(any, any): any):
         local kind = type(left)
         if kind == type(right) and (kind == "number" or kind == "string") then
             return apply(left, right)
-        elseif materializeProviders.isOpaque(state, left) or materializeProviders.isOpaque(state, right) then
+        elseif providers.isOpaque(state, left) or providers.isOpaque(state, right) then
             return operated(state, op, left, right, node)
         end
         fail(
@@ -670,7 +668,7 @@ local function unary(
     apply: function(any): any
 ): any
     return function(node: any, operand: any): any
-        if materializeProviders.isOpaque(state, operand) then
+        if providers.isOpaque(state, operand) then
             return operated(state, "unary" .. op, operand, nil, node)
         elseif not admits(operand) then
             fail(
@@ -733,7 +731,7 @@ local function operators(state: any, found: any): nil
         end
     }
     for op, apply in pairs(arithmetic) do
-        found[renderer.OPERATIONS[op]] = operation(state, op, isNumber, "numbers", apply)
+        found[render.OPERATIONS[op]] = operation(state, op, isNumber, "numbers", apply)
     end
     local orders: {[string]: function(any, any): any} = {
         ["<"] = function(left: any, right: any): any
@@ -750,21 +748,21 @@ local function operators(state: any, found: any): nil
         end
     }
     for op, apply in pairs(orders) do
-        found[renderer.OPERATIONS[op]] = ordering(state, op, apply)
+        found[render.OPERATIONS[op]] = ordering(state, op, apply)
     end
     local joined = operation(state, "..", concatenable, "strings or numbers", function(left: any, right: any): any
         return left .. right
     end)
-    found[renderer.OPERATIONS[".."]] = function(node: any, left: any, right: any): any
+    found[render.OPERATIONS[".."]] = function(node: any, left: any, right: any): any
         return sized(node, joined(node, left, right))
     end
-    found[renderer.UNARY_OPERATIONS["-"]] = unary(state, "-", isNumber, "a number", function(operand: any): any
+    found[render.UNARY_OPERATIONS["-"]] = unary(state, "-", isNumber, "a number", function(operand: any): any
         return numeric.unary("-", operand)
     end)
-    found[renderer.UNARY_OPERATIONS["~"]] = unary(state, "~", isNumber, "a number", function(operand: any): any
+    found[render.UNARY_OPERATIONS["~"]] = unary(state, "~", isNumber, "a number", function(operand: any): any
         return ~operand
     end)
-    found[renderer.UNARY_OPERATIONS["#"]] = unary(
+    found[render.UNARY_OPERATIONS["#"]] = unary(
         state,
         "#",
         function(value: any): boolean
@@ -778,7 +776,7 @@ local function operators(state: any, found: any): nil
 end
 
 host = function(state: any): any
-    local isOpaque = materializeProviders.isOpaque
+    local isOpaque = providers.isOpaque
     local found: any = {
         step = function(node: any): nil
             charge(state, node)

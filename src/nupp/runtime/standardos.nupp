@@ -68,18 +68,16 @@ recursive `os.remove` never reaches another.
 
 --- @namespace os
 
-const {type Span} = require("bytes.span")
+import nupp.runtime.systeminfo
 
-local systeminfo = require("nupp.runtime.systeminfo")
-local clocks = require("nupp.runtime.timeprovider").provider
-local entropy = require("nupp.runtime.entropy")
-const {
-    type FileKind as FileKindType,
-    type AppDir as AppDirType,
-    type FsCaps as FsCapsType,
-} = require("io.internal.files.messages")
-const {type Path as PathType} = require("io.internal.files.path")
-const {type TemporaryPath as TemporaryPathType} = require("io.internal.files.contracts")
+import nupp.runtime.entropy
+import nupp.runtime.timeprovider
+import io.internal.files.messages
+import io.internal.files.contracts
+import bytes.span.{Span}
+
+-- Named by its whole path: the folder's own module is not loaded for it.
+const filesPath = require("io.internal.files.path")
 
 -- Lua's own os table: the host's, or on the native core the library that
 -- publishes it as it initializes, which nothing may have required before this.
@@ -114,19 +112,19 @@ const _FILES_REQUIRES = "@requires-dynamically nupp.runtime.bindings.files"
 const _FILESYSTEM_REQUIRES = "@requires-dynamically io.internal.files"
 
 --- A native path string or [](io.Path), or an app path from `appdir`.
-export type Path = PathType
+export type Path = filesPath.Path
 
 --- The kind of filesystem object a path names.
-export type FileKind = FileKindType
+export type FileKind = messages.FileKind
 
 --- One of an app's three storage roots.
-export type AppDir = AppDirType
+export type AppDir = messages.AppDir
 
 --- The filesystem guarantees the selected provider supplies.
-export type FsCaps = FsCapsType
+export type FsCaps = messages.FsCaps
 
 --- A created temporary path, removed when its owner closes unless persisted.
-export type TemporaryPath = TemporaryPathType
+export type TemporaryPath = contracts.TemporaryPath
 
 local function filename(value: any, position: integer, operation: string): any
     if type(value) == "table" then
@@ -408,11 +406,11 @@ end
 
 --- Returns monotonic milliseconds with the host's unspecified origin.
 --- @return the elapsed milliseconds
-export const monotonic: function(): number = clocks and clocks.now or missingClock
+export const monotonic: function(): number = timeprovider.provider and timeprovider.provider.now or missingClock
 
 --- Returns milliseconds since the Unix epoch.
 --- @return the calendar milliseconds
-export const walltime: function(): number = clocks and clocks.walltime or missingClock
+export const walltime: function(): number = timeprovider.provider and timeprovider.provider.walltime or missingClock
 
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.util.internal.uuid"
 

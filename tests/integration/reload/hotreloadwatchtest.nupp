@@ -3,9 +3,9 @@
 -- watching run the command opens: what a commit patches and what it refuses.
 import tests.helpers.hotreload
 
-local loader: any = require
+import assert
 
-local testAssert = require("assert")
+local loader: any = require
 
 local M = {}
 
@@ -23,11 +23,11 @@ function M.retainedFunctionUsesPatchedBodyAndCapturedCell(): nil
     )
     local api, state = hotreload.running(before)
     local retained = api.advance
-    testAssert.eq(retained(1), 2, "initial implementation")
+    assert.eq(retained(1), 2, "initial implementation")
     hotreload.commit(state, (before:gsub("value = value %+ by", "value = value + by * 2")))
-    testAssert.eq(api.advance, retained, "public function identity")
-    testAssert.eq(retained(1), 4, "patched implementation shares old value cell")
-    testAssert.eq(state.reload.generation(), 2, "committed generation")
+    assert.eq(api.advance, retained, "public function identity")
+    assert.eq(retained(1), 4, "patched implementation shares old value cell")
+    assert.eq(state.reload.generation(), 2, "committed generation")
 end
 
 function M.anonymousClosuresArePatchIdentities(): nil
@@ -46,18 +46,18 @@ function M.anonymousClosuresArePatchIdentities(): nil
         "\n"
     )
     local api, state = hotreload.running(before)
-    testAssert.eq(api.handlers[1](), 1)
-    testAssert.eq(api.made(), 10)
+    assert.eq(api.handlers[1](), 1)
+    assert.eq(api.made(), 10)
     local after = before:gsub("return 1 end%)", "return 2 end)"):gsub("return 10 end", "return 20 end")
     hotreload.commit(state, after)
-    testAssert.eq(api.handlers[1](), 2, "a registered top-level closure takes its new body")
-    testAssert.eq(api.made(), 20, "a closure made before the commit takes its new body")
+    assert.eq(api.handlers[1](), 2, "a registered top-level closure takes its new body")
+    assert.eq(api.made(), 20, "a closure made before the commit takes its new body")
 end
 
 function M.aChangedBodyMayAddAClosure(): nil
     local before = table.concat({"local function compute(): integer", "   return 1", "end", "return compute",}, "\n")
     local compute, state = hotreload.running(before)
-    testAssert.eq(compute(), 1)
+    assert.eq(compute(), 1)
     -- The old body neither calls nor allocates and the new one does both.
     hotreload.commit(
         state,
@@ -72,7 +72,7 @@ function M.aChangedBodyMayAddAClosure(): nil
             "\n"
         )
     )
-    testAssert.eq(compute(), 42, "the replacement makes and calls its new closure")
+    assert.eq(compute(), 42, "the replacement makes and calls its new closure")
     -- The closure the last commit added is one a later commit replaces.
     hotreload.commit(
         state,
@@ -87,7 +87,7 @@ function M.aChangedBodyMayAddAClosure(): nil
             "\n"
         )
     )
-    testAssert.eq(compute(), 63, "the added closure takes its own new body")
+    assert.eq(compute(), 63, "the added closure takes its own new body")
 end
 
 function M.rejectedCaptureChangeLeavesOldGenerationRunning(): nil
@@ -110,10 +110,10 @@ function M.rejectedCaptureChangeLeavesOldGenerationRunning(): nil
             "\n"
         )
     )
-    testAssert.eq(result.kind, "restart-required", "capture-changing edit is refused")
-    testAssert.eq(result.diagnostics[1].code, "NUPP5001")
-    testAssert.eq(state.reload.generation(), 1, "refusal does not publish a generation")
-    testAssert.eq(retained(), 3, "old implementation remains callable")
+    assert.eq(result.kind, "restart-required", "capture-changing edit is refused")
+    assert.eq(result.diagnostics[1].code, "NUPP5001")
+    assert.eq(state.reload.generation(), 1, "refusal does not publish a generation")
+    assert.eq(retained(), 3, "old implementation remains callable")
 end
 
 function M.sessionRefusesSignatureAndDeclarationChanges(): nil
@@ -150,8 +150,8 @@ function M.sessionRefusesSignatureAndDeclarationChanges(): nil
         hotreload.write(path, case[1])
         session:diskChanged(path, 2)
         local result = session:prepare({path})
-        testAssert.eq(result.kind, "restart-required", case[3])
-        testAssert.eq(result.reason.kind, case[2], case[3])
+        assert.eq(result.kind, "restart-required", case[3])
+        assert.eq(result.reason.kind, case[2], case[3])
         assert(result.diagnostics[1].message:find(case[3], 1, true), result.diagnostics[1].message)
     end
 end
@@ -208,13 +208,13 @@ function M.sessionRefusesRecordLayoutChanges(): nil
         hotreload.write(path, before:sub(1, start - 1) .. case[3] .. before:sub(finish + 1))
         session:diskChanged(path, 2)
         local result = session:prepare({path})
-        testAssert.eq(result.kind, "restart-required", case[1])
-        testAssert.eq(result.reason.kind, "record-layout", case[1])
+        assert.eq(result.kind, "restart-required", case[1])
+        assert.eq(result.reason.kind, "record-layout", case[1])
         assert(
             result.diagnostics[1].message:find("record layout changed in main", 1, true),
             result.diagnostics[1].message
         )
-        testAssert.eq(session.generation, 1, case[1])
+        assert.eq(session.generation, 1, case[1])
     end
 
     -- A body edit beside unchanged layouts is still a patch.
@@ -224,7 +224,7 @@ function M.sessionRefusesRecordLayoutChanges(): nil
     hotreload.write(path, (before:gsub("return p.x", "return p.x * 2")))
     session:diskChanged(path, 2)
     local result = session:prepare({path})
-    testAssert.eq(result.kind, "prepared", result.diagnostics and result.diagnostics[1].message)
+    assert.eq(result.kind, "prepared", result.diagnostics and result.diagnostics[1].message)
 end
 
 function M.selfRecursionUsesNewPrivateImplementation(): nil
@@ -239,9 +239,9 @@ function M.selfRecursionUsesNewPrivateImplementation(): nil
         "\n"
     )
     local retained, state = hotreload.running(before)
-    testAssert.eq(retained(3), 6, "initial recursion")
+    assert.eq(retained(3), 6, "initial recursion")
     hotreload.commit(state, (before:gsub("then return 0 end", "then return 1 end")))
-    testAssert.eq(retained(3), 7, "replacement self recursion stays on replacement")
+    assert.eq(retained(3), 7, "replacement self recursion stays on replacement")
 end
 
 function M.mutualRecursionUsesTheNewestPartnerSlot(): nil
@@ -262,17 +262,18 @@ function M.mutualRecursionUsesTheNewestPartnerSlot(): nil
     )
     local api, state = hotreload.running(before)
     hotreload.commit(state, (before:gsub("if n == 0 then return false end", "if n == 0 then return true end")))
-    testAssert.eq(api.even(1), true, "unchanged partner calls the patched odd")
+    assert.eq(api.even(1), true, "unchanged partner calls the patched odd")
 end
 
 function M.inlineRecordMethodKeepsItsPublicIdentity(): nil
     local before = table.concat(
         {
             "local record Counter",
-            "   value: integer",
-            "   function add(self, by: integer): integer",
-            "      return self.value + by",
-            "   end",
+            "    value: integer",
+            "end",
+            "",
+            "function Counter.add(self, by: integer): integer",
+            "    return self.value + by",
             "end",
             "local function make(value: integer): Counter return Counter(value = value) end",
             "return {Counter = Counter, make = make}",
@@ -282,10 +283,10 @@ function M.inlineRecordMethodKeepsItsPublicIdentity(): nil
     local api, state = hotreload.running(before)
     local instance = api.make(3)
     local retained = instance.add
-    testAssert.eq(instance:add(2), 5)
+    assert.eq(instance:add(2), 5)
     hotreload.commit(state, (before:gsub("self.value %+ by", "self.value + by * 2")))
-    testAssert.eq(instance.add, retained, "record method identity")
-    testAssert.eq(instance:add(2), 7, "record method replacement")
+    assert.eq(instance.add, retained, "record method identity")
+    assert.eq(instance:add(2), 7, "record method replacement")
 end
 
 function M.activeCallFinishesOnTheImplementationItEntered(): nil
@@ -305,8 +306,8 @@ function M.activeCallFinishesOnTheImplementationItEntered(): nil
         committed = hotreload.commit(state, (before:gsub("return 1", "return 2")))
     end)
     assert(committed, "the callback committed")
-    testAssert.eq(oldResult, 1, "active call finishes on the body it entered")
-    testAssert.eq(
+    assert.eq(oldResult, 1, "active call finishes on the body it entered")
+    assert.eq(
         retained(function()
         end),
         2,
@@ -338,10 +339,10 @@ function M.refusedMultiFunctionEditPublishesNothing(): nil
     )
     -- `first` alone could have been replaced. The session refuses the edit for
     -- `second`, before anything is staged.
-    testAssert.eq(result.kind, "restart-required")
-    testAssert.eq(state.reload.generation(), 1)
-    testAssert.eq(api.first(), 1, "earlier valid candidate was not published")
-    testAssert.eq(api.second(), 2, "failing candidate was not published")
+    assert.eq(result.kind, "restart-required")
+    assert.eq(state.reload.generation(), 1)
+    assert.eq(api.first(), 1, "earlier valid candidate was not published")
+    assert.eq(api.second(), 2, "failing candidate was not published")
 end
 
 function M.refusedStageOrPublishLeavesTheSessionOnItsGeneration(): nil
@@ -365,7 +366,7 @@ function M.refusedStageOrPublishLeavesTheSessionOnItsGeneration(): nil
     -- The driver the watching command polls, around a host that refuses.
     local driver = loader("nupp.tools.cli.watch").driver(session, nil, function(result: any)
         staged += 1
-        testAssert.eq(#session.prepared[result.generation].chunks, 1, "both changed bodies arrive in one chunk")
+        assert.eq(#session.prepared[result.generation].chunks, 1, "both changed bodies arrive in one chunk")
         if refuseStage then
             return nil, "the host refused the staged bodies"
         end
@@ -382,30 +383,30 @@ function M.refusedStageOrPublishLeavesTheSessionOnItsGeneration(): nil
 
     hotreload.write(path, source(10, 20))
     local refused = driver.poll()
-    testAssert.eq(refused.kind, "restart-required")
-    testAssert.eq(refused.diagnostics[1].code, "NUPP5001")
+    assert.eq(refused.kind, "restart-required")
+    assert.eq(refused.diagnostics[1].code, "NUPP5001")
     assert(refused.diagnostics[1].message:find("refused the staged bodies", 1, true), refused.diagnostics[1].message)
-    testAssert.eq(published, 0, "a refused stage is never published")
-    testAssert.eq(session.generation, 1)
+    assert.eq(published, 0, "a refused stage is never published")
+    assert.eq(session.generation, 1)
     assert(session.running.main == live, "the running manifest is the one that loaded")
-    testAssert.eq(driver.poll().kind, "no-change", "the refused edit is not offered again")
+    assert.eq(driver.poll().kind, "no-change", "the refused edit is not offered again")
 
     refuseStage, refusePublish = false, true
     hotreload.write(path, source(11, 21))
     local unpublished = driver.poll()
-    testAssert.eq(unpublished.kind, "diagnostics")
+    assert.eq(unpublished.kind, "diagnostics")
     assert(unpublished.diagnostics[1].message:find("refused to publish", 1, true), unpublished.diagnostics[1].message)
-    testAssert.eq(session.generation, 1)
+    assert.eq(session.generation, 1)
     assert(session.running.main == live, "a refused publish commits nothing")
 
     refusePublish = false
     hotreload.write(path, source(12, 22))
     local committed = driver.poll()
-    testAssert.eq(committed.kind, "prepared")
-    testAssert.eq(committed.generation, 2)
-    testAssert.eq(session.generation, 2)
-    testAssert.eq(staged, 3)
-    testAssert.eq(published, 2)
+    assert.eq(committed.kind, "prepared")
+    assert.eq(committed.generation, 2)
+    assert.eq(session.generation, 2)
+    assert.eq(staged, 3)
+    assert.eq(published, 2)
     assert(session.running.main ~= live, "the commit moves the session to the staged manifest")
 end
 
@@ -428,14 +429,14 @@ function M.sessionAdvancesOnlyAfterCommitAcknowledgement(): nil
     hotreload.write(path, (before:gsub("value = value %+ by", "value = value + by * 2")))
     session:diskChanged(path, 2)
     local prepared = session:prepare({path})
-    testAssert.eq(prepared.kind, "prepared")
+    assert.eq(prepared.kind, "prepared")
     local chunks = session.prepared[prepared.generation].chunks
-    testAssert.eq(#chunks, 1, "one module changed")
-    testAssert.eq(chunks[1].module, "main")
+    assert.eq(#chunks, 1, "one module changed")
+    assert.eq(chunks[1].module, "main")
     assert(#chunks[1].code > 0, "the changed module's chunk waits to be staged")
-    testAssert.eq(session.generation, 1, "prepare does not advance compiler baseline")
+    assert.eq(session.generation, 1, "prepare does not advance compiler baseline")
     session:committed(2)
-    testAssert.eq(session.generation, 2)
+    assert.eq(session.generation, 2)
 end
 
 hotreload.guard(M)

@@ -279,11 +279,11 @@ compare covariantly, since nothing can be written through it.
 ```nupp
 local record Counter
     value: number
+end
 
-    function increment(self, by: number): self
-        self.value = self.value + by
-        return self
-    end
+function Counter.increment(self, by: number): self
+    self.value = self.value + by
+    return self
 end
 ```
 
@@ -301,13 +301,14 @@ local record Key<T>
 end
 
 local record Store
-    function __index<T>(self, key: Key<T>): T
-        return self:find(key)
-    end
+end
 
-    function __newindex<T>(self, key: Key<T>, value: T)
-        self:put(key, value)
-    end
+function Store.__index<T>(self, key: Key<T>): T
+    return self:find(key)
+end
+
+function Store.__newindex<T>(self, key: Key<T>, value: T)
+    self:put(key, value)
 end
 
 local name: string = store[namekey]

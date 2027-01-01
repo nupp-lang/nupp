@@ -6,7 +6,7 @@ an adapter skip without one, as the device suites do.
 ]]
 local loader: any = require
 local assertions: any = loader("assert")
-local gpu: any = loader("io.gpu")
+local gpu: any = loader("io.gpu.device")
 local generated: any = loader("nupp.gpu.internal").generated
 local array: any = loader("nupp.array")
 local snapshot: any = loader("nupp.snapshot")

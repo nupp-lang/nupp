@@ -8,18 +8,26 @@ explicit `comptime do` uses instead of maintaining a weaker syntactic imitation 
 environment. It is opt-in and first applies cheap shape filters: only no-input
 functions containing real work reach evaluation.
 ]]
-
-local lints = require("nupp.compiler.lints")
-local state = require("nupp.compiler.check.state")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local F = require("nupp.compiler.syntax.syntaxfields")
+import nupp.compiler.lints
+import nupp.compiler.check.state
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.syntax.syntaxfields
+import nupp.compiler
 
 local type View = syntaxview.View
 
 -- The forms that do work worth moving to checking.
 local WORK: {
     {is: function(View, any): boolean}
-} = {F.Call, F.ForinStmt, F.FornumStmt, F.MethodCall, F.RepeatStmt, F.TableExpr, F.WhileStmt,}
+} = {
+    syntaxfields.Call,
+    syntaxfields.ForinStmt,
+    syntaxfields.FornumStmt,
+    syntaxfields.MethodCall,
+    syntaxfields.RepeatStmt,
+    syntaxfields.TableExpr,
+    syntaxfields.WhileStmt,
+}
 
 local function isWork(view: View, node: any): boolean
     for _, form in ipairs(WORK) do
@@ -39,14 +47,17 @@ local function worthwhile(view: View, node): boolean
         if not valid or not value or syntaxview.isToken(value) then
             return
         end
-        if F.ComptimeExpr.is(view, value) then
+        if syntaxfields.ComptimeExpr.is(view, value) then
             valid = false
             return
         end
         if isWork(view, value) then
             found = true
         end
-        if F.Funcbody.is(view, value) or F.Shortfn.is(view, value) or F.FuncExpr.is(view, value) then
+        if syntaxfields.Funcbody.is(view, value)
+            or syntaxfields.Shortfn.is(view, value)
+            or syntaxfields.FuncExpr.is(view, value)
+        then
             return
         end
         for _, child in ipairs(syntaxview.items(view, value)) do
@@ -62,11 +73,9 @@ local function worthwhile(view: View, node): boolean
 end
 
 local function evaluate(c: state.Checker, body: any): (string?, string?)
-    local block = F.Funcbody.body(c.view, body)
+    local block = syntaxfields.Funcbody.body(c.view, body)
     local source = "comptime do\n" .. syntaxview.textOf(c.view, block) .. "\nend"
-    local comptime = require(
-        "nupp.compiler.comptime"
-    ) as {evaluate: function(any, any, any, any, any): (string?, any, any, any)}
+    local comptime = compiler.comptime as {evaluate: function(any, any, any, any, any): (string?, any, any, any)}
     local region, _, failure, envelope = comptime.evaluate(body, block, {}, {}, c.comptimeFunctions)
     if failure or envelope or not region then
         return nil, source
@@ -81,7 +90,7 @@ local function evaluate(c: state.Checker, body: any): (string?, string?)
 end
 
 local function fix(c: state.Checker, body: any): {any}?
-    local block = F.Funcbody.body(c.view, body)
+    local block = syntaxfields.Funcbody.body(c.view, body)
     local first, last = syntaxview.firstToken(c.view, block), syntaxview.lastToken(c.view, block)
     local source = c.result and c.result.source
     if not first or not last or type(source) ~= "string" then
@@ -115,9 +124,9 @@ export function check(c: state.Checker, declaration: any, body: any, receiver: b
         or c.suppressed(lint.code)
         or declaration.comptimeFunction
         or receiver
-        or F.Funcbody.generics(c.view, body)
-        or #(F.Funcbody.params(c.view, body) or {}) ~= 0
-        or not worthwhile(c.view, F.Funcbody.body(c.view, body))
+        or syntaxfields.Funcbody.generics(c.view, body)
+        or #(syntaxfields.Funcbody.params(c.view, body) or {}) ~= 0
+        or not worthwhile(c.view, syntaxfields.Funcbody.body(c.view, body))
     then
         return
     end

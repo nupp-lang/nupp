@@ -1,7 +1,8 @@
 -- The built-in templates: every file is staged by the manifest, the list of
 -- built-ins is what is there, and a carried built-in scaffolds the same bytes
 -- as its directory.
-local test = require("assert")
+import assert
+
 local loader: any = require
 local fixture: any = loader("tests.helpers.templatefixture")
 local template: any = fixture.template
@@ -46,7 +47,7 @@ function M.everyBuiltInTemplateFileIsStagedByTheManifest(): nil
             missing[#missing + 1] = relative
         end
     end
-    test.eq(
+    assert.eq(
         #missing,
         0,
         "template files missing from the resource list in nupp.lua:\n  " .. table.concat(missing, "\n  ")
@@ -56,10 +57,10 @@ end
 -- base-passes: moved from `templateresourcetest.lua`, with this suite's helpers.
 function M.theBuiltInsAreTheTemplatesThatAreThere(): nil
     local names: any = template.builtins()
-    test.eq(#names, 2, "two built-ins ship")
-    test.eq(names[1], "app", "app is one")
-    test.eq(names[2], "lib", "and lib is the other")
-    test.gt(#template.builtinDescription("app"), 0, "each says what it is for")
+    assert.eq(#names, 2, "two built-ins ship")
+    assert.eq(names[1], "app", "app is one")
+    assert.eq(names[2], "lib", "and lib is the other")
+    assert.gt(#template.builtinDescription("app"), 0, "each says what it is for")
 end
 
 function M.aBuiltInReadsTheSameFromTheCarriedTreeAsFromTheDirectory(): nil
@@ -71,7 +72,7 @@ function M.aBuiltInReadsTheSameFromTheCarriedTreeAsFromTheDirectory(): nil
     local directory = {kind = "directory", path = ROOT .. "/templates/lib"}
     assert(template.write(assert(template.plan(directory, fromDisk, {name = "sample"}))))
     local _, diff = fixture.shell("diff -r '" .. carried .. "' '" .. fromDisk .. "'")
-    test.eq(diff, "", "the carried tree and the directory scaffold identically")
+    assert.eq(diff, "", "the carried tree and the directory scaffold identically")
     fixture.remove(carried)
     fixture.remove(fromDisk)
 end

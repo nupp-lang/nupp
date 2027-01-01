@@ -14,6 +14,7 @@ descriptor field keeps is reachable from Nupp only while something holds it, so
 been taken: far past the call that reads it, since wgpu-native copies what a
 descriptor names before the call it is passed to returns.
 ]]
+import nupp.vm.storagebinding
 
 cdef struct WGPUStringView
     data: voidptr?
@@ -556,8 +557,6 @@ export type RenderPassColorAttachment = WGPURenderPassColorAttachment
 export type RenderPassDepthStencilAttachment = WGPURenderPassDepthStencilAttachment
 export type RenderPassDescriptor = WGPURenderPassDescriptor
 
-local storage = require("nupp.vm.storagebinding")
-
 cdef function memcpy(borrows target: voidptr, borrows source: voidptr, count: uint64): voidptr
 cdef function strlen(borrows text: voidptr): uint64
 
@@ -663,7 +662,7 @@ const SCALARS: {
 -- A new zeroed array of `count` elements named `element`.
 local function array(element: string, count: integer): any
     local kind = assert(SCALARS[element], "unknown GPU allocation " .. element .. "[?]")
-    return storage.allocarray(storage.scalar(kind), count)
+    return storagebinding.allocarray(storagebinding.scalar(kind), count)
 end
 
 --- A new zeroed struct, a scalar array (`T[?]` with its count, or `T[N]`
@@ -745,17 +744,17 @@ export function readstring(pointer: any, length: any): string
     if count == 0 then
         return ""
     end
-    local bytes: any = storage.allocbytes(count)
+    local bytes: any = storagebinding.allocbytes(count)
     memcpy(bytes, pointer, count)
 
-    return storage.string(bytes, count)
+    return storagebinding.string(bytes, count)
 end
 
 --- A string view of a copy of `text`, held as `raw` holds it; a null view for nil.
 export function view(text: string?): StringView
     local result = WGPUStringView()
     if text ~= nil then
-        local bytes: any = pin(storage.allocbytes(#text + 1))
+        local bytes: any = pin(storagebinding.allocbytes(#text + 1))
         local source: any = text
         memcpy(bytes, source, #text)
         result.data = bytes

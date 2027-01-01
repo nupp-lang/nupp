@@ -22,7 +22,7 @@ M.CLASS_ORDER = {"int", "num", "str", "bool", "rec", "tab", "fn"}
 
 -- Declarations, in order, each under the name that asks for it.
 local DECLARATIONS = {
-    {"R", "local record R\n    x: integer\n    function get(self): integer\n        return self.x\n    end\nend"},
+    {"R", "local record R\n    x: integer\nend\nfunction R.get(self): integer\n    return self.x\nend"},
     {"P", "local struct P\n    x: integer\nend"},
     {"P2", "local struct P2\n    x: integer\n    y: integer\nend"},
     {"CP", "cdef struct CP\n    x: int32\n    y: float64\nend"},
@@ -87,18 +87,18 @@ local box: any = {
         [[
 local record H
     v: $T
-    function give(self): $T
-        return self.v
-    end
-    function pair(self): ($T, $T)
-        return self.v, self.v
-    end
-    function pass(self, v: $T): $T
-        return v
-    end
-    function pass2(self, n: integer, v: any): any
-        return v
-    end
+end
+function H.give(self): $T
+    return self.v
+end
+function H.pair(self): ($T, $T)
+    return self.v, self.v
+end
+function H.pass(self, v: $T): $T
+    return v
+end
+function H.pass2(self, n: integer, v: any): any
+    return v
 end]]
     },
     {"h", "local h = H(v = held)"},
@@ -109,9 +109,9 @@ end]]
     {"FC", [[
 local record FC
     v: any
-    constructor(self, n: integer, v: any)
-        self.v = v
-    end
+end
+function FC.constructor(self, n: integer, v: any)
+    self.v = v
 end]]},
     {"p", "local p = P(3)"},
     {"place", "local place: $T = $V"},
@@ -566,9 +566,9 @@ M.STATEMENTS = {
     },
     {
         "method",
-        "local record Q x: integer end function Q:more(n: integer): integer return self.x + n end say(Q(x = 1):more(2))"
+        "local record Q x: integer end function Q.more(self, n: integer): integer return self.x + n end say(Q(x = 1):more(2))"
     },
-    {"record", "local record Q x: integer function up(self): integer return self.x + 1 end end say(Q(x = 1):up())"},
+    {"record", "local record Q x: integer end function Q.up(self): integer return self.x + 1 end say(Q(x = 1):up())"},
     {"struct", "local struct Q x: integer end say(Q(4).x)"},
     {"interface", "local interface Q x: integer end say(1)"},
     {"alias", "local type Q = integer | string local a: Q = one() say(a)"},
@@ -643,10 +643,10 @@ M.STATEMENTS = {
     },
     {"namedVararg", "local function f(...xs: any): any return xs[1] end say(f(4, 5))"},
     {"genericFunction", "local function f<A>(v: A): A return v end say(f(4))"},
-    {"constructor", "local record Q x: integer constructor(self, n: integer) self.x = n end end say(Q(4).x)"},
+    {"constructor", "local record Q x: integer end function Q.constructor(self, n: integer) self.x = n end say(Q(4).x)"},
     {
         "metamethod",
-        "local record Q function __add(self, _other: any): any return 7 end end local q: any = Q() say(q + 1)"
+        "local record Q end function Q.__add(self, _other: any): any return 7 end local q: any = Q() say(q + 1)"
     },
     {
         "coroutine",
@@ -672,7 +672,7 @@ M.BLOCKS = {
     {"nestedFor", "for u = 1, 2 do for w = 1, 2 do $S end end"},
     {"closure", "local g: function(): any = function(): any $S end g()"},
     {"localFunction", "local function g(): any $S end g()"},
-    {"method", "local record G x: integer function go(self): any $S end end G(x = 1):go()"},
+    {"method", "local record G x: integer end function G.go(self): any $S end G(x = 1):go()"},
     {"shortfn", "local g = || -> do $S return 1 end g()"},
     {"doExpression", "say(do $S yield 1 end)"},
     {"switchArm", "say(switch one() do case 1 -> do $S yield 1 end else -> 2 end)"},

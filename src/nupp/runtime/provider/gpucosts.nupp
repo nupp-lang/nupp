@@ -10,6 +10,7 @@ host API durations, and neither is substituted for the other.
 A failed write never fails the GPU work it describes. It is kept and reported by
 [](check), which the next operation that can still fail cleanly calls.
 ]]
+import nupp.codec.json.provider
 
 cdef function getpid(): int32
 -- The C bridge's monotonic clock in nanoseconds, and the calling thread's
@@ -30,7 +31,7 @@ local function now(): number
 end
 
 const processId: integer = getpid() as integer
-export const NULL: any = require("nupp.codec.json.provider").NULL
+export const NULL: any = provider.NULL
 
 -- What the C library says the calling thread's last failure was.
 local function lastError(): string
@@ -158,7 +159,7 @@ export function encode(context: integer, operation: string, values: {[string]: a
     values.operation = operation
     values.target = "gpu"
 
-    return require("nupp.codec.json.provider").encode(values) .. "\n"
+    return provider.encode(values) .. "\n"
 end
 
 --- Writes one record when an output is selected.

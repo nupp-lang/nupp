@@ -1,5 +1,6 @@
+import assert
+
 local loader: any = require
-local testAssert = require("assert")
 local incremental: any = loader("nupp.compiler.project.incremental")
 local revisions: any = loader("nupp.compiler.types.revisions")
 
@@ -223,16 +224,16 @@ local function staysFlat(files: {[string]: string}, open: {string}, idles: boole
     end
     assert(goneIn(s.inc.q.memo) == nil, "a type that went is left at " .. tostring(goneIn(s.inc.q.memo)))
     for name, count in pairs(entries(s.inc.q)) do
-        testAssert.eq(count, early[name] or 0, name .. " entries after 300 edits")
+        assert.eq(count, early[name] or 0, name .. " entries after 300 edits")
     end
-    testAssert.eq(revisions.counts() as integer, types, "types after 300 edits")
-    testAssert.eq(s.inc.q.claims.standing, standing, "claims after 300 edits")
+    assert.eq(revisions.counts() as integer, types, "types after 300 edits")
+    assert.eq(s.inc.q.claims.standing, standing, "claims after 300 edits")
     local more = (memory() - used) / (300 - 48)
     assert(more < KIB_AN_EDIT, ("each edit leaves %.2f KiB"):format(more))
     files.first = first(300)
     local last = session(files)
     for _, name in ipairs(open) do
-        testAssert.eq(said(s.check(name)), said(last.check(name)), name .. " after the last edit")
+        assert.eq(said(s.check(name)), said(last.check(name)), name .. " after the last edit")
     end
     last.inc.close()
     s.inc.close()
@@ -253,7 +254,7 @@ local function staysFlat(files: {[string]: string}, open: {string}, idles: boole
             files.first = text
             local fresh = session(files)
             for _, name in ipairs(open) do
-                testAssert.eq(said(s.check(name)), said(fresh.check(name)), name .. " after edit " .. edit)
+                assert.eq(said(s.check(name)), said(fresh.check(name)), name .. " after edit " .. edit)
             end
             fresh.inc.close()
         end
@@ -292,7 +293,7 @@ function M.aHeldCheckKeepsItsTypes(): nil
     end
     s.inc.q:unhold(claim)
     s.edit("reader", READER)
-    testAssert.eq(
+    assert.eq(
         said(s.check("reader")),
         said(
             session({
@@ -321,7 +322,7 @@ export const source = io
     end
     assert(goneIn(s.inc.env.bundled) == nil, tostring(goneIn(s.inc.env.bundled)))
     s.edit("uses", USES)
-    testAssert.eq(said(s.check("uses")), before)
+    assert.eq(said(s.check("uses")), before)
 end
 
 -- A check given up at any of the points where it can be leaves nothing of itself.
@@ -365,14 +366,14 @@ function M.aCancelledCheckLeavesNothing(): nil
                 break
             end
             assert(not ok, "the check was given up at point " .. point)
-            testAssert.eq(err, host.cancellation)
+            assert.eq(err, host.cancellation)
             cancelled += 1
             assert(goneIn(s.inc.q.memo) == nil, "point " .. point .. " left " .. tostring(goneIn(s.inc.q.memo)))
         end
         assert(cancelled > 1 and cancelled < 200, cancelled .. " points")
         local now = settled(48)
         if sweep == 3 then
-            testAssert.eq(now, types, "types after the third sweep")
+            assert.eq(now, types, "types after the third sweep")
         end
         types = now
     end

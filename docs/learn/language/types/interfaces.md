@@ -227,9 +227,12 @@ contract takes the behavior with it:
 local interface Greeter
     name: string
 
-    function greet(self): string
-        return "hello, " .. self.name
-    end
+    greet: function(self): string
+end
+
+@default
+function Greeter.greet(self): string
+    return "hello, " .. self.name
 end
 
 local record Person is Greeter
@@ -294,11 +297,11 @@ a bodyless one. It reports an error when the method matches no requirement:
 ```nupp:fragment
 local record Shouter is Greeter
     name: string
+end
 
-    @override
-    function greet(self): string
-        return "HELLO, " .. self.name
-    end
+@override
+function Shouter.greet(self): string
+    return "HELLO, " .. self.name
 end
 ```
 
@@ -315,10 +318,13 @@ local interface Named
 end
 
 local interface Labeled is Named
-    @override
-    function render(self, prefix: string): "label"
-        return "label"
-    end
+    render: function(self, prefix: string): "label"
+end
+
+@default
+@override
+function Labeled.render(self, prefix: string): "label"
+    return "label"
 end
 ```
 
@@ -342,10 +348,10 @@ end
 
 local record Meters
     value: float
+end
 
-    function __add(self, other: Meters): Meters
-        return Meters(value = self.value + other.value)
-    end
+function Meters.__add(self, other: Meters): Meters
+    return Meters(value = self.value + other.value)
 end
 
 local function twice<T is Doubling>(item: T): T

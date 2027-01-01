@@ -7,14 +7,13 @@ the error and runs its cleanups in release order before passing it on, and it
 stops at the task or worker boundary, the only place typed code contains one,
 since typed code has no `pcall`.
 ]]
-
-const declare = require("nupp.runtime.typed.declare")
-const native = require("nupp.runtime.vm.intrinsics")
-const slots = require("nupp.runtime.vm.slots")
-const ops = require("nupp.runtime.core.guestops")
-const context = require("nupp.runtime.core.context")
-const guestscope = require("nupp.runtime.core.guestscope")
-local {fieldA} = require("nupp.runtime.typed.handlers.fields")
+import nupp.runtime.typed.declare
+import nupp.runtime.vm.slots
+import nupp.runtime.core.context
+import nupp.runtime.core.guestscope
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.guestops
+import nupp.runtime.typed.handlers.fields
 
 --- Panics with the value in slot `a`, positioned at this instruction as an
 --- `error` at level 1 is.
@@ -34,8 +33,8 @@ export function panic(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    guestscope.raise(ctx, slots.readValue(frame, regs, fieldA(pc)), 1ULL)
-    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+    guestscope.raise(ctx, slots.readValue(frame, regs, fields.fieldA(pc)), 1ULL)
+    guestops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-    return native.fail()
+    return intrinsics.fail()
 end

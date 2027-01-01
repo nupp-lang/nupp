@@ -31,22 +31,22 @@ frame store needs no barrier. A full collection frees what is dead at any age
 and leaves ages as they were; with generations it runs whole, as Lua's major
 collections do, unless a verification mode steps it.
 ]]
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.wordset
+import nupp.runtime.vm.chunkmap
+import nupp.runtime.vm.values
+import nupp.runtime.vm.claims
+import nupp.runtime.vm.marking
+import nupp.runtime.vm.childwalk
+import nupp.runtime.vm.objectwalk
+import nupp.runtime.vm.backing
+import nupp.runtime.vm.objecttable
+import nupp.runtime.vm.regionpages
+import nupp.runtime.core.datastacks
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.vm.gcweak
+import nupp.runtime.vm.gcfinal
 
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const wordset = require("nupp.runtime.vm.wordset")
-const chunkmap = require("nupp.runtime.vm.chunkmap")
-const values = require("nupp.runtime.vm.values")
-const weak = require("nupp.runtime.vm.gcweak")
-const claims = require("nupp.runtime.vm.claims")
-const final = require("nupp.runtime.vm.gcfinal")
-const marking = require("nupp.runtime.vm.marking")
-const childwalk = require("nupp.runtime.vm.childwalk")
-const objectwalk = require("nupp.runtime.vm.objectwalk")
-const backing = require("nupp.runtime.vm.backing")
-const objecttable = require("nupp.runtime.vm.objecttable")
-const regionpages = require("nupp.runtime.vm.regionpages")
-const datastacks = require("nupp.runtime.core.datastacks")
 cdef function nupp_core_monotonic_nanos(): uint64
 
 --- Whether the core's heaps run minor collections (Decision 20): the switch
@@ -158,7 +158,7 @@ end
 --- Adds a task whose frames are roots; `windows` gives each function's
 --- value-window words (its registers and one).
 export function addTask(h: heap.Heap*, task: Task*): nil
-    @unsafe heap.wordsPush(h.tasks, native.address(task as voidptr))
+    @unsafe heap.wordsPush(h.tasks, intrinsics.address(task as voidptr))
 end
 
 export function setWindows(h: heap.Heap*, windows: uint64): nil
@@ -263,8 +263,8 @@ end
 local function scanObject(h: heap.Heap*, o: heap.Header*): nil
     @unsafe do
         h.stats.scanned = h.stats.scanned + 1
-        if o.kind as uint64 == heap.KIND_TABLE and (o.aux as uint64) & weak.WEAK_MODES ~= 0 then
-            weak.weakCycleScan(h, o, weak.scanmode(h, o))
+        if o.kind as uint64 == heap.KIND_TABLE and (o.aux as uint64) & gcweak.WEAK_MODES ~= 0 then
+            gcweak.weakCycleScan(h, o, gcweak.scanmode(h, o))
         else
             marking.scanStrong(h, o)
         end
@@ -279,7 +279,7 @@ local function rootRun(h: heap.Heap*, base: uint64, count: uint64, stack: heap.W
         end
         local i: uint64 = 0
         while i < count do
-            rootFor(h, native.load64(native.pointer(base), native.index(i * 8)), stack)
+            rootFor(h, intrinsics.load64(intrinsics.pointer(base), intrinsics.index(i * 8)), stack)
             i = i + 1
         end
     end
@@ -293,8 +293,8 @@ local function rootChain(h: heap.Heap*, first: uint64, stack: heap.Words*?): nil
         local current = first
         local chunk = first
         while chunk ~= 0ULL do
-            local base = native.load64(native.pointer(chunk), 0)
-            local cursor = native.load64(native.pointer(chunk), 16)
+            local base = intrinsics.load64(intrinsics.pointer(chunk), 0)
+            local cursor = intrinsics.load64(intrinsics.pointer(chunk), 16)
             if base ~= 0ULL and cursor > base then
                 rootRun(h, base, (cursor - base) // 8ULL, stack)
             elseif chunk ~= first then
@@ -307,7 +307,7 @@ local function rootChain(h: heap.Heap*, first: uint64, stack: heap.Words*?): nil
         if spare ~= 0ULL then
             local past = datastacks.chunkAbove(spare)
             if past ~= 0ULL then
-                native.store64(native.pointer(spare), datastacks.STACK_ABOVE, 0ULL)
+                intrinsics.store64(intrinsics.pointer(spare), datastacks.STACK_ABOVE, 0ULL)
                 datastacks.releaseChunks(past)
             end
         end
@@ -322,8 +322,8 @@ local function rootRanges(h: heap.Heap*, ranges: heap.Words*, stack: heap.Words*
             local base = heap.wordAt(ranges, i)
             local words = heap.wordAt(ranges, i + 1)
             if words == SEGMENT then
-                local first = native.load64(native.pointer(base), 0)
-                local cursor = native.load64(native.pointer(base), 16)
+                local first = intrinsics.load64(intrinsics.pointer(base), 0)
+                local cursor = intrinsics.load64(intrinsics.pointer(base), 16)
                 if first ~= 0 and cursor > first then
                     rootRun(h, first, (cursor - first) // 8, stack)
                 end
@@ -342,7 +342,7 @@ local function rootRegions(h: heap.Heap*, stack: heap.Words*?): nil
     @unsafe do
         local block = regionpages.nextTraced(h.programRegions, 0ULL)
         while block ~= 0ULL do
-            local b = native.pointer(block) as regionpages.Block*
+            local b = intrinsics.pointer(block) as regionpages.Block*
             rootRun(h, b.first, (b.cursor - b.first) // 8ULL, stack)
             block = regionpages.nextTraced(h.programRegions, block)
         end
@@ -361,17 +361,20 @@ local function rootFrames(h: heap.Heap*, task: Task*, stack: heap.Words*?): nil
         local s = task.top
         while true do
             local frame = words + s * 8
-            local h0 = native.load64(native.pointer(frame), 0)
-            local window = native.load64(native.pointer(h.windows), native.index((h0 & values.LOW_WORD) * 8))
+            local h0 = intrinsics.load64(intrinsics.pointer(frame), 0)
+            local window = intrinsics.load64(
+                intrinsics.pointer(h.windows),
+                intrinsics.index((h0 & values.LOW_WORD) * 8)
+            )
             rootRun(h, frame + 32, window, stack)
             local metrics = h.allocationMetrics
             if metrics ~= nil and stack == nil then
                 metrics.rootVisits = metrics.rootVisits + 1ULL
             end
-            rootFor(h, native.load64(native.pointer(frame), 16), stack)
-            local varargs = native.load64(native.pointer(frame), 24) >> 49
+            rootFor(h, intrinsics.load64(intrinsics.pointer(frame), 16), stack)
+            local varargs = intrinsics.load64(intrinsics.pointer(frame), 24) >> 49
             rootRun(h, frame - varargs * 8, varargs, stack)
-            local caller = native.load64(native.pointer(frame), 8) & values.LOW_WORD
+            local caller = intrinsics.load64(intrinsics.pointer(frame), 8) & values.LOW_WORD
             if caller == NO_CALLER then
                 break
             end
@@ -389,10 +392,10 @@ local function walkRoots(h: heap.Heap*, constants: boolean, stack: heap.Words*?)
         rootRegions(h, stack)
         rootRun(h, h.handles.base, h.handles.count, stack)
         rootRun(h, h.scope.base, h.scope.count, stack)
-        rootRun(h, final.rootbase(h), final.count(h), stack)
+        rootRun(h, gcfinal.rootbase(h), gcfinal.count(h), stack)
         local i: uint64 = 0
         while i < h.tasks.count do
-            rootFrames(h, native.pointer(heap.wordAt(h.tasks, i)) as Task*, stack)
+            rootFrames(h, intrinsics.pointer(heap.wordAt(h.tasks, i)) as Task*, stack)
             i = i + 1
         end
         if constants then
@@ -450,7 +453,7 @@ export function remember(h: heap.Heap*, o: heap.Header*): nil
             return
         end
         setflags(o, flagsof(o) | heap.F_TOUCHED)
-        heap.wordsPush(h.remembered, native.address(o as voidptr))
+        heap.wordsPush(h.remembered, intrinsics.address(o as voidptr))
         h.stats.remembers = h.stats.remembers + 1ULL
     end
 end
@@ -465,7 +468,7 @@ end
 
 local function tableof(o: heap.Header*): heap.TableBody*
     @unsafe do
-        return native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
+        return intrinsics.pointer(intrinsics.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
     end
 end
 
@@ -478,7 +481,7 @@ end
 --- minor collection may read strongly.
 local function cardable(o: heap.Header*): boolean
     @unsafe do
-        if o.kind as uint64 ~= heap.KIND_TABLE or (o.aux as uint64) & weak.WEAK_MODES ~= 0ULL then
+        if o.kind as uint64 ~= heap.KIND_TABLE or (o.aux as uint64) & gcweak.WEAK_MODES ~= 0ULL then
             return false
         end
         local t = tableof(o)
@@ -487,11 +490,11 @@ local function cardable(o: heap.Header*): boolean
 end
 
 local function bitword(base: uint64, i: uint64): uint64
-    return native.load64(native.pointer(base), native.index(i * 8ULL))
+    return intrinsics.load64(intrinsics.pointer(base), intrinsics.index(i * 8ULL))
 end
 
 local function setbitword(base: uint64, i: uint64, bits: uint64): nil
-    native.store64(native.pointer(base), native.index(i * 8ULL), bits)
+    intrinsics.store64(intrinsics.pointer(base), intrinsics.index(i * 8ULL), bits)
 end
 
 --- `words` words of zeroed card bits, or zero when there is no room.
@@ -549,7 +552,7 @@ end
 --- none, or NONE when there is no room for one.
 local function cardrecord(h: heap.Heap*, o: heap.Header*): uint64
     @unsafe do
-        local address = native.address(o as voidptr)
+        local address = intrinsics.address(o as voidptr)
         if flagsof(o) & heap.F_CARDS ~= 0ULL then
             local index = (o.aux as uint64) >> 8ULL
             if index ~= 0ULL then
@@ -675,7 +678,7 @@ local function cardsrelease(h: heap.Heap*, o: heap.Header*): nil
         local index = (o.aux as uint64) >> 8ULL
         if index ~= 0ULL then
             local r = (index - 1ULL) * 6ULL
-            if r < h.cards.count and heap.wordAt(h.cards, r) == native.address(o as voidptr) then
+            if r < h.cards.count and heap.wordAt(h.cards, r) == intrinsics.address(o as voidptr) then
                 backing.wordBackingRelease(heap.wordAt(h.cards, r + 1ULL))
                 local k: uint64 = 0ULL
                 while k < 6ULL do
@@ -723,7 +726,7 @@ local function afterfull(h: heap.Heap*): nil
         while i < list.count do
             local address = heap.wordAt(list, i)
             if heap.isLiveSlot(h, address)
-                and flagsof(native.pointer(address) as heap.Header*) & heap.F_TOUCHED ~= 0ULL
+                and flagsof(intrinsics.pointer(address) as heap.Header*) & heap.F_TOUCHED ~= 0ULL
             then
                 heap.setWordAt(list, kept, address)
                 kept = kept + 1ULL
@@ -786,7 +789,7 @@ export function arrayrange(h: heap.Heap*, o: heap.Header*, first: uint64, last: 
         local t = tableof(o)
         local i = first
         while i < last and i < t.arrayLen do
-            if young(h, native.load64(native.pointer(t.arrayPtr), native.index(i * 8ULL))) then
+            if young(h, intrinsics.load64(intrinsics.pointer(t.arrayPtr), intrinsics.index(i * 8ULL))) then
                 arraycard(h, o, i)
             end
             i = i + 1ULL
@@ -804,7 +807,7 @@ export function hashstore(h: heap.Heap*, o: heap.Header*, key: uint64, value: ui
         if r ~= NONE then
             @unsafe do
                 local t = tableof(o)
-                local bucket = objecttable.tableProbe(native.pointer(t.hashPtr), t.hashCap, t.hashMask, key)
+                local bucket = objecttable.tableProbe(intrinsics.pointer(t.hashPtr), t.hashCap, t.hashMask, key)
                 if bucket ~= NONE and markhash(h, r, o, bucket) then
                     return
                 end
@@ -826,8 +829,8 @@ export function corehashstore(h: heap.Heap*, o: heap.Header*, bucket: uint64): n
         if t.hashPtr == 0ULL or bucket >= t.hashCap then
             return
         end
-        local key = native.load64(native.pointer(t.hashPtr), native.index(bucket * 16ULL))
-        local value = native.load64(native.pointer(t.hashPtr), native.index(bucket * 16ULL + 8ULL))
+        local key = intrinsics.load64(intrinsics.pointer(t.hashPtr), intrinsics.index(bucket * 16ULL))
+        local value = intrinsics.load64(intrinsics.pointer(t.hashPtr), intrinsics.index(bucket * 16ULL + 8ULL))
         if key == values.NIL then
             return
         end
@@ -865,7 +868,7 @@ end
 --- the next cycle, as one changed in Lua after its table was traversed.
 export function weakmode(h: heap.Heap*, o: heap.Header*, mode: uint64): nil
     @unsafe do
-        if o.kind as uint64 ~= heap.KIND_TABLE or (o.aux as uint64) & weak.WEAK_MODES == mode then
+        if o.kind as uint64 ~= heap.KIND_TABLE or (o.aux as uint64) & gcweak.WEAK_MODES == mode then
             return
         end
         if mode ~= 0ULL and flagsof(o) & heap.F_CARDS ~= 0ULL then
@@ -874,7 +877,7 @@ export function weakmode(h: heap.Heap*, o: heap.Header*, mode: uint64): nil
                 remember(h, o)
             end
         end
-        o.aux = ((o.aux as uint64) & ~weak.WEAK_MODES) | (mode & weak.WEAK_MODES)
+        o.aux = ((o.aux as uint64) & ~gcweak.WEAK_MODES) | (mode & gcweak.WEAK_MODES)
     end
 end
 
@@ -933,7 +936,7 @@ export function startCycle(h: heap.Heap*): nil
         h.phase = heap.PHASE_MARKING
         h.marking = (h.marking as uint64) | heap.MARKING_CYCLE
         h.stats.cycles = h.stats.cycles + 1
-        weak.weakCycleReset(h)
+        gcweak.weakCycleReset(h)
         walkRoots(h, true, nil)
         recordGCTime(metrics, started)
     end
@@ -943,7 +946,7 @@ end
 --- it owns something outside its slot, onto the released list (`gcweak`).
 local function freeObject(h: heap.Heap*, o: heap.Header*): nil
     cardsrelease(h, o)
-    @unsafe weak.release(h, o)
+    @unsafe gcweak.release(h, o)
 end
 
 --- Sweeps up to `work` objects; answers whether the sweep finished.
@@ -959,7 +962,7 @@ local function sweepSome(h: heap.Heap*, work: uint64): boolean
             end
             h.stats.swept = h.stats.swept + 1ULL
             if action == 1ULL then
-                freeObject(h, native.pointer(result.header) as heap.Header*)
+                freeObject(h, intrinsics.pointer(result.header) as heap.Header*)
             end
             left = left - 1ULL
         end
@@ -974,8 +977,8 @@ local function converge(h: heap.Heap*): nil
         while true do
             local gray = heap.grayPop(h)
             if gray ~= 0ULL then
-                scanObject(h, native.pointer(gray) as heap.Header*)
-            elseif not weak.propagate(h) then
+                scanObject(h, intrinsics.pointer(gray) as heap.Header*)
+            elseif not gcweak.propagate(h) then
                 break
             end
         end
@@ -990,15 +993,15 @@ end
 --- value naming what it resurrects, and an entry keyed by it stays until a
 --- collection after the finalizer has run.
 local function atomic(h: heap.Heap*): nil
-    local scanned = weak.scanned(h)
-    weak.clearSides(h, 0ULL, scanned, weak.WEAK_VALUES)
-    if final.separate(h) then
+    local scanned = gcweak.scanned(h)
+    gcweak.clearSides(h, 0ULL, scanned, gcweak.WEAK_VALUES)
+    if gcfinal.separate(h) then
         converge(h)
     end
-    local reached = weak.scanned(h)
-    weak.clearSides(h, 0ULL, reached, weak.WEAK_KEYS)
-    weak.clearSides(h, scanned, reached, weak.WEAK_VALUES)
-    weak.weakCycleReset(h)
+    local reached = gcweak.scanned(h)
+    gcweak.clearSides(h, 0ULL, reached, gcweak.WEAK_KEYS)
+    gcweak.clearSides(h, scanned, reached, gcweak.WEAK_VALUES)
+    gcweak.weakCycleReset(h)
 end
 
 --- Marks with up to `budget` gray objects (4.6): when none remain the
@@ -1015,7 +1018,7 @@ local function markSome(h: heap.Heap*, budget: uint64): uint64
                 if gray == 0 then
                     break
                 end
-                scanObject(h, native.pointer(gray) as heap.Header*)
+                scanObject(h, intrinsics.pointer(gray) as heap.Header*)
                 left = left - 1
             end
             if left == 0 then
@@ -1023,7 +1026,7 @@ local function markSome(h: heap.Heap*, budget: uint64): uint64
                 return 0
             end
             walkRoots(h, false, nil)
-            if heap.grayEmpty(h) and not weak.propagate(h) then
+            if heap.grayEmpty(h) and not gcweak.propagate(h) then
                 break
             end
         end
@@ -1121,8 +1124,8 @@ end
 --- unmarked: a minor collection never sweeps it.
 local function rememberscan(h: heap.Heap*, o: heap.Header*): nil
     @unsafe do
-        if o.kind as uint64 == heap.KIND_TABLE and (o.aux as uint64) & weak.WEAK_MODES ~= 0ULL then
-            weak.weakCycleScan(h, o, weak.scanmode(h, o))
+        if o.kind as uint64 == heap.KIND_TABLE and (o.aux as uint64) & gcweak.WEAK_MODES ~= 0ULL then
+            gcweak.weakCycleScan(h, o, gcweak.scanmode(h, o))
         else
             marking.scanStrong(h, o)
         end
@@ -1159,7 +1162,7 @@ local function arrayslots(h: heap.Heap*, t: heap.TableBody*, card: uint64, scan:
             metrics.childVisits = metrics.childVisits + last - i
         end
         while i < last do
-            local value = native.load64(native.pointer(t.arrayPtr), native.index(i * 8ULL))
+            local value = intrinsics.load64(intrinsics.pointer(t.arrayPtr), intrinsics.index(i * 8ULL))
             if scan then
                 marking.shadeValue(h, value)
             elseif fresh(h, value) then
@@ -1188,8 +1191,8 @@ local function hashslots(h: heap.Heap*, o: heap.Header*, t: heap.TableBody*, car
         end
         local visited: uint64 = 0ULL
         while b < last do
-            local key = native.load64(native.pointer(t.hashPtr), native.index(b * 16ULL))
-            local value = native.load64(native.pointer(t.hashPtr), native.index(b * 16ULL + 8ULL))
+            local key = intrinsics.load64(intrinsics.pointer(t.hashPtr), intrinsics.index(b * 16ULL))
+            local value = intrinsics.load64(intrinsics.pointer(t.hashPtr), intrinsics.index(b * 16ULL + 8ULL))
             if key ~= values.NIL and value ~= values.NIL then
                 if scan then
                     visited = visited + 2ULL
@@ -1250,7 +1253,7 @@ local function rememberkeep(h: heap.Heap*): nil
         local i: uint64 = 0ULL
         while i < list.count do
             local address = heap.wordAt(list, i)
-            local o = native.pointer(address) as heap.Header*
+            local o = intrinsics.pointer(address) as heap.Header*
             if o.kind as uint64 == heap.KIND_THREAD then
                 heap.setWordAt(list, kept, address)
                 kept = kept + 1ULL
@@ -1272,7 +1275,7 @@ end
 --- else kept dirty only while one of them holds a fresh object.
 local function cardwalk(h: heap.Heap*, r: uint64, scan: boolean): nil
     @unsafe do
-        local o = native.pointer(heap.wordAt(h.cards, r)) as heap.Header*
+        local o = intrinsics.pointer(heap.wordAt(h.cards, r)) as heap.Header*
         local t = tableof(o)
         local bits = heap.wordAt(h.cards, r + 1ULL)
         local arraywords = heap.wordAt(h.cards, r + 2ULL)
@@ -1314,7 +1317,7 @@ local function cardscan(h: heap.Heap*): nil
         while r < h.cards.count do
             local address = heap.wordAt(h.cards, r)
             if address ~= 0ULL then
-                local o = native.pointer(address) as heap.Header*
+                local o = intrinsics.pointer(address) as heap.Header*
                 if synchash(h, r, o) then
                     cardwalk(h, r, true)
                 else
@@ -1347,7 +1350,7 @@ local function sweepstate(h: heap.Heap*, address: uint64, state: uint64): boolea
         local bits = chunkmap.load(state)
         if bits & chunkmap.MARKED == 0ULL then
             h.stats.swept = h.stats.swept + 1ULL
-            freeObject(h, native.pointer(address) as heap.Header*)
+            freeObject(h, intrinsics.pointer(address) as heap.Header*)
             return false
         end
         bits = bits & ~chunkmap.MARKED
@@ -1365,7 +1368,7 @@ end
 --- Sweeps the young headed object at `address`; answers whether it stays young.
 local function sweepheader(h: heap.Heap*, address: uint64): boolean
     @unsafe do
-        local o = native.pointer(address) as heap.Header*
+        local o = intrinsics.pointer(address) as heap.Header*
         local flags = flagsof(o)
         if flags & heap.F_OLD ~= 0ULL then
             -- Frozen while young: no longer this list's.
@@ -1431,12 +1434,12 @@ export function minorcycle(h: heap.Heap*): nil
         h.stats.minors = h.stats.minors + 1ULL
         h.sincefull = h.sincefull + 1ULL
         h.minor = 1ULL
-        weak.weakCycleReset(h)
+        gcweak.weakCycleReset(h)
         walkRoots(h, true, nil)
         cardscan(h)
         local i: uint64 = 0ULL
         while i < h.remembered.count do
-            rememberscan(h, native.pointer(heap.wordAt(h.remembered, i)) as heap.Header*)
+            rememberscan(h, intrinsics.pointer(heap.wordAt(h.remembered, i)) as heap.Header*)
             i = i + 1ULL
         end
         converge(h)
@@ -1468,7 +1471,7 @@ export function checkOracle(h: heap.Heap*, exact: boolean): uint64
             local address = value & values.PAYLOAD
             if not wordset.has(h.seen, address) then
                 wordset.add(h.seen, address)
-                local o = native.pointer(address) as heap.Header*
+                local o = intrinsics.pointer(address) as heap.Header*
                 local state = chunkmap.stateAt(h.chunkMap, address)
                 if state ~= 0ULL then
                     if chunkmap.load(state) & chunkmap.LIVE == 0ULL then
@@ -1485,12 +1488,12 @@ export function checkOracle(h: heap.Heap*, exact: boolean): uint64
             local i: uint64 = 0
             while i < h.chunks.count do
                 local base = heap.wordAt(h.chunks, i)
-                local slot = (native.pointer(base) as heap.ChunkHeader*).slotSize as uint64
+                local slot = (intrinsics.pointer(base) as heap.ChunkHeader*).slotSize as uint64
                 local used = heap.chunkUsed(h, base)
                 local k: uint64 = 0
                 while k < used do
                     local address = base + heap.CHUNK_HEADER_BYTES + k * slot
-                    local o = native.pointer(address) as heap.Header*
+                    local o = intrinsics.pointer(address) as heap.Header*
                     if o.kind as uint64 ~= heap.KIND_FREED and not wordset.has(h.seen, address) then
                         failures = failures + 1
                     end
@@ -1502,7 +1505,7 @@ export function checkOracle(h: heap.Heap*, exact: boolean): uint64
             while i < h.large.count do
                 local address = heap.wordAt(h.large, i)
                 if address ~= 0 then
-                    local o = native.pointer(address) as heap.Header*
+                    local o = intrinsics.pointer(address) as heap.Header*
                     if o.kind as uint64 ~= heap.KIND_FREED and not wordset.has(h.seen, address) then
                         failures = failures + 1
                     end

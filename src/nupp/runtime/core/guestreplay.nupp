@@ -2,16 +2,16 @@
 -- again once a metamethod it waited on answers, its log of earlier answers
 -- read back in order; and the table reads, writes and lengths that go
 -- through it.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const context = require("nupp.runtime.core.context")
-const values = require("nupp.runtime.vm.values")
-const tables = require("nupp.runtime.core.coretables")
-const frames = require("nupp.runtime.core.frames")
-const access = require("nupp.runtime.core.frameaccess")
-const guestscope = require("nupp.runtime.core.guestscope")
-const guestmeta = require("nupp.runtime.core.guestmeta")
-const ints = require("nupp.runtime.core.coreintegers")
+import nupp.runtime.vm.heap
+import nupp.runtime.core.context
+import nupp.runtime.vm.values
+import nupp.runtime.core.frames
+import nupp.runtime.core.guestscope
+import nupp.runtime.core.guestmeta
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.coretables
+import nupp.runtime.core.frameaccess
+import nupp.runtime.core.coreintegers
 
 -- An integer is an immediate when `bits + IMMEDIATE_BIAS` is below
 -- IMMEDIATE_SPAN: its two's complement fits the 48-bit payload.
@@ -46,7 +46,7 @@ local function keyof(depth: uint64, field: uint64): uint64
 end
 
 local function countof(t: uint64): uint64
-    local n = tables.get(t, values.TAG_INTEGER)
+    local n = coretables.get(t, values.TAG_INTEGER)
     if n == values.NIL then
         return 0ULL
     end
@@ -56,11 +56,11 @@ end
 
 local function setkey(ctx: voidptr, t: uint64, key: uint64, value: uint64): nil
     @unsafe do
-        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        if tables.set(h, t, key, value) == tables.NO_MEMORY then
+        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        if coretables.set(h, t, key, value) == coretables.NO_MEMORY then
             error("not enough memory")
         end
-        tables.drain(h)
+        coretables.drain(h)
     end
 end
 
@@ -69,7 +69,7 @@ local function framevalue(frame: uint64): uint64
 end
 
 local function threadvalue(ctx: voidptr): uint64
-    local running = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("running"))
+    local running = intrinsics.load64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("running"))
     if running == 0ULL then
         return values.FALSE
     end
@@ -80,8 +80,8 @@ end
 -- Whether entry `depth` waits on a metamethod `frame` runs inside, in the
 -- running thread: a call that stopped and was never run again has none.
 local function waiting(ctx: voidptr, stack: uint64, depth: uint64, frame: uint64): boolean
-    local child = tables.get(stack, keyof(depth, ENTRY_CHILD))
-    if child == values.NIL or tables.get(stack, keyof(depth, ENTRY_THREAD)) ~= threadvalue(ctx) then
+    local child = coretables.get(stack, keyof(depth, ENTRY_CHILD))
+    if child == values.NIL or coretables.get(stack, keyof(depth, ENTRY_THREAD)) ~= threadvalue(ctx) then
         return false
     end
     local f = frame
@@ -89,7 +89,7 @@ local function waiting(ctx: voidptr, stack: uint64, depth: uint64, frame: uint64
         if framevalue(f) == child then
             return true
         end
-        f = native.load64(native.pointer(f), native.fieldOffset<frames.Frame>("previous"))
+        f = intrinsics.load64(intrinsics.pointer(f), intrinsics.fieldOffset<frames.Frame>("previous"))
     end
 
     return false
@@ -116,8 +116,8 @@ end
 local function prune(ctx: voidptr, stack: uint64, frame: uint64): nil
     local depth = countof(stack)
     while depth >= 1ULL do
-        local thread = tables.get(stack, keyof(depth, ENTRY_THREAD))
-        local child = tables.get(stack, keyof(depth, ENTRY_CHILD))
+        local thread = coretables.get(stack, keyof(depth, ENTRY_THREAD))
+        local child = coretables.get(stack, keyof(depth, ENTRY_CHILD))
         if child ~= values.NIL and (thread ~= threadvalue(ctx) or waiting(ctx, stack, depth, frame)) then
             break
         end
@@ -140,44 +140,44 @@ export const REPLAY_START: uint64 = 2ULL
 export function replaybegin(ctx: voidptr, frame: voidptr, answer: uint64, hasmeta: boolean): uint64
     @unsafe do
         local scope = guestscope.scopeof(ctx)
-        local child = native.load64(scope, native.fieldOffset<guestscope.Services>("libraryanswer"))
-        native.store64(scope, native.fieldOffset<guestscope.Services>("libraryanswer"), 0ULL)
-        native.store64(scope, native.fieldOffset<guestscope.Services>("replay"), 0ULL)
-        native.store64(scope, native.fieldOffset<guestscope.Services>("replaycursor"), 0ULL)
-        native.store64(scope, native.fieldOffset<guestscope.Services>("replaysuspend"), 0ULL)
+        local child = intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("libraryanswer"))
+        intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("libraryanswer"), 0ULL)
+        intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("replay"), 0ULL)
+        intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("replaycursor"), 0ULL)
+        intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("replaysuspend"), 0ULL)
         if child == 0ULL and not hasmeta then
             return REPLAY_NONE
         end
-        local stackvalue = native.load64(scope, native.fieldOffset<guestscope.Services>("replays"))
+        local stackvalue = intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("replays"))
         if stackvalue == 0ULL then
             stackvalue = values.TAG_OBJ | guestscope.newTable(ctx)
-            guestscope.keep(ctx, native.fieldOffset<guestscope.Services>("replays"), stackvalue)
+            guestscope.keep(ctx, intrinsics.fieldOffset<guestscope.Services>("replays"), stackvalue)
         end
         local stack = stackvalue & values.PAYLOAD
         if child ~= 0ULL then
             -- The entry waiting on this metamethod is the nearest the top:
             -- any above it were left by errors its metamethod caught.
             local depth = countof(stack)
-            while depth >= 1ULL and tables.get(stack, keyof(depth, ENTRY_CHILD)) ~= framevalue(child) do
+            while depth >= 1ULL and coretables.get(stack, keyof(depth, ENTRY_CHILD)) ~= framevalue(child) do
                 depth = depth - 1ULL
             end
             if depth == 0ULL then
                 error("a library call's metamethod answered no waiting call")
             end
             truncate(ctx, stack, depth + 1ULL)
-            local log = tables.get(stack, keyof(depth, ENTRY_LOG)) & values.PAYLOAD
+            local log = coretables.get(stack, keyof(depth, ENTRY_LOG)) & values.PAYLOAD
             local logged = answer
-            if tables.get(stack, keyof(depth, ENTRY_KIND)) == (values.TAG_INTEGER | ACCESS_SET) then
+            if coretables.get(stack, keyof(depth, ENTRY_KIND)) == (values.TAG_INTEGER | ACCESS_SET) then
                 logged = values.TRUE
             end
             local n = countof(log) + 1ULL
             setkey(ctx, log, values.TAG_INTEGER | n, logged)
             setkey(ctx, log, values.TAG_INTEGER, values.TAG_INTEGER | n)
             setkey(ctx, stack, keyof(depth, ENTRY_CHILD), values.NIL)
-            native.store64(scope, native.fieldOffset<guestscope.Services>("replay"), log)
+            intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("replay"), log)
             return REPLAY_AGAIN
         end
-        prune(ctx, stack, native.address(frame))
+        prune(ctx, stack, intrinsics.address(frame))
         -- Each key is made before the log, so storing it allocates nothing
         -- while the log is not yet reachable.
         local depth = countof(stack) + 1ULL
@@ -188,7 +188,7 @@ export function replaybegin(ctx: voidptr, frame: voidptr, answer: uint64, hasmet
         setkey(ctx, stack, values.TAG_INTEGER, values.TAG_INTEGER | depth)
         local log = guestscope.newTable(ctx)
         setkey(ctx, stack, keyof(depth, ENTRY_LOG), values.TAG_OBJ | log)
-        native.store64(scope, native.fieldOffset<guestscope.Services>("replay"), log)
+        intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("replay"), log)
 
         return REPLAY_START
     end
@@ -197,7 +197,7 @@ end
 -- Keeps the arguments of the library call replaybegin started from the
 -- start, which its frame holds meanwhile.
 export function replaykeep(ctx: voidptr, a: uint64, b: uint64, c: uint64, d: uint64): nil
-    local stack = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replays"))
+    local stack = intrinsics.load64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("replays"))
         & values.PAYLOAD
     local depth = countof(stack)
     setkey(ctx, stack, keyof(depth, ENTRY_ARGS), a)
@@ -212,15 +212,15 @@ end
 export function replayend(ctx: voidptr): uint64
     @unsafe do
         local scope = guestscope.scopeof(ctx)
-        native.store64(scope, native.fieldOffset<guestscope.Services>("replay"), 0ULL)
-        local stack = native.load64(scope, native.fieldOffset<guestscope.Services>("replays")) & values.PAYLOAD
+        intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("replay"), 0ULL)
+        local stack = intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("replays")) & values.PAYLOAD
         local depth = countof(stack)
-        if native.load64(scope, native.fieldOffset<guestscope.Services>("replaysuspend")) == 0ULL then
+        if intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("replaysuspend")) == 0ULL then
             truncate(ctx, stack, depth)
             return 0ULL
         end
-        native.store64(scope, native.fieldOffset<guestscope.Services>("replaysuspend"), 0ULL)
-        local kind = native.load64(scope, native.fieldOffset<guestscope.Services>("replaykind"))
+        intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("replaysuspend"), 0ULL)
+        local kind = intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("replaykind"))
         setkey(ctx, stack, keyof(depth, ENTRY_KIND), values.TAG_INTEGER | kind)
 
         return kind
@@ -230,38 +230,38 @@ end
 -- The state a library call's step started from (guestlib.stepstate), kept
 -- in its entry, and read back for a rerun.
 export function replaysave(ctx: voidptr, saved: uint64): nil
-    local stack = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replays"))
+    local stack = intrinsics.load64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("replays"))
         & values.PAYLOAD
     setkey(ctx, stack, keyof(countof(stack), ENTRY_STATE), saved)
 end
 
 export function replaysaved(ctx: voidptr): uint64
-    local stack = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replays"))
+    local stack = intrinsics.load64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("replays"))
         & values.PAYLOAD
 
-    return tables.get(stack, keyof(countof(stack), ENTRY_STATE))
+    return coretables.get(stack, keyof(countof(stack), ENTRY_STATE))
 end
 
 -- Argument `index` (0 to 3) of the library call running in replay.
 export function replayarg(ctx: voidptr, index: uint64): uint64
-    local stack = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replays"))
+    local stack = intrinsics.load64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("replays"))
         & values.PAYLOAD
 
-    return tables.get(stack, keyof(countof(stack), ENTRY_ARGS + index))
+    return coretables.get(stack, keyof(countof(stack), ENTRY_ARGS + index))
 end
 
 -- The key and value of the access a run stopped at.
 export function replaykey(ctx: voidptr): uint64
-    return native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replaykey"))
+    return intrinsics.load64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("replaykey"))
 end
 
 export function replayvalue(ctx: voidptr): uint64
-    return native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replayvalue"))
+    return intrinsics.load64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("replayvalue"))
 end
 
 -- Notes the frame of the metamethod the top entry now waits on.
 export function replaywait(ctx: voidptr, child: uint64): nil
-    local stack = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replays"))
+    local stack = intrinsics.load64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("replays"))
         & values.PAYLOAD
     setkey(ctx, stack, keyof(countof(stack), ENTRY_CHILD), framevalue(child))
 end
@@ -269,19 +269,22 @@ end
 -- A metamethod frame a library call waits on returns: the next handler,
 -- that call run again, takes its answer.
 export function answered(ctx: voidptr, child: uint64): nil
-    native.store64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("libraryanswer"), child)
+    intrinsics.store64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("libraryanswer"), child)
 end
 
 -- A thread died: the calls of its that waited never will.
 export function replaydrop(ctx: voidptr, thread: uint64): nil
-    local stackvalue = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replays"))
+    local stackvalue = intrinsics.load64(
+        guestscope.scopeof(ctx),
+        intrinsics.fieldOffset<guestscope.Services>("replays")
+    )
     if stackvalue == 0ULL then
         return
     end
     local stack = stackvalue & values.PAYLOAD
     local depth = countof(stack)
     while depth >= 1ULL do
-        if tables.get(stack, keyof(depth, ENTRY_THREAD)) == thread then
+        if coretables.get(stack, keyof(depth, ENTRY_THREAD)) == thread then
             setkey(ctx, stack, keyof(depth, ENTRY_CHILD), values.NIL)
         end
         depth = depth - 1ULL
@@ -293,20 +296,20 @@ end
 -- (guestfinalizers): a yield there would cross it, as Lua's would a C call.
 export function crossing(ctx: voidptr): boolean
     local scope = guestscope.scopeof(ctx)
-    if native.load64(scope, native.fieldOffset<guestscope.Services>("finalframe")) ~= 0ULL
-        and native.load64(
+    if intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("finalframe")) ~= 0ULL
+        and intrinsics.load64(
             scope,
-            native.fieldOffset<guestscope.Services>("finalthread")
-        ) == native.load64(scope, native.fieldOffset<guestscope.Services>("running"))
+            intrinsics.fieldOffset<guestscope.Services>("finalthread")
+        ) == intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("running"))
     then
         return true
     end
-    local stackvalue = native.load64(scope, native.fieldOffset<guestscope.Services>("replays"))
+    local stackvalue = intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("replays"))
     if stackvalue == 0ULL then
         return false
     end
     local stack = stackvalue & values.PAYLOAD
-    local frame = access.active(native.loadPointer(ctx, context.STATE))
+    local frame = frameaccess.active(intrinsics.loadPointer(ctx, context.STATE))
     local depth = countof(stack)
     while depth >= 1ULL do
         if waiting(ctx, stack, depth, frame) then
@@ -321,19 +324,22 @@ end
 -- Whether the run in replay stopped for a metamethod; the library call
 -- then returns at once, its answer unused.
 export function suspended(ctx: voidptr): boolean
-    return native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replaysuspend")) ~= 0ULL
+    return intrinsics.load64(
+        guestscope.scopeof(ctx),
+        intrinsics.fieldOffset<guestscope.Services>("replaysuspend")
+    ) ~= 0ULL
 end
 
 export function active(ctx: voidptr): boolean
-    return native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("replay")) ~= 0ULL
+    return intrinsics.load64(guestscope.scopeof(ctx), intrinsics.fieldOffset<guestscope.Services>("replay")) ~= 0ULL
 end
 
 local function stop(ctx: voidptr, kind: uint64, key: uint64, value: uint64): uint64
     local scope = guestscope.scopeof(ctx)
-    native.store64(scope, native.fieldOffset<guestscope.Services>("replaysuspend"), 1ULL)
-    native.store64(scope, native.fieldOffset<guestscope.Services>("replaykind"), kind)
-    native.store64(scope, native.fieldOffset<guestscope.Services>("replaykey"), key)
-    native.store64(scope, native.fieldOffset<guestscope.Services>("replayvalue"), value)
+    intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("replaysuspend"), 1ULL)
+    intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("replaykind"), kind)
+    intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("replaykey"), key)
+    intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("replayvalue"), value)
 
     return values.NIL
 end
@@ -342,19 +348,19 @@ end
 -- the access made and logged, or a stop for its metamethod.
 local function replayed(ctx: voidptr, kind: uint64, t: uint64, key: uint64, value: uint64): uint64
     local scope = guestscope.scopeof(ctx)
-    if native.load64(scope, native.fieldOffset<guestscope.Services>("replaysuspend")) ~= 0ULL then
+    if intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("replaysuspend")) ~= 0ULL then
         return values.NIL
     end
-    local log = native.load64(scope, native.fieldOffset<guestscope.Services>("replay"))
-    local cursor = native.load64(scope, native.fieldOffset<guestscope.Services>("replaycursor")) + 1ULL
+    local log = intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("replay"))
+    local cursor = intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("replaycursor")) + 1ULL
     if cursor <= countof(log) then
-        native.store64(scope, native.fieldOffset<guestscope.Services>("replaycursor"), cursor)
-        return tables.get(log, values.TAG_INTEGER | cursor)
+        intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("replaycursor"), cursor)
+        return coretables.get(log, values.TAG_INTEGER | cursor)
     end
     local answer = values.TRUE
     if kind == ACCESS_GET then
         answer = guestmeta.tableGet(ctx, t, key)
-        if native.load64(scope, native.fieldOffset<guestscope.Services>("metaCallee")) ~= 0ULL then
+        if intrinsics.load64(scope, intrinsics.fieldOffset<guestscope.Services>("metaCallee")) ~= 0ULL then
             return stop(ctx, kind, key, values.NIL)
         end
     elseif kind == ACCESS_SET then
@@ -365,7 +371,7 @@ local function replayed(ctx: voidptr, kind: uint64, t: uint64, key: uint64, valu
         if status == guestmeta.READONLY then
             guestmeta.readonly(ctx)
         end
-        if status == tables.NO_MEMORY then
+        if status == coretables.NO_MEMORY then
             error("not enough memory")
         end
     else
@@ -374,11 +380,11 @@ local function replayed(ctx: voidptr, kind: uint64, t: uint64, key: uint64, valu
             guestmeta.pend(ctx, len, t)
             return stop(ctx, kind, values.TAG_OBJ | t, values.NIL)
         end
-        answer = values.TAG_INTEGER | tables.length(t)
+        answer = values.TAG_INTEGER | coretables.length(t)
     end
     setkey(ctx, log, values.TAG_INTEGER | cursor, answer)
     setkey(ctx, log, values.TAG_INTEGER, values.TAG_INTEGER | cursor)
-    native.store64(scope, native.fieldOffset<guestscope.Services>("replaycursor"), cursor)
+    intrinsics.store64(scope, intrinsics.fieldOffset<guestscope.Services>("replaycursor"), cursor)
 
     return answer
 end
@@ -387,8 +393,8 @@ local function readKey(ctx: voidptr, t: uint64, key: uint64): uint64
     if active(ctx) then
         return replayed(ctx, ACCESS_GET, t, key, values.NIL)
     end
-    if tables.meta(t) == values.NIL then
-        return tables.get(t, key)
+    if coretables.meta(t) == values.NIL then
+        return coretables.get(t, key)
     end
     local value = guestmeta.tableGet(ctx, t, key)
     if guestmeta.takeMeta(ctx) ~= 0ULL then
@@ -411,14 +417,14 @@ local function writeKey(ctx: voidptr, t: uint64, key: uint64, value: uint64): ni
     if status == guestmeta.READONLY then
         guestmeta.readonly(ctx)
     end
-    if status == tables.NO_MEMORY then
+    if status == coretables.NO_MEMORY then
         error("not enough memory")
     end
 end
 
 -- Whether integer `index` needs a box: the immediate holds 48 bits.
 local function wide(index: int64): boolean
-    return native.word(index) + IMMEDIATE_BIAS >= IMMEDIATE_SPAN
+    return intrinsics.word(index) + IMMEDIATE_BIAS >= IMMEDIATE_SPAN
 end
 
 -- t[index] read or written under a boxed key. Making the box is a
@@ -427,10 +433,10 @@ end
 -- waits until the access is done.
 local function boxedAccess(ctx: voidptr, t: uint64, index: int64, value: uint64, writing: boolean): uint64
     @unsafe do
-        local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
+        local h = intrinsics.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
         local automatic = h.automatic
         h.automatic = false
-        local key = ints.make(h, native.word(index))
+        local key = coreintegers.make(h, intrinsics.word(index))
         local answer = values.NIL
         if writing then
             writeKey(ctx, t, key, value)
@@ -450,7 +456,7 @@ export function geti(ctx: voidptr, t: uint64, index: int64): uint64
         return boxedAccess(ctx, t, index, values.NIL, false)
     end
 
-    return readKey(ctx, t, values.TAG_INTEGER | (native.word(index) & values.PAYLOAD))
+    return readKey(ctx, t, values.TAG_INTEGER | (intrinsics.word(index) & values.PAYLOAD))
 end
 
 -- t[index] = value as the table library stores it, through `__newindex`.
@@ -459,7 +465,7 @@ export function seti(ctx: voidptr, t: uint64, index: int64, value: uint64): nil
         boxedAccess(ctx, t, index, value, true)
         return
     end
-    writeKey(ctx, t, values.TAG_INTEGER | (native.word(index) & values.PAYLOAD), value)
+    writeKey(ctx, t, values.TAG_INTEGER | (intrinsics.word(index) & values.PAYLOAD), value)
 end
 
 -- #t as the table library takes it, through `__len` as Lua 5.5's luaL_len
@@ -472,5 +478,5 @@ export function leni(ctx: voidptr, t: uint64): uint64
         error("a __len outside a table library call")
     end
 
-    return values.TAG_INTEGER | tables.length(t)
+    return values.TAG_INTEGER | coretables.length(t)
 end

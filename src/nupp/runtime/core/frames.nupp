@@ -1,8 +1,8 @@
-const native = require("nupp.runtime.vm.intrinsics")
-const values = require("nupp.runtime.vm.values")
-const arena = require("nupp.runtime.core.arena")
-const hostpages = require("nupp.runtime.core.hostpages")
-const datamarks = require("nupp.runtime.core.datamarks")
+import nupp.runtime.vm.values
+import nupp.runtime.core.arena
+import nupp.runtime.core.hostpages
+import nupp.runtime.core.datamarks
+import nupp.runtime.vm.intrinsics
 
 -- These descriptors are Nupp-owned logical metadata, not the interim VM layout.
 -- Immutable function/plan storage and State live outside the logical frame pool.
@@ -142,31 +142,31 @@ const FLOAT_RESULT: uint64 = 2ULL
 const VECTOR_RESULT: uint64 = 3ULL
 
 local function depth(stack: voidptr): uint64
-    return native.load64(
+    return intrinsics.load64(
         stack,
-        native.fieldOffset<DataStack>("cursor")
-    ) - native.load64(stack, native.fieldOffset<DataStack>("base"))
+        intrinsics.fieldOffset<DataStack>("cursor")
+    ) - intrinsics.load64(stack, intrinsics.fieldOffset<DataStack>("base"))
 end
 
 -- Data stack `which` (datastacks.VALUES, OTHER or RAW) of the stacks at `data`.
 local function stackOf(data: uint64, which: uint64): voidptr
-    return native.pointer(data + which * native.sizeOf<DataStack>())
+    return intrinsics.pointer(data + which * intrinsics.sizeOf<DataStack>())
 end
 
 -- The mark of the frame `state` runs, or 0 for a thread with none yet.
 export function activeMark(state: voidptr): uint64
-    local active = native.load64(state, native.fieldOffset<State>("active"))
+    local active = intrinsics.load64(state, intrinsics.fieldOffset<State>("active"))
     if active == 0ULL then
         return 0ULL
     end
 
-    return native.load64(native.pointer(active), native.fieldOffset<Frame>("dataMark"))
+    return intrinsics.load64(intrinsics.pointer(active), intrinsics.fieldOffset<Frame>("dataMark"))
 end
 
 -- A mark of values stack `own` and the raw stack of `data` as they stand, its
 -- result going where the bits `storage` say.
 local function markOf(data: uint64, own: uint64, storage: uint64): uint64
-    local raw = native.offset(native.pointer(data), native.fieldOffset<DataStacks>("raw"))
+    local raw = intrinsics.offset(intrinsics.pointer(data), intrinsics.fieldOffset<DataStacks>("raw"))
 
     return datamarks.pack(depth(stackOf(data, own)), depth(raw), own, storage)
 end
@@ -175,7 +175,7 @@ end
 -- stand: a mark `restoreData` pops back to, and the one a call with its result
 -- on the heap gives the frame it makes. 0 for a state with no data stacks.
 export function dataMark(state: voidptr): uint64
-    local data = native.load64(state, native.fieldOffset<State>("data"))
+    local data = intrinsics.load64(state, intrinsics.fieldOffset<State>("data"))
     if data == 0ULL then
         return 0ULL
     end
@@ -189,7 +189,7 @@ end
 -- caller's own destination shares the caller's stack, which is never the one
 -- that destination is on. A result in a region the program holds is on neither.
 export function callMark(state: voidptr, destination: uint64): uint64
-    local data = native.load64(state, native.fieldOffset<State>("data"))
+    local data = intrinsics.load64(state, intrinsics.fieldOffset<State>("data"))
     if data == 0ULL then
         return 0ULL
     end
@@ -208,25 +208,25 @@ end
 
 -- Whether nothing is on any of `state`'s data stacks.
 export function dataEmpty(state: voidptr): boolean
-    local data = native.load64(state, native.fieldOffset<State>("data"))
+    local data = intrinsics.load64(state, intrinsics.fieldOffset<State>("data"))
     if data == 0ULL then
         return true
     end
-    local stacks = native.pointer(data)
+    local stacks = intrinsics.pointer(data)
 
-    return depth(native.offset(stacks, native.fieldOffset<DataStacks>("values"))) == 0ULL
-        and depth(native.offset(stacks, native.fieldOffset<DataStacks>("other"))) == 0ULL
-        and depth(native.offset(stacks, native.fieldOffset<DataStacks>("raw"))) == 0ULL
+    return depth(intrinsics.offset(stacks, intrinsics.fieldOffset<DataStacks>("values"))) == 0ULL
+        and depth(intrinsics.offset(stacks, intrinsics.fieldOffset<DataStacks>("other"))) == 0ULL
+        and depth(intrinsics.offset(stacks, intrinsics.fieldOffset<DataStacks>("raw"))) == 0ULL
 end
 
 -- Gives back the pages `stack` holds committed more than DATA_KEPT past
 -- `cursor`. They stay committed when the system refuses.
 local function giveBack(stack: voidptr, cursor: uint64): nil
-    local base = native.load64(stack, native.fieldOffset<DataStack>("base"))
-    local committed = native.load64(stack, native.fieldOffset<DataStack>("committed"))
+    local base = intrinsics.load64(stack, intrinsics.fieldOffset<DataStack>("base"))
+    local committed = intrinsics.load64(stack, intrinsics.fieldOffset<DataStack>("committed"))
     local kept = base + ((cursor - base + DATA_KEPT * 2ULL - 1ULL) & ~(DATA_KEPT - 1ULL))
-    if kept < committed and hostpages.guardPages(native.pointer(kept), committed - kept) == 0ULL then
-        native.store64(stack, native.fieldOffset<DataStack>("committed"), kept)
+    if kept < committed and hostpages.guardPages(intrinsics.pointer(kept), committed - kept) == 0ULL then
+        intrinsics.store64(stack, intrinsics.fieldOffset<DataStack>("committed"), kept)
     end
 end
 
@@ -234,34 +234,34 @@ end
 --- down to the address `cursor`: every pop goes through here, so that deep
 --- frames give their pages back however their objects leave the stack.
 export function popStack(stack: voidptr, cursor: uint64): nil
-    if cursor == native.load64(stack, native.fieldOffset<DataStack>("cursor")) then
+    if cursor == intrinsics.load64(stack, intrinsics.fieldOffset<DataStack>("cursor")) then
         return
     end
-    native.store64(stack, native.fieldOffset<DataStack>("cursor"), cursor)
-    if native.load64(stack, native.fieldOffset<DataStack>("committed")) - cursor > DATA_KEPT * 2ULL then
+    intrinsics.store64(stack, intrinsics.fieldOffset<DataStack>("cursor"), cursor)
+    if intrinsics.load64(stack, intrinsics.fieldOffset<DataStack>("committed")) - cursor > DATA_KEPT * 2ULL then
         giveBack(stack, cursor)
     end
 end
 
 -- Pops `stack` to `bytes` past its base.
 local function popTo(stack: voidptr, bytes: uint64): nil
-    popStack(stack, native.load64(stack, native.fieldOffset<DataStack>("base")) + bytes)
+    popStack(stack, intrinsics.load64(stack, intrinsics.fieldOffset<DataStack>("base")) + bytes)
 end
 
 -- Pops the values stack `mark` names and the raw stack of `state` back to it
 -- (`dataMark`). Answers 1, or 0 with nothing written when the mark lies above
 -- either stack's cursor.
 export function restoreData(state: voidptr, mark: uint64): uint64
-    local data = native.load64(state, native.fieldOffset<State>("data"))
+    local data = intrinsics.load64(state, intrinsics.fieldOffset<State>("data"))
     if data == 0ULL then
-        return native.chooseWord(mark == 0ULL, 1ULL, 0ULL)
+        return intrinsics.chooseWord(mark == 0ULL, 1ULL, 0ULL)
     end
     -- Most frames leave the stacks as they found them.
     if datamarks.depths(mark) == markOf(data, datamarks.markedOwn(mark), 0ULL) then
         return 1ULL
     end
     local tagged = stackOf(data, datamarks.markedOwn(mark))
-    local raw = native.offset(native.pointer(data), native.fieldOffset<DataStacks>("raw"))
+    local raw = intrinsics.offset(intrinsics.pointer(data), intrinsics.fieldOffset<DataStacks>("raw"))
     if datamarks.markedValues(mark) > depth(tagged) or datamarks.markedRaw(mark) > depth(raw) then
         return 0ULL
     end
@@ -273,14 +273,14 @@ end
 
 -- Pops everything off `state`'s data stacks.
 export function clearData(state: voidptr): nil
-    local data = native.load64(state, native.fieldOffset<State>("data"))
+    local data = intrinsics.load64(state, intrinsics.fieldOffset<State>("data"))
     if data == 0ULL then
         return
     end
-    local stacks = native.pointer(data)
-    popTo(native.offset(stacks, native.fieldOffset<DataStacks>("values")), 0ULL)
-    popTo(native.offset(stacks, native.fieldOffset<DataStacks>("other")), 0ULL)
-    popTo(native.offset(stacks, native.fieldOffset<DataStacks>("raw")), 0ULL)
+    local stacks = intrinsics.pointer(data)
+    popTo(intrinsics.offset(stacks, intrinsics.fieldOffset<DataStacks>("values")), 0ULL)
+    popTo(intrinsics.offset(stacks, intrinsics.fieldOffset<DataStacks>("other")), 0ULL)
+    popTo(intrinsics.offset(stacks, intrinsics.fieldOffset<DataStacks>("raw")), 0ULL)
 end
 
 -- A frame stack that grows: a chain of chunks, each a segment and its links
@@ -358,13 +358,13 @@ export const HANDLER_DESTINATION: uint64 = 11ULL
 export const TYPED_DESTINATION: uint64 = 12ULL
 
 export function isprotected(frame: voidptr): boolean
-    local kind = native.load64(frame, native.fieldOffset<Frame>("resultKind"))
+    local kind = intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("resultKind"))
     return kind == PROTECTED_DESTINATION or kind == PROTECTED_PACK_DESTINATION
 end
 
 -- Whether the frame runs an xpcall message handler.
 export function ishandler(frame: voidptr): boolean
-    return native.load64(frame, native.fieldOffset<Frame>("resultKind")) == HANDLER_DESTINATION
+    return intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("resultKind")) == HANDLER_DESTINATION
 end
 
 -- The most results a caller frame may want from one call.
@@ -390,104 +390,104 @@ export function fixedBytes(nv: uint64, ni: uint64, nf: uint64, nx: uint64): uint
     if nv == 0ULL or nv > 256ULL or ni > 256ULL or nf > 256ULL or nx > 256ULL then
         return 0ULL
     end
-    local valuesOffset = (native.sizeOf<Frame>() + 15ULL) & 0xfffffffffffffff0ULL
+    local valuesOffset = (intrinsics.sizeOf<Frame>() + 15ULL) & 0xfffffffffffffff0ULL
     local vectorOffset = (valuesOffset + (nv + ni + nf) * 8ULL + 15ULL) & 0xfffffffffffffff0ULL
 
     return vectorOffset + nx * 16ULL
 end
 
-local function describe(info: voidptr, plan: voidptr, write: uint64): uint64
-    local source, output = native.address(info), native.address(plan)
-    if range(source, native.sizeOf<FunctionInfo>(), 8ULL) == 0ULL
-        or range(output, native.sizeOf<WindowPlan>(), 8ULL) == 0ULL
+export function describe(info: voidptr, plan: voidptr, write: uint64): uint64
+    local source, output = intrinsics.address(info), intrinsics.address(plan)
+    if range(source, intrinsics.sizeOf<FunctionInfo>(), 8ULL) == 0ULL
+        or range(output, intrinsics.sizeOf<WindowPlan>(), 8ULL) == 0ULL
     then
         return 0ULL
     end
-    if overlaps(source, native.sizeOf<FunctionInfo>(), output, native.sizeOf<WindowPlan>()) or write > 1ULL then
+    if overlaps(source, intrinsics.sizeOf<FunctionInfo>(), output, intrinsics.sizeOf<WindowPlan>()) or write > 1ULL then
         return 0ULL
     end
-    if native.load64(info, native.fieldOffset<FunctionInfo>("version")) ~= 1ULL then
+    if intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("version")) ~= 1ULL then
         return 0ULL
     end
-    if native.load64(info, native.fieldOffset<FunctionInfo>("id")) > 0xffffffffULL then
+    if intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("id")) > 0xffffffffULL then
         return 0ULL
     end
-    local instructions = native.load64(info, native.fieldOffset<FunctionInfo>("instructionCount"))
+    local instructions = intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("instructionCount"))
     if instructions == 0ULL or instructions > 1048576ULL then
         return 0ULL
     end
-    local code = native.load64(info, native.fieldOffset<FunctionInfo>("code"))
+    local code = intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("code"))
     local codeBytes = instructions * 16ULL
     if range(code, codeBytes, 8ULL) == 0ULL then
         return 0ULL
     end
-    if overlaps(code, codeBytes, source, native.sizeOf<FunctionInfo>())
-        or overlaps(code, codeBytes, output, native.sizeOf<WindowPlan>())
+    if overlaps(code, codeBytes, source, intrinsics.sizeOf<FunctionInfo>())
+        or overlaps(code, codeBytes, output, intrinsics.sizeOf<WindowPlan>())
     then
         return 0ULL
     end
-    if native.load64(info, native.fieldOffset<FunctionInfo>("bodyOwner")) == 0ULL then
+    if intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("bodyOwner")) == 0ULL then
         return 0ULL
     end
     -- Frame objects and compiled callee spills remain refused.
-    if native.load64(info, native.fieldOffset<FunctionInfo>("objectBytes")) ~= 0ULL
-        or native.load64(info, native.fieldOffset<FunctionInfo>("spillBytes")) ~= 0ULL
+    if intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("objectBytes")) ~= 0ULL
+        or intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("spillBytes")) ~= 0ULL
     then
         return 0ULL
     end
-    local nparams = native.load64(info, native.fieldOffset<FunctionInfo>("nparams"))
-    local nv = native.load64(info, native.fieldOffset<FunctionInfo>("valueCount"))
-    local ni = native.load64(info, native.fieldOffset<FunctionInfo>("integerCount"))
-    local nf = native.load64(info, native.fieldOffset<FunctionInfo>("floatCount"))
-    local nx = native.load64(info, native.fieldOffset<FunctionInfo>("vectorCount"))
+    local nparams = intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("nparams"))
+    local nv = intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("valueCount"))
+    local ni = intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("integerCount"))
+    local nf = intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("floatCount"))
+    local nx = intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("vectorCount"))
     if nparams > 255ULL or nv == 0ULL or nv > 256ULL or nv <= nparams or ni > 256ULL or nf > 256ULL or nx > 256ULL then
         return 0ULL
     end
     -- Every typed parameter has a slot in its class's window.
-    local typed = native.load64(info, native.fieldOffset<FunctionInfo>("parameterClass"))
+    local typed = intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("parameterClass"))
     if typed > 0xffffffffULL
         or (typed & 0xffULL) >= nv
         or ((typed >> 8ULL) & 0xffULL) > ni
         or ((typed >> 16ULL) & 0xffULL) > nf
         or (typed >> 24ULL) > nx
-        or native.load64(info, native.fieldOffset<FunctionInfo>("resultClass")) > 0xffffffffULL
+        or intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("resultClass")) > 0xffffffffULL
     then
         return 0ULL
     end
     -- Bounded counts make each multiplication/addition exact before addresses
     -- are formed. Vector and reserved object/spill roles retain alignment 16.
-    local valueOffset = (native.sizeOf<Frame>() + 15ULL) & 0xfffffffffffffff0ULL
+    local valueOffset = (intrinsics.sizeOf<Frame>() + 15ULL) & 0xfffffffffffffff0ULL
     local integerOffset = valueOffset + nv * 8ULL
     local floatOffset = integerOffset + ni * 8ULL
     local vectorOffset = (floatOffset + nf * 8ULL + 15ULL) & 0xfffffffffffffff0ULL
     local endOffset = fixedBytes(nv, ni, nf, nx)
     if write == 0ULL then
-        if native.load64(plan, native.fieldOffset<WindowPlan>("functionInfo")) ~= source
-            or native.load64(plan, native.fieldOffset<WindowPlan>("bytes")) ~= endOffset
+        if intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("functionInfo")) ~= source
+            or intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("bytes")) ~= endOffset
         then
             return 0ULL
         end
-        if native.load64(plan, native.fieldOffset<WindowPlan>("values")) ~= valueOffset
-            or native.load64(plan, native.fieldOffset<WindowPlan>("integers")) ~= integerOffset
-            or native.load64(plan, native.fieldOffset<WindowPlan>("floats")) ~= floatOffset
+        if intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("values")) ~= valueOffset
+            or intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("integers")) ~= integerOffset
+            or intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("floats")) ~= floatOffset
         then
             return 0ULL
         end
-        if native.load64(plan, native.fieldOffset<WindowPlan>("vectors")) ~= vectorOffset
-            or native.load64(plan, native.fieldOffset<WindowPlan>("objects")) ~= endOffset
-            or native.load64(plan, native.fieldOffset<WindowPlan>("spills")) ~= endOffset
+        if intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("vectors")) ~= vectorOffset
+            or intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("objects")) ~= endOffset
+            or intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("spills")) ~= endOffset
         then
             return 0ULL
         end
     else
-        native.store64(plan, native.fieldOffset<WindowPlan>("functionInfo"), source)
-        native.store64(plan, native.fieldOffset<WindowPlan>("bytes"), endOffset)
-        native.store64(plan, native.fieldOffset<WindowPlan>("values"), valueOffset)
-        native.store64(plan, native.fieldOffset<WindowPlan>("integers"), integerOffset)
-        native.store64(plan, native.fieldOffset<WindowPlan>("floats"), floatOffset)
-        native.store64(plan, native.fieldOffset<WindowPlan>("vectors"), vectorOffset)
-        native.store64(plan, native.fieldOffset<WindowPlan>("objects"), endOffset)
-        native.store64(plan, native.fieldOffset<WindowPlan>("spills"), endOffset)
+        intrinsics.store64(plan, intrinsics.fieldOffset<WindowPlan>("functionInfo"), source)
+        intrinsics.store64(plan, intrinsics.fieldOffset<WindowPlan>("bytes"), endOffset)
+        intrinsics.store64(plan, intrinsics.fieldOffset<WindowPlan>("values"), valueOffset)
+        intrinsics.store64(plan, intrinsics.fieldOffset<WindowPlan>("integers"), integerOffset)
+        intrinsics.store64(plan, intrinsics.fieldOffset<WindowPlan>("floats"), floatOffset)
+        intrinsics.store64(plan, intrinsics.fieldOffset<WindowPlan>("vectors"), vectorOffset)
+        intrinsics.store64(plan, intrinsics.fieldOffset<WindowPlan>("objects"), endOffset)
+        intrinsics.store64(plan, intrinsics.fieldOffset<WindowPlan>("spills"), endOffset)
     end
 
     return 1ULL
@@ -498,33 +498,38 @@ export function planFixed(info: voidptr, plan: voidptr): uint64
 end
 
 export function validStorage(state: voidptr): uint64
-    local address = native.address(state)
-    if range(address, native.sizeOf<State>(), 8ULL) == 0ULL then
+    local address = intrinsics.address(state)
+    if range(address, intrinsics.sizeOf<State>(), 8ULL) == 0ULL then
         return 0ULL
     end
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
-    if range(native.address(segment), native.sizeOf<arena.Segment>(), 8ULL) == 0ULL then
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<State>("segment"))
+    if range(intrinsics.address(segment), intrinsics.sizeOf<arena.Segment>(), 8ULL) == 0ULL then
         return 0ULL
     end
-    local base = native.load64(segment, native.fieldOffset<arena.Segment>("base"))
-    local limit = native.load64(segment, native.fieldOffset<arena.Segment>("limit"))
-    local cursor = native.load64(segment, native.fieldOffset<arena.Segment>("cursor"))
+    local base = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("base"))
+    local limit = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("limit"))
+    local cursor = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("cursor"))
     if base == 0ULL or limit <= base or cursor < base or cursor > limit then
         return 0ULL
     end
-    local helperBase = native.load64(state, native.fieldOffset<State>("helperBase"))
-    local helperBytes = native.load64(state, native.fieldOffset<State>("helperBytes"))
+    local helperBase = intrinsics.load64(state, intrinsics.fieldOffset<State>("helperBase"))
+    local helperBytes = intrinsics.load64(state, intrinsics.fieldOffset<State>("helperBytes"))
     if range(helperBase, helperBytes, 16ULL) == 0ULL then
         return 0ULL
     end
     if overlaps(base, limit - base, helperBase, helperBytes)
-        or overlaps(base, limit - base, address, native.sizeOf<State>())
+        or overlaps(base, limit - base, address, intrinsics.sizeOf<State>())
     then
         return 0ULL
     end
-    if overlaps(address, native.sizeOf<State>(), helperBase, helperBytes)
-        or overlaps(native.address(segment), native.sizeOf<arena.Segment>(), helperBase, helperBytes)
-        or overlaps(address, native.sizeOf<State>(), native.address(segment), native.sizeOf<arena.Segment>())
+    if overlaps(address, intrinsics.sizeOf<State>(), helperBase, helperBytes)
+        or overlaps(intrinsics.address(segment), intrinsics.sizeOf<arena.Segment>(), helperBase, helperBytes)
+        or overlaps(
+            address,
+            intrinsics.sizeOf<State>(),
+            intrinsics.address(segment),
+            intrinsics.sizeOf<arena.Segment>()
+        )
     then
         return 0ULL
     end
@@ -532,49 +537,49 @@ export function validStorage(state: voidptr): uint64
     return 1ULL
 end
 
-local function validState(state: voidptr): uint64
+export function validState(state: voidptr): uint64
     if validStorage(state) == 0ULL then
         return 0ULL
     end
-    local depth = native.load64(state, native.fieldOffset<State>("depth"))
-    if depth == 0ULL or depth > native.load64(state, native.fieldOffset<State>("limit")) then
+    local depth = intrinsics.load64(state, intrinsics.fieldOffset<State>("depth"))
+    if depth == 0ULL or depth > intrinsics.load64(state, intrinsics.fieldOffset<State>("limit")) then
         return 0ULL
     end
 
     return 1ULL
 end
 
-local function stableMetadata(state: voidptr, info: voidptr, plan: voidptr): uint64
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
-    local base = native.load64(segment, native.fieldOffset<arena.Segment>("base"))
-    local limit = native.load64(segment, native.fieldOffset<arena.Segment>("limit"))
-    local source, template = native.address(info), native.address(plan)
-    local sourceBytes, templateBytes = native.sizeOf<FunctionInfo>(), native.sizeOf<WindowPlan>()
+export function stableMetadata(state: voidptr, info: voidptr, plan: voidptr): uint64
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<State>("segment"))
+    local base = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("base"))
+    local limit = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("limit"))
+    local source, template = intrinsics.address(info), intrinsics.address(plan)
+    local sourceBytes, templateBytes = intrinsics.sizeOf<FunctionInfo>(), intrinsics.sizeOf<WindowPlan>()
     if overlaps(source, sourceBytes, base, limit - base) or overlaps(template, templateBytes, base, limit - base) then
         return 0ULL
     end
-    if overlaps(source, sourceBytes, native.address(state), native.sizeOf<State>())
-        or overlaps(template, templateBytes, native.address(state), native.sizeOf<State>())
+    if overlaps(source, sourceBytes, intrinsics.address(state), intrinsics.sizeOf<State>())
+        or overlaps(template, templateBytes, intrinsics.address(state), intrinsics.sizeOf<State>())
     then
         return 0ULL
     end
-    if overlaps(source, sourceBytes, native.address(segment), native.sizeOf<arena.Segment>())
-        or overlaps(template, templateBytes, native.address(segment), native.sizeOf<arena.Segment>())
+    if overlaps(source, sourceBytes, intrinsics.address(segment), intrinsics.sizeOf<arena.Segment>())
+        or overlaps(template, templateBytes, intrinsics.address(segment), intrinsics.sizeOf<arena.Segment>())
     then
         return 0ULL
     end
-    local helperBase = native.load64(state, native.fieldOffset<State>("helperBase"))
-    local helperBytes = native.load64(state, native.fieldOffset<State>("helperBytes"))
+    local helperBase = intrinsics.load64(state, intrinsics.fieldOffset<State>("helperBase"))
+    local helperBytes = intrinsics.load64(state, intrinsics.fieldOffset<State>("helperBytes"))
     if overlaps(source, sourceBytes, helperBase, helperBytes)
         or overlaps(template, templateBytes, helperBase, helperBytes)
     then
         return 0ULL
     end
-    local code = native.load64(info, native.fieldOffset<FunctionInfo>("code"))
-    local codeBytes = native.load64(info, native.fieldOffset<FunctionInfo>("instructionCount")) * 16ULL
+    local code = intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("code"))
+    local codeBytes = intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("instructionCount")) * 16ULL
     if overlaps(code, codeBytes, base, limit - base)
-        or overlaps(code, codeBytes, native.address(state), native.sizeOf<State>())
-        or overlaps(code, codeBytes, native.address(segment), native.sizeOf<arena.Segment>())
+        or overlaps(code, codeBytes, intrinsics.address(state), intrinsics.sizeOf<State>())
+        or overlaps(code, codeBytes, intrinsics.address(segment), intrinsics.sizeOf<arena.Segment>())
         or overlaps(code, codeBytes, helperBase, helperBytes)
     then
         return 0ULL
@@ -586,155 +591,155 @@ end
 -- A root frame is initialized by its entry owner. This helper checks only the
 -- metadata needed by transfer, not arbitrary pointer provenance or heap tags.
 export function validFrame(state: voidptr, frame: voidptr): uint64
-    local address = native.address(frame)
-    if range(address, native.sizeOf<Frame>(), 16ULL) == 0ULL then
+    local address = intrinsics.address(frame)
+    if range(address, intrinsics.sizeOf<Frame>(), 16ULL) == 0ULL then
         return 0ULL
     end
-    local info = native.loadPointer(frame, native.fieldOffset<Frame>("functionInfo"))
-    local plan = native.loadPointer(frame, native.fieldOffset<Frame>("windowPlan"))
+    local info = intrinsics.loadPointer(frame, intrinsics.fieldOffset<Frame>("functionInfo"))
+    local plan = intrinsics.loadPointer(frame, intrinsics.fieldOffset<Frame>("windowPlan"))
     if describe(info, plan, 0ULL) == 0ULL or stableMetadata(state, info, plan) == 0ULL then
         return 0ULL
     end
-    local bytes = native.load64(plan, native.fieldOffset<WindowPlan>("bytes"))
+    local bytes = intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("bytes"))
     if range(address, bytes, 16ULL) == 0ULL
-        or native.load64(frame, native.fieldOffset<Frame>("reservationBytes")) ~= bytes
+        or intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("reservationBytes")) ~= bytes
     then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("functionId")
-    ) ~= native.load64(info, native.fieldOffset<FunctionInfo>("id")) then
+        intrinsics.fieldOffset<Frame>("functionId")
+    ) ~= intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("id")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("bodyOwner")
-    ) ~= native.load64(info, native.fieldOffset<FunctionInfo>("bodyOwner")) then
+        intrinsics.fieldOffset<Frame>("bodyOwner")
+    ) ~= intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("bodyOwner")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("code")
-    ) ~= native.load64(info, native.fieldOffset<FunctionInfo>("code")) then
+        intrinsics.fieldOffset<Frame>("code")
+    ) ~= intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("code")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("instructionCount")
-    ) ~= native.load64(info, native.fieldOffset<FunctionInfo>("instructionCount")) then
+        intrinsics.fieldOffset<Frame>("instructionCount")
+    ) ~= intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("instructionCount")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("valueCount")
-    ) ~= native.load64(info, native.fieldOffset<FunctionInfo>("valueCount")) then
+        intrinsics.fieldOffset<Frame>("valueCount")
+    ) ~= intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("valueCount")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("integerCount")
-    ) ~= native.load64(info, native.fieldOffset<FunctionInfo>("integerCount")) then
+        intrinsics.fieldOffset<Frame>("integerCount")
+    ) ~= intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("integerCount")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("floatCount")
-    ) ~= native.load64(info, native.fieldOffset<FunctionInfo>("floatCount")) then
+        intrinsics.fieldOffset<Frame>("floatCount")
+    ) ~= intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("floatCount")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("vectorCount")
-    ) ~= native.load64(info, native.fieldOffset<FunctionInfo>("vectorCount")) then
+        intrinsics.fieldOffset<Frame>("vectorCount")
+    ) ~= intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("vectorCount")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("rootDescriptor")
-    ) ~= native.load64(info, native.fieldOffset<FunctionInfo>("rootDescriptor")) then
+        intrinsics.fieldOffset<Frame>("rootDescriptor")
+    ) ~= intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("rootDescriptor")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("values")
-    ) ~= address + native.load64(plan, native.fieldOffset<WindowPlan>("values")) then
+        intrinsics.fieldOffset<Frame>("values")
+    ) ~= address + intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("values")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("integers")
-    ) ~= address + native.load64(plan, native.fieldOffset<WindowPlan>("integers")) then
+        intrinsics.fieldOffset<Frame>("integers")
+    ) ~= address + intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("integers")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("floats")
-    ) ~= address + native.load64(plan, native.fieldOffset<WindowPlan>("floats")) then
+        intrinsics.fieldOffset<Frame>("floats")
+    ) ~= address + intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("floats")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("vectors")
-    ) ~= address + native.load64(plan, native.fieldOffset<WindowPlan>("vectors")) then
+        intrinsics.fieldOffset<Frame>("vectors")
+    ) ~= address + intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("vectors")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("objects")
-    ) ~= address + native.load64(plan, native.fieldOffset<WindowPlan>("objects")) then
+        intrinsics.fieldOffset<Frame>("objects")
+    ) ~= address + intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("objects")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("spills")
-    ) ~= address + native.load64(plan, native.fieldOffset<WindowPlan>("spills")) then
+        intrinsics.fieldOffset<Frame>("spills")
+    ) ~= address + intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("spills")) then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         frame,
-        native.fieldOffset<Frame>("liveValues")
-    ) ~= native.load64(frame, native.fieldOffset<Frame>("valueCount"))
-        or native.load64(frame, native.fieldOffset<Frame>("objectBytes")) ~= 0ULL
-        or native.load64(frame, native.fieldOffset<Frame>("spillBytes")) ~= 0ULL
+        intrinsics.fieldOffset<Frame>("liveValues")
+    ) ~= intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("valueCount"))
+        or intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("objectBytes")) ~= 0ULL
+        or intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("spillBytes")) ~= 0ULL
     then
         return 0ULL
     end
-    if native.load64(frame, native.fieldOffset<Frame>("cleanupCursor")) ~= 0ULL
-        or native.load64(frame, native.fieldOffset<Frame>("dataMark")) ~= 0ULL
-        or native.load64(frame, native.fieldOffset<Frame>("spillMark")) ~= 0ULL
+    if intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("cleanupCursor")) ~= 0ULL
+        or intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("dataMark")) ~= 0ULL
+        or intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("spillMark")) ~= 0ULL
     then
         return 0ULL
     end
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
-    local base = native.load64(segment, native.fieldOffset<arena.Segment>("base"))
-    local limit = native.load64(segment, native.fieldOffset<arena.Segment>("limit"))
-    local cursor = native.load64(segment, native.fieldOffset<arena.Segment>("cursor"))
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<State>("segment"))
+    local base = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("base"))
+    local limit = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("limit"))
+    local cursor = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("cursor"))
     if overlaps(address, bytes, base, limit - base)
         and (address < base or address > cursor or bytes > cursor - address)
     then
         return 0ULL
     end
-    if overlaps(address, bytes, native.address(state), native.sizeOf<State>())
-        or overlaps(address, bytes, native.address(segment), native.sizeOf<arena.Segment>())
+    if overlaps(address, bytes, intrinsics.address(state), intrinsics.sizeOf<State>())
+        or overlaps(address, bytes, intrinsics.address(segment), intrinsics.sizeOf<arena.Segment>())
     then
         return 0ULL
     end
     if overlaps(
         address,
         bytes,
-        native.load64(state, native.fieldOffset<State>("helperBase")),
-        native.load64(state, native.fieldOffset<State>("helperBytes"))
+        intrinsics.load64(state, intrinsics.fieldOffset<State>("helperBase")),
+        intrinsics.load64(state, intrinsics.fieldOffset<State>("helperBytes"))
     ) then
         return 0ULL
     end
-    if overlaps(address, bytes, native.address(info), native.sizeOf<FunctionInfo>())
-        or overlaps(address, bytes, native.address(plan), native.sizeOf<WindowPlan>())
+    if overlaps(address, bytes, intrinsics.address(info), intrinsics.sizeOf<FunctionInfo>())
+        or overlaps(address, bytes, intrinsics.address(plan), intrinsics.sizeOf<WindowPlan>())
         or overlaps(
             address,
             bytes,
-            native.load64(info, native.fieldOffset<FunctionInfo>("code")),
-            native.load64(info, native.fieldOffset<FunctionInfo>("instructionCount")) * 16ULL
+            intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("code")),
+            intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("instructionCount")) * 16ULL
         )
     then
         return 0ULL
@@ -746,7 +751,7 @@ end
 -- A successful reservation and checked plan bound every following store.
 -- Caller, metadata, mark and closure satisfy the enclosing service's borrows;
 -- no callback, failure or safepoint occurs while initializing this shared frame.
-local function initializeFrame(
+export function initializeFrame(
     caller: voidptr,
     info: voidptr,
     plan: voidptr,
@@ -754,119 +759,119 @@ local function initializeFrame(
     closure: uint64,
     resultSlot: uint64
 ): uint64
-    local payload = native.load64(mark, native.fieldOffset<arena.Mark>("payload"))
-    local child = native.pointer(payload)
-    local bytes = native.load64(plan, native.fieldOffset<WindowPlan>("bytes"))
+    local payload = intrinsics.load64(mark, intrinsics.fieldOffset<arena.Mark>("payload"))
+    local child = intrinsics.pointer(payload)
+    local bytes = intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("bytes"))
     -- The reservation has succeeded and every remaining operation is a bounded
     -- store/copy. No failure or safepoint can expose a partial child as active.
-    native.store64(child, native.fieldOffset<Frame>("previous"), native.address(caller))
-    native.store64(child, native.fieldOffset<Frame>("functionInfo"), native.address(info))
-    native.store64(child, native.fieldOffset<Frame>("windowPlan"), native.address(plan))
-    native.store64(
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("previous"), intrinsics.address(caller))
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("functionInfo"), intrinsics.address(info))
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("windowPlan"), intrinsics.address(plan))
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("functionId"),
-        native.load64(info, native.fieldOffset<FunctionInfo>("id"))
+        intrinsics.fieldOffset<Frame>("functionId"),
+        intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("id"))
     )
-    native.store64(
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("bodyOwner"),
-        native.load64(info, native.fieldOffset<FunctionInfo>("bodyOwner"))
+        intrinsics.fieldOffset<Frame>("bodyOwner"),
+        intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("bodyOwner"))
     )
-    native.store64(
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("code"),
-        native.load64(info, native.fieldOffset<FunctionInfo>("code"))
+        intrinsics.fieldOffset<Frame>("code"),
+        intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("code"))
     )
-    native.store64(
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("instructionCount"),
-        native.load64(info, native.fieldOffset<FunctionInfo>("instructionCount"))
+        intrinsics.fieldOffset<Frame>("instructionCount"),
+        intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("instructionCount"))
     )
-    native.store64(child, native.fieldOffset<Frame>("resumePC"), 0ULL)
-    native.store64(child, native.fieldOffset<Frame>("closureRoot"), closure)
-    native.store64(
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("resumePC"), 0ULL)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("closureRoot"), closure)
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("values"),
-        payload + native.load64(plan, native.fieldOffset<WindowPlan>("values"))
+        intrinsics.fieldOffset<Frame>("values"),
+        payload + intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("values"))
     )
-    native.store64(
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("integers"),
-        payload + native.load64(plan, native.fieldOffset<WindowPlan>("integers"))
+        intrinsics.fieldOffset<Frame>("integers"),
+        payload + intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("integers"))
     )
-    native.store64(
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("floats"),
-        payload + native.load64(plan, native.fieldOffset<WindowPlan>("floats"))
+        intrinsics.fieldOffset<Frame>("floats"),
+        payload + intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("floats"))
     )
-    native.store64(
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("vectors"),
-        payload + native.load64(plan, native.fieldOffset<WindowPlan>("vectors"))
+        intrinsics.fieldOffset<Frame>("vectors"),
+        payload + intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("vectors"))
     )
-    native.store64(
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("objects"),
-        payload + native.load64(plan, native.fieldOffset<WindowPlan>("objects"))
+        intrinsics.fieldOffset<Frame>("objects"),
+        payload + intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("objects"))
     )
-    native.store64(
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("spills"),
-        payload + native.load64(plan, native.fieldOffset<WindowPlan>("spills"))
+        intrinsics.fieldOffset<Frame>("spills"),
+        payload + intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("spills"))
     )
-    native.store64(
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("valueCount"),
-        native.load64(info, native.fieldOffset<FunctionInfo>("valueCount"))
+        intrinsics.fieldOffset<Frame>("valueCount"),
+        intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("valueCount"))
     )
-    native.store64(
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("integerCount"),
-        native.load64(info, native.fieldOffset<FunctionInfo>("integerCount"))
+        intrinsics.fieldOffset<Frame>("integerCount"),
+        intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("integerCount"))
     )
-    native.store64(
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("floatCount"),
-        native.load64(info, native.fieldOffset<FunctionInfo>("floatCount"))
+        intrinsics.fieldOffset<Frame>("floatCount"),
+        intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("floatCount"))
     )
-    native.store64(
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("vectorCount"),
-        native.load64(info, native.fieldOffset<FunctionInfo>("vectorCount"))
+        intrinsics.fieldOffset<Frame>("vectorCount"),
+        intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("vectorCount"))
     )
-    native.store64(
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("rootDescriptor"),
-        native.load64(info, native.fieldOffset<FunctionInfo>("rootDescriptor"))
+        intrinsics.fieldOffset<Frame>("rootDescriptor"),
+        intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("rootDescriptor"))
     )
-    native.store64(child, native.fieldOffset<Frame>("objectBytes"), 0ULL)
-    native.store64(child, native.fieldOffset<Frame>("spillBytes"), 0ULL)
-    native.store64(child, native.fieldOffset<Frame>("liveValues"), 0ULL)
-    native.store64(child, native.fieldOffset<Frame>("resultKind"), CALLER_DESTINATION)
-    native.store64(child, native.fieldOffset<Frame>("resultOwner"), native.address(caller))
-    native.store64(child, native.fieldOffset<Frame>("resultSlot"), resultSlot)
-    native.store64(child, native.fieldOffset<Frame>("resultCount"), 1ULL)
-    native.store64(child, native.fieldOffset<Frame>("cleanupCursor"), 0ULL)
-    native.store64(child, native.fieldOffset<Frame>("frameMark"), native.address(mark))
-    native.store64(child, native.fieldOffset<Frame>("dataMark"), 0ULL)
-    native.store64(child, native.fieldOffset<Frame>("spillMark"), 0ULL)
-    native.store64(child, native.fieldOffset<Frame>("reservationBytes"), bytes)
-    native.store64(child, native.fieldOffset<Frame>("child"), 0ULL)
-    native.store64(child, native.fieldOffset<Frame>("phase"), 0ULL)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("objectBytes"), 0ULL)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("spillBytes"), 0ULL)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("liveValues"), 0ULL)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("resultKind"), CALLER_DESTINATION)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("resultOwner"), intrinsics.address(caller))
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("resultSlot"), resultSlot)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("resultCount"), 1ULL)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("cleanupCursor"), 0ULL)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("frameMark"), intrinsics.address(mark))
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("dataMark"), 0ULL)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("spillMark"), 0ULL)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("reservationBytes"), bytes)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("child"), 0ULL)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("phase"), 0ULL)
     -- No live mark: the fields one at a time, not a loop, on every call.
-    local childMark = native.offset(child, native.fieldOffset<Frame>("childMark"))
-    native.store64(childMark, native.fieldOffset<arena.Mark>("owner"), 0ULL)
-    native.store64(childMark, native.fieldOffset<arena.Mark>("serial"), 0ULL)
-    native.store64(childMark, native.fieldOffset<arena.Mark>("previous"), 0ULL)
-    native.store64(childMark, native.fieldOffset<arena.Mark>("before"), 0ULL)
-    native.store64(childMark, native.fieldOffset<arena.Mark>("finish"), 0ULL)
-    native.store64(childMark, native.fieldOffset<arena.Mark>("payload"), 0ULL)
-    native.store64(childMark, native.fieldOffset<arena.Mark>("bytes"), 0ULL)
-    local slots = native.loadPointer(child, native.fieldOffset<Frame>("values"))
-    local nv = native.load64(child, native.fieldOffset<Frame>("valueCount"))
+    local childMark = intrinsics.offset(child, intrinsics.fieldOffset<Frame>("childMark"))
+    intrinsics.store64(childMark, intrinsics.fieldOffset<arena.Mark>("owner"), 0ULL)
+    intrinsics.store64(childMark, intrinsics.fieldOffset<arena.Mark>("serial"), 0ULL)
+    intrinsics.store64(childMark, intrinsics.fieldOffset<arena.Mark>("previous"), 0ULL)
+    intrinsics.store64(childMark, intrinsics.fieldOffset<arena.Mark>("before"), 0ULL)
+    intrinsics.store64(childMark, intrinsics.fieldOffset<arena.Mark>("finish"), 0ULL)
+    intrinsics.store64(childMark, intrinsics.fieldOffset<arena.Mark>("payload"), 0ULL)
+    intrinsics.store64(childMark, intrinsics.fieldOffset<arena.Mark>("bytes"), 0ULL)
+    local slots = intrinsics.loadPointer(child, intrinsics.fieldOffset<Frame>("values"))
+    local nv = intrinsics.load64(child, intrinsics.fieldOffset<Frame>("valueCount"))
     local i: uint64 = 0ULL
     while i < nv do
-        native.store64(slots, native.index(i * 8ULL), values.NIL)
+        intrinsics.store64(slots, intrinsics.index(i * 8ULL), values.NIL)
         i = i + 1ULL
     end
 
@@ -877,18 +882,18 @@ end
 -- frame, or else in the empty chunk above it when that one fits, which then
 -- holds the top frame. Answers 1, or 0 with nothing written.
 local function reserveChild(state: voidptr, bytes: uint64, mark: voidptr): uint64
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<State>("segment"))
     if arena.push(segment, bytes, mark) == 1ULL then
         return 1ULL
     end
-    if native.load64(segment, native.fieldOffset<Chunk>("tag")) ~= CHUNK then
+    if intrinsics.load64(segment, intrinsics.fieldOffset<Chunk>("tag")) ~= CHUNK then
         return 0ULL
     end
-    local above = native.load64(segment, native.fieldOffset<Chunk>("above"))
-    if above == 0ULL or arena.push(native.pointer(above), bytes, mark) == 0ULL then
+    local above = intrinsics.load64(segment, intrinsics.fieldOffset<Chunk>("above"))
+    if above == 0ULL or arena.push(intrinsics.pointer(above), bytes, mark) == 0ULL then
         return 0ULL
     end
-    native.store64(state, native.fieldOffset<State>("segment"), above)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("segment"), above)
 
     return 1ULL
 end
@@ -896,14 +901,14 @@ end
 -- After a release from `segment`: when it emptied a chunk above the first,
 -- the chunk below holds the top frame again.
 local function settle(state: voidptr, segment: voidptr): nil
-    if native.load64(segment, native.fieldOffset<arena.Segment>("top")) ~= 0ULL
-        or native.load64(segment, native.fieldOffset<Chunk>("tag")) ~= CHUNK
+    if intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("top")) ~= 0ULL
+        or intrinsics.load64(segment, intrinsics.fieldOffset<Chunk>("tag")) ~= CHUNK
     then
         return
     end
-    local below = native.load64(segment, native.fieldOffset<Chunk>("below"))
+    local below = intrinsics.load64(segment, intrinsics.fieldOffset<Chunk>("below"))
     if below ~= 0ULL then
-        native.store64(state, native.fieldOffset<State>("segment"), below)
+        intrinsics.store64(state, intrinsics.fieldOffset<State>("segment"), below)
     end
 end
 
@@ -924,50 +929,50 @@ export function prepareFixed(
     -- `info` and `plan` are catalog rows, checked once when the catalog was
     -- admitted (planFixed), and `caller` is the active frame, which only
     -- these services create: a call checks neither again.
-    if native.load64(state, native.fieldOffset<State>("active")) ~= native.address(caller)
-        or native.load64(caller, native.fieldOffset<Frame>("phase")) ~= ACTIVE
-        or native.load64(caller, native.fieldOffset<Frame>("child")) ~= 0ULL
+    if intrinsics.load64(state, intrinsics.fieldOffset<State>("active")) ~= intrinsics.address(caller)
+        or intrinsics.load64(caller, intrinsics.fieldOffset<Frame>("phase")) ~= ACTIVE
+        or intrinsics.load64(caller, intrinsics.fieldOffset<Frame>("child")) ~= 0ULL
     then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         state,
-        native.fieldOffset<State>("depth")
-    ) >= native.load64(state, native.fieldOffset<State>("limit")) then
+        intrinsics.fieldOffset<State>("depth")
+    ) >= intrinsics.load64(state, intrinsics.fieldOffset<State>("limit")) then
         return 0ULL
     end
-    local count = native.load64(caller, native.fieldOffset<Frame>("valueCount"))
+    local count = intrinsics.load64(caller, intrinsics.fieldOffset<Frame>("valueCount"))
     if resultSlot >= count or argumentBase >= count or supplied > count - argumentBase - 1ULL then
         return 0ULL
     end
-    local mark = native.offset(caller, native.fieldOffset<Frame>("childMark"))
-    local bytes = native.load64(plan, native.fieldOffset<WindowPlan>("bytes"))
+    local mark = intrinsics.offset(caller, intrinsics.fieldOffset<Frame>("childMark"))
+    local bytes = intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("bytes"))
     if reserveChild(state, bytes, mark) == 0ULL then
         return 0ULL
     end
     local payload = initializeFrame(caller, info, plan, mark, closure, resultSlot)
-    local child = native.pointer(payload)
-    local slots = native.loadPointer(child, native.fieldOffset<Frame>("values"))
-    local nv = native.load64(child, native.fieldOffset<Frame>("valueCount"))
+    local child = intrinsics.pointer(payload)
+    local slots = intrinsics.loadPointer(child, intrinsics.fieldOffset<Frame>("values"))
+    local nv = intrinsics.load64(child, intrinsics.fieldOffset<Frame>("valueCount"))
     local i: uint64 = 0ULL
-    local nparams = native.load64(info, native.fieldOffset<FunctionInfo>("nparams"))
-    local copied = native.chooseWord(supplied < nparams, supplied, nparams)
-    local arguments = native.loadPointer(caller, native.fieldOffset<Frame>("values"))
+    local nparams = intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("nparams"))
+    local copied = intrinsics.chooseWord(supplied < nparams, supplied, nparams)
+    local arguments = intrinsics.loadPointer(caller, intrinsics.fieldOffset<Frame>("values"))
     i = 0ULL
     while i < copied do
-        native.store64(
+        intrinsics.store64(
             slots,
-            native.index((i + 1ULL) * 8ULL),
-            native.load64(arguments, native.index((argumentBase + 1ULL + i) * 8ULL))
+            intrinsics.index((i + 1ULL) * 8ULL),
+            intrinsics.load64(arguments, intrinsics.index((argumentBase + 1ULL + i) * 8ULL))
         )
         i = i + 1ULL
     end
     -- Missing arguments remain NIL. Extra already-evaluated arguments have no
     -- parameter slot in a fixed, non-vararg function.
-    native.store64(child, native.fieldOffset<Frame>("liveValues"), nv)
-    native.store64(child, native.fieldOffset<Frame>("dataMark"), dataMark(state))
-    native.store64(child, native.fieldOffset<Frame>("phase"), PREPARED)
-    native.store64(caller, native.fieldOffset<Frame>("child"), payload)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("liveValues"), nv)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("dataMark"), dataMark(state))
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("phase"), PREPARED)
+    intrinsics.store64(caller, intrinsics.fieldOffset<Frame>("child"), payload)
 
     return payload
 end
@@ -976,14 +981,14 @@ end
 local function copyWords(to: voidptr, from: voidptr, count: uint64): nil
     local i: uint64 = 0ULL
     while i < count do
-        native.store64(to, native.index(i * 8ULL), native.load64(from, native.index(i * 8ULL)))
+        intrinsics.store64(to, intrinsics.index(i * 8ULL), intrinsics.load64(from, intrinsics.index(i * 8ULL)))
         i = i + 1ULL
     end
 end
 
 -- Slot `slot` of `window`, whose slots take `bytes` each.
 local function slotAt(window: voidptr, slot: uint64, bytes: uint64): voidptr
-    return native.offset(window, native.index(slot * bytes))
+    return intrinsics.offset(window, intrinsics.index(slot * bytes))
 end
 
 const VECTOR_BYTES: uint64 = 16ULL
@@ -1000,7 +1005,7 @@ const DESTINATION_MASK: uint64 = 7ULL
 const INSTRUCTION_BYTES: uint64 = 16ULL
 
 local function byteAt(pc: voidptr, field: uint64): uint64
-    return native.word(native.load8(pc, native.index(field))) & BYTE
+    return intrinsics.word(intrinsics.load8(pc, intrinsics.index(field))) & BYTE
 end
 
 -- Where the typed call at `pc` puts its result: a RESULT_ code, in the bits of
@@ -1011,11 +1016,11 @@ end
 
 -- The instruction the frame `parent` waits at for the child it called.
 local function waitingAt(parent: voidptr): voidptr
-    return native.pointer(
-        native.load64(
+    return intrinsics.pointer(
+        intrinsics.load64(
             parent,
-            native.fieldOffset<Frame>("code")
-        ) + (native.load64(parent, native.fieldOffset<Frame>("resumePC")) - 1ULL) * INSTRUCTION_BYTES
+            intrinsics.fieldOffset<Frame>("code")
+        ) + (intrinsics.load64(parent, intrinsics.fieldOffset<Frame>("resumePC")) - 1ULL) * INSTRUCTION_BYTES
     )
 end
 
@@ -1023,19 +1028,22 @@ end
 -- says RESULT_HELD: the value in the slot the call that first asked for it names, past
 -- the calls that passed it on. 0 when no call does.
 export function heldDestination(state: voidptr): uint64
-    local frame = native.load64(state, native.fieldOffset<State>("active"))
+    local frame = intrinsics.load64(state, intrinsics.fieldOffset<State>("active"))
     while frame ~= 0ULL do
-        local parent = native.load64(native.pointer(frame), native.fieldOffset<Frame>("previous"))
+        local parent = intrinsics.load64(intrinsics.pointer(frame), intrinsics.fieldOffset<Frame>("previous"))
         if parent == 0ULL then
             return 0ULL
         end
-        local caller = native.pointer(parent)
+        local caller = intrinsics.pointer(parent)
         local call = waitingAt(caller)
         local destination = destinationAt(call)
         if destination == datamarks.RESULT_HELD then
             local slot = byteAt(call, FIELD_HELD)
 
-            return native.load64(slotAt(native.loadPointer(caller, native.fieldOffset<Frame>("values")), slot, 8ULL), 0)
+            return intrinsics.load64(
+                slotAt(intrinsics.loadPointer(caller, intrinsics.fieldOffset<Frame>("values")), slot, 8ULL),
+                0
+            )
         elseif destination ~= datamarks.RESULT_FORWARD then
             return 0ULL
         end
@@ -1059,58 +1067,66 @@ export function prepareTyped(
     pc: voidptr,
     entry: uint64
 ): uint64
-    if native.load64(state, native.fieldOffset<State>("active")) ~= native.address(caller)
-        or native.load64(caller, native.fieldOffset<Frame>("phase")) ~= ACTIVE
-        or native.load64(caller, native.fieldOffset<Frame>("child")) ~= 0ULL
-        or native.load64(
+    if intrinsics.load64(state, intrinsics.fieldOffset<State>("active")) ~= intrinsics.address(caller)
+        or intrinsics.load64(caller, intrinsics.fieldOffset<Frame>("phase")) ~= ACTIVE
+        or intrinsics.load64(caller, intrinsics.fieldOffset<Frame>("child")) ~= 0ULL
+        or intrinsics.load64(
             state,
-            native.fieldOffset<State>("depth")
-        ) >= native.load64(state, native.fieldOffset<State>("limit"))
+            intrinsics.fieldOffset<State>("depth")
+        ) >= intrinsics.load64(state, intrinsics.fieldOffset<State>("limit"))
     then
         return 0ULL
     end
-    local mark = native.offset(caller, native.fieldOffset<Frame>("childMark"))
-    if reserveChild(state, native.load64(plan, native.fieldOffset<WindowPlan>("bytes")), mark) == 0ULL then
+    local mark = intrinsics.offset(caller, intrinsics.fieldOffset<Frame>("childMark"))
+    if reserveChild(state, intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("bytes")), mark) == 0ULL then
         return 0ULL
     end
     local base = byteAt(pc, FIELD_A)
     local payload = initializeFrame(caller, info, plan, mark, closure, base + 1ULL)
-    local child = native.pointer(payload)
-    local parameters = native.load64(info, native.fieldOffset<FunctionInfo>("parameterClass"))
+    local child = intrinsics.pointer(payload)
+    local parameters = intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("parameterClass"))
     copyWords(
-        slotAt(native.loadPointer(child, native.fieldOffset<Frame>("values")), 1ULL, 8ULL),
-        slotAt(native.loadPointer(caller, native.fieldOffset<Frame>("values")), base + 1ULL, 8ULL),
+        slotAt(intrinsics.loadPointer(child, intrinsics.fieldOffset<Frame>("values")), 1ULL, 8ULL),
+        slotAt(intrinsics.loadPointer(caller, intrinsics.fieldOffset<Frame>("values")), base + 1ULL, 8ULL),
         parameters & BYTE
     )
     copyWords(
-        native.loadPointer(child, native.fieldOffset<Frame>("integers")),
-        slotAt(native.loadPointer(caller, native.fieldOffset<Frame>("integers")), byteAt(pc, FIELD_B), 8ULL),
+        intrinsics.loadPointer(child, intrinsics.fieldOffset<Frame>("integers")),
+        slotAt(intrinsics.loadPointer(caller, intrinsics.fieldOffset<Frame>("integers")), byteAt(pc, FIELD_B), 8ULL),
         (parameters >> 8ULL) & BYTE
     )
     copyWords(
-        native.loadPointer(child, native.fieldOffset<Frame>("floats")),
-        slotAt(native.loadPointer(caller, native.fieldOffset<Frame>("floats")), byteAt(pc, FIELD_C), 8ULL),
+        intrinsics.loadPointer(child, intrinsics.fieldOffset<Frame>("floats")),
+        slotAt(intrinsics.loadPointer(caller, intrinsics.fieldOffset<Frame>("floats")), byteAt(pc, FIELD_C), 8ULL),
         (parameters >> 16ULL) & BYTE
     )
     copyWords(
-        native.loadPointer(child, native.fieldOffset<Frame>("vectors")),
-        slotAt(native.loadPointer(caller, native.fieldOffset<Frame>("vectors")), byteAt(pc, FIELD_D), VECTOR_BYTES),
+        intrinsics.loadPointer(child, intrinsics.fieldOffset<Frame>("vectors")),
+        slotAt(
+            intrinsics.loadPointer(caller, intrinsics.fieldOffset<Frame>("vectors")),
+            byteAt(pc, FIELD_D),
+            VECTOR_BYTES
+        ),
         (parameters >> 24ULL) * 2ULL
     )
-    native.store64(child, native.fieldOffset<Frame>("resumePC"), entry)
-    native.store64(child, native.fieldOffset<Frame>("resultKind"), TYPED_DESTINATION)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("resumePC"), entry)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("resultKind"), TYPED_DESTINATION)
     -- What an error landing in the caller clears (`land`): a value slot for
     -- each result, as today's call of the function would have.
-    local results = native.load64(info, native.fieldOffset<FunctionInfo>("resultClass")) & RESULT_COUNT
-    native.store64(child, native.fieldOffset<Frame>("resultCount"), native.chooseWord(results == 0ULL, 1ULL, results))
-    native.store64(
+    local results = intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("resultClass")) & RESULT_COUNT
+    intrinsics.store64(
         child,
-        native.fieldOffset<Frame>("liveValues"),
-        native.load64(child, native.fieldOffset<Frame>("valueCount"))
+        intrinsics.fieldOffset<Frame>("resultCount"),
+        intrinsics.chooseWord(results == 0ULL, 1ULL, results)
     )
-    native.store64(child, native.fieldOffset<Frame>("dataMark"), callMark(state, destinationAt(pc)))
-    native.store64(child, native.fieldOffset<Frame>("phase"), PREPARED)
-    native.store64(caller, native.fieldOffset<Frame>("child"), payload)
+    intrinsics.store64(
+        child,
+        intrinsics.fieldOffset<Frame>("liveValues"),
+        intrinsics.load64(child, intrinsics.fieldOffset<Frame>("valueCount"))
+    )
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("dataMark"), callMark(state, destinationAt(pc)))
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("phase"), PREPARED)
+    intrinsics.store64(caller, intrinsics.fieldOffset<Frame>("child"), payload)
 
     return payload
 end
@@ -1118,11 +1134,11 @@ end
 -- Frames are made only by these services from admitted catalog rows, so a
 -- transition checks how they are linked, not their layout.
 local function linked(state: voidptr, parent: voidptr, child: voidptr): uint64
-    if native.address(parent) == 0ULL
-        or native.address(parent) == native.address(child)
-        or native.load64(child, native.fieldOffset<Frame>("previous")) ~= native.address(parent)
-        or native.load64(parent, native.fieldOffset<Frame>("child")) ~= native.address(child)
-        or native.load64(child, native.fieldOffset<Frame>("child")) ~= 0ULL
+    if intrinsics.address(parent) == 0ULL
+        or intrinsics.address(parent) == intrinsics.address(child)
+        or intrinsics.load64(child, intrinsics.fieldOffset<Frame>("previous")) ~= intrinsics.address(parent)
+        or intrinsics.load64(parent, intrinsics.fieldOffset<Frame>("child")) ~= intrinsics.address(child)
+        or intrinsics.load64(child, intrinsics.fieldOffset<Frame>("child")) ~= 0ULL
     then
         return 0ULL
     end
@@ -1131,13 +1147,16 @@ local function linked(state: voidptr, parent: voidptr, child: voidptr): uint64
 end
 
 -- 1 when `child` is the active frame's prepared, unpublished child.
-local function prepared(state: voidptr, child: voidptr): uint64
-    local active = native.load64(state, native.fieldOffset<State>("active"))
-    if native.address(child) == 0ULL
+export function prepared(state: voidptr, child: voidptr): uint64
+    local active = intrinsics.load64(state, intrinsics.fieldOffset<State>("active"))
+    if intrinsics.address(child) == 0ULL
         or active == 0ULL
-        or native.load64(child, native.fieldOffset<Frame>("phase")) ~= PREPARED
-        or native.load64(child, native.fieldOffset<Frame>("previous")) ~= active
-        or native.load64(native.pointer(active), native.fieldOffset<Frame>("child")) ~= native.address(child)
+        or intrinsics.load64(child, intrinsics.fieldOffset<Frame>("phase")) ~= PREPARED
+        or intrinsics.load64(child, intrinsics.fieldOffset<Frame>("previous")) ~= active
+        or intrinsics.load64(
+            intrinsics.pointer(active),
+            intrinsics.fieldOffset<Frame>("child")
+        ) ~= intrinsics.address(child)
     then
         return 0ULL
     end
@@ -1148,11 +1167,11 @@ end
 --- Whether `state` has room for `count` more frames of `bytes` in all, one called by
 --- another, without its stack growing.
 export function fits(state: voidptr, count: uint64, bytes: uint64): boolean
-    return native.load64(
+    return intrinsics.load64(
         state,
-        native.fieldOffset<State>("depth")
-    ) + count <= native.load64(state, native.fieldOffset<State>("limit"))
-        and arena.fits(native.loadPointer(state, native.fieldOffset<State>("segment")), count, bytes)
+        intrinsics.fieldOffset<State>("depth")
+    ) + count <= intrinsics.load64(state, intrinsics.fieldOffset<State>("limit"))
+        and arena.fits(intrinsics.loadPointer(state, intrinsics.fieldOffset<State>("segment")), count, bytes)
 end
 
 -- Publication is the final store of an initialized child and its root extent.
@@ -1161,29 +1180,29 @@ export function publish(state: voidptr, caller: voidptr, child: voidptr, resumeP
     if linked(state, caller, child) == 0ULL then
         return 0ULL
     end
-    if native.load64(state, native.fieldOffset<State>("active")) ~= native.address(caller)
-        or native.load64(caller, native.fieldOffset<Frame>("phase")) ~= ACTIVE
-        or native.load64(child, native.fieldOffset<Frame>("phase")) ~= PREPARED
+    if intrinsics.load64(state, intrinsics.fieldOffset<State>("active")) ~= intrinsics.address(caller)
+        or intrinsics.load64(caller, intrinsics.fieldOffset<Frame>("phase")) ~= ACTIVE
+        or intrinsics.load64(child, intrinsics.fieldOffset<Frame>("phase")) ~= PREPARED
     then
         return 0ULL
     end
-    if resumePC >= native.load64(caller, native.fieldOffset<Frame>("instructionCount"))
-        or native.load64(
+    if resumePC >= intrinsics.load64(caller, intrinsics.fieldOffset<Frame>("instructionCount"))
+        or intrinsics.load64(
             state,
-            native.fieldOffset<State>("depth")
-        ) >= native.load64(state, native.fieldOffset<State>("limit"))
+            intrinsics.fieldOffset<State>("depth")
+        ) >= intrinsics.load64(state, intrinsics.fieldOffset<State>("limit"))
     then
         return 0ULL
     end
-    native.store64(caller, native.fieldOffset<Frame>("resumePC"), resumePC)
-    native.store64(caller, native.fieldOffset<Frame>("phase"), WAITING)
-    native.store64(child, native.fieldOffset<Frame>("phase"), ACTIVE)
-    native.store64(
+    intrinsics.store64(caller, intrinsics.fieldOffset<Frame>("resumePC"), resumePC)
+    intrinsics.store64(caller, intrinsics.fieldOffset<Frame>("phase"), WAITING)
+    intrinsics.store64(child, intrinsics.fieldOffset<Frame>("phase"), ACTIVE)
+    intrinsics.store64(
         state,
-        native.fieldOffset<State>("depth"),
-        native.load64(state, native.fieldOffset<State>("depth")) + 1ULL
+        intrinsics.fieldOffset<State>("depth"),
+        intrinsics.load64(state, intrinsics.fieldOffset<State>("depth")) + 1ULL
     )
-    native.store64(state, native.fieldOffset<State>("active"), native.address(child))
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("active"), intrinsics.address(child))
 
     return 1ULL
 end
@@ -1194,20 +1213,20 @@ export function abortPrepared(state: voidptr, caller: voidptr, child: voidptr): 
     if linked(state, caller, child) == 0ULL then
         return 0ULL
     end
-    if native.load64(state, native.fieldOffset<State>("active")) ~= native.address(caller)
-        or native.load64(caller, native.fieldOffset<Frame>("phase")) ~= ACTIVE
-        or native.load64(child, native.fieldOffset<Frame>("phase")) ~= PREPARED
+    if intrinsics.load64(state, intrinsics.fieldOffset<State>("active")) ~= intrinsics.address(caller)
+        or intrinsics.load64(caller, intrinsics.fieldOffset<Frame>("phase")) ~= ACTIVE
+        or intrinsics.load64(child, intrinsics.fieldOffset<Frame>("phase")) ~= PREPARED
     then
         return 0ULL
     end
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
-    local mark = native.offset(caller, native.fieldOffset<Frame>("childMark"))
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<State>("segment"))
+    local mark = intrinsics.offset(caller, intrinsics.fieldOffset<Frame>("childMark"))
     if arena.release(segment, mark) == 0ULL then
         return 0ULL
     end
     settle(state, segment)
     -- No child pointer is dereferenced after retirement.
-    native.store64(caller, native.fieldOffset<Frame>("child"), 0ULL)
+    intrinsics.store64(caller, intrinsics.fieldOffset<Frame>("child"), 0ULL)
 
     return 1ULL
 end
@@ -1216,25 +1235,25 @@ end
 -- owns mapped metadata and retains the helper arena outside the released span.
 -- No callback, collection, work-budget or cancellation check occurs here.
 export function abortActive(state: voidptr, callee: voidptr): uint64
-    local parent = native.loadPointer(callee, native.fieldOffset<Frame>("previous"))
+    local parent = intrinsics.loadPointer(callee, intrinsics.fieldOffset<Frame>("previous"))
     if linked(state, parent, callee) == 0ULL then
         return 0ULL
     end
-    local depth = native.load64(state, native.fieldOffset<State>("depth"))
-    if native.load64(state, native.fieldOffset<State>("active")) ~= native.address(callee)
-        or native.load64(callee, native.fieldOffset<Frame>("phase")) ~= ACTIVE
-        or native.load64(parent, native.fieldOffset<Frame>("phase")) ~= WAITING
+    local depth = intrinsics.load64(state, intrinsics.fieldOffset<State>("depth"))
+    if intrinsics.load64(state, intrinsics.fieldOffset<State>("active")) ~= intrinsics.address(callee)
+        or intrinsics.load64(callee, intrinsics.fieldOffset<Frame>("phase")) ~= ACTIVE
+        or intrinsics.load64(parent, intrinsics.fieldOffset<Frame>("phase")) ~= WAITING
         or depth <= 1ULL
-        or native.load64(
+        or intrinsics.load64(
             parent,
-            native.fieldOffset<Frame>("resumePC")
-        ) >= native.load64(parent, native.fieldOffset<Frame>("instructionCount"))
+            intrinsics.fieldOffset<Frame>("resumePC")
+        ) >= intrinsics.load64(parent, intrinsics.fieldOffset<Frame>("instructionCount"))
     then
         return 0ULL
     end
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
-    local mark = native.offset(parent, native.fieldOffset<Frame>("childMark"))
-    local data = native.load64(callee, native.fieldOffset<Frame>("dataMark"))
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<State>("segment"))
+    local mark = intrinsics.offset(parent, intrinsics.fieldOffset<Frame>("childMark"))
+    local data = intrinsics.load64(callee, intrinsics.fieldOffset<Frame>("dataMark"))
     -- All fallible checks precede writes. Exclusive ownership and no safepoint
     -- preserve the validated LIFO relation until release finishes.
     if arena.release(segment, mark) == 0ULL then
@@ -1244,45 +1263,45 @@ export function abortActive(state: voidptr, callee: voidptr): uint64
     -- A raise or a cancellation pops the data stacks to the call's mark.
     local _ = restoreData(state, data)
     -- Never dereference callee after release, or write the parent's result slot.
-    native.store64(parent, native.fieldOffset<Frame>("child"), 0ULL)
-    native.store64(parent, native.fieldOffset<Frame>("phase"), ACTIVE)
-    native.store64(state, native.fieldOffset<State>("lastResultCount"), 0ULL)
-    native.store64(state, native.fieldOffset<State>("depth"), depth - 1ULL)
-    native.store64(state, native.fieldOffset<State>("active"), native.address(parent))
+    intrinsics.store64(parent, intrinsics.fieldOffset<Frame>("child"), 0ULL)
+    intrinsics.store64(parent, intrinsics.fieldOffset<Frame>("phase"), ACTIVE)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("lastResultCount"), 0ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("depth"), depth - 1ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("active"), intrinsics.address(parent))
 
     return 1ULL
 end
 
 -- The caller frame a linked, active callee may return into, or zero.
 local function returnTarget(state: voidptr, callee: voidptr): uint64
-    local parent = native.loadPointer(callee, native.fieldOffset<Frame>("previous"))
+    local parent = intrinsics.loadPointer(callee, intrinsics.fieldOffset<Frame>("previous"))
     if linked(state, parent, callee) == 0ULL then
         return 0ULL
     end
-    if native.load64(state, native.fieldOffset<State>("active")) ~= native.address(callee)
-        or native.load64(callee, native.fieldOffset<Frame>("phase")) ~= ACTIVE
-        or native.load64(parent, native.fieldOffset<Frame>("phase")) ~= WAITING
-        or native.load64(state, native.fieldOffset<State>("depth")) <= 1ULL
+    if intrinsics.load64(state, intrinsics.fieldOffset<State>("active")) ~= intrinsics.address(callee)
+        or intrinsics.load64(callee, intrinsics.fieldOffset<Frame>("phase")) ~= ACTIVE
+        or intrinsics.load64(parent, intrinsics.fieldOffset<Frame>("phase")) ~= WAITING
+        or intrinsics.load64(state, intrinsics.fieldOffset<State>("depth")) <= 1ULL
     then
         return 0ULL
     end
-    if native.load64(
+    if intrinsics.load64(
         parent,
-        native.fieldOffset<Frame>("resumePC")
-    ) >= native.load64(parent, native.fieldOffset<Frame>("instructionCount")) then
+        intrinsics.fieldOffset<Frame>("resumePC")
+    ) >= intrinsics.load64(parent, intrinsics.fieldOffset<Frame>("instructionCount")) then
         return 0ULL
     end
 
-    return native.address(parent)
+    return intrinsics.address(parent)
 end
 
 -- Retires the callee once its results are stored: `count` were produced.
 local function retire(state: voidptr, parent: voidptr, count: uint64): uint64
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
-    local mark = native.offset(parent, native.fieldOffset<Frame>("childMark"))
-    local data = native.load64(
-        native.loadPointer(parent, native.fieldOffset<Frame>("child")),
-        native.fieldOffset<Frame>("dataMark")
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<State>("segment"))
+    local mark = intrinsics.offset(parent, intrinsics.fieldOffset<Frame>("childMark"))
+    local data = intrinsics.load64(
+        intrinsics.loadPointer(parent, intrinsics.fieldOffset<Frame>("child")),
+        intrinsics.fieldOffset<Frame>("dataMark")
     )
     if arena.pop(segment, mark) == 0ULL then
         return 0ULL
@@ -1291,15 +1310,15 @@ local function retire(state: voidptr, parent: voidptr, count: uint64): uint64
     local _ = restoreData(state, data)
     -- No callee pointer is dereferenced after retirement. The caller's saved
     -- logical PC is consumed by a future canonical transfer, not by this helper.
-    native.store64(parent, native.fieldOffset<Frame>("child"), 0ULL)
-    native.store64(parent, native.fieldOffset<Frame>("phase"), ACTIVE)
-    native.store64(state, native.fieldOffset<State>("lastResultCount"), count)
-    native.store64(
+    intrinsics.store64(parent, intrinsics.fieldOffset<Frame>("child"), 0ULL)
+    intrinsics.store64(parent, intrinsics.fieldOffset<Frame>("phase"), ACTIVE)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("lastResultCount"), count)
+    intrinsics.store64(
         state,
-        native.fieldOffset<State>("depth"),
-        native.load64(state, native.fieldOffset<State>("depth")) - 1ULL
+        intrinsics.fieldOffset<State>("depth"),
+        intrinsics.load64(state, intrinsics.fieldOffset<State>("depth")) - 1ULL
     )
-    native.store64(state, native.fieldOffset<State>("active"), native.address(parent))
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("active"), intrinsics.address(parent))
 
     return 1ULL
 end
@@ -1311,34 +1330,36 @@ end
 -- A caller that wanted more results gets nil for the rest.
 export function returnScalar(state: voidptr, callee: voidptr, value: uint64): uint64
     local parent = returnTarget(state, callee)
-    if parent == 0ULL or native.load64(callee, native.fieldOffset<Frame>("resultKind")) == TYPED_DESTINATION then
+    if parent == 0ULL
+        or intrinsics.load64(callee, intrinsics.fieldOffset<Frame>("resultKind")) == TYPED_DESTINATION
+    then
         return 0ULL
     end
     -- All fallible metadata/mark checks precede the caller's observable result.
     -- Exclusive ownership and no safepoint keep canRelease valid through release.
-    local slots = native.loadPointer(native.pointer(parent), native.fieldOffset<Frame>("values"))
-    local slot = native.load64(callee, native.fieldOffset<Frame>("resultSlot"))
-    local wanted = native.load64(callee, native.fieldOffset<Frame>("resultCount"))
+    local slots = intrinsics.loadPointer(intrinsics.pointer(parent), intrinsics.fieldOffset<Frame>("values"))
+    local slot = intrinsics.load64(callee, intrinsics.fieldOffset<Frame>("resultSlot"))
+    local wanted = intrinsics.load64(callee, intrinsics.fieldOffset<Frame>("resultCount"))
     -- A protected call's caller gets true first.
     local first: uint64 = 0ULL
-    if native.load64(callee, native.fieldOffset<Frame>("resultKind")) == PROTECTED_DESTINATION then
-        native.store64(slots, native.index(slot * 8ULL), values.TRUE)
+    if intrinsics.load64(callee, intrinsics.fieldOffset<Frame>("resultKind")) == PROTECTED_DESTINATION then
+        intrinsics.store64(slots, intrinsics.index(slot * 8ULL), values.TRUE)
         first = 1ULL
     end
     if first < wanted then
         local given = value
-        if native.load64(callee, native.fieldOffset<Frame>("resultKind")) == TRUTH_DESTINATION then
-            given = native.chooseWord(value == values.NIL or value == values.FALSE, values.FALSE, values.TRUE)
+        if intrinsics.load64(callee, intrinsics.fieldOffset<Frame>("resultKind")) == TRUTH_DESTINATION then
+            given = intrinsics.chooseWord(value == values.NIL or value == values.FALSE, values.FALSE, values.TRUE)
         end
-        native.store64(slots, native.index((slot + first) * 8ULL), given)
+        intrinsics.store64(slots, intrinsics.index((slot + first) * 8ULL), given)
     end
     local extra: uint64 = first + 1ULL
     while extra < wanted do
-        native.store64(slots, native.index((slot + extra) * 8ULL), values.NIL)
+        intrinsics.store64(slots, intrinsics.index((slot + extra) * 8ULL), values.NIL)
         extra = extra + 1ULL
     end
 
-    return retire(state, native.pointer(parent), 1ULL)
+    return retire(state, intrinsics.pointer(parent), 1ULL)
 end
 
 -- RetN: `count` results from the callee's window at `source`, adjusted to
@@ -1348,38 +1369,40 @@ export function returnValues(state: voidptr, callee: voidptr, source: voidptr, c
     local parent = returnTarget(state, callee)
     if parent == 0ULL
         or count > MAX_RESULTS
-        or native.load64(callee, native.fieldOffset<Frame>("resultKind")) == TYPED_DESTINATION
+        or intrinsics.load64(callee, intrinsics.fieldOffset<Frame>("resultKind")) == TYPED_DESTINATION
     then
         return 0ULL
     end
-    local slots = native.loadPointer(native.pointer(parent), native.fieldOffset<Frame>("values"))
-    local slot = native.load64(callee, native.fieldOffset<Frame>("resultSlot"))
-    local wanted = native.load64(callee, native.fieldOffset<Frame>("resultCount"))
+    local slots = intrinsics.loadPointer(intrinsics.pointer(parent), intrinsics.fieldOffset<Frame>("values"))
+    local slot = intrinsics.load64(callee, intrinsics.fieldOffset<Frame>("resultSlot"))
+    local wanted = intrinsics.load64(callee, intrinsics.fieldOffset<Frame>("resultCount"))
     -- A protected call's caller gets true first.
     local first: uint64 = 0ULL
-    if native.load64(callee, native.fieldOffset<Frame>("resultKind")) == PROTECTED_DESTINATION then
-        native.store64(slots, native.index(slot * 8ULL), values.TRUE)
+    if intrinsics.load64(callee, intrinsics.fieldOffset<Frame>("resultKind")) == PROTECTED_DESTINATION then
+        intrinsics.store64(slots, intrinsics.index(slot * 8ULL), values.TRUE)
         first = 1ULL
     end
     local i: uint64 = first
     while i < wanted do
         local value = values.NIL
         if i - first < count then
-            value = native.load64(source, native.index((i - first) * 8ULL))
+            value = intrinsics.load64(source, intrinsics.index((i - first) * 8ULL))
         end
-        if i == 0ULL and native.load64(callee, native.fieldOffset<Frame>("resultKind")) == TRUTH_DESTINATION then
-            value = native.chooseWord(value == values.NIL or value == values.FALSE, values.FALSE, values.TRUE)
+        if i == 0ULL
+            and intrinsics.load64(callee, intrinsics.fieldOffset<Frame>("resultKind")) == TRUTH_DESTINATION
+        then
+            value = intrinsics.chooseWord(value == values.NIL or value == values.FALSE, values.FALSE, values.TRUE)
         end
-        native.store64(slots, native.index((slot + i) * 8ULL), value)
+        intrinsics.store64(slots, intrinsics.index((slot + i) * 8ULL), value)
         i = i + 1ULL
     end
 
-    return retire(state, native.pointer(parent), count)
+    return retire(state, intrinsics.pointer(parent), count)
 end
 
 -- Whether a typed call made `frame`, whose results it returns unboxed.
 export function istyped(frame: voidptr): boolean
-    return native.load64(frame, native.fieldOffset<Frame>("resultKind")) == TYPED_DESTINATION
+    return intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("resultKind")) == TYPED_DESTINATION
 end
 
 -- Returns `callee`'s results to the typed call that made it: each class's
@@ -1398,10 +1421,10 @@ export function returnTyped(
     if target == 0ULL or not istyped(callee) then
         return 0ULL
     end
-    local parent = native.pointer(target)
+    local parent = intrinsics.pointer(target)
     local call = waitingAt(parent)
-    local info = native.loadPointer(callee, native.fieldOffset<Frame>("functionInfo"))
-    local results = native.load64(info, native.fieldOffset<FunctionInfo>("resultClass"))
+    local info = intrinsics.loadPointer(callee, intrinsics.fieldOffset<Frame>("functionInfo"))
+    local results = intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("resultClass"))
     local count = results & RESULT_COUNT
     local classes = results >> RESULT_FIRST
     local vs: uint64, is: uint64, fs: uint64, xs: uint64 = value, integer, float, vector
@@ -1412,29 +1435,33 @@ export function returnTyped(
         local class = classes & RESULT_CLASS
         if class == INTEGER_RESULT then
             copyWords(
-                slotAt(native.loadPointer(parent, native.fieldOffset<Frame>("integers")), toInteger, 8ULL),
-                slotAt(native.loadPointer(callee, native.fieldOffset<Frame>("integers")), is, 8ULL),
+                slotAt(intrinsics.loadPointer(parent, intrinsics.fieldOffset<Frame>("integers")), toInteger, 8ULL),
+                slotAt(intrinsics.loadPointer(callee, intrinsics.fieldOffset<Frame>("integers")), is, 8ULL),
                 1ULL
             )
             toInteger, is = toInteger + 1ULL, is + 1ULL
         elseif class == FLOAT_RESULT then
             copyWords(
-                slotAt(native.loadPointer(parent, native.fieldOffset<Frame>("floats")), toFloat, 8ULL),
-                slotAt(native.loadPointer(callee, native.fieldOffset<Frame>("floats")), fs, 8ULL),
+                slotAt(intrinsics.loadPointer(parent, intrinsics.fieldOffset<Frame>("floats")), toFloat, 8ULL),
+                slotAt(intrinsics.loadPointer(callee, intrinsics.fieldOffset<Frame>("floats")), fs, 8ULL),
                 1ULL
             )
             toFloat, fs = toFloat + 1ULL, fs + 1ULL
         elseif class == VECTOR_RESULT then
             copyWords(
-                slotAt(native.loadPointer(parent, native.fieldOffset<Frame>("vectors")), toVector, VECTOR_BYTES),
-                slotAt(native.loadPointer(callee, native.fieldOffset<Frame>("vectors")), xs, VECTOR_BYTES),
+                slotAt(
+                    intrinsics.loadPointer(parent, intrinsics.fieldOffset<Frame>("vectors")),
+                    toVector,
+                    VECTOR_BYTES
+                ),
+                slotAt(intrinsics.loadPointer(callee, intrinsics.fieldOffset<Frame>("vectors")), xs, VECTOR_BYTES),
                 2ULL
             )
             toVector, xs = toVector + 1ULL, xs + 1ULL
         else
             copyWords(
-                slotAt(native.loadPointer(parent, native.fieldOffset<Frame>("values")), toValue, 8ULL),
-                slotAt(native.loadPointer(callee, native.fieldOffset<Frame>("values")), vs, 8ULL),
+                slotAt(intrinsics.loadPointer(parent, intrinsics.fieldOffset<Frame>("values")), toValue, 8ULL),
+                slotAt(intrinsics.loadPointer(callee, intrinsics.fieldOffset<Frame>("values")), vs, 8ULL),
                 1ULL
             )
             toValue, vs = toValue + 1ULL, vs + 1ULL
@@ -1446,26 +1473,6 @@ export function returnTyped(
     return retire(state, parent, count)
 end
 
--- How many results a prepared child's caller wants; one unless set.
-export function wantResults(state: voidptr, child: voidptr, count: uint64): uint64
-    if prepared(state, child) == 0ULL then
-        return 0ULL
-    end
-    local parent = native.loadPointer(child, native.fieldOffset<Frame>("previous"))
-    if count == 0ULL
-        or count > MAX_RESULTS
-        or native.load64(
-            child,
-            native.fieldOffset<Frame>("resultSlot")
-        ) + count > native.load64(parent, native.fieldOffset<Frame>("valueCount"))
-    then
-        return 0ULL
-    end
-    native.store64(child, native.fieldOffset<Frame>("resultCount"), count)
-
-    return 1ULL
-end
-
 -- These checks validate borrowed mapped extents, not arbitrary pointer ownership.
 export function rootStorage(state: voidptr, control: voidptr, info: voidptr, plan: voidptr): uint64
     if validStorage(state) == 0ULL
@@ -1474,29 +1481,29 @@ export function rootStorage(state: voidptr, control: voidptr, info: voidptr, pla
     then
         return 0ULL
     end
-    local address, bytes = native.address(control), native.sizeOf<RootControl>()
+    local address, bytes = intrinsics.address(control), intrinsics.sizeOf<RootControl>()
     if range(address, bytes, 8ULL) == 0ULL then
         return 0ULL
     end
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
-    local base = native.load64(segment, native.fieldOffset<arena.Segment>("base"))
-    local limit = native.load64(segment, native.fieldOffset<arena.Segment>("limit"))
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<State>("segment"))
+    local base = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("base"))
+    local limit = intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("limit"))
     if overlaps(address, bytes, base, limit - base)
-        or overlaps(address, bytes, native.address(state), native.sizeOf<State>())
-        or overlaps(address, bytes, native.address(segment), native.sizeOf<arena.Segment>())
-        or overlaps(address, bytes, native.address(info), native.sizeOf<FunctionInfo>())
-        or overlaps(address, bytes, native.address(plan), native.sizeOf<WindowPlan>())
+        or overlaps(address, bytes, intrinsics.address(state), intrinsics.sizeOf<State>())
+        or overlaps(address, bytes, intrinsics.address(segment), intrinsics.sizeOf<arena.Segment>())
+        or overlaps(address, bytes, intrinsics.address(info), intrinsics.sizeOf<FunctionInfo>())
+        or overlaps(address, bytes, intrinsics.address(plan), intrinsics.sizeOf<WindowPlan>())
         or overlaps(
             address,
             bytes,
-            native.load64(state, native.fieldOffset<State>("helperBase")),
-            native.load64(state, native.fieldOffset<State>("helperBytes"))
+            intrinsics.load64(state, intrinsics.fieldOffset<State>("helperBase")),
+            intrinsics.load64(state, intrinsics.fieldOffset<State>("helperBytes"))
         )
         or overlaps(
             address,
             bytes,
-            native.load64(info, native.fieldOffset<FunctionInfo>("code")),
-            native.load64(info, native.fieldOffset<FunctionInfo>("instructionCount")) * 16ULL
+            intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("code")),
+            intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("instructionCount")) * 16ULL
         )
     then
         return 0ULL
@@ -1512,186 +1519,105 @@ export function beginRoot(state: voidptr, control: voidptr, info: voidptr, plan:
     if rootStorage(state, control, info, plan) == 0ULL then
         return 0ULL
     end
-    local phase = native.load64(control, native.fieldOffset<RootControl>("phase"))
+    local phase = intrinsics.load64(control, intrinsics.fieldOffset<RootControl>("phase"))
     if (phase ~= 0ULL and phase ~= ROOT_RETIRED)
-        or native.load64(control, native.fieldOffset<RootControl>("frame")) ~= 0ULL
-        or native.load64(state, native.fieldOffset<State>("active")) ~= 0ULL
-        or native.load64(state, native.fieldOffset<State>("depth")) ~= 0ULL
-        or native.load64(state, native.fieldOffset<State>("limit")) == 0ULL
-        or native.load64(info, native.fieldOffset<FunctionInfo>("nparams")) ~= 0ULL
+        or intrinsics.load64(control, intrinsics.fieldOffset<RootControl>("frame")) ~= 0ULL
+        or intrinsics.load64(state, intrinsics.fieldOffset<State>("active")) ~= 0ULL
+        or intrinsics.load64(state, intrinsics.fieldOffset<State>("depth")) ~= 0ULL
+        or intrinsics.load64(state, intrinsics.fieldOffset<State>("limit")) == 0ULL
+        or intrinsics.load64(info, intrinsics.fieldOffset<FunctionInfo>("nparams")) ~= 0ULL
     then
         return 0ULL
     end
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
-    local mark = native.offset(control, native.fieldOffset<RootControl>("mark"))
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<State>("segment"))
+    local mark = intrinsics.offset(control, intrinsics.fieldOffset<RootControl>("mark"))
     if phase == 0ULL then
         local at: uint64 = 0ULL
-        while at < native.sizeOf<RootControl>() do
-            if native.load64(control, native.index(at)) ~= 0ULL then
+        while at < intrinsics.sizeOf<RootControl>() do
+            if intrinsics.load64(control, intrinsics.index(at)) ~= 0ULL then
                 return 0ULL
             end
             at = at + 8ULL
         end
-    elseif native.load64(control, native.fieldOffset<RootControl>("state")) ~= native.address(state)
-        or native.load64(mark, native.fieldOffset<arena.Mark>("owner")) ~= native.address(segment)
-        or native.load64(mark, native.fieldOffset<arena.Mark>("serial")) == 0ULL
-        or native.load64(
+    elseif intrinsics.load64(control, intrinsics.fieldOffset<RootControl>("state")) ~= intrinsics.address(state)
+        or intrinsics.load64(mark, intrinsics.fieldOffset<arena.Mark>("owner")) ~= intrinsics.address(segment)
+        or intrinsics.load64(mark, intrinsics.fieldOffset<arena.Mark>("serial")) == 0ULL
+        or intrinsics.load64(
             mark,
-            native.fieldOffset<arena.Mark>("serial")
-        ) > native.load64(segment, native.fieldOffset<arena.Segment>("issued"))
+            intrinsics.fieldOffset<arena.Mark>("serial")
+        ) > intrinsics.load64(segment, intrinsics.fieldOffset<arena.Segment>("issued"))
     then
         return 0ULL
     end
-    local bytes = native.load64(plan, native.fieldOffset<WindowPlan>("bytes"))
+    local bytes = intrinsics.load64(plan, intrinsics.fieldOffset<WindowPlan>("bytes"))
     if arena.reserve(segment, bytes, 16ULL, mark) == 0ULL then
         return 0ULL
     end
     -- No fallible operation, callback or safepoint follows the reservation.
-    local payload = initializeFrame(native.pointer(0ULL), info, plan, mark, values.NIL, 0ULL)
-    local frame = native.pointer(payload)
-    native.store64(frame, native.fieldOffset<Frame>("resultKind"), ROOT_DESTINATION)
-    native.store64(frame, native.fieldOffset<Frame>("resultOwner"), native.address(control))
-    native.store64(
+    local payload = initializeFrame(intrinsics.pointer(0ULL), info, plan, mark, values.NIL, 0ULL)
+    local frame = intrinsics.pointer(payload)
+    intrinsics.store64(frame, intrinsics.fieldOffset<Frame>("resultKind"), ROOT_DESTINATION)
+    intrinsics.store64(frame, intrinsics.fieldOffset<Frame>("resultOwner"), intrinsics.address(control))
+    intrinsics.store64(
         frame,
-        native.fieldOffset<Frame>("liveValues"),
-        native.load64(frame, native.fieldOffset<Frame>("valueCount"))
+        intrinsics.fieldOffset<Frame>("liveValues"),
+        intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("valueCount"))
     )
-    native.store64(frame, native.fieldOffset<Frame>("phase"), ACTIVE)
-    native.store64(control, native.fieldOffset<RootControl>("state"), native.address(state))
-    native.store64(control, native.fieldOffset<RootControl>("frame"), payload)
-    native.store64(control, native.fieldOffset<RootControl>("value"), values.NIL)
-    native.store64(control, native.fieldOffset<RootControl>("count"), 0ULL)
-    native.store64(control, native.fieldOffset<RootControl>("phase"), ROOT_ACTIVE)
-    native.store64(state, native.fieldOffset<State>("lastResultCount"), 0ULL)
-    native.store64(state, native.fieldOffset<State>("depth"), 1ULL)
-    native.store64(state, native.fieldOffset<State>("active"), payload)
+    intrinsics.store64(frame, intrinsics.fieldOffset<Frame>("phase"), ACTIVE)
+    intrinsics.store64(control, intrinsics.fieldOffset<RootControl>("state"), intrinsics.address(state))
+    intrinsics.store64(control, intrinsics.fieldOffset<RootControl>("frame"), payload)
+    intrinsics.store64(control, intrinsics.fieldOffset<RootControl>("value"), values.NIL)
+    intrinsics.store64(control, intrinsics.fieldOffset<RootControl>("count"), 0ULL)
+    intrinsics.store64(control, intrinsics.fieldOffset<RootControl>("phase"), ROOT_ACTIVE)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("lastResultCount"), 0ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("depth"), 1ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("active"), payload)
 
     return payload
-end
-
--- The bottom frame of a coroutine's empty `state`, reserved under `mark`,
--- which the thread keeps outside the segment: it calls `closure` and answers
--- to `owner`, the thread. Its parameters are nil until the caller fills
--- them. Answers the frame, active, or 0 on refusal.
-export function beginthread(
-    state: voidptr,
-    mark: voidptr,
-    info: voidptr,
-    plan: voidptr,
-    closure: uint64,
-    owner: uint64
-): uint64
-    if validStorage(state) == 0ULL
-        or describe(info, plan, 0ULL) == 0ULL
-        or stableMetadata(state, info, plan) == 0ULL
-        or native.load64(state, native.fieldOffset<State>("active")) ~= 0ULL
-        or native.load64(state, native.fieldOffset<State>("depth")) ~= 0ULL
-        or native.load64(state, native.fieldOffset<State>("limit")) == 0ULL
-    then
-        return 0ULL
-    end
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
-    local bytes = native.load64(plan, native.fieldOffset<WindowPlan>("bytes"))
-    if arena.reserve(segment, bytes, 16ULL, mark) == 0ULL then
-        return 0ULL
-    end
-    local payload = initializeFrame(native.pointer(0ULL), info, plan, mark, closure, 0ULL)
-    local frame = native.pointer(payload)
-    native.store64(frame, native.fieldOffset<Frame>("resultKind"), THREAD_DESTINATION)
-    native.store64(frame, native.fieldOffset<Frame>("resultOwner"), owner)
-    native.store64(frame, native.fieldOffset<Frame>("dataMark"), dataMark(state))
-    native.store64(
-        frame,
-        native.fieldOffset<Frame>("liveValues"),
-        native.load64(frame, native.fieldOffset<Frame>("valueCount"))
-    )
-    native.store64(frame, native.fieldOffset<Frame>("phase"), ACTIVE)
-    native.store64(state, native.fieldOffset<State>("lastResultCount"), 0ULL)
-    native.store64(state, native.fieldOffset<State>("depth"), 1ULL)
-    native.store64(state, native.fieldOffset<State>("active"), payload)
-
-    return payload
-end
-
--- Retires a coroutine's frames, deepest first, its bottom frame last: the
--- thread is done, by returning or by an error nothing in it caught.
--- Answers 1, or 0 when the frames are not as expected.
-export function endthread(state: voidptr, mark: voidptr): uint64
-    if validState(state) == 0ULL then
-        return 0ULL
-    end
-    local active = native.load64(state, native.fieldOffset<State>("active"))
-    local child = native.load64(native.pointer(active), native.fieldOffset<Frame>("child"))
-    if child ~= 0ULL and native.load64(native.pointer(child), native.fieldOffset<Frame>("phase")) == PREPARED then
-        if abortPrepared(state, native.pointer(active), native.pointer(child)) ~= 1ULL then
-            return 0ULL
-        end
-    end
-    while native.load64(state, native.fieldOffset<State>("depth")) > 1ULL do
-        if abortActive(state, native.pointer(native.load64(state, native.fieldOffset<State>("active")))) ~= 1ULL then
-            return 0ULL
-        end
-    end
-    local bottom = native.load64(state, native.fieldOffset<State>("active"))
-    if native.load64(native.pointer(bottom), native.fieldOffset<Frame>("resultKind")) ~= THREAD_DESTINATION
-        or native.load64(native.pointer(bottom), native.fieldOffset<Frame>("frameMark")) ~= native.address(mark)
-    then
-        return 0ULL
-    end
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
-    local data = native.load64(native.pointer(bottom), native.fieldOffset<Frame>("dataMark"))
-    if arena.release(segment, mark) == 0ULL then
-        return 0ULL
-    end
-    local _ = restoreData(state, data)
-    native.store64(state, native.fieldOffset<State>("depth"), 0ULL)
-    native.store64(state, native.fieldOffset<State>("active"), 0ULL)
-
-    return 1ULL
 end
 
 local function rootReservation(state: voidptr, control: voidptr, frame: voidptr, serial: uint64): uint64
-    if range(native.address(control), native.sizeOf<RootControl>(), 8ULL) == 0ULL
+    if range(intrinsics.address(control), intrinsics.sizeOf<RootControl>(), 8ULL) == 0ULL
         or serial == 0ULL
         or validState(state) == 0ULL
     then
         return 0ULL
     end
-    if native.load64(control, native.fieldOffset<RootControl>("state")) ~= native.address(state)
-        or native.load64(control, native.fieldOffset<RootControl>("frame")) ~= native.address(frame)
-        or native.load64(state, native.fieldOffset<State>("active")) ~= native.address(frame)
-        or native.load64(state, native.fieldOffset<State>("depth")) ~= 1ULL
-        or native.address(frame) == 0ULL
+    if intrinsics.load64(control, intrinsics.fieldOffset<RootControl>("state")) ~= intrinsics.address(state)
+        or intrinsics.load64(control, intrinsics.fieldOffset<RootControl>("frame")) ~= intrinsics.address(frame)
+        or intrinsics.load64(state, intrinsics.fieldOffset<State>("active")) ~= intrinsics.address(frame)
+        or intrinsics.load64(state, intrinsics.fieldOffset<State>("depth")) ~= 1ULL
+        or intrinsics.address(frame) == 0ULL
     then
         return 0ULL
     end
     if validFrame(state, frame) == 0ULL then
         return 0ULL
     end
-    local info = native.loadPointer(frame, native.fieldOffset<Frame>("functionInfo"))
-    local plan = native.loadPointer(frame, native.fieldOffset<Frame>("windowPlan"))
+    local info = intrinsics.loadPointer(frame, intrinsics.fieldOffset<Frame>("functionInfo"))
+    local plan = intrinsics.loadPointer(frame, intrinsics.fieldOffset<Frame>("windowPlan"))
     if rootStorage(state, control, info, plan) == 0ULL then
         return 0ULL
     end
-    local mark = native.offset(control, native.fieldOffset<RootControl>("mark"))
-    if native.load64(frame, native.fieldOffset<Frame>("previous")) ~= 0ULL
-        or native.load64(frame, native.fieldOffset<Frame>("phase")) ~= ACTIVE
-        or native.load64(frame, native.fieldOffset<Frame>("child")) ~= 0ULL
-        or native.load64(frame, native.fieldOffset<Frame>("resultKind")) ~= ROOT_DESTINATION
-        or native.load64(frame, native.fieldOffset<Frame>("resultOwner")) ~= native.address(control)
-        or native.load64(frame, native.fieldOffset<Frame>("resultSlot")) ~= 0ULL
-        or native.load64(frame, native.fieldOffset<Frame>("resultCount")) ~= 1ULL
-        or native.load64(frame, native.fieldOffset<Frame>("frameMark")) ~= native.address(mark)
-        or native.load64(mark, native.fieldOffset<arena.Mark>("serial")) ~= serial
-        or native.load64(mark, native.fieldOffset<arena.Mark>("payload")) ~= native.address(frame)
-        or native.load64(
+    local mark = intrinsics.offset(control, intrinsics.fieldOffset<RootControl>("mark"))
+    if intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("previous")) ~= 0ULL
+        or intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("phase")) ~= ACTIVE
+        or intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("child")) ~= 0ULL
+        or intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("resultKind")) ~= ROOT_DESTINATION
+        or intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("resultOwner")) ~= intrinsics.address(control)
+        or intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("resultSlot")) ~= 0ULL
+        or intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("resultCount")) ~= 1ULL
+        or intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("frameMark")) ~= intrinsics.address(mark)
+        or intrinsics.load64(mark, intrinsics.fieldOffset<arena.Mark>("serial")) ~= serial
+        or intrinsics.load64(mark, intrinsics.fieldOffset<arena.Mark>("payload")) ~= intrinsics.address(frame)
+        or intrinsics.load64(
             mark,
-            native.fieldOffset<arena.Mark>("bytes")
-        ) ~= native.load64(frame, native.fieldOffset<Frame>("reservationBytes"))
+            intrinsics.fieldOffset<arena.Mark>("bytes")
+        ) ~= intrinsics.load64(frame, intrinsics.fieldOffset<Frame>("reservationBytes"))
     then
         return 0ULL
     end
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<State>("segment"))
 
     return arena.canRelease(segment, mark)
 end
@@ -1703,15 +1629,15 @@ export function finishRoot(state: voidptr, control: voidptr, frame: voidptr, ser
     if rootReservation(state, control, frame, serial) == 0ULL then
         return 0ULL
     end
-    if native.load64(control, native.fieldOffset<RootControl>("phase")) ~= ROOT_ACTIVE
-        or native.load64(control, native.fieldOffset<RootControl>("count")) ~= 0ULL
+    if intrinsics.load64(control, intrinsics.fieldOffset<RootControl>("phase")) ~= ROOT_ACTIVE
+        or intrinsics.load64(control, intrinsics.fieldOffset<RootControl>("count")) ~= 0ULL
     then
         return 0ULL
     end
-    native.store64(control, native.fieldOffset<RootControl>("value"), value)
-    native.store64(control, native.fieldOffset<RootControl>("count"), 1ULL)
-    native.store64(state, native.fieldOffset<State>("lastResultCount"), 1ULL)
-    native.store64(control, native.fieldOffset<RootControl>("phase"), ROOT_COMPLETE)
+    intrinsics.store64(control, intrinsics.fieldOffset<RootControl>("value"), value)
+    intrinsics.store64(control, intrinsics.fieldOffset<RootControl>("count"), 1ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("lastResultCount"), 1ULL)
+    intrinsics.store64(control, intrinsics.fieldOffset<RootControl>("phase"), ROOT_COMPLETE)
 
     return 1ULL
 end
@@ -1722,21 +1648,21 @@ export function retireRoot(state: voidptr, control: voidptr, frame: voidptr, ser
     if rootReservation(state, control, frame, serial) == 0ULL then
         return 0ULL
     end
-    if native.load64(control, native.fieldOffset<RootControl>("phase")) ~= ROOT_COMPLETE
-        or native.load64(control, native.fieldOffset<RootControl>("count")) ~= 1ULL
+    if intrinsics.load64(control, intrinsics.fieldOffset<RootControl>("phase")) ~= ROOT_COMPLETE
+        or intrinsics.load64(control, intrinsics.fieldOffset<RootControl>("count")) ~= 1ULL
     then
         return 0ULL
     end
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
-    local mark = native.offset(control, native.fieldOffset<RootControl>("mark"))
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<State>("segment"))
+    local mark = intrinsics.offset(control, intrinsics.fieldOffset<RootControl>("mark"))
     if arena.release(segment, mark) == 0ULL then
         return 0ULL
     end
     -- Never read the retired frame, including its fields used to locate control.
-    native.store64(control, native.fieldOffset<RootControl>("frame"), 0ULL)
-    native.store64(control, native.fieldOffset<RootControl>("phase"), ROOT_RETIRED)
-    native.store64(state, native.fieldOffset<State>("depth"), 0ULL)
-    native.store64(state, native.fieldOffset<State>("active"), 0ULL)
+    intrinsics.store64(control, intrinsics.fieldOffset<RootControl>("frame"), 0ULL)
+    intrinsics.store64(control, intrinsics.fieldOffset<RootControl>("phase"), ROOT_RETIRED)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("depth"), 0ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("active"), 0ULL)
 
     return 1ULL
 end
@@ -1747,113 +1673,24 @@ export function abortRoot(state: voidptr, control: voidptr, frame: voidptr, seri
     if rootReservation(state, control, frame, serial) == 0ULL then
         return 0ULL
     end
-    if native.load64(control, native.fieldOffset<RootControl>("phase")) ~= ROOT_ACTIVE
-        or native.load64(control, native.fieldOffset<RootControl>("count")) ~= 0ULL
+    if intrinsics.load64(control, intrinsics.fieldOffset<RootControl>("phase")) ~= ROOT_ACTIVE
+        or intrinsics.load64(control, intrinsics.fieldOffset<RootControl>("count")) ~= 0ULL
     then
         return 0ULL
     end
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
-    local mark = native.offset(control, native.fieldOffset<RootControl>("mark"))
+    local segment = intrinsics.loadPointer(state, intrinsics.fieldOffset<State>("segment"))
+    local mark = intrinsics.offset(control, intrinsics.fieldOffset<RootControl>("mark"))
     if arena.release(segment, mark) == 0ULL then
         return 0ULL
     end
     -- Never read the retired frame, including its fields used to locate control.
-    native.store64(control, native.fieldOffset<RootControl>("frame"), 0ULL)
-    native.store64(control, native.fieldOffset<RootControl>("phase"), ROOT_RETIRED)
-    native.store64(state, native.fieldOffset<State>("depth"), 0ULL)
-    native.store64(state, native.fieldOffset<State>("active"), 0ULL)
+    intrinsics.store64(control, intrinsics.fieldOffset<RootControl>("frame"), 0ULL)
+    intrinsics.store64(control, intrinsics.fieldOffset<RootControl>("phase"), ROOT_RETIRED)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("depth"), 0ULL)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("active"), 0ULL)
 
-    native.store64(control, native.fieldOffset<RootControl>("value"), values.NIL)
-    native.store64(state, native.fieldOffset<State>("lastResultCount"), 0ULL)
-
-    return 1ULL
-end
-
--- Marks a prepared child as a protected call's (pcall).
--- Marks a prepared child as a comparison metamethod's (TRUTH_DESTINATION).
-export function truth(state: voidptr, child: voidptr): uint64
-    if prepared(state, child) == 0ULL then
-        return 0ULL
-    end
-    native.store64(child, native.fieldOffset<Frame>("resultKind"), TRUTH_DESTINATION)
-
-    return 1ULL
-end
-
--- Marks a prepared child as a required module's chunk.
-export function moduleresult(state: voidptr, child: voidptr): uint64
-    if prepared(state, child) == 0ULL then
-        return 0ULL
-    end
-    native.store64(child, native.fieldOffset<Frame>("resultKind"), MODULE_DESTINATION)
-
-    return 1ULL
-end
-
--- Marks a prepared child as a metamethod a library call waits on.
-export function libraryresult(state: voidptr, child: voidptr): uint64
-    if prepared(state, child) == 0ULL then
-        return 0ULL
-    end
-    native.store64(child, native.fieldOffset<Frame>("resultKind"), LIBRARY_DESTINATION)
-
-    return 1ULL
-end
-
--- Marks a prepared child as the __tostring an error's report waits on.
-export function reportresult(state: voidptr, child: voidptr): uint64
-    if prepared(state, child) == 0ULL then
-        return 0ULL
-    end
-    native.store64(child, native.fieldOffset<Frame>("resultKind"), REPORT_DESTINATION)
-
-    return 1ULL
-end
-
--- Marks a prepared child as an xpcall message handler's.
-export function handlerresult(state: voidptr, child: voidptr): uint64
-    if prepared(state, child) == 0ULL then
-        return 0ULL
-    end
-    native.store64(child, native.fieldOffset<Frame>("resultKind"), HANDLER_DESTINATION)
-
-    return 1ULL
-end
-
--- Marks a prepared child as one whose caller takes all its results as a pack.
-export function packResults(state: voidptr, child: voidptr): uint64
-    if prepared(state, child) == 0ULL then
-        return 0ULL
-    end
-    native.store64(child, native.fieldOffset<Frame>("resultKind"), PACK_DESTINATION)
-
-    return 1ULL
-end
-
--- Marks a prepared child as a typed call's, as its checkpoint kept it.
-export function typedresult(state: voidptr, child: voidptr): uint64
-    if prepared(state, child) == 0ULL then
-        return 0ULL
-    end
-    native.store64(child, native.fieldOffset<Frame>("resultKind"), TYPED_DESTINATION)
-
-    return 1ULL
-end
-
-export function protect(state: voidptr, child: voidptr): uint64
-    if prepared(state, child) == 0ULL then
-        return 0ULL
-    end
-    native.store64(child, native.fieldOffset<Frame>("resultKind"), PROTECTED_DESTINATION)
-
-    return 1ULL
-end
-
-export function protectpack(state: voidptr, child: voidptr): uint64
-    if prepared(state, child) == 0ULL then
-        return 0ULL
-    end
-    native.store64(child, native.fieldOffset<Frame>("resultKind"), PROTECTED_PACK_DESTINATION)
+    intrinsics.store64(control, intrinsics.fieldOffset<RootControl>("value"), values.NIL)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("lastResultCount"), 0ULL)
 
     return 1ULL
 end
@@ -1866,100 +1703,40 @@ export function land(state: voidptr, target: uint64): uint64
     if validState(state) == 0ULL or target == 0ULL then
         return 0ULL
     end
-    local active = native.load64(state, native.fieldOffset<State>("active"))
+    local active = intrinsics.load64(state, intrinsics.fieldOffset<State>("active"))
     if active == target then
         return 0ULL
     end
-    local child = native.load64(native.pointer(active), native.fieldOffset<Frame>("child"))
-    if child ~= 0ULL and native.load64(native.pointer(child), native.fieldOffset<Frame>("phase")) == PREPARED then
-        if abortPrepared(state, native.pointer(active), native.pointer(child)) ~= 1ULL then
+    local child = intrinsics.load64(intrinsics.pointer(active), intrinsics.fieldOffset<Frame>("child"))
+    if child ~= 0ULL
+        and intrinsics.load64(intrinsics.pointer(child), intrinsics.fieldOffset<Frame>("phase")) == PREPARED
+    then
+        if abortPrepared(state, intrinsics.pointer(active), intrinsics.pointer(child)) ~= 1ULL then
             return 0ULL
         end
     end
     local slot: uint64 = 0ULL
     local wanted: uint64 = 0ULL
-    while native.load64(state, native.fieldOffset<State>("active")) ~= target do
-        local top = native.load64(state, native.fieldOffset<State>("active"))
+    while intrinsics.load64(state, intrinsics.fieldOffset<State>("active")) ~= target do
+        local top = intrinsics.load64(state, intrinsics.fieldOffset<State>("active"))
         if top == 0ULL then
             return 0ULL
         end
-        if native.load64(native.pointer(top), native.fieldOffset<Frame>("previous")) == target then
-            slot = native.load64(native.pointer(top), native.fieldOffset<Frame>("resultSlot"))
-            wanted = native.load64(native.pointer(top), native.fieldOffset<Frame>("resultCount"))
+        if intrinsics.load64(intrinsics.pointer(top), intrinsics.fieldOffset<Frame>("previous")) == target then
+            slot = intrinsics.load64(intrinsics.pointer(top), intrinsics.fieldOffset<Frame>("resultSlot"))
+            wanted = intrinsics.load64(intrinsics.pointer(top), intrinsics.fieldOffset<Frame>("resultCount"))
         end
-        if abortActive(state, native.pointer(top)) ~= 1ULL then
+        if abortActive(state, intrinsics.pointer(top)) ~= 1ULL then
             return 0ULL
         end
     end
-    local slots = native.loadPointer(native.pointer(target), native.fieldOffset<Frame>("values"))
+    local slots = intrinsics.loadPointer(intrinsics.pointer(target), intrinsics.fieldOffset<Frame>("values"))
     local i: uint64 = 0ULL
     while i < wanted do
-        native.store64(slots, native.index((slot + i) * 8ULL), values.NIL)
+        intrinsics.store64(slots, intrinsics.index((slot + i) * 8ULL), values.NIL)
         i = i + 1ULL
     end
-    native.store64(state, native.fieldOffset<State>("lastResultCount"), wanted)
+    intrinsics.store64(state, intrinsics.fieldOffset<State>("lastResultCount"), wanted)
 
     return target
-end
-
--- Unwinds an error to the nearest protected frame: every frame above it is
--- retired (an unpublished child of the active frame first), then the
--- protected frame itself, and its caller gets false and `value` in the
--- slots it wanted, nil-filled. Answers the caller now active, or 0 when no
--- protected frame is on the stack or the frames are not as expected; then
--- nothing has been retired.
-export function recover(state: voidptr, value: uint64): uint64
-    if validState(state) == 0ULL then
-        return 0ULL
-    end
-    local active = native.load64(state, native.fieldOffset<State>("active"))
-    local protected: uint64 = 0ULL
-    local at = active
-    while at ~= 0ULL and protected == 0ULL do
-        if isprotected(native.pointer(at)) then
-            protected = at
-        else
-            at = native.load64(native.pointer(at), native.fieldOffset<Frame>("previous"))
-        end
-    end
-    if protected == 0ULL then
-        return 0ULL
-    end
-    local child = native.load64(native.pointer(active), native.fieldOffset<Frame>("child"))
-    if child ~= 0ULL and native.load64(native.pointer(child), native.fieldOffset<Frame>("phase")) == PREPARED then
-        if abortPrepared(state, native.pointer(active), native.pointer(child)) ~= 1ULL then
-            return 0ULL
-        end
-    end
-    while native.load64(state, native.fieldOffset<State>("active")) ~= protected do
-        if abortActive(state, native.pointer(native.load64(state, native.fieldOffset<State>("active")))) ~= 1ULL then
-            return 0ULL
-        end
-    end
-    local frame = native.pointer(protected)
-    local parent = native.load64(frame, native.fieldOffset<Frame>("previous"))
-    local slot = native.load64(frame, native.fieldOffset<Frame>("resultSlot"))
-    local wanted = native.load64(frame, native.fieldOffset<Frame>("resultCount"))
-    local packed = native.load64(frame, native.fieldOffset<Frame>("resultKind")) == PROTECTED_PACK_DESTINATION
-    if abortActive(state, frame) ~= 1ULL then
-        return 0ULL
-    end
-    local slots = native.loadPointer(native.pointer(parent), native.fieldOffset<Frame>("values"))
-    if packed then
-        native.store64(slots, native.index(slot * 8ULL), value)
-    else
-        native.store64(slots, native.index(slot * 8ULL), values.FALSE)
-        local i: uint64 = 1ULL
-        while i < wanted do
-            local result = values.NIL
-            if i == 1ULL then
-                result = value
-            end
-            native.store64(slots, native.index((slot + i) * 8ULL), result)
-            i = i + 1ULL
-        end
-    end
-    native.store64(state, native.fieldOffset<State>("lastResultCount"), 2ULL)
-
-    return parent
 end

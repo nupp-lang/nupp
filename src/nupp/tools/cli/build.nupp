@@ -7,13 +7,18 @@ and the file options describe different jobs, so asking for both is refused
 rather than resolved.
 ]]
 
-local cliModule = require("io.cli")
+import io.cli
+
+import nupp.tools.build.project
+import nupp.tools.cli.report
+import nupp.tools.cli.projectroot
+import nupp.tools.cli.error
 
 local REPORT_SCHEMA = {
     type = "object",
     description = "What a build reported and what it produced.",
     properties = {
-        diagnostics = require("nupp.tools.cli.report").DIAGNOSTICS,
+        diagnostics = report.DIAGNOSTICS,
         target = {type = "string", description = "The manifest target that was built."},
         platform = {type = "string", description = "The selected binary platform for a one-platform build."},
         distributionReady = {
@@ -122,8 +127,8 @@ local REPORT_SCHEMA = {
                 totalMs = {type = "number", description = "Wall-clock milliseconds for the whole build."},
                 compiledModules = {type = "integer"},
                 reusedModules = {type = "integer"},
-                queries = require("nupp.tools.cli.report").QUERIES,
-                parallel = require("nupp.tools.cli.report").PARALLEL,
+                queries = report.QUERIES,
+                parallel = report.PARALLEL,
                 phases = {
                     type = "array",
                     description = "Every activity that took measurable time, longest "
@@ -162,7 +167,7 @@ local REPORT_SCHEMA = {
                     type = "array",
                     description = "The costliest modules, longest first, each charged "
                     .. "for its own checking and generation and not for its dependencies'.",
-                    items = require("nupp.tools.cli.report").SLOWEST_ITEM,
+                    items = report.SLOWEST_ITEM,
                 },
             },
             required = {"totalMs", "compiledModules", "reusedModules", "queries", "phases", "slowest",},
@@ -220,11 +225,10 @@ local function run(options: any): integer
     -- `--output` names the manifest target's output directory.
     local projectOutDir: string? = values.output
     local target = values.target
-    local reportMod = require("nupp.tools.cli.report")
     local asJson = values.format == "json"
-    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
+    local directory, rootProblem = projectroot.choose(values.root, asJson)
     if directory == nil then
-        return require("nupp.tools.cli.error").forCommand("build")(tostring(rootProblem))
+        return error.forCommand("build")(tostring(rootProblem))
     end
     -- Under --json the diagnostics belong in the document rather than on stderr as they
     -- are found.
@@ -239,9 +243,9 @@ local function run(options: any): integer
     -- Ends the command with what the build produced.
     local function finish(code: integer, produced: {[string]: any}): integer
         if asJson then
-            reportMod.write({
+            report.write({
                 ok = code == 0,
-                diagnostics = reportMod.diagnosticValues(diagnostics),
+                diagnostics = report.diagnosticValues(diagnostics),
                 target = produced.target,
                 platform = produced.platform,
                 platforms = produced.platforms,
@@ -260,7 +264,6 @@ local function run(options: any): integer
         return code
     end
 
-    local project = require("nupp.tools.build.project")
     local produced: {[string]: any} = {}
     local without: {string}? = nil
     if values.without ~= nil then
@@ -298,7 +301,7 @@ end
 ---     nupp build --json
 ---     nupp build --without sqlite,yaml
 @cli("build")
-@derive(cliModule.command)
+@derive(cli.command)
 local record Build
     --- Project directory, overriding manifest discovery.
     @cli(value = "DIR")

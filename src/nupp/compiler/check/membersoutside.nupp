@@ -185,6 +185,9 @@ export function check(c: state.Checker, method: any): nil
         body.constructorOwner = owner
         local checked = c.checkFuncbody(body, owner)
         c.raises.check(method, body)
+        -- The declaration read this body's stores before the check found which of them
+        -- hold an owner, so the ones a loop repeats are refused here.
+        c.refuseRepeatedConstructorStores(body)
         for index, entry in ipairs(owner.constructorEntries or {}) do
             if entry.declaration == method then
                 entry.signature = checked

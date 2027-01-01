@@ -1,7 +1,8 @@
 -- Which stores could make separately owned objects own each other, and which of those
 -- no bounded owner fits (nupp.compiler.ownershipcycles).
+import assert
+
 local loader: any = require
-local test = require("assert")
 local functionfacts: any = loader("tests.helpers.functionfacts")
 local analysis: any = loader("nupp.compiler.analysis")
 local ownershipcycles: any = loader("nupp.compiler.ownershipcycles")
@@ -46,7 +47,7 @@ local function expect(source: string, expected: string, named: string?): nil
     for _, each in ipairs(ownershipcycles.refused({facts})[1]) do
         refused[#refused + 1] = each.link
     end
-    test.eq(fields(facts.links) .. "; " .. fields(refused), expected)
+    assert.eq(fields(facts.links) .. "; " .. fields(refused), expected)
 end
 
 -- What the program `source` is says of each store whose types lead back to its holder,
@@ -80,10 +81,10 @@ end
 return grow
 ]]
     )
-    test.eq(reasons, "parent: new_holder, parent: new_value, previous: common_owner")
-    test.eq(#groups, 1)
-    test.eq(#groups[1], 1)
-    test.eq(groups[1][1]:match("^Node"), "Node")
+    assert.eq(reasons, "parent: new_holder, parent: new_value, previous: common_owner")
+    assert.eq(#groups, 1)
+    assert.eq(#groups[1], 1)
+    assert.eq(groups[1][1]:match("^Node"), "Node")
 end
 
 function M.aStoreIntoAFamilyThatLosesMembersIsRefused(): nil
@@ -99,8 +100,8 @@ end
 return {grow = grow, cut = cut}
 ]]
     )
-    test.eq(reasons, "previous: refused")
-    test.eq(#groups, 0)
+    assert.eq(reasons, "previous: refused")
+    assert.eq(#groups, 0)
 end
 
 function M.anObjectThatLastsClaimsNothing(): nil
@@ -127,7 +128,7 @@ end
 return {add = add, link = link, cut = cut}
 ]]
     )
-    test.eq(reasons, "every: new_value, other: lasting, all: types_apart")
+    assert.eq(reasons, "every: new_value, other: lasting, all: types_apart")
 end
 
 function M.aTreeWithParentPointersNeedsNothing(): nil
@@ -170,14 +171,17 @@ function M.aConstructorFillsItsOwnObject(): nil
 local record Node
     next: Node?
     others: {Node}
-    constructor(self, next: Node?)
-        self.next = next
-        self.others = {}
-    end
 end
+
+function Node.constructor(self, next: Node?)
+    self.next = next
+    self.others = {}
+end
+
 local function link(older: Node, newer: Node): nil
     older.next = newer
 end
+
 return {link = link, made = Node}
 ]],
         "next; "
@@ -611,12 +615,12 @@ function M.modulesAreComparedWithEachOther(): nil
         other = {sourcePath = "other.nupp"}
     }
     local found = cyclereport.diagnostics({"other", "linking", "dropping"}, records)
-    test.eq(found.dropping, nil)
+    assert.eq(found.dropping, nil)
     local said = found.linking[1]
-    test.eq(#found.linking, 1)
-    test.eq(said.code, "NUPP2178")
-    test.eq(said.span.file .. ":" .. said.span.offset, "linking.nupp:10")
-    test.eq(said.related[1].span.file .. ":" .. said.related[1].span.offset, "dropping.nupp:20")
+    assert.eq(#found.linking, 1)
+    assert.eq(said.code, "NUPP2178")
+    assert.eq(said.span.file .. ":" .. said.span.offset, "linking.nupp:10")
+    assert.eq(said.related[1].span.file .. ":" .. said.related[1].span.offset, "dropping.nupp:20")
 end
 
 -- What the refused store of `source` through `field` says.
@@ -651,9 +655,9 @@ return {adopt = adopt, finish = finish}
 
 function M.aRefusalNamesTheCycleAndTheWaysOut(): nil
     local said = explained(GROUP, "group")
-    test.eq(said.message, "storing this Group could make objects own each other: Job.group -> Group.jobs")
-    test.eq(said.dropped, "this lets go of one Job at a time, so one owner for all of them would keep it too long")
-    test.eq(
+    assert.eq(said.message, "storing this Group could make objects own each other: Job.group -> Group.jobs")
+    assert.eq(said.dropped, "this lets go of one Job at a time, so one owner for all of them would keep it too long")
+    assert.eq(
         said.help,
         "declare one of these fields `weak`, so that it doesn't keep its object: Job.group, Group.jobs. "
         .. "Or make these objects in one `Region<Job>`, which frees them together"
@@ -662,7 +666,7 @@ end
 
 function M.aStoreIntoAnArrayNamesTheFieldThatHoldsIt(): nil
     local said = explained(GROUP, "[]")
-    test.eq(
+    assert.eq(
         said.message,
         "storing this Job could make objects own each other: an element of {Job} -> Job.group -> Group.jobs"
     )

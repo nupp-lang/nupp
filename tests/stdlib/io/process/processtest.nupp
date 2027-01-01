@@ -2,10 +2,11 @@
 -- inputs, and popen's one implementation, its close status and its exit values.
 import tests.helpers.fakeprocess
 
+import assert
+
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 loader("nupp.runtime.standardcoroutine")
-local testAssert = require("assert")
 local suspensionHost: any = loader("coroutine.host")
 
 local M = {}
@@ -13,8 +14,8 @@ local M = {}
 function M.readersAndWritersAreSeparateSurfaces(): nil
     local backend = fakeprocess.fakeBackend({out = {"x"}, exitAfter = 1})
     local child = fakeprocess.spawnOn(backend, {args = {"echo"}})
-    testAssert.eq(child.stdout.write, nil, "stdout cannot be written")
-    testAssert.eq(child.stdin.read, nil, "stdin cannot be read")
+    assert.eq(child.stdout.write, nil, "stdout cannot be written")
+    assert.eq(child.stdin.read, nil, "stdin cannot be read")
     assert(child.stdout.read ~= nil, "stdout reads")
     assert(child.stdin.write ~= nil, "stdin writes")
     child:_drop()
@@ -26,8 +27,8 @@ function M.sharedViewsCompleteAndCloseTheBorrowedStreams(): nil
     local reader = child.stdout:asreader()
     local writer = child.stdin:aswriter()
 
-    testAssert.eq(assert(reader:read(2)), "ab", "the reader honours its count")
-    testAssert.eq(assert(reader:read(2)), "c", "and keeps no adapter-side surplus")
+    assert.eq(assert(reader:read(2)), "ab", "the reader honours its count")
+    assert.eq(assert(reader:read(2)), "c", "and keeps no adapter-side surplus")
     assert(writer:write("payload"), "the writer completes its whole value")
     writer:close()
     assert(backend.state.closed["in"], "and delivers EOF to the child")
@@ -53,7 +54,7 @@ function M.plainLuaInputsAreValidatedBeforeTheyReachTheProvider(): nil
 
     local child = fakeprocess.spawnOn(backend, {args = {"echo"}})
     local result, reason = child:communicate({maxoutputbytes = 1.5})
-    testAssert.eq(result, nil, "a fractional byte limit is rejected")
+    assert.eq(result, nil, "a fractional byte limit is rejected")
     assert(tostring(reason):find("no integer representation", 1, true) ~= nil, tostring(reason))
     child:_drop()
 end
@@ -72,16 +73,16 @@ function M.popenUsesOneImplementationForLuaAndArgumentVectorCalls(): nil
             end
         }
     end)
-    testAssert.eq(loads, 0)
-    testAssert.eq(facade.value, host)
-    testAssert.eq(fakeprocess.packed(host.popen("printf fixture", "r")).n, 1)
-    testAssert.eq(received[1], "printf fixture")
-    testAssert.eq(received[2], "r")
+    assert.eq(loads, 0)
+    assert.eq(facade.value, host)
+    assert.eq(fakeprocess.packed(host.popen("printf fixture", "r")).n, 1)
+    assert.eq(received[1], "printf fixture")
+    assert.eq(received[2], "r")
     local args, options = {"fixture"}, {stderr = "pipe"}
-    testAssert.eq(host.popen(args, options), child)
-    testAssert.eq(received[1], args)
-    testAssert.eq(received[2], options)
-    testAssert.eq(loads, 1)
+    assert.eq(host.popen(args, options), child)
+    assert.eq(received[1], args)
+    assert.eq(received[2], options)
+    assert.eq(loads, 1)
 end
 
 function M.popenReturnsTheSameFailurePackForBothCommandForms(): nil
@@ -94,10 +95,10 @@ function M.popenReturnsTheSameFailurePackForBothCommandForms(): nil
     end)
     for _, command in ipairs({"fixture", {"fixture"}} as any) do
         local result = fakeprocess.packed(facade.popen(command))
-        testAssert.eq(result.n, 3)
-        testAssert.eq(result[1], nil)
-        testAssert.eq(result[2], "cannot start")
-        testAssert.eq(result[3], 2)
+        assert.eq(result.n, 3)
+        assert.eq(result[1], nil)
+        assert.eq(result[2], "cannot start")
+        assert.eq(result[3], 2)
     end
 end
 
@@ -105,15 +106,15 @@ function M.explicitFileCloseWaitsWithoutKillingAndReturnsExitStatus(): nil
     local backend = fakeprocess.fakeBackend({out = {}, err = {}, exitAfter = 4, code = 7})
     local child = fakeprocess.spawnOn(backend, {args = {"fixture"}})
     local ok, why, code = child:close()
-    testAssert.eq(ok, nil)
-    testAssert.eq(why, "exit")
-    testAssert.eq(code, 7)
+    assert.eq(ok, nil)
+    assert.eq(why, "exit")
+    assert.eq(code, 7)
     assert(not backend.state.killed and backend.state.reaped)
     child:_drop()
     local success = pcall(function()
         child:read("*a")
     end)
-    testAssert.eq(success, false)
+    assert.eq(success, false)
 end
 
 function M.explicitFileClosePreservesSignalsAndOrdinaryHighExitCodes(): nil
@@ -125,9 +126,9 @@ function M.explicitFileClosePreservesSignalsAndOrdinaryHighExitCodes(): nil
 
         local child = fakeprocess.spawnOn(backend, {args = {"fixture"}})
         local ok, why, code = child:close()
-        testAssert.eq(ok, nil)
-        testAssert.eq(why, signal > 0 and "signal" or "exit")
-        testAssert.eq(code, signal > 0 and signal or 143)
+        assert.eq(ok, nil)
+        assert.eq(why, signal > 0 and "signal" or "exit")
+        assert.eq(code, signal > 0 and signal or 143)
     end
 end
 
@@ -150,9 +151,9 @@ function M.exitValuesArePlainDataAndSuccessIncludesTerminationFlags(): nil
         local child = fakeprocess.spawnOn(backend, {args = {"fixture"}})
         local result = assert(child:communicate())
         assert(legacy.rawequal(result.exit, exit), "the provider returns plain exit data")
-        testAssert.eq(legacy.get(result.exit), nil)
-        testAssert.eq(result.exit.succeeded, nil)
-        testAssert.eq(result:succeeded(), fields[4])
+        assert.eq(legacy.get(result.exit), nil)
+        assert.eq(result.exit.succeeded, nil)
+        assert.eq(result:succeeded(), fields[4])
         child:_drop()
     end
 end
@@ -184,7 +185,7 @@ function M.luaGcRetainsTheChildWhileAStreamIsReachable(): nil
         collectgarbage("collect")
         collectgarbage("collect")
         assert(weak[1] ~= nil and not backend.state.reaped, "the stream keeps its process alive")
-        testAssert.eq(stream:read(32), "retained")
+        assert.eq(stream:read(32), "retained")
         assert(drove > 0, "the read registers a readiness pump")
     end
 

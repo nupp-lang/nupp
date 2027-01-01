@@ -2,7 +2,8 @@
 -- floor, and that loading them opens no SDL3 library. NUPP_SDL3_ABI names
 -- what tests/fixtures/sdl3/abi.c printed from the pinned headers; without it
 -- the layout case is skipped, and NUPP_REQUIRE_SDL3 makes that a failure.
-local assertions = require("assert")
+import assert
+
 local loader: any = require
 local json: any = loader("nupp.codec.json.provider")
 local sdl: any = loader("nupp.runtime.provider.sdl")
@@ -16,7 +17,7 @@ function M.layoutsMatchThePinnedHeaders(): nil
     if path == nil or path == "" then
         local required = os.getenv("NUPP_REQUIRE_SDL3")
         assert(required == nil or required == "", "NUPP_REQUIRE_SDL3 is set and NUPP_SDL3_ABI is not")
-        assertions.suite.skip("NUPP_SDL3_ABI names no header layout probe output")
+        assert.suite.skip("NUPP_SDL3_ABI names no header layout probe output")
     end
     local file = assert(io.open(path, "rb"))
     local expected = assert(json.decode(file:read("*a")))
@@ -43,7 +44,7 @@ function M.constantsMatchThePinnedHeaders(): nil
     if path == nil or path == "" then
         local required = os.getenv("NUPP_REQUIRE_SDL3")
         assert(required == nil or required == "", "NUPP_REQUIRE_SDL3 is set and NUPP_SDL3_ABI is not")
-        assertions.suite.skip("NUPP_SDL3_ABI names no header layout probe output")
+        assert.suite.skip("NUPP_SDL3_ABI names no header layout probe output")
     end
     local file = assert(io.open(path, "rb"))
     local expected = assert(json.decode(file:read("*a"))).constants

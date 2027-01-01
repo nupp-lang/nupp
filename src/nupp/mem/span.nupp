@@ -169,11 +169,11 @@ A declarative C binding can use
 instead. Its checked call surface accepts spans, verifies shared counts, and
 projects the physical pointer and count arguments automatically.
 ]]
+import nupp.internal.metatable
+import nupp.runtime.storage
+import nupp.array.internal
 
-local physical = require("nupp.runtime.storage")
 local span = {}
-local {type Layout} = require("nupp.array.internal.layout")
-local metatable = require("nupp.internal.metatable")
 const _ARRAY_STORAGE_REQUIRES = "@requires-dynamically nupp.array.internal.storage"
 local arrayStorage: any = nil
 
@@ -184,10 +184,10 @@ local function storageImplementation(name: string): any
     return arrayStorage
 end
 
-local function rowValue<T>(element: ctype<T>, layout: Layout, columns: {any}, index: integer): T
+local function rowValue<T>(element: ctype<T>, layout: internal.layout.Layout, columns: {any}, index: integer): T
     local read: function(
         ctype<T>,
-        Layout,
+        internal.layout.Layout,
         {any},
         integer
     ): T = storageImplementation("nupp.array.internal.storage").row as any
@@ -526,19 +526,19 @@ local record WriteChunksImpl<T, const Layout: string = "packed"> is span.WriteCh
     @private @readonly size: integer
     @private @readonly total: integer
     @readonly count: integer
+end
 
-    function __index(borrows self: WriteChunksImpl<T, Layout>, index: integer): span.WriteSpan<T, Layout> borrows (self)
-        if index % 1 ~= 0 or index < 1 or index > self.count then
-            error("nupp: write chunk index out of bounds", 2)
-        end
-        const before = (index - 1) * self.size
-        const last = math.min(before + self.size, self.total)
-        -- Every index names its own region, so a child made here overlaps none made
-        -- for another index while the parent stays lent to these chunks.
-        @unsafe do
-            const chunk = (self.rows as any):slice(before + 1, last) as span.WriteSpan<T, Layout>
-            return own.region(self, chunk, before + 1, last)
-        end
+function WriteChunksImpl.__index(borrows self, index: integer): span.WriteSpan<T, Layout> borrows (self)
+    if index % 1 ~= 0 or index < 1 or index > self.count then
+        error("nupp: write chunk index out of bounds", 2)
+    end
+    const before = (index - 1) * self.size
+    const last = math.min(before + self.size, self.total)
+    -- Every index names its own region, so a child made here overlaps none made
+    -- for another index while the parent stays lent to these chunks.
+    @unsafe do
+        const chunk = (self.rows as any):slice(before + 1, last) as span.WriteSpan<T, Layout>
+        return own.region(self, chunk, before + 1, last)
     end
 end
 
@@ -864,7 +864,7 @@ type span.ByteWriteSpan = span.WriteSpan<uint8>
 --- @return the byte view, borrowed from the string
 --- @export
 function span.fromstring(borrows source: string): span.Span<uint8> borrows (source)
-    local pointer = physical.borrowString(source)
+    local pointer = storage.borrowString(source)
     return (SpanImpl(anchor = source, pointer = pointer as any, offset = 0, count = #source)) as span.Span<uint8>
 end
 
@@ -878,7 +878,7 @@ local function foreignByteSpan(
     offset: integer,
     count: integer
 ): span.Span<uint8> borrows (anchor)
-    local typed = physical.castBytes(pointer)
+    local typed = storage.castBytes(pointer)
     return (SpanImpl(anchor = anchor, pointer = typed as any, offset = offset, count = count)) as span.Span<uint8>
 end
 
@@ -906,14 +906,14 @@ local function foreignSpan<T>(
     element: ctype<T>
 ): span.Span<T> borrows (anchor)
     @unsafe do
-        local typed = physical.castElements(element, pointer)
+        local typed = storage.castElements(element, pointer)
         return (
             SpanImpl(
                 anchor = anchor,
                 pointer = typed as any,
                 offset = offset,
                 count = count,
-                elementBytes = physical.sizeOf(element) as integer
+                elementBytes = storage.sizeOf(element) as integer
             )
         ) as span.Span<T>
     end
@@ -951,7 +951,7 @@ function span.fromcarray<T>(borrows source: T[?], count: integer, elementBytes: 
             anchor = source,
             pointer = source as any,
             offset = 0,
-            count = physical.boundedCount(source, count),
+            count = storage.boundedCount(source, count),
             elementBytes = elementBytes
         )
     ) as span.Span<T>
@@ -1018,7 +1018,7 @@ function span.writecarray<T>(
             anchor = source,
             pointer = source as any,
             offset = 0,
-            count = physical.boundedCount(source, count),
+            count = storage.boundedCount(source, count),
             elementBytes = elementBytes
         )
     ) as span.WriteSpan<T>
@@ -1062,7 +1062,7 @@ local record ColumnSpanImpl<T> is span.Span<T, "columnar">
     @readonly storagekind: "columnar" = "columnar"
     @private @readonly anchor: any
     @private @readonly element: ctype<T>
-    @private @readonly layout: Layout
+    @private @readonly layout: internal.layout.Layout
     @private @readonly columns: {any}
     @private @readonly offset: integer
     @readonly count: integer
@@ -1117,7 +1117,7 @@ local record ColumnWriteSpanImpl<T> is span.WriteSpan<T, "columnar">
     @readonly storagekind: "columnar" = "columnar"
     @private @readonly anchor: any
     @private @readonly element: ctype<T>
-    @private @readonly layout: Layout
+    @private @readonly layout: internal.layout.Layout
     @private @readonly columns: {any}
     @private @readonly offset: integer
     @readonly count: integer
@@ -1291,7 +1291,7 @@ rawset(span as table, "__arrayWrite", arrayWrite)
 local function columnRead<T>(
     borrows anchor: any,
     element: ctype<T>,
-    layout: Layout,
+    layout: internal.layout.Layout,
     columns: {any},
     count: integer
 ): span.Span<T, "columnar"> borrows (anchor)
@@ -1308,7 +1308,7 @@ end
 local function columnWrite<T>(
     borrows anchor: any,
     element: ctype<T>,
-    layout: Layout,
+    layout: internal.layout.Layout,
     columns: {any},
     count: integer
 ): span.Writable<T, "columnar"> borrows (anchor)

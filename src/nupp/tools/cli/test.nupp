@@ -8,13 +8,20 @@ ends up running. Colour is the exception: it governs both the build this command
 performs and the configured runner, so it is read here and still passed along.
 ]]
 
-const terminal2 = require("io.cli")
+import io.cli
 
-const terminal = require("io.cli")
+import nupp.compiler.packagemanifest
+import nupp.tools.cli.report
+import nupp.compiler.fs
+import nupp.tools.build.project
+import nupp.tools.coverage
+import nupp.tools.cli.error
+import nupp.tools.build.manifest
+import nupp.tools.debug
+import nupp.tools.cli.testrunner
+import nupp.tools.cli.projectroot
 
-local cliModule = require("io.cli")
-local packagemanifest = require("nupp.compiler.packagemanifest")
-local usageError = require("nupp.tools.cli.error").forCommand("test")
+local usageError = error.forCommand("test")
 
 --- What a
 --- beside what its busiest lane actually cost. Written once and used for both
@@ -320,7 +327,6 @@ end
 --- failed record under a synthetic ID, so a reader handles it like any other failure
 --- rather than finding nothing on stdout.
 local function preRunnerFailure(stage: string, diagnostics: {any}): integer
-    local report = require("nupp.tools.cli.report")
     local values = report.diagnosticValues(diagnostics)
     local lines: {string} = {}
     for _, value in ipairs(values) do
@@ -388,17 +394,16 @@ local function applyTestColor(args: {string}): integer?
         end
     end
     if color ~= nil then
-        terminal2.setcolormode(color as terminal.ColorMode)
+        cli.setcolormode(color as cli.ColorMode)
     end
 
     return nil
 end
 
 local function runCoverage(directory: string, options: any): integer
-    local fs = require("nupp.compiler.fs")
     local outDir = options.coverageOut or fs.join(directory, "build/reports/coverage")
     if options.reportJson then
-        local existing, _, err = require("nupp.tools.coverage").read(outDir .. "/coverage.json")
+        local existing, _, err = coverage.read(outDir .. "/coverage.json")
         if not existing then
             io.stderr:write("nupp: " .. tostring(err) .. "\n")
             return 1
@@ -416,15 +421,13 @@ local function runCoverage(directory: string, options: any): integer
         io.stderr:write("nupp: cannot create coverage output " .. outDir .. "\n")
         return 1
     end
-    local project = require("nupp.tools.build.project")
     local testCode = project.test(directory, options.arguments, {
         coverage = true,
         outDir = buildDir,
         env = {NUPP_COVERAGE = "1", NUPP_COVERAGE_BUILD = buildDir, NUPP_COVERAGE_FILE = rawForChild}
     })
-    local report = require("nupp.tools.coverage")
-    local model = report.collect(fs.join(directory, buildDir .. "/.nupp-state.json"), raw)
-    local summary = report.write(model, outDir)
+    local model = coverage.collect(fs.join(directory, buildDir .. "/.nupp-state.json"), raw)
+    local summary = coverage.write(model, outDir)
     local output = asksForJson(options.arguments) and io.stderr or io.stdout
     output:write(
         (
@@ -441,7 +444,6 @@ local function runCoverage(directory: string, options: any): integer
 end
 
 local function runTests(directory: string, arguments: {string}, asJson: boolean, env: {[string]: string}?): integer
-    local project = require("nupp.tools.build.project")
     if not asJson then
         return (project.test(directory, arguments, {env = env}))
     end
@@ -457,7 +459,7 @@ end
 -- Runs the tests with their failures reported to a saved run. Only the bundled runner
 -- says which errors are its own, so a project's own command isn't covered.
 local function runDebugged(directory: string, options: any, asJson: boolean): integer
-    local config = require("nupp.tools.build.manifest").load(directory)
+    local config = manifest.load(directory)
     if config ~= nil and config.test ~= nil and config.test.argv ~= nil then
         return usageError(
             "--debug needs the bundled test runner: use `nupp debug run` on this project's own test program"
@@ -467,9 +469,7 @@ local function runDebugged(directory: string, options: any, asJson: boolean): in
     for _, argument in ipairs(options.arguments) do
         named = named or argument:match("^%-%-case=(.*)$")
     end
-    local session, problem = require(
-        "nupp.tools.debug.session"
-    ).begin(directory, {test = named or "(every one asked for)"}, true)
+    local session, problem = debug.session.begin(directory, {test = named or "(every one asked for)"}, true)
     if session == nil then
         io.stderr:write("nupp: " .. tostring(problem) .. "\n")
         return 1
@@ -501,7 +501,7 @@ end
 ---     nupp test --group=docs --json
 ---     nupp test --coverage clitest
 @cli(name = "test", preserveunknown = true)
-@derive(cliModule.command)
+@derive(cli.command)
 local record Test
     --- Project directory, overriding manifest discovery.
     @cli(value = "DIR")
@@ -534,7 +534,7 @@ function Test.run(self): integer
         for index = 2, #self.arguments do
             runnerArguments[#runnerArguments + 1] = self.arguments[index]
         end
-        return require("nupp.tools.cli.testrunner").run(runnerArguments)
+        return testrunner.run(runnerArguments)
     end
     if self.coverageOut ~= nil and not self.coverage then
         return usageError("--coverage-out requires --coverage")
@@ -550,7 +550,7 @@ function Test.run(self): integer
         return colorCode
     end
     local asJson = asksForJson(self.arguments)
-    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(self.root, asJson or self.reportJson)
+    local directory, rootProblem = projectroot.choose(self.root, asJson or self.reportJson)
     if directory == nil then
         return usageError(tostring(rootProblem))
     end

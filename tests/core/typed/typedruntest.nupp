@@ -5,8 +5,9 @@
 import tests.helpers.conformance
 import tests.helpers.typedchunks
 
+import assert
+
 local loader: any = require
-local test = require("assert")
 local fs: any = loader("nupp.compiler.fs")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 
@@ -164,18 +165,18 @@ end
 
 local record Double is Scaled
     by: int64
+end
 
-    function scale(self, n: int64): int64
-        return n * self.by
-    end
+function Double.scale(self, n: int64): int64
+    return n * self.by
 end
 
 local record Times
     by: int64
+end
 
-    function __call(self, n: int64): int64
-        return n * self.by
-    end
+function Times.__call(self, n: int64): int64
+    return n * self.by
 end
 
 local function apply(f: function(n: int64): int64, x: int64): int64
@@ -201,29 +202,32 @@ local broken: any = {scale = 4}
 local loose: any = apply
 local named: any = words
 
-return table.concat({
-    why(function(): any
-        return apply(callable as function(n: int64): int64, 3)
-    end),
-    why(function(): any
-        return scaled(method as Scaled, 3)
-    end),
-    why(function(): any
-        return apply(named as function(n: int64): int64, 3)
-    end),
-    why(function(): any
-        return loose(nil, 3)
-    end),
-    why(function(): any
-        return loose(7, 3)
-    end),
-    why(function(): any
-        return scaled(broken as Scaled, 3)
-    end),
-    why(function(): any
-        return scaled({} as any as Scaled, 3)
-    end)
-}, "\n")
+return table.concat(
+    {
+        why(function(): any
+            return apply(callable as function(n: int64): int64, 3)
+        end),
+        why(function(): any
+            return scaled(method as Scaled, 3)
+        end),
+        why(function(): any
+            return apply(named as function(n: int64): int64, 3)
+        end),
+        why(function(): any
+            return loose(nil, 3)
+        end),
+        why(function(): any
+            return loose(7, 3)
+        end),
+        why(function(): any
+            return scaled(broken as Scaled, 3)
+        end),
+        why(function(): any
+            return scaled({} as any as Scaled, 3)
+        end)
+    },
+    "\n"
+)
 ]],
         "true 16\n"
         .. "true 10\n"
@@ -557,11 +561,11 @@ return {
         true
     )
     assert(ok, value)
-    test.eq(value[1], false)
-    test(tostring(value[2]):find(":1: number has no integer representation", 1, true) ~= nil, tostring(value[2]))
-    test.eq(value[3], true)
-    test.eq(value[4], true)
-    test.eq(value[5], 8)
+    assert.eq(value[1], false)
+    assert(tostring(value[2]):find(":1: number has no integer representation", 1, true) ~= nil, tostring(value[2]))
+    assert.eq(value[3], true)
+    assert.eq(value[4], true)
+    assert.eq(value[5], 8)
 end
 
 function M.aCalledNumberIsNamedByItsType(): nil
@@ -609,10 +613,10 @@ end
 return grow(1)
 ]]
     local ok, value = typedchunks.run(source, false)
-    test(ok, value)
+    assert(ok, value)
     local typedOk, problem = typedchunks.run(source, true)
-    test.eq(typedOk, false)
-    test(tostring(problem):find("integer overflow", 1, true) ~= nil, tostring(problem))
+    assert.eq(typedOk, false)
+    assert(tostring(problem):find("integer overflow", 1, true) ~= nil, tostring(problem))
 end
 
 -- A claimed `float64` is one: typed code keeps it in a float register, and today's
@@ -629,11 +633,11 @@ end
 return tostring(ratio(0)) .. " " .. tostring(ratio(3) - 9)
 ]]
     local ok, value = typedchunks.run(source, false)
-    test(ok, value)
-    test.eq(value, "0 -6")
+    assert(ok, value)
+    assert.eq(value, "0 -6")
     local typedOk, typedValue = typedchunks.run(source, true)
-    test(typedOk, typedValue)
-    test.eq(typedValue, "0.0 -6.0")
+    assert(typedOk, typedValue)
+    assert.eq(typedValue, "0.0 -6.0")
 end
 
 -- What the checker takes for a number after the first test of a chain is still nil
@@ -799,12 +803,12 @@ local ok, problem = pcall(cast, 2.5)
 return tostring(whole == 8) .. " " .. tostring(ok) .. " " .. tostring(problem)
 ]]
     local ok, value = typedchunks.run(source, false)
-    test(ok, value)
-    test.eq(value, "true true 5.0")
+    assert(ok, value)
+    assert.eq(value, "true true 5.0")
     local typedOk, typedValue = typedchunks.run(source, true)
-    test(typedOk, typedValue)
-    test.contains(typedValue, "true false ")
-    test.contains(typedValue, "number has no integer representation")
+    assert(typedOk, typedValue)
+    assert.contains(typedValue, "true false ")
+    assert.contains(typedValue, "number has no integer representation")
 end
 
 function M.signedArithmeticTrapsOnOverflow(): nil
@@ -837,8 +841,8 @@ return each(math.mininteger, #"x") .. " " .. (math.maxinteger + 1) .. " " .. (-m
 ]]
     for name, source in pairs({hash = hash, least = least}) do
         local nuppOk, problem = typedchunks.run(source, true)
-        test.eq(nuppOk, false, name .. " in a Nupp file")
-        test(tostring(problem):find("integer overflow (uint64 arithmetic wraps)", 1, true) ~= nil, tostring(problem))
+        assert.eq(nuppOk, false, name .. " in a Nupp file")
+        assert(tostring(problem):find("integer overflow (uint64 arithmetic wraps)", 1, true) ~= nil, tostring(problem))
     end
 end
 
@@ -889,7 +893,7 @@ local function agrees(source: string, name: string): nil
     assert(ok, name .. " untyped: " .. tostring(expected))
     local typedOk, value = typedchunks.run(source, true)
     assert(typedOk, name .. " typed: " .. tostring(value))
-    test.eq(value, expected, name)
+    assert.eq(value, expected, name)
 end
 
 -- Unsigned words made from integers, which typed code holds unboxed. The operands pass
@@ -974,8 +978,8 @@ function M.aDynamicNumberIsNotTakenForAnInteger(): nil
                 ] .. " end\nreturn tostring(f())",
                 typed
             )
-            test.eq(inNupp, case[2], case[1] .. " in a Nupp file")
-            test.eq(nuppOk, true)
+            assert.eq(inNupp, case[2], case[1] .. " in a Nupp file")
+            assert.eq(nuppOk, true)
         end
     end
 end
@@ -1009,8 +1013,8 @@ local function held<T>(list: {T}, other: T): T return list[1] end
                 head .. "local function f(): any " .. case[1] .. " end\nreturn tostring(f())",
                 typed
             )
-            test.eq(answer, case[2], case[1])
-            test.eq(ok, true)
+            assert.eq(answer, case[2], case[1])
+            assert.eq(ok, true)
         end
     end
 end
@@ -1026,12 +1030,14 @@ local own = require("own")
 local closed: {integer} = {}
 local record Resource is own.Closeable
     value: integer
-    function close(takes self): nil
-        local value = self.value
-        @unsafe own.release(self)
-        closed[#closed + 1] = value
-    end
 end
+
+function Resource.close(takes self): nil
+    local value = self.value
+    @unsafe own.release(self)
+    closed[#closed + 1] = value
+end
+
 local function report(ok: boolean, answer: any): string
     return tostring(ok) .. " " .. tostring(answer) .. " " .. table.concat(closed, ",")
 end
@@ -1089,8 +1095,8 @@ return report(pcall(passed, 4))
     for _, case in ipairs(cases) do
         for _, typed in ipairs({true, false}) do
             local ok, answer = typedchunks.run(head .. case[1], typed)
-            test.eq(answer, case[2])
-            test.eq(ok, true)
+            assert.eq(answer, case[2])
+            assert.eq(ok, true)
         end
     end
 end
@@ -1129,9 +1135,9 @@ function M.aRefusedNumberNamesWhatReadIt(): nil
             ] .. "\nend)\nreturn tostring(ok) .. \" \" .. tostring(problem)"
         for _, typed in ipairs({true, false}) do
             local ok, answer = typedchunks.run(source, typed)
-            test.eq(ok, true)
-            test(tostring(answer):sub(1, 6) == "false ", case[1] .. ": " .. tostring(answer))
-            test(tostring(answer):find(case[2], 1, true) ~= nil, case[1] .. ": " .. tostring(answer))
+            assert.eq(ok, true)
+            assert(tostring(answer):sub(1, 6) == "false ", case[1] .. ": " .. tostring(answer))
+            assert(tostring(answer):find(case[2], 1, true) ~= nil, case[1] .. ": " .. tostring(answer))
         end
     end
 end
@@ -1143,7 +1149,7 @@ local function conventions(source: string): string
     local out: {string} = {}
     for index, fn in ipairs(functions) do
         local code: integer = fn.code
-        test.eq(chunk:byte(code + 1), bytecode.typedIds()["ENTER"])
+        assert.eq(chunk:byte(code + 1), bytecode.typedIds()["ENTER"])
         out[index] = (chunk:sub(code + 5, code + 8) == ("\0"):rep(4) and "none" or "typed")
             .. " "
             .. chunk:sub(code + 9, code + 16):gsub(".", |byte| -> ("%02x"):format(byte:byte()))
@@ -1180,10 +1186,10 @@ return tostring(answer(3, "x"))
     local first = conventions(before:format(bodies[1][1]))
     for _, body in ipairs(bodies) do
         local source = before:format(body[1])
-        test.eq(conventions(source), first, body[1])
+        assert.eq(conventions(source), first, body[1])
         typedchunks.same(source, body[2])
     end
-    test.eq(
+    assert.eq(
         conventions("local function f(a: any): any\n    return a\nend\n\nreturn f(1)"),
         conventions("local function f(a: any): any\n    local n: integer = 1\n    return n + 1\nend\n\nreturn f(1)")
     )
@@ -1213,8 +1219,8 @@ return tostring(ok) .. " " .. tostring(problem) .. " " .. tostring(used(1))
 ]],
             typed
         )
-        test.eq(ok, true)
-        test(tostring(answer):find("bad result (number expected, got nil) 42", 1, true) ~= nil, tostring(answer))
+        assert.eq(ok, true)
+        assert(tostring(answer):find("bad result (number expected, got nil) 42", 1, true) ~= nil, tostring(answer))
     end
 end
 
@@ -1331,10 +1337,10 @@ function M.integerDivisionByZeroRaisesWhatUntypedCodeRaises(): nil
         ):format(operator)
         local typedOk, typedProblem = typedchunks.run(source, true)
         local untypedOk, untypedProblem = typedchunks.run(source, false)
-        test.eq(typedOk, false, operator)
-        test.eq(untypedOk, false, operator)
+        assert.eq(typedOk, false, operator)
+        assert.eq(untypedOk, false, operator)
         -- Each run names its own chunk; the message after it is the same.
-        test.eq(tostring(typedProblem):match(":%d+: (.*)$"), tostring(untypedProblem):match(":%d+: (.*)$"), operator)
+        assert.eq(tostring(typedProblem):match(":%d+: (.*)$"), tostring(untypedProblem):match(":%d+: (.*)$"), operator)
     end
 end
 
@@ -1551,7 +1557,7 @@ local function answers(body: any, codes: any, expected: any): any
     local source = answering(body)
     typedchunks.same(source, expected)
     if typedchunks.runtimeRunsTyped() then
-        test.eq((destinations(source)), codes)
+        assert.eq((destinations(source)), codes)
     end
 end
 
@@ -1796,7 +1802,7 @@ end
             .. reads
         )
     )
-    test.eq(given, 0, "a shared record")
+    assert.eq(given, 0, "a shared record")
     local _, looped = destinations(
         answering(
             [[
@@ -1815,11 +1821,11 @@ end
             .. reads
         )
     )
-    test.eq(looped, 0, "one built each pass")
+    assert.eq(looped, 0, "one built each pass")
     -- A loop keeps the records as tables, and one call outside it reads its own.
     const wanting = "local kept: {Pair} = {}\nfor i = 1, 3 do\n    kept[i] = make(i, 1)\nend\n"
     local _, wanted = destinations(answering(wanting .. "return make(1, 2).left + kept[1].left\n"))
-    test.eq(wanted, 0, "called for a table in a loop")
+    assert.eq(wanted, 0, "called for a table in a loop")
 end
 
 -- A typed signature that says its result is an object is held to it.
@@ -1943,17 +1949,17 @@ function M.aBitCountOfATypedWordIsTyped(): nil
     local rule: any = loader("nupp.compiler.vm.coretyping").rule
     local count = loader("nupp.compiler.vm.corelibrary").id("MATH_U32_POPCOUNT")
     local name, result = rule("LibCall", {count, 1}, {nil, "i"})
-    test.eq(name, "POPCNT.I32")
-    test.eq(result, "i")
-    test.eq(rule("LibCall", {count, 1}, {nil, nil}), nil, "a boxed word is counted by the library")
+    assert.eq(name, "POPCNT.I32")
+    assert.eq(result, "i")
+    assert.eq(rule("LibCall", {count, 1}, {nil, nil}), nil, "a boxed word is counted by the library")
 end
 
 -- Both interpreters answer `expected` for `source`, and the typed one makes something
 -- in frame storage with `opcode`.
 local function frames(opcode: string, source: string, expected: any): nil
-    test((conformance.opcodes(source, true)[opcode] or 0) > 0, source .. " lowers to " .. opcode)
+    assert((conformance.opcodes(source, true)[opcode] or 0) > 0, source .. " lowers to " .. opcode)
     if not typedchunks.runtimeRunsTyped() then
-        test.suite.skip("this process's runtime does not dispatch the typed opcodes")
+        assert.suite.skip("this process's runtime does not dispatch the typed opcodes")
     end
     typedchunks.same(source, expected)
 end
@@ -2245,9 +2251,9 @@ end
 -- Both interpreters answer `expected` for `source`, whose typed code joins strings by
 -- library call `name`.
 local function joins(name: string, source: string, expected: any): nil
-    test(libraryCalls(source, name) > 0, source .. " joins by " .. name)
+    assert(libraryCalls(source, name) > 0, source .. " joins by " .. name)
     if not typedchunks.runtimeRunsTyped() then
-        test.suite.skip("this process's runtime does not dispatch the typed opcodes")
+        assert.suite.skip("this process's runtime does not dispatch the typed opcodes")
     end
     typedchunks.same(source, expected)
 end
@@ -2395,7 +2401,7 @@ end
 -- there what it then returns.
 function M.aLoadedChunkKeepsItsStringsInTheirFrames(): nil
     if not typedchunks.runtimeRunsTyped() then
-        test.suite.skip("this process's runtime does not dispatch the typed opcodes")
+        assert.suite.skip("this process's runtime does not dispatch the typed opcodes")
     end
     local chunk, name, functions = typedchunks.typedChunk(
         [[
@@ -2433,7 +2439,7 @@ return run("a", "b")
             end
         end
     end
-    test.eq(seen, 1)
+    assert.eq(seen, 1)
 end
 
 -- A pass over a table may write and clear the entries it is at.
@@ -2460,8 +2466,8 @@ return run({a = 1, b = 2, c = 3, d = 4})
         "10true"
     )
     local ok, problem = typedchunks.run("local t: any = 3\nfor _ in pairs(t) do\nend\nreturn 1\n", true)
-    test(not ok, "a number has no pairs")
-    test(tostring(problem):find("table expected", 1, true) ~= nil, tostring(problem))
+    assert(not ok, "a number has no pairs")
+    assert(tostring(problem):find("table expected", 1, true) ~= nil, tostring(problem))
 end
 
 -- A local function its maker calls, over a local the maker computed and one both count
@@ -2513,8 +2519,8 @@ return run(5)
 function M.aFunctionThatCallsItselfIsInItsMakersFrame(): nil
     frames("NEWCLOSURE.FRAME", DESCENT, 1709)
     local counts = conformance.opcodes(DESCENT, true)
-    test.eq(counts["NEWCELL.FRAME"], 1, "a cell for the count, and none for the function")
-    test.eq(counts.NewCell, nil)
+    assert.eq(counts["NEWCELL.FRAME"], 1, "a cell for the count, and none for the function")
+    assert.eq(counts.NewCell, nil)
 end
 
 -- One that gets away is still itself, wherever it is called from, and what it captures
@@ -2536,7 +2542,7 @@ function M.aFunctionThatCallsItselfKeepsItsIdentity(): nil
             .. use
             .. "\nend\nlocal made: any = make(4)\nlocal first = made(3)\ncollectgarbage()\n"
             .. "local again = first[1](1)\nreturn tostring(again[1] == first[1]) .. first[2] .. again[2]"
-        test.eq(conformance.opcodes(source, true)["NEWCLOSURE.FRAME"], nil, what)
+        assert.eq(conformance.opcodes(source, true)["NEWCLOSURE.FRAME"], nil, what)
         typedchunks.same(source, "true1415")
     end
 end
@@ -2750,8 +2756,8 @@ function M.aClosureThatGetsAwayIsCollected(): nil
             .. "local function add(x: integer): integer\ncount += x\nreturn count\nend\n"
             .. use
             .. "\nend\nlocal made: any = make(4)\nlocal first = made(1)\nreturn first + made(1)"
-        test.eq(conformance.opcodes(source, true)["NEWCLOSURE.FRAME"], nil, what)
-        test.eq(conformance.opcodes(source, true)["NEWCELL.FRAME"], nil, what)
+        assert.eq(conformance.opcodes(source, true)["NEWCLOSURE.FRAME"], nil, what)
+        assert.eq(conformance.opcodes(source, true)["NEWCELL.FRAME"], nil, what)
         typedchunks.same(source, 19)
     end
 end
@@ -2879,7 +2885,7 @@ end
 -- used after its frame, or as something else.
 function M.aLoadedChunkKeepsItsClosuresInTheirFrames(): nil
     if not typedchunks.runtimeRunsTyped() then
-        test.suite.skip("this process's runtime does not dispatch the typed opcodes")
+        assert.suite.skip("this process's runtime does not dispatch the typed opcodes")
     end
     local chunk, name, functions = typedchunks.typedChunk(TALLIES)
     local ids: any, plain: any = bytecode.typedIds(), bytecode.opcodeIds()
@@ -2911,14 +2917,14 @@ function M.aLoadedChunkKeepsItsClosuresInTheirFrames(): nil
             end
         end
     end
-    test.eq(closures, 1)
-    test(cells > 0 and reads > 0, "no cell its maker reads")
+    assert.eq(closures, 1)
+    assert(cells > 0 and reads > 0, "no cell its maker reads")
 end
 
 -- A change that would let a function in frame storage do anything but call itself.
 function M.aLoadedChunkOnlyCallsItsOwnClosure(): nil
     if not typedchunks.runtimeRunsTyped() then
-        test.suite.skip("this process's runtime does not dispatch the typed opcodes")
+        assert.suite.skip("this process's runtime does not dispatch the typed opcodes")
     end
     local chunk, name, functions = typedchunks.typedChunk(DESCENT)
     local ids: any, plain: any = bytecode.typedIds(), bytecode.opcodeIds()
@@ -2941,7 +2947,7 @@ function M.aLoadedChunkOnlyCallsItsOwnClosure(): nil
             end
         end
     end
-    test.eq(reads, 1)
+    assert.eq(reads, 1)
 end
 
 -- A function that takes any number of arguments is given a table of them,
@@ -2963,7 +2969,7 @@ return answers()
         if not typed or typedchunks.runtimeRunsTyped() then
             local ok, answer = typedchunks.run(source, typed)
             assert(ok, answer)
-            test.eq(answer, "1,1,1,a")
+            assert.eq(answer, "1,1,1,a")
         end
     end
 end
@@ -3037,14 +3043,14 @@ function M.typedFunctionsRunOnlyTypedHandlers(): nil
     for name, number in step:gmatch("\nexport const ([%u_]+) = (%d+)") do
         old[math.tointeger(tonumber(number)) as integer] = name
     end
-    test(next(old) ~= nil, "the step function names its opcodes")
+    assert(next(old) ~= nil, "the step function names its opcodes")
     local ids: any, typed: any = bytecode.opcodeIds(), bytecode.typedIds()
     const corpus = "tests/compiler/checks/random/corpus"
     local seen: {[string]: boolean} = {}
     for _, path in ipairs(fs.listFiles(corpus)) do
         for name in pairs(conformance.opcodes(assert(fs.readFile(path)), true)) do
             local number = ids[name] or typed[name]
-            test.eq(old[number], nil, ("%s runs %s"):format(path, name))
+            assert.eq(old[number], nil, ("%s runs %s"):format(path, name))
             seen[name] = true
         end
     end
@@ -3053,12 +3059,12 @@ function M.typedFunctionsRunOnlyTypedHandlers(): nil
         names[#names + 1] = name
     end
     table.sort(names)
-    test(seen.CALLF and seen.LibCall and seen.Ret, "calls and returns are among " .. table.concat(names, " "))
+    assert(seen.CALLF and seen.LibCall and seen.Ret, "calls and returns are among " .. table.concat(names, " "))
 end
 
 function M.everyFunctionIsTyped(): nil
     if not typedchunks.runtimeRunsTyped() then
-        test.suite.skip("the runtime does not dispatch the typed opcodes")
+        assert.suite.skip("the runtime does not dispatch the typed opcodes")
     end
     local source = [[
 local record Named
@@ -3083,7 +3089,7 @@ end
 return greeted(nil) .. " " .. greeted(named("a")) .. " " .. each({"b", "c"}, |item: string| -> item .. "!")
 ]]
     local chunk, _, functions = typedchunks.typedChunk(source)
-    test.eq(#functions, typedchunks.word(chunk, typedchunks.HEADER + 2 * 8))
+    assert.eq(#functions, typedchunks.word(chunk, typedchunks.HEADER + 2 * 8))
     typedchunks.same(source, "nobody hello a b!c!")
 end
 
@@ -3116,7 +3122,7 @@ end
 return table.concat(out, " ") .. " " .. tostring(either(nil, false)) .. tostring(both(nil, 1)) .. neither(nil)
     .. " " .. looped({false, false, 2.5})
 ]]
-    test.eq(conformance.opcodes(source, true)["NOT.V"], nil, "a branch's test is negated")
+    assert.eq(conformance.opcodes(source, true)["NOT.V"], nil, "a branch's test is negated")
     typedchunks.same(source, "bfalseno 0byes xbyes truebyes falsenilno 3")
 end
 
@@ -3181,7 +3187,7 @@ return table.concat(out, " ") .. " " .. tostring(ok) .. " " .. text
     local record = conformance.opcodes(assert(source:match("^.-\nend\n")), true)
     local counts = conformance.opcodes(source, true)
     for _, op in ipairs({"Add", "Sub", "Mul", "Mod", "Lt", "Le"}) do
-        test.eq(counts[op], record[op], op .. " reads a tagged number")
+        assert.eq(counts[op], record[op], op .. " reads a tagged number")
     end
     typedchunks.same(
         source,
@@ -3260,7 +3266,7 @@ end
         for _, typed in ipairs({false, true}) do
             local ok, raised = typedchunks.run(source, typed)
             assert(not ok, "the loop ended")
-            test.eq(raised, "step 4", loop)
+            assert.eq(raised, "step 4", loop)
         end
     end
     -- Nothing runs the loop, but the program holds a module that never answers.

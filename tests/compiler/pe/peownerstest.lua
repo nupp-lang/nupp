@@ -47,14 +47,14 @@ end
 -- A record method beside a field default, and a static function.
 local record Counter
     count: integer = 0
+end
 
-    function bump(self): integer
-        return 1
-    end
+function Counter.bump(self): integer
+    return 1
+end
 
-    function zero(): integer
-        return 0
-    end
+function Counter.zero(): integer
+    return 0
 end
 
 -- A closure inside an unsigned numeric for.

@@ -7,24 +7,40 @@ function` binds in the current scope, while `function m.f` and `function R:m`
 attach to whatever they qualify, which is what makes them a module member or a
 method.
 ]]
-
-local T = require("nupp.compiler.types")
-local borrowResults = require("nupp.compiler.check.borrowresults")
-local typeEqualities = require("nupp.compiler.check.typeequalities")
-local relations = require("nupp.compiler.types.relations")
-local cst = require("nupp.compiler.syntax.cst")
-local syntaxview = require("nupp.compiler.syntax.syntaxview")
-local apiidentity = require("nupp.compiler.apiidentity")
-local state = require("nupp.compiler.check.state")
-local comptimeFunction = require("nupp.compiler.check.comptimefunction")
-local membersoutside = require("nupp.compiler.check.membersoutside")
-local preferComptime = require("nupp.compiler.check.prefercomptime")
-local S = require("nupp.compiler.check.syntaxreads")
+import nupp.compiler.types.relations
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.syntaxview
+import nupp.compiler.apiidentity
+import nupp.compiler.check.membersoutside
+import nupp.compiler.types.generics
+import nupp.compiler.types
+import nupp.compiler.check.borrowresults
+import nupp.compiler.check.typeequalities
+import nupp.compiler.check.comptimefunction
+import nupp.compiler.check.prefercomptime
+import nupp.compiler.check.syntaxreads
+import nupp.compiler.check.state.{Checker, StatHandlers}
 
 local type View = syntaxview.View
 
 local isA = relations.isA
-local rawType = T.unwrapOwnership
+local rawType = types.unwrapOwnership
+
+-- Whether a member declared as `t` is one a function may be written for: a function,
+-- several under one name, or either where nil is also allowed.
+local function holdsFunction(t: types.Type): boolean
+    local held = rawType(t)
+    if held.tag == "union" then
+        for _, member in ipairs(held.members) do
+            if holdsFunction(member) then
+                return true
+            end
+        end
+        return false
+    end
+
+    return held.tag == "func" or held.tag == "intersection" or held.tag == "any"
+end
 
 local function mutationSummary(target: any, body: any): nil
     target.mutatesParams = body.mutatesParams
@@ -45,33 +61,36 @@ end
 
 --- Whether a function body leaves a parameter or its results without a written type.
 local function leavesTypesUnwritten(view: View, body: any): boolean
-    for _, parameter in ipairs(S.field(view, body, "params") or {}) do
-        if S.field(view, parameter, "name") and not S.field(view, parameter, "type") and not parameter.vararg then
+    for _, parameter in ipairs(syntaxreads.field(view, body, "params") or {}) do
+        if syntaxreads.field(view, parameter, "name")
+            and not syntaxreads.field(view, parameter, "type")
+            and not parameter.vararg
+        then
             return true
         end
     end
 
-    return not S.field(view, body, "rets") and not S.field(view, body, "returnPack")
+    return not syntaxreads.field(view, body, "rets") and not syntaxreads.field(view, body, "returnPack")
 end
 
 --- A type, as types builds them.
-local type Type = T.Type
+local type Type = types.Type
 
 -- A receiver annotation qualifies the declaration's owner rather than replacing it.
 local function constSelf(view: View, explicitSelf: any): boolean
-    local annotation = explicitSelf and S.field(view, explicitSelf, "type") or nil
-    return annotation ~= nil and S.kind(view, annotation) == "tconst"
+    local annotation = explicitSelf and syntaxreads.field(view, explicitSelf, "type") or nil
+    return annotation ~= nil and syntaxreads.kind(view, annotation) == "tconst"
 end
 
-local function receiverContract(c: state.Checker, body: any, owner: Type, explicitSelf: any): Type
+local function receiverContract(c: Checker, body: any, owner: Type, explicitSelf: any): Type
     local view = c.view
-    local contract = constSelf(view, explicitSelf) and T.constOf(owner) or owner
+    local contract = constSelf(view, explicitSelf) and types.constOf(owner) or owner
     local annotation = explicitSelf
-        and S.field(view, explicitSelf, "type")
-        and c.resolveType(S.field(view, explicitSelf, "type"))
+        and syntaxreads.field(view, explicitSelf, "type")
+        and c.resolveType(syntaxreads.field(view, explicitSelf, "type"))
         or nil
-    if annotation and T.requiresSelfContained(annotation) then
-        contract = T.selfContained(contract)
+    if annotation and types.requiresSelfContained(annotation) then
+        contract = types.selfContained(contract)
     end
     body.receiverContractType = contract
 
@@ -85,26 +104,29 @@ local function handsPackOn(view: View, stat: any): any
     if stat == nil then
         return nil
     end
-    local exprs = S.kind(view, stat) == "callStmt" and {S.field(view, stat, "expr")}
-        or (S.kind(view, stat) == "returnStmt" or S.kind(view, stat) == "localStmt") and S.field(view, stat, "exprs")
+    local exprs = syntaxreads.kind(view, stat) == "callStmt" and {syntaxreads.field(view, stat, "expr")}
+        or (syntaxreads.kind(view, stat) == "returnStmt" or syntaxreads.kind(view, stat) == "localStmt")
+        and syntaxreads.field(view, stat, "exprs")
         or {}
     local given = exprs[1]
     if #exprs ~= 1 or given == nil then
         return nil
-    elseif S.kind(view, given) == "vararg" then
-        return S.kind(view, stat) == "returnStmt" and stat or nil
-    elseif S.kind(view, given) ~= "call" or S.kind(view, S.field(view, given, "obj")) ~= "name" then
+    elseif syntaxreads.kind(view, given) == "vararg" then
+        return syntaxreads.kind(view, stat) == "returnStmt" and stat or nil
+    elseif syntaxreads.kind(view, given) ~= "call"
+        or syntaxreads.kind(view, syntaxreads.field(view, given, "obj")) ~= "name"
+    then
         return nil
     end
-    local arguments = S.field(view, S.field(view, given, "args"), "exprs") or {}
-    for index, argument in ipairs(S.items(view, arguments)) do
-        local kind = S.kind(view, argument)
+    local arguments = syntaxreads.field(view, syntaxreads.field(view, given, "args"), "exprs") or {}
+    for index, argument in ipairs(syntaxreads.items(view, arguments)) do
+        local kind = syntaxreads.kind(view, argument)
         if index < #arguments and kind ~= "name" and kind ~= "string" and kind ~= "number" and kind ~= "nilExpr" then
             return nil
         end
     end
 
-    return #arguments > 0 and S.kind(view, arguments[#arguments]) == "vararg" and given or nil
+    return #arguments > 0 and syntaxreads.kind(view, arguments[#arguments]) == "vararg" and given or nil
 end
 
 -- Whether an operation on a value of type `t` may raise for what the value is.
@@ -116,26 +138,28 @@ end
 -- function that holds an owner does not come back from to close it: an index, or
 -- arithmetic.
 local function faults(view: View, node: any): boolean
-    local kind = S.kind(view, node)
+    local kind = syntaxreads.kind(view, node)
     if kind == "dotIndex" or kind == "bracketIndex" or kind == "methodCall" then
-        return mayfault(S.field(view, node, "obj").inferredType)
+        return mayfault(syntaxreads.field(view, node, "obj").inferredType)
     elseif kind == "unop" then
-        return mayfault(S.field(view, node, "operand") and S.field(view, node, "operand").inferredType)
+        return mayfault(
+            syntaxreads.field(view, node, "operand") and syntaxreads.field(view, node, "operand").inferredType
+        )
     elseif kind == "binop" then
-        local op = S.field(view, node, "op") and S.field(view, node, "op").text
+        local op = syntaxreads.field(view, node, "op") and syntaxreads.field(view, node, "op").text
         if op == "and" or op == "or" or op == "??" or op == "==" or op == "~=" then
             return false
         end
         return op == "//"
             or op == "%"
-            or mayfault(S.field(view, node, "lhs") and S.field(view, node, "lhs").inferredType)
-            or mayfault(S.field(view, node, "rhs") and S.field(view, node, "rhs").inferredType)
+            or mayfault(syntaxreads.field(view, node, "lhs") and syntaxreads.field(view, node, "lhs").inferredType)
+            or mayfault(syntaxreads.field(view, node, "rhs") and syntaxreads.field(view, node, "rhs").inferredType)
     elseif kind == "compoundAssign" then
-        local op = S.field(view, node, "op").text
+        local op = syntaxreads.field(view, node, "op").text
         return op == "//="
             or op == "%="
-            or mayfault(S.field(view, node, "target").inferredType)
-            or mayfault(S.field(view, node, "value") and S.field(view, node, "value").inferredType)
+            or mayfault(syntaxreads.field(view, node, "target").inferredType)
+            or mayfault(syntaxreads.field(view, node, "value") and syntaxreads.field(view, node, "value").inferredType)
     end
 
     return kind == "forinStmt"
@@ -144,24 +168,24 @@ end
 -- Whether evaluating `node` runs no call and raises nothing, by what it is made
 -- of: names, constants, and arithmetic and comparisons of numbers.
 local function quiet(view: View, node: any): boolean
-    local kind = S.kind(view, node)
+    local kind = syntaxreads.kind(view, node)
     if kind == "paren" then
-        return S.field(view, node, "expr") ~= nil and quiet(view, S.field(view, node, "expr"))
+        return syntaxreads.field(view, node, "expr") ~= nil and quiet(view, syntaxreads.field(view, node, "expr"))
     elseif kind == "binop" then
-        local op = S.field(view, node, "op") and S.field(view, node, "op").text
+        local op = syntaxreads.field(view, node, "op") and syntaxreads.field(view, node, "op").text
         if op == "//"
             or op == "%"
-            or not quiet(view, S.field(view, node, "lhs"))
-            or not quiet(view, S.field(view, node, "rhs"))
+            or not quiet(view, syntaxreads.field(view, node, "lhs"))
+            or not quiet(view, syntaxreads.field(view, node, "rhs"))
         then
             return false
         elseif op == "and" or op == "or" or op == "==" or op == "~=" then
             return true
         end
-        for _, operand in ipairs({S.field(view, node, "lhs"), S.field(view, node, "rhs")}) do
+        for _, operand in ipairs({syntaxreads.field(view, node, "lhs"), syntaxreads.field(view, node, "rhs")}) do
             local t = operand.inferredType
             local base = t ~= nil and t.tag == "literal" and t.base or t
-            if base ~= T.integer and base ~= T.number then
+            if base ~= types.integer and base ~= types.number then
                 return false
             end
         end
@@ -182,35 +206,41 @@ end
 -- it calls may come back without taking it.
 local function keepsPack(c: any, body: any): boolean
     local view = c.view
-    local stats = S.field(view, body, "body") and S.field(view, S.field(view, body, "body"), "stats") or {}
-    for _, stat in ipairs(S.items(view, stats)) do
+    local stats = syntaxreads.field(view, body, "body")
+        and syntaxreads.field(view, syntaxreads.field(view, body, "body"), "stats")
+        or {}
+    for _, stat in ipairs(syntaxreads.items(view, stats)) do
         local call = handsPackOn(view, stat)
         if call == stat then
             return false
         elseif call ~= nil then
-            local callee = S.field(view, call, "obj")
+            local callee = syntaxreads.field(view, call, "obj")
             local known = apiidentity.expression(c, callee)
             if known == "pcall" or known == "xpcall" then
-                callee = S.field(view, S.field(view, call, "args"), "exprs")[1]
+                callee = syntaxreads.field(view, syntaxreads.field(view, call, "args"), "exprs")[1]
             end
-            for _, parameter in ipairs(S.field(view, body, "params") or {}) do
-                if S.kind(view, callee) == "name"
-                    and S.field(view, parameter, "name")
-                    and S.field(view, parameter, "name").definition == S.field(view, callee, "token").definition
+            for _, parameter in ipairs(syntaxreads.field(view, body, "params") or {}) do
+                if syntaxreads.kind(view, callee) == "name"
+                    and syntaxreads.field(view, parameter, "name")
+                    and syntaxreads.field(
+                        view,
+                        parameter,
+                        "name"
+                    ).definition == syntaxreads.field(view, callee, "token").definition
                 then
                     return false
                 end
             end
             return true
-        elseif S.kind(view, stat) ~= "localStmt" and S.kind(view, stat) ~= "assignStmt" then
+        elseif syntaxreads.kind(view, stat) ~= "localStmt" and syntaxreads.kind(view, stat) ~= "assignStmt" then
             return true
         end
-        for _, target in ipairs(S.field(view, stat, "targets") or {}) do
-            if S.kind(view, target) ~= "name" then
+        for _, target in ipairs(syntaxreads.field(view, stat, "targets") or {}) do
+            if syntaxreads.kind(view, target) ~= "name" then
                 return true
             end
         end
-        for _, value in ipairs(S.field(view, stat, "exprs") or {}) do
+        for _, value in ipairs(syntaxreads.field(view, stat, "exprs") or {}) do
             if not quiet(view, value) then
                 return true
             end
@@ -250,14 +280,14 @@ end
 --- @return why they differ, or nil when the definition fills the declaration
 local function declarationMismatch(
     view: View,
-    supplied: T.Func,
-    declared: T.Func,
+    supplied: types.Func,
+    declared: types.Func,
     from: integer,
     generic: boolean
 ): string?
-    local want, got = S.field(view, declared, "params"), S.field(view, supplied, "params")
-    for j, parameter in ipairs(S.items(view, want)) do
-        if got[j] and T.requiresSelfContained(got[j]) and not T.requiresSelfContained(parameter) then
+    local want, got = syntaxreads.field(view, declared, "params"), syntaxreads.field(view, supplied, "params")
+    for j, parameter in ipairs(syntaxreads.items(view, want)) do
+        if got[j] and types.requiresSelfContained(got[j]) and not types.requiresSelfContained(parameter) then
             return ("parameter %d requires a self-contained input the declaration does not require"):format(j)
         end
     end
@@ -265,11 +295,11 @@ local function declarationMismatch(
         return ("takes %d parameters where the declaration passes %d"):format(#got, #want)
     end
     for j = #want + 1, #got do
-        if not isA(T.nil_, rawType(got[j])) then
+        if not isA(types.nil_, rawType(got[j])) then
             return ("parameter %d is required and the declaration passes only %d"):format(j, #want)
         end
     end
-    local wantRets, gotRets = S.field(view, declared, "rets"), S.field(view, supplied, "rets")
+    local wantRets, gotRets = syntaxreads.field(view, declared, "rets"), syntaxreads.field(view, supplied, "rets")
     if #gotRets < #wantRets and not supplied.varargType then
         return ("returns %d results where the declaration promises %d"):format(#gotRets, #wantRets)
     end
@@ -280,12 +310,12 @@ local function declarationMismatch(
         -- Contravariant: whatever the declaration says may arrive has to be something
         -- the definition accepts.
         if got[j] and not isA(rawType(want[j]), rawType(got[j])) then
-            return ("parameter %d: %s is not a %s"):format(j, T.tostring(got[j]), T.tostring(want[j]))
+            return ("parameter %d: %s is not a %s"):format(j, types.tostring(got[j]), types.tostring(want[j]))
         end
     end
     for j = 1, #wantRets do
         if gotRets[j] and not isA(rawType(gotRets[j]), rawType(wantRets[j])) then
-            return ("result %d: %s is not a %s"):format(j, T.tostring(gotRets[j]), T.tostring(wantRets[j]))
+            return ("result %d: %s is not a %s"):format(j, types.tostring(gotRets[j]), types.tostring(wantRets[j]))
         end
     end
 
@@ -296,7 +326,7 @@ end
 ---
 --- @param c the run's state
 --- @return the statement kinds this family answers
-export function install(c: state.Checker): state.StatHandlers
+export function install(c: Checker): StatHandlers
     local view = c.view
 
     local ownershipState, pointerShaped = c.ownershipState, c.pointerShaped
@@ -309,12 +339,13 @@ export function install(c: state.Checker): state.StatHandlers
 
     local function inferredParameterModes(body)
         local modes, byname, declared = {}, {}, {}
-        for j, p in ipairs(S.field(view, body, "params") or {}) do
-            if S.field(view, p, "name") and not p.namedVararg then
-                modes[j] = S.field(view, p, "modeTok") and S.field(view, p, "modeTok").text or "borrows"
-                declared[j] = S.field(view, p, "modeTok") ~= nil
-                if not S.field(view, p, "modeTok") then
-                    byname[S.field(view, p, "name").text] = j
+        for j, p in ipairs(syntaxreads.field(view, body, "params") or {}) do
+            if syntaxreads.field(view, p, "name") and not p.namedVararg then
+                modes[j] = syntaxreads.field(view, p, "modeTok") and syntaxreads.field(view, p, "modeTok").text
+                    or "borrows"
+                declared[j] = syntaxreads.field(view, p, "modeTok") ~= nil
+                if not syntaxreads.field(view, p, "modeTok") then
+                    byname[syntaxreads.field(view, p, "name").text] = j
                 end
             end
         end
@@ -334,14 +365,15 @@ export function install(c: state.Checker): state.StatHandlers
         end
 
         local function directName(expr)
-            while expr and (S.kind(view, expr) == "paren" or S.kind(view, expr) == "castExpr") do
-                expr = S.field(view, expr, "expr")
+            while expr and (syntaxreads.kind(view, expr) == "paren" or syntaxreads.kind(view, expr) == "castExpr") do
+                expr = syntaxreads.field(view, expr, "expr")
             end
-            return expr and S.kind(view, expr) == "name" and S.field(view, expr, "token").text or nil
+            return expr and syntaxreads.kind(view, expr) == "name" and syntaxreads.field(view, expr, "token").text
+                or nil
         end
 
         local function returnBorrows(name)
-            for _, result in ipairs(S.field(view, body, "rets") or {}) do
+            for _, result in ipairs(syntaxreads.field(view, body, "rets") or {}) do
                 if result.kind == "tborrows" then
                     for _, source in ipairs(result.params or {result.param}) do
                         if source and source.text == name then
@@ -355,7 +387,7 @@ export function install(c: state.Checker): state.StatHandlers
         end
 
         local function returnPreserves(name)
-            for _, result in ipairs(S.field(view, body, "rets") or {}) do
+            for _, result in ipairs(syntaxreads.field(view, body, "rets") or {}) do
                 if result.kind == "tpreserves" and result.param and result.param.text == name then
                     return true
                 end
@@ -369,23 +401,25 @@ export function install(c: state.Checker): state.StatHandlers
             if not node or cst.isToken(node) then
                 return
             end
-            local kind = S.kind(view, node)
+            local kind = syntaxreads.kind(view, node)
             if nested and kind == "name" then
-                raise(S.field(view, node, "token").text, "plain")
+                raise(syntaxreads.field(view, node, "token").text, "plain")
                 return
             end
             if kind == "localFuncStmt" or kind == "funcStmt" then
-                walk(S.field(view, node, "body"), true)
+                walk(syntaxreads.field(view, node, "body"), true)
                 return
             elseif kind == "call" then
-                local calleeName = directName(S.field(view, node, "obj"))
+                local calleeName = directName(syntaxreads.field(view, node, "obj"))
                 local calleeT = calleeName and c.lookupVar(calleeName) or nil
                 -- By spelling, because this reads modes out of a body before anything
                 -- has resolved the names in it. A `drop` operation has to answer here
                 -- or its parameter gets a weaker mode than the operation requires.
-                local intrinsic = cst.ownershipIntrinsicSpelling(S.field(view, node, "obj"))
-                local args = S.field(view, node, "args") and S.field(view, S.field(view, node, "args"), "exprs") or {}
-                for j, arg in ipairs(S.items(view, args)) do
+                local intrinsic = cst.ownershipIntrinsicSpelling(syntaxreads.field(view, node, "obj"))
+                local args = syntaxreads.field(view, node, "args")
+                    and syntaxreads.field(view, syntaxreads.field(view, node, "args"), "exprs")
+                    or {}
+                for j, arg in ipairs(syntaxreads.items(view, args)) do
                     local name = directName(arg)
                     if name then
                         local effect
@@ -416,15 +450,17 @@ export function install(c: state.Checker): state.StatHandlers
                         walk(arg, nested)
                     end
                 end
-                walk(S.field(view, node, "obj"), nested)
+                walk(syntaxreads.field(view, node, "obj"), nested)
                 return
             elseif kind == "methodCall" then
-                local receiver = directName(S.field(view, node, "obj"))
+                local receiver = directName(syntaxreads.field(view, node, "obj"))
                 if receiver then
                     raise(receiver, "plain")
                 end
                 for _, arg in ipairs(
-                    S.field(view, node, "args") and S.field(view, S.field(view, node, "args"), "exprs") or {}
+                    syntaxreads.field(view, node, "args")
+                    and syntaxreads.field(view, syntaxreads.field(view, node, "args"), "exprs")
+                    or {}
                 ) do
                     local name = directName(arg)
                     if name then
@@ -435,12 +471,15 @@ export function install(c: state.Checker): state.StatHandlers
                 end
                 return
             elseif kind == "assignStmt" then
-                for j, expr in ipairs(S.field(view, node, "exprs") or {}) do
+                for j, expr in ipairs(syntaxreads.field(view, node, "exprs") or {}) do
                     local name = directName(expr)
-                    local target = S.field(view, node, "targets") and S.field(view, node, "targets")[j]
+                    local target = syntaxreads.field(view, node, "targets")
+                        and syntaxreads.field(view, node, "targets")[j]
                     if name
                         and not (
-                            target and S.kind(view, target) == "name" and S.field(view, target, "token").text == name
+                            target
+                            and syntaxreads.kind(view, target) == "name"
+                            and syntaxreads.field(view, target, "token").text == name
                         )
                     then
                         raise(name, "plain")
@@ -448,12 +487,12 @@ export function install(c: state.Checker): state.StatHandlers
                         walk(expr, nested)
                     end
                 end
-                for _, target in ipairs(S.field(view, node, "targets") or {}) do
+                for _, target in ipairs(syntaxreads.field(view, node, "targets") or {}) do
                     walk(target, nested)
                 end
                 return
             elseif kind == "returnStmt" then
-                for _, expr in ipairs(S.field(view, node, "exprs") or {}) do
+                for _, expr in ipairs(syntaxreads.field(view, node, "exprs") or {}) do
                     local name = directName(expr)
                     if name then
                         if returnPreserves(name) or body.ownCleanups then
@@ -467,9 +506,9 @@ export function install(c: state.Checker): state.StatHandlers
                 end
                 return
             elseif kind == "tableExpr" then
-                for _, child in ipairs(S.items(view, node)) do
+                for _, child in ipairs(syntaxreads.items(view, node)) do
                     if not cst.isToken(child) then
-                        local name = directName(S.field(view, child, "value") or child)
+                        local name = directName(syntaxreads.field(view, child, "value") or child)
                         if name then
                             raise(name, "plain")
                         else
@@ -479,13 +518,13 @@ export function install(c: state.Checker): state.StatHandlers
                 end
                 return
             end
-            for _, child in ipairs(S.items(view, node)) do
+            for _, child in ipairs(syntaxreads.items(view, node)) do
                 if not cst.isToken(child) then
                     walk(child, nested)
                 end
             end
         end
-        walk(S.field(view, body, "body"), false)
+        walk(syntaxreads.field(view, body, "body"), false)
 
         return modes, declared
     end
@@ -499,7 +538,7 @@ export function install(c: state.Checker): state.StatHandlers
     --- through another preserving call, or into one unambiguous constructor subtree.
     --- Arbitrary calls and storage do not accidentally become transparent.
     local function couldCarryMovable(t)
-        if not t or t == T.any or t == T.unknown then
+        if not t or t == types.any or t == types.unknown then
             return true
         end
         if t.tag == "affine" or t.tag == "pinned" then
@@ -524,15 +563,17 @@ export function install(c: state.Checker): state.StatHandlers
         for j, name in ipairs(paramNames or {}) do
             byname[name] = j
         end
-        for result, ret in ipairs(body and S.field(view, body, "rets") or {}) do
-            if S.kind(view, ret) == "tpreserves" and S.field(view, ret, "param") then
-                local source = byname[S.field(view, ret, "param").text]
+        for result, ret in ipairs(body and syntaxreads.field(view, body, "rets") or {}) do
+            if syntaxreads.kind(view, ret) == "tpreserves" and syntaxreads.field(view, ret, "param") then
+                local source = byname[syntaxreads.field(view, ret, "param").text]
                 if not source then
                     if report then
                         c.diag(
                             "NUPP2109",
-                            S.field(view, ret, "param"),
-                            ("%s names no parameter of this function"):format(S.field(view, ret, "param").text)
+                            syntaxreads.field(view, ret, "param"),
+                            (
+                                "%s names no parameter of this function"
+                            ):format(syntaxreads.field(view, ret, "param").text)
                         )
                     end
                 else
@@ -540,27 +581,26 @@ export function install(c: state.Checker): state.StatHandlers
                     if report and couldCarryMovable(paramTypes[source]) and paramModes[source] ~= "takes" then
                         c.diag(
                             "NUPP2606",
-                            S.field(view, ret, "param"),
+                            syntaxreads.field(view, ret, "param"),
                             (
                                 "preserving capability-bearing parameter %q requires `takes %s`"
-                            ):format(S.field(view, ret, "param").text, S.field(view, ret, "param").text)
+                            ):format(
+                                syntaxreads.field(view, ret, "param").text,
+                                syntaxreads.field(view, ret, "param").text
+                            )
                         )
                     end
                     local resultType = resultTypes[result]
                     if resultType and resultType.tag == "neutral" then
-                        resultType = S.field(
-                            view,
-                            require("nupp.compiler.types.generics").normalize(resultType),
-                            "type"
-                        )
+                        resultType = syntaxreads.field(view, generics.normalize(resultType), "type")
                     end
-                    if report and resultType and not T.preservationPath(resultType, paramTypes[source]) then
+                    if report and resultType and not types.preservationPath(resultType, paramTypes[source]) then
                         c.diag(
                             "NUPP2606",
                             ret,
                             (
                                 "preserves %q must select one unambiguous component of the result shape"
-                            ):format(S.field(view, ret, "param").text)
+                            ):format(syntaxreads.field(view, ret, "param").text)
                         )
                     end
                 end
@@ -573,37 +613,39 @@ export function install(c: state.Checker): state.StatHandlers
             if not node or cst.isToken(node) then
                 return
             end
-            if S.kind(view, node) == "funcbody"
-                or S.kind(view, node) == "shortfn"
-                or S.kind(view, node) == "funcExpr"
+            if syntaxreads.kind(view, node) == "funcbody"
+                or syntaxreads.kind(view, node) == "shortfn"
+                or syntaxreads.kind(view, node) == "funcExpr"
             then
                 return
             end
-            if S.kind(view, node) == "returnStmt" then
+            if syntaxreads.kind(view, node) == "returnStmt" then
                 returns[#returns + 1] = node
                 return
             end
-            for _, child in ipairs(S.items(view, node)) do
+            for _, child in ipairs(syntaxreads.items(view, node)) do
                 if not cst.isToken(child) then
                     walk(child)
                 end
             end
         end
 
-        walk(body and S.field(view, body, "body"))
+        walk(body and syntaxreads.field(view, body, "body"))
 
         local function directParameter(expr)
-            while expr and (S.kind(view, expr) == "paren" or S.kind(view, expr) == "castExpr") do
-                expr = S.field(view, expr, "expr")
+            while expr and (syntaxreads.kind(view, expr) == "paren" or syntaxreads.kind(view, expr) == "castExpr") do
+                expr = syntaxreads.field(view, expr, "expr")
             end
-            if expr and S.kind(view, expr) == "namedArg" then
-                return directParameter(S.field(view, expr, "value"))
+            if expr and syntaxreads.kind(view, expr) == "namedArg" then
+                return directParameter(syntaxreads.field(view, expr, "value"))
             end
-            if expr and S.kind(view, expr) == "call" then
+            if expr and syntaxreads.kind(view, expr) == "call" then
                 local source = expr.preservesArguments and expr.preservesArguments[1] or nil
                 if not source then
-                    local callee = S.field(view, expr, "obj")
-                    local calleeName = callee and S.kind(view, callee) == "name" and S.field(view, callee, "token").text
+                    local callee = syntaxreads.field(view, expr, "obj")
+                    local calleeName = callee
+                        and syntaxreads.kind(view, callee) == "name"
+                        and syntaxreads.field(view, callee, "token").text
                         or nil
                     local callable = calleeName and c.lookupVar(calleeName) or nil
                     source = callable
@@ -613,16 +655,18 @@ export function install(c: state.Checker): state.StatHandlers
                         or nil
                 end
                 local argument = source
-                    and S.field(view, expr, "args")
-                    and S.field(view, S.field(view, expr, "args"), "exprs")
-                    and S.field(view, S.field(view, expr, "args"), "exprs")[source]
+                    and syntaxreads.field(view, expr, "args")
+                    and syntaxreads.field(view, syntaxreads.field(view, expr, "args"), "exprs")
+                    and syntaxreads.field(view, syntaxreads.field(view, expr, "args"), "exprs")[source]
                     or nil
                 if argument then
                     return directParameter(argument)
                 end
-                if (expr.constructorCall or expr.recordConstruct) and S.field(view, expr, "args") then
+                if (expr.constructorCall or expr.recordConstruct) and syntaxreads.field(view, expr, "args") then
                     local found
-                    for _, value in ipairs(S.field(view, S.field(view, expr, "args"), "exprs") or {}) do
+                    for _, value in ipairs(
+                        syntaxreads.field(view, syntaxreads.field(view, expr, "args"), "exprs") or {}
+                    ) do
                         local nested = directParameter(value)
                         if nested then
                             if found and found ~= nested then
@@ -640,20 +684,20 @@ export function install(c: state.Checker): state.StatHandlers
             end
 
             return expr
-                and S.kind(view, expr) == "name"
-                and S.field(view, expr, "token")
-                and byname[S.field(view, expr, "token").text]
+                and syntaxreads.kind(view, expr) == "name"
+                and syntaxreads.field(view, expr, "token")
+                and byname[syntaxreads.field(view, expr, "token").text]
                 or nil
         end
 
-        local maxResults = #(body and S.field(view, body, "rets") or {})
+        local maxResults = #(body and syntaxreads.field(view, body, "rets") or {})
         if inferVisible and #returns > 0 then
             for result = 1, maxResults do
                 if not results[result] then
                     local source
-                    for _, ret in ipairs(S.items(view, returns)) do
+                    for _, ret in ipairs(syntaxreads.items(view, returns)) do
                         local found = directParameter(
-                            S.field(view, ret, "exprs") and S.field(view, ret, "exprs")[result]
+                            syntaxreads.field(view, ret, "exprs") and syntaxreads.field(view, ret, "exprs")[result]
                         )
                         if not found or source and source ~= found then
                             source = nil
@@ -680,7 +724,7 @@ export function install(c: state.Checker): state.StatHandlers
                 if explicit[result] and report then
                     c.diag(
                         "NUPP2602",
-                        S.field(view, body, "rets")[result],
+                        syntaxreads.field(view, body, "rets")[result],
                         "one parameter capability cannot be preserved into two results"
                     )
                 end
@@ -695,9 +739,9 @@ export function install(c: state.Checker): state.StatHandlers
             for result = 1, maxResults do
                 local source = results[result]
                 if explicit[result] then
-                    for _, ret in ipairs(S.items(view, returns)) do
+                    for _, ret in ipairs(syntaxreads.items(view, returns)) do
                         if directParameter(
-                            S.field(view, ret, "exprs") and S.field(view, ret, "exprs")[result]
+                            syntaxreads.field(view, ret, "exprs") and syntaxreads.field(view, ret, "exprs")[result]
                         ) ~= source then
                             c.diag(
                                 "NUPP2602",
@@ -719,10 +763,10 @@ export function install(c: state.Checker): state.StatHandlers
     --- bodyless declaration must spell.
     local function scopedCallbackParameters(body, report)
         local candidates, tokenByName = {}, {}
-        for _, p in ipairs(body and S.field(view, body, "params") or {}) do
-            if S.field(view, p, "name") and not p.namedVararg then
-                candidates[S.field(view, p, "name").text] = true
-                tokenByName[S.field(view, p, "name").text] = S.field(view, p, "name")
+        for _, p in ipairs(body and syntaxreads.field(view, body, "params") or {}) do
+            if syntaxreads.field(view, p, "name") and not p.namedVararg then
+                candidates[syntaxreads.field(view, p, "name").text] = true
+                tokenByName[syntaxreads.field(view, p, "name").text] = syntaxreads.field(view, p, "name")
             end
         end
 
@@ -733,20 +777,20 @@ export function install(c: state.Checker): state.StatHandlers
             if not node or cst.isToken(node) then
                 return
             end
-            if S.kind(view, node) == "name"
-                and S.field(view, node, "token")
-                and candidates[S.field(view, node, "token").text] ~= nil
+            if syntaxreads.kind(view, node) == "name"
+                and syntaxreads.field(view, node, "token")
+                and candidates[syntaxreads.field(view, node, "token").text] ~= nil
             then
                 local invoked = not nested
                     and parent
-                    and S.kind(view, parent) == "call"
-                    and S.field(view, parent, "obj") == node
+                    and syntaxreads.kind(view, parent) == "call"
+                    and syntaxreads.field(view, parent, "obj") == node
                 if not invoked then
-                    candidates[S.field(view, node, "token").text] = false
+                    candidates[syntaxreads.field(view, node, "token").text] = false
                 end
                 return
             end
-            local kind = S.kind(view, node)
+            local kind = syntaxreads.kind(view, node)
             local inner = nested
                 or kind == "funcExpr"
                 or kind == "shortfn"
@@ -754,23 +798,23 @@ export function install(c: state.Checker): state.StatHandlers
                 or kind == "funcStmt"
                 or kind == "inlineMethod"
                 or kind == "constructorDecl"
-            for _, child in ipairs(S.items(view, node)) do
+            for _, child in ipairs(syntaxreads.items(view, node)) do
                 if not cst.isToken(child) then
                     walk(child, node, inner)
                 end
             end
         end
 
-        walk(body and S.field(view, body, "body"), nil, false)
+        walk(body and syntaxreads.field(view, body, "body"), nil, false)
         if report then
-            for _, p in ipairs(body and S.field(view, body, "params") or {}) do
-                if S.field(view, p, "modeTok")
-                    and S.field(view, p, "modeTok").text == "scoped"
-                    and candidates[S.field(view, p, "name").text] == false
+            for _, p in ipairs(body and syntaxreads.field(view, body, "params") or {}) do
+                if syntaxreads.field(view, p, "modeTok")
+                    and syntaxreads.field(view, p, "modeTok").text == "scoped"
+                    and candidates[syntaxreads.field(view, p, "name").text] == false
                 then
                     c.diag(
                         "NUPP2602",
-                        tokenByName[S.field(view, p, "name").text] or p,
+                        tokenByName[syntaxreads.field(view, p, "name").text] or p,
                         "a scoped callback may only be invoked directly during the call"
                     )
                 end
@@ -794,12 +838,12 @@ export function install(c: state.Checker): state.StatHandlers
                 return
             end
             if cst.isToken(node) then
-                if nested and S.kind(view, node) == "name" and node.text == name then
+                if nested and syntaxreads.kind(view, node) == "name" and node.text == name then
                     found = true
                 end
                 return
             end
-            local kind = S.kind(view, node)
+            local kind = syntaxreads.kind(view, node)
             local inner = nested
                 or kind == "funcExpr"
                 or kind == "shortfn"
@@ -807,12 +851,12 @@ export function install(c: state.Checker): state.StatHandlers
                 or kind == "funcStmt"
                 or kind == "inlineMethod"
                 or kind == "constructorDecl"
-            for _, child in ipairs(S.items(view, node)) do
+            for _, child in ipairs(syntaxreads.items(view, node)) do
                 walk(child, inner)
             end
         end
 
-        walk(body and S.field(view, body, "body"), false)
+        walk(body and syntaxreads.field(view, body, "body"), false)
 
         return found
     end
@@ -850,10 +894,10 @@ export function install(c: state.Checker): state.StatHandlers
             body.takenCaptures = captures
             return captures
         end
-        if #(S.field(view, clause, "names") or {}) == 0 then
+        if #(syntaxreads.field(view, clause, "names") or {}) == 0 then
             c.diag("NUPP2602", clause, "takes () moves nothing; name what the closure takes or drop the clause")
         end
-        for _, token in ipairs(S.field(view, clause, "names") or {}) do
+        for _, token in ipairs(syntaxreads.field(view, clause, "names") or {}) do
             if seen[token.text] then
                 c.diag("NUPP2602", token, ("closure capture %q is repeated"):format(token.text))
             else
@@ -869,7 +913,7 @@ export function install(c: state.Checker): state.StatHandlers
                         token,
                         (
                             "only an owner can be taken; %q is %s"
-                        ):format(token.text, valueType and T.tostring(valueType) or "unknown")
+                        ):format(token.text, valueType and types.tostring(valueType) or "unknown")
                     )
                 elseif #(valueType.cleanups or {}) == 0 then
                     c.diag(
@@ -909,8 +953,9 @@ export function install(c: state.Checker): state.StatHandlers
         end
         local captures, seen = {}, {}
         local clause = body.captureBorrows
-        local names = clause and (S.field(view, clause, "names") or S.field(view, clause, "params")) or {}
-        for _, token in ipairs(S.items(view, names)) do
+        local names = clause and (syntaxreads.field(view, clause, "names") or syntaxreads.field(view, clause, "params"))
+            or {}
+        for _, token in ipairs(syntaxreads.items(view, names)) do
             if seen[token.text] then
                 c.diag("NUPP2602", token, ("closure capture %q is repeated"):format(token.text))
             else
@@ -941,7 +986,7 @@ export function install(c: state.Checker): state.StatHandlers
         if not candidate or body.captureBorrows then
             return
         end
-        for _, source in ipairs(S.field(view, candidate, "params") or {}) do
+        for _, source in ipairs(syntaxreads.field(view, candidate, "params") or {}) do
             local entry = c.lookupEntry(source.text)
             local state = c.ownershipState(entry)
             if not state or not c.ownershipKind(state.t) then
@@ -950,16 +995,16 @@ export function install(c: state.Checker): state.StatHandlers
         end
         syntaxview.detach(c.view, body)
         body.captureBorrows = candidate
-        local inner = S.field(view, candidate, "type")
+        local inner = syntaxreads.field(view, candidate, "type")
         if inner then
-            if S.field(view, body, "rets") and S.field(view, body, "rets")[1] == candidate then
+            if syntaxreads.field(view, body, "rets") and syntaxreads.field(view, body, "rets")[1] == candidate then
                 body.rets[1] = inner
             end
-            local pack = S.field(view, body, "returnPack")
+            local pack = syntaxreads.field(view, body, "returnPack")
             if pack
-                and S.kind(view, pack) == "tpack"
-                and S.field(view, pack, "types")
-                and S.field(view, pack, "types")[1] == candidate
+                and syntaxreads.kind(view, pack) == "tpack"
+                and syntaxreads.field(view, pack, "types")
+                and syntaxreads.field(view, pack, "types")[1] == candidate
             then
                 syntaxview.detach(c.view, pack)
                 pack.types[1] = inner
@@ -978,10 +1023,10 @@ export function install(c: state.Checker): state.StatHandlers
     --- the returns cannot be summed up that way: a position some return leaves out is
     --- nil there, an expanding tail has no fixed width, and an owned or borrowed
     --- result carries obligations a literal never declared.
-    local function observedResultTypes(packs: {T.Pack}): {Type}?
+    local function observedResultTypes(packs: {types.Pack}): {Type}?
         local width: integer = 0
-        for _, pack in ipairs(S.items(view, packs)) do
-            if S.field(view, pack, "tail") or pack.alternatives then
+        for _, pack in ipairs(syntaxreads.items(view, packs)) do
+            if syntaxreads.field(view, pack, "tail") or pack.alternatives then
                 return nil
             end
             if #pack.head > width then
@@ -991,14 +1036,14 @@ export function install(c: state.Checker): state.StatHandlers
         local inferred: {Type} = {}
         for position = 1, width do
             local members: {Type} = {}
-            for _, pack in ipairs(S.items(view, packs)) do
-                local result = pack.head[position] or T.nil_
+            for _, pack in ipairs(syntaxreads.items(view, packs)) do
+                local result = pack.head[position] or types.nil_
                 if c.ownershipKind(result) then
                     return nil
                 end
                 members[#members + 1] = result
             end
-            inferred[position] = T.union(members)
+            inferred[position] = types.union(members)
         end
 
         return inferred
@@ -1007,30 +1052,31 @@ export function install(c: state.Checker): state.StatHandlers
     --- Whether control can reach the end of a function body: it does not end in a
     --- return, a call that never comes back, or a complete branch of those.
     local function fallsThrough(block): boolean
-        local stats = block and S.kind(view, block) == "block" and S.field(view, block, "stats") or {}
+        local stats = block and syntaxreads.kind(view, block) == "block" and syntaxreads.field(view, block, "stats")
+            or {}
         local last = stats[#stats]
         if not last then
             return true
         end
-        local kind = S.kind(view, last)
+        local kind = syntaxreads.kind(view, last)
         if kind == "returnStmt" then
             return false
         elseif kind == "callStmt" then
             return not c.alwaysExits(block)
         elseif kind == "ifStmt" then
-            if not S.field(view, last, "elseClause") then
+            if not syntaxreads.field(view, last, "elseClause") then
                 return true
             end
-            for _, clause in ipairs(S.field(view, last, "clauses") or {}) do
-                if fallsThrough(S.field(view, clause, "body")) then
+            for _, clause in ipairs(syntaxreads.field(view, last, "clauses") or {}) do
+                if fallsThrough(syntaxreads.field(view, clause, "body")) then
                     return true
                 end
             end
-            return fallsThrough(S.field(view, S.field(view, last, "elseClause"), "body"))
+            return fallsThrough(syntaxreads.field(view, syntaxreads.field(view, last, "elseClause"), "body"))
         elseif kind == "doStmt" then
-            return fallsThrough(S.field(view, last, "body"))
-        elseif kind == "pragmaStmt" and S.field(view, last, "stat") then
-            return fallsThrough({kind = "block", stats = {S.field(view, last, "stat")}})
+            return fallsThrough(syntaxreads.field(view, last, "body"))
+        elseif kind == "pragmaStmt" and syntaxreads.field(view, last, "stat") then
+            return fallsThrough({kind = "block", stats = {syntaxreads.field(view, last, "stat")}})
         end
 
         return true
@@ -1044,14 +1090,14 @@ export function install(c: state.Checker): state.StatHandlers
     ---
     --- @param report whether a clause that cannot hold is diagnosed here
     local function writtenPredicate(body: any, params: any, report: boolean): any
-        local first = S.field(view, body, "rets") and S.field(view, body, "rets")[1]
-        if not first or S.kind(view, first) ~= "tpredicate" then
+        local first = syntaxreads.field(view, body, "rets") and syntaxreads.field(view, body, "rets")[1]
+        if not first or syntaxreads.kind(view, first) ~= "tpredicate" then
             return nil
         end
-        local want = S.field(view, first, "param").text
+        local want = syntaxreads.field(view, first, "param").text
         local at
-        for j, p in ipairs(S.field(view, body, "params") or {}) do
-            if S.field(view, p, "name") and S.field(view, p, "name").text == want then
+        for j, p in ipairs(syntaxreads.field(view, body, "params") or {}) do
+            if syntaxreads.field(view, p, "name") and syntaxreads.field(view, p, "name").text == want then
                 at = j
             end
         end
@@ -1061,15 +1107,15 @@ export function install(c: state.Checker): state.StatHandlers
             end
             return nil
         end
-        local target = c.resolveType(S.field(view, first, "type"))
-        if isA(target, params[at]) or params[at] == T.any then
+        local target = c.resolveType(syntaxreads.field(view, first, "type"))
+        if isA(target, params[at]) or params[at] == types.any then
             return {param = at, type = target}
         end
         if report then
             c.diag(
                 "NUPP2110",
                 first,
-                ("%s cannot be a %s, so this predicate can never hold"):format(want, T.tostring(target))
+                ("%s cannot be a %s, so this predicate can never hold"):format(want, types.tostring(target))
             )
         end
 
@@ -1105,8 +1151,8 @@ export function install(c: state.Checker): state.StatHandlers
             borrowsSelf = true
         end
         local borrowClause: any = nil
-        for result, ret in ipairs(S.field(view, body, "rets") or {}) do
-            if S.kind(view, ret) == "tborrows" then
+        for result, ret in ipairs(syntaxreads.field(view, body, "rets") or {}) do
+            if syntaxreads.kind(view, ret) == "tborrows" then
                 if borrowClause then
                     if found.report and not found.shared then
                         c.diag("NUPP2621", ret, "multiple borrowed results must all name the same sources")
@@ -1122,7 +1168,7 @@ export function install(c: state.Checker): state.StatHandlers
         if borrowClause then
             local sources: {integer} = {}
             for _, sourceToken in ipairs(
-                S.field(view, borrowClause, "params") or {S.field(view, borrowClause, "param")}
+                syntaxreads.field(view, borrowClause, "params") or {syntaxreads.field(view, borrowClause, "param")}
             ) do
                 local want = sourceToken.text
                 local at
@@ -1131,7 +1177,7 @@ export function install(c: state.Checker): state.StatHandlers
                 if want == "self" and hasSelf then
                     borrowsSelf = true
                 else
-                    for j, name in ipairs(S.items(view, paramNames)) do
+                    for j, name in ipairs(syntaxreads.items(view, paramNames)) do
                         if name == want then
                             at = j
                         end
@@ -1164,15 +1210,15 @@ export function install(c: state.Checker): state.StatHandlers
             local slot = borrowsResult or 1
             for at = found.shared and 1 or slot, found.shared and #rets or slot do
                 if rets[at] and rets[at].tag ~= "affine" then
-                    rets[at] = T.borrowed(rawType(rets[at]))
+                    rets[at] = types.borrowed(rawType(rets[at]))
                 end
             end
         end
         if found.shared then
             borrowsResult = 0
         end
-        if S.field(view, body, "returnPack") and not retPack.alternatives then
-            retPack = T.pack(rets, S.field(view, retPack, "tail"), retPack.modes)
+        if syntaxreads.field(view, body, "returnPack") and not retPack.alternatives then
+            retPack = types.pack(rets, syntaxreads.field(view, retPack, "tail"), retPack.modes)
         end
 
         return borrowsParam, borrowsSelf, borrowsParams, borrowsResult, retPack
@@ -1181,12 +1227,12 @@ export function install(c: state.Checker): state.StatHandlers
     --- Whether a method's borrowed first result names no source, so it can only be
     --- its receiver's.
     local function elidesSelfBorrow(body: any, hasSelf: boolean, first: any): boolean
-        local rets = S.field(view, body, "rets")
+        local rets = syntaxreads.field(view, body, "rets")
 
         return hasSelf
             and first ~= nil
             and first.tag == "borrowed"
-            and not (rets and rets[1] and S.kind(view, rets[1]) == "tborrows")
+            and not (rets and rets[1] and syntaxreads.kind(view, rets[1]) == "tborrows")
     end
 
     -- Whether a body is one other modules call: a function the module exports, or one
@@ -1213,9 +1259,12 @@ export function install(c: state.Checker): state.StatHandlers
         -- A body checked again is checked as written: the statement binding
         -- its captures, which the first check added, is added back after.
         local bindingStat = body.captureBindingStat
-        if bindingStat and S.field(view, body, "body") then
-            syntaxview.detach(c.view, S.field(view, body, "body"))
-            for _, list in ipairs({S.field(view, S.field(view, body, "body"), "stats"), S.field(view, body, "body")}) do
+        if bindingStat and syntaxreads.field(view, body, "body") then
+            syntaxview.detach(c.view, syntaxreads.field(view, body, "body"))
+            for _, list in ipairs({
+                syntaxreads.field(view, syntaxreads.field(view, body, "body"), "stats"),
+                syntaxreads.field(view, body, "body")
+            }) do
                 if list[1] == bindingStat then
                     table.remove(list, 1)
                 end
@@ -1226,9 +1275,13 @@ export function install(c: state.Checker): state.StatHandlers
         -- parameter. It is still the receiver rather than an ordinary
         -- argument: bind that spelling to the owner type and leave it out of
         -- the function type that addSelf will extend below.
-        local explicitSelf = selfType and S.field(view, body, "params") and S.field(view, body, "params")[1]
+        local explicitSelf = selfType
+            and syntaxreads.field(view, body, "params")
+            and syntaxreads.field(view, body, "params")[1]
         if not (
-            explicitSelf and S.field(view, explicitSelf, "name") and S.field(view, explicitSelf, "name").text == "self"
+            explicitSelf
+            and syntaxreads.field(view, explicitSelf, "name")
+            and syntaxreads.field(view, explicitSelf, "name").text == "self"
         ) then
             explicitSelf = nil
         end
@@ -1254,7 +1307,6 @@ export function install(c: state.Checker): state.StatHandlers
         if expected then
             local expectedFunc = rawType(expected)
             if expectedFunc.tag == "func" then
-                local generics = require("nupp.compiler.types.generics")
                 expectedParams = generics.expectedParameters(expectedFunc, c.reductionControl)
                 expectedModes = generics.expectedParameterModes(expectedFunc, c.reductionControl)
             end
@@ -1273,31 +1325,31 @@ export function install(c: state.Checker): state.StatHandlers
         local enclosingBody = c.functionBody
         c.functionBody = body
         c.pushScope()
-        c.scope.completionScope = S.field(view, body, "body") or body
+        c.scope.completionScope = syntaxreads.field(view, body, "body") or body
         local captureContext = {body = body, allowed = {}}
-        for _, capture in ipairs(S.items(view, borrows)) do
-            captureContext.allowed[S.field(view, capture, "name")] = capture
+        for _, capture in ipairs(syntaxreads.items(view, borrows)) do
+            captureContext.allowed[syntaxreads.field(view, capture, "name")] = capture
         end
         c.closureCaptureStack[#c.closureCaptureStack + 1] = captureContext
         -- This body may run after the code around it has moved on, so a captured
         -- local that is assigned somewhere is seen as declared, not as the test
         -- outside proved it. One nothing assigns keeps its narrowing.
         local restoreCapturedNarrowing = c.facts.hideCapturedNarrowing(body)
-        if S.field(view, body, "generics") then
+        if syntaxreads.field(view, body, "generics") then
             typeParams, typeBounds, packParams, constParams, paramKinds = c.bindGenerics(
-                S.field(view, body, "generics"),
+                syntaxreads.field(view, body, "generics"),
                 "function"
             )
         end
-        for _, capture in ipairs(S.items(view, captures)) do
+        for _, capture in ipairs(syntaxreads.items(view, captures)) do
             c.bindVar(
-                S.field(view, capture, "name"),
-                S.field(view, capture, "type"),
+                syntaxreads.field(view, capture, "name"),
+                syntaxreads.field(view, capture, "type"),
                 true,
-                S.field(view, capture, "token"),
+                syntaxreads.field(view, capture, "token"),
                 "variable"
             )
-            local entry = c.scope.vars[S.field(view, capture, "name")]
+            local entry = c.scope.vars[syntaxreads.field(view, capture, "name")]
             if entry and capture.facts then
                 local facts = c.own.capabilityFacts(entry)
                 for key, value in pairs(capture.facts) do
@@ -1318,21 +1370,21 @@ export function install(c: state.Checker): state.StatHandlers
         body.takenCaptures = captures
         if selfType then
             local contract = receiverContract(c, body, selfType, explicitSelf)
-            local owner = T.withoutSelfContained(contract)
-            local receiverType = receiverMode == "takes" and T.affine(owner)
-                or (receiverMode == "borrows" or receiverMode == "exclusive") and T.borrowed(owner)
+            local owner = types.withoutSelfContained(contract)
+            local receiverType = receiverMode == "takes" and types.affine(owner)
+                or (receiverMode == "borrows" or receiverMode == "exclusive") and types.borrowed(owner)
                 or owner
             c.bindVar(
                 "self",
                 receiverType,
-                explicitSelf and S.field(view, explicitSelf, "type") ~= nil,
-                explicitSelf and S.field(view, explicitSelf, "name") or nil,
+                explicitSelf and syntaxreads.field(view, explicitSelf, "type") ~= nil,
+                explicitSelf and syntaxreads.field(view, explicitSelf, "name") or nil,
                 "parameter"
             )
             local selfEntry = c.scope.vars.self
             if selfEntry then
                 selfEntry.mutationSelf = true
-                if receiverMode == "takes" and not T.requiresSelfContained(contract) then
+                if receiverMode == "takes" and not types.requiresSelfContained(contract) then
                     c.own.capabilityFacts(selfEntry).inputDependencies = {selfEntry}
                 end
                 if receiverMode == "exclusive" then
@@ -1346,53 +1398,60 @@ export function install(c: state.Checker): state.StatHandlers
         -- former than the latter, and reading them by the type's index took each
         -- parameter's mode from the one before it: `takes` on the first real argument
         -- landed on the receiver, and the argument itself came in borrowing.
-        for sourceIndex, p in ipairs(S.field(view, body, "params")) do
+        for sourceIndex, p in ipairs(syntaxreads.field(view, body, "params")) do
             if p == explicitSelf then
                 -- The binding above carries the owner type. The generator
                 -- likewise removes this parameter when it emits `function
                 -- Owner:method(...)`.
             elseif p.namedVararg then
                 vararg = true
-                varargMode = S.field(view, p, "modeTok") and S.field(view, p, "modeTok").text or nil
-                varargModeToken = S.field(view, p, "modeTok")
-                if S.field(view, p, "modeTok") then
+                varargMode = syntaxreads.field(view, p, "modeTok") and syntaxreads.field(view, p, "modeTok").text or nil
+                varargModeToken = syntaxreads.field(view, p, "modeTok")
+                if syntaxreads.field(view, p, "modeTok") then
                     c.diag(
                         "NUPP2602",
-                        S.field(view, p, "modeTok"),
+                        syntaxreads.field(view, p, "modeTok"),
                         "an ownership-qualified typed vararg is unnamed and passes each original value directly"
                     )
                 end
-                if S.field(view, p, "type") then
-                    if S.kind(view, S.field(view, p, "type")) == "tpack" then
-                        local pack = c.resolvePack(S.field(view, p, "type"))
-                        paramPackTail = S.field(view, pack, "tail")
+                if syntaxreads.field(view, p, "type") then
+                    if syntaxreads.kind(view, syntaxreads.field(view, p, "type")) == "tpack" then
+                        local pack = c.resolvePack(syntaxreads.field(view, p, "type"))
+                        paramPackTail = syntaxreads.field(view, pack, "tail")
                     else
-                        varargType = c.resolveType(S.field(view, p, "type"))
+                        varargType = c.resolveType(syntaxreads.field(view, p, "type"))
                     end
                 end
-                c.bindVar(S.field(view, p, "name").text, T.table_, false, S.field(view, p, "name"), "parameter", true)
-            elseif S.field(view, p, "name") then
+                c.bindVar(
+                    syntaxreads.field(view, p, "name").text,
+                    types.table_,
+                    false,
+                    syntaxreads.field(view, p, "name"),
+                    "parameter",
+                    true
+                )
+            elseif syntaxreads.field(view, p, "name") then
                 local mode = inferredModes[sourceIndex] or "borrows"
                 local priorSuppression = c.suppressInherentOwner
-                if S.field(view, p, "type") and (mode == "borrows" or mode == "exclusive") then
+                if syntaxreads.field(view, p, "type") and (mode == "borrows" or mode == "exclusive") then
                     c.suppressInherentOwner = true
                 end
-                local pt = S.field(view, p, "constDomainTok") and T.functionConst
-                    or S.field(view, p, "type") and c.resolveType(S.field(view, p, "type"))
+                local pt = syntaxreads.field(view, p, "constDomainTok") and types.functionConst
+                    or syntaxreads.field(view, p, "type") and c.resolveType(syntaxreads.field(view, p, "type"))
                     or (expectedParams and expectedParams[#params + 1])
-                    or T.any
+                    or types.any
                 c.suppressInherentOwner = priorSuppression
-                if S.field(view, p, "type") then
-                    c.fixedWidth.storageOnly(S.field(view, p, "type"), pt, "a parameter")
+                if syntaxreads.field(view, p, "type") then
+                    c.fixedWidth.storageOnly(syntaxreads.field(view, p, "type"), pt, "a parameter")
                     -- Kept on the node the type was written at, so a later pass
                     -- reads what this resolved to rather than the spelling. The
                     -- AOT backend decided what a parameter was by matching the
                     -- written text, which an alias, a qualified name, or a
                     -- generic instantiation would have taken past it.
-                    S.field(view, p, "type").resolvedType = pt
+                    syntaxreads.field(view, p, "type").resolvedType = pt
                 end
                 params[#params + 1] = pt
-                paramNames[#params] = S.field(view, p, "name").text
+                paramNames[#params] = syntaxreads.field(view, p, "name").text
                 -- A literal written where a callable is expected adopts the mode the
                 -- slot asks for on any parameter it left bare, so `function(event)`
                 -- passed to a `function(borrows event: E)` slot is checked as a borrow
@@ -1404,9 +1463,9 @@ export function install(c: state.Checker): state.StatHandlers
                     mode = expectedMode
                 else
                     if not declaredModes[sourceIndex]
-                        and scopedCandidates[S.field(view, p, "name").text]
+                        and scopedCandidates[syntaxreads.field(view, p, "name").text]
                         and rawType(pt).tag == "func"
-                        and not mentionedInNestedFunction(body, S.field(view, p, "name").text)
+                        and not mentionedInNestedFunction(body, syntaxreads.field(view, p, "name").text)
                     then
                         mode = "scoped"
                     end
@@ -1431,18 +1490,18 @@ export function install(c: state.Checker): state.StatHandlers
                 -- Wrapping it in the terminal-less internal `takes` capability would
                 -- erase that identity and let a body return it as an owner with a
                 -- different cleanup function.
-                local inputType = T.withoutSelfContained(pt)
-                local bound = mode == "takes" and (inputType.tag == "affine" and inputType or T.affine(inputType))
-                    or (mode == "borrows" or mode == "exclusive") and T.borrowed(inputType)
+                local inputType = types.withoutSelfContained(pt)
+                local bound = mode == "takes" and (inputType.tag == "affine" and inputType or types.affine(inputType))
+                    or (mode == "borrows" or mode == "exclusive") and types.borrowed(inputType)
                     or inputType
                 local parameter = c.bindVar(
-                    S.field(view, p, "name").text,
+                    syntaxreads.field(view, p, "name").text,
                     bound,
-                    S.field(view, p, "type") ~= nil,
-                    S.field(view, p, "name"),
+                    syntaxreads.field(view, p, "type") ~= nil,
+                    syntaxreads.field(view, p, "name"),
                     "parameter"
                 )
-                if mode == "takes" and not T.requiresSelfContained(pt) then
+                if mode == "takes" and not types.requiresSelfContained(pt) then
                     c.own.capabilityFacts(parameter).inputDependencies = {parameter}
                 end
                 parameter.mutationParameter = #params
@@ -1452,52 +1511,61 @@ export function install(c: state.Checker): state.StatHandlers
                     -- The body owns the caller's sole view for this call. It may
                     -- forward that capability to another exclusive call, provided
                     -- no element/reference borrow derived from the parameter is live.
-                    c.own.capabilityFacts(c.scope.vars[S.field(view, p, "name").text]).exclusive = true
+                    c.own.capabilityFacts(c.scope.vars[syntaxreads.field(view, p, "name").text]).exclusive = true
                 end
             else
                 vararg = true
-                varargMode = S.field(view, p, "modeTok") and S.field(view, p, "modeTok").text or nil
-                varargModeToken = S.field(view, p, "modeTok")
-                if S.field(view, p, "type") then
-                    if S.kind(view, S.field(view, p, "type")) == "tpack" then
-                        local pack = c.resolvePack(S.field(view, p, "type"))
-                        paramPackTail = S.field(view, pack, "tail")
+                varargMode = syntaxreads.field(view, p, "modeTok") and syntaxreads.field(view, p, "modeTok").text or nil
+                varargModeToken = syntaxreads.field(view, p, "modeTok")
+                if syntaxreads.field(view, p, "type") then
+                    if syntaxreads.kind(view, syntaxreads.field(view, p, "type")) == "tpack" then
+                        local pack = c.resolvePack(syntaxreads.field(view, p, "type"))
+                        paramPackTail = syntaxreads.field(view, pack, "tail")
                     else
-                        varargType = c.resolveType(S.field(view, p, "type"))
+                        varargType = c.resolveType(syntaxreads.field(view, p, "type"))
                     end
                 end
             end
         end
         c.checkVarargMode(varargMode, varargModeToken, varargType, body)
-        local paramPack = T.pack(
+        local paramPack = types.pack(
             params,
             paramPackTail
             or (
                 vararg
-                and {kind = varargType and "homogeneous" or "unknown", type = varargType or T.any, mode = varargMode,}
+                and {
+                    kind = varargType and "homogeneous" or "unknown",
+                    type = varargType or types.any,
+                    mode = varargMode,
+                }
                 or nil
             ),
             paramModes
         )
         local annotated = nil
         local retPack
-        if S.field(view, body, "returnPack") then
-            retPack = c.resolvePack(S.field(view, body, "returnPack"))
+        if syntaxreads.field(view, body, "returnPack") then
+            retPack = c.resolvePack(syntaxreads.field(view, body, "returnPack"))
             annotated = {}
-            for j, resultT in ipairs(S.items(view, retPack.head)) do
+            for j, resultT in ipairs(syntaxreads.items(view, retPack.head)) do
                 annotated[j], rets[j] = resultT, resultT
                 c.fixedWidth.storageOnly(
-                    S.field(view, body, "rets") and S.field(view, body, "rets")[j] or S.field(view, body, "returnPack"),
+                    syntaxreads.field(view, body, "rets") and syntaxreads.field(view, body, "rets")[j]
+                    or syntaxreads.field(view, body, "returnPack"),
                     resultT,
                     "a function result"
                 )
             end
         else
-            rets[1] = T.any
-            retPack = T.pack({}, {kind = "unknown", type = T.any})
+            rets[1] = types.any
+            retPack = types.pack({}, {kind = "unknown", type = types.any})
         end
-        local yieldPack = S.field(view, body, "yieldPack") and c.resolvePack(S.field(view, body, "yieldPack")) or nil
-        local resumePack = S.field(view, body, "resumePack") and c.resolvePack(S.field(view, body, "resumePack")) or nil
+        local yieldPack = syntaxreads.field(view, body, "yieldPack")
+            and c.resolvePack(syntaxreads.field(view, body, "yieldPack"))
+            or nil
+        local resumePack = syntaxreads.field(view, body, "resumePack")
+            and c.resolvePack(syntaxreads.field(view, body, "resumePack"))
+            or nil
         -- A method returning a borrowed value without naming a source borrows its
         -- receiver: there is only one thing it could mean, and spelling it out on every
         -- container accessor is noise. The result stays explicitly a borrow, so a
@@ -1516,7 +1584,7 @@ export function install(c: state.Checker): state.StatHandlers
         -- The same normalization every other signature path uses, so a declaration says
         -- one thing whether it was read here, published while hoisting, or written as a
         -- function type. The helper leaves a slot that carries cleanups alone.
-        local normalized = T.pack(annotated or {}, nil)
+        local normalized = types.pack(annotated or {}, nil)
         for j, ret in ipairs(normalized.head or {}) do
             annotated[j], rets[j] = ret, ret
             if ret.tag == "affine" then
@@ -1527,7 +1595,7 @@ export function install(c: state.Checker): state.StatHandlers
                 ownedReturns[j] = rawType(ret)
             end
         end
-        for j, result in ipairs(S.field(view, body, "rets") or {}) do
+        for j, result in ipairs(syntaxreads.field(view, body, "rets") or {}) do
             if result.kind == "tpreserves" and annotated and annotated[j] then
                 ownsAResult = true
                 ownedReturns[j] = rawType(annotated[j])
@@ -1540,23 +1608,23 @@ export function install(c: state.Checker): state.StatHandlers
         -- the same signature written as a function type returns the union. Neither
         -- adjustment applies to a union anyway: both reach through `annotated[1]`,
         -- which a union leaves nil.
-        if S.field(view, body, "returnPack") and not retPack.alternatives then
-            retPack = T.pack(rets, S.field(view, retPack, "tail"), retPack.modes)
+        if syntaxreads.field(view, body, "returnPack") and not retPack.alternatives then
+            retPack = types.pack(rets, syntaxreads.field(view, retPack, "tail"), retPack.modes)
         end
         c.retStack[#c.retStack + 1] = annotated or false
-        c.retPackStack[#c.retPackStack + 1] = S.field(view, body, "returnPack") and retPack or false
+        c.retPackStack[#c.retPackStack + 1] = syntaxreads.field(view, body, "returnPack") and retPack or false
         -- A local function statement with a plain declared signature: the
         -- statements below may call it, and see this signature when they do.
-        const equalities, equalityGroups = typeEqualities.resolve(c, S.field(view, body, "equalities"))
+        const equalities, equalityGroups = typeequalities.resolve(c, syntaxreads.field(view, body, "equalities"))
         local selfBinding: any = (body as any).selfBinding
         if selfBinding ~= nil
-            and S.field(view, body, "returnPack")
-            and not S.field(view, retPack, "tail")
+            and syntaxreads.field(view, body, "returnPack")
+            and not syntaxreads.field(view, retPack, "tail")
             and not retPack.alternatives
         then
-            local provisional = T.func(params, rets, vararg, nil, nil, nil, nil, nil, nil, nil, nil, varargType)
+            local provisional = types.func(params, rets, vararg, nil, nil, nil, nil, nil, nil, nil, nil, varargType)
             if equalities ~= nil then
-                provisional = T.funcWith(provisional as T.Func, {
+                provisional = types.funcWith(provisional as types.Func, {
                     typeParams = typeParams,
                     typeBounds = typeBounds,
                     equalities = equalities,
@@ -1572,23 +1640,25 @@ export function install(c: state.Checker): state.StatHandlers
         -- binder -- is bound by the body rather than left `any`, and a result the slot
         -- fixes is checked against what the body produces. Any other unannotated
         -- function keeps its documented `any` results.
-        local observedReturns = not S.field(view, body, "returnPack") and expected ~= nil and {} or false
+        local observedReturns = not syntaxreads.field(view, body, "returnPack") and expected ~= nil and {} or false
         c.observedReturnStack[#c.observedReturnStack + 1] = observedReturns
-        c.varargPackStack[#c.varargPackStack + 1] = vararg and T.pack({}, S.field(view, paramPack, "tail")) or false
+        c.varargPackStack[#c.varargPackStack + 1] = vararg
+            and types.pack({}, syntaxreads.field(view, paramPack, "tail"))
+            or false
         c.yieldPackStack[#c.yieldPackStack + 1] = yieldPack or false
         c.resumePackStack[#c.resumePackStack + 1] = resumePack or false
         local protocolContext = {yieldPacks = {}, resumePacks = {}}
         c.protocolStack[#c.protocolStack + 1] = protocolContext
         c.ownReturnStack[#c.ownReturnStack + 1] = ownsAResult and ownedReturns or false
         local declaredBorrow, declaredBorrowResult = nil, nil
-        for result, ret in ipairs(S.field(view, body, "rets") or {}) do
-            if S.kind(view, ret) == "tborrows" and not declaredBorrow then
+        for result, ret in ipairs(syntaxreads.field(view, body, "rets") or {}) do
+            if syntaxreads.kind(view, ret) == "tborrows" and not declaredBorrow then
                 declaredBorrow, declaredBorrowResult = ret, result
             end
         end
-        local sharedBorrow = S.field(view, retPack, "tail") == nil
+        local sharedBorrow = syntaxreads.field(view, retPack, "tail") == nil
             and not retPack.alternatives
-            and borrowResults.shared(view, S.field(view, body, "rets"))
+            and borrowresults.shared(view, syntaxreads.field(view, body, "rets"))
         if sharedBorrow then
             declaredBorrowResult = 0
         end
@@ -1629,7 +1699,8 @@ export function install(c: state.Checker): state.StatHandlers
                     c.diag("NUPP2621", declaredBorrow, "only one result may declare a borrow")
                 elseif declaredBorrow then
                     for _, token in ipairs(
-                        S.field(view, declaredBorrow, "params") or {S.field(view, declaredBorrow, "param")}
+                        syntaxreads.field(view, declaredBorrow, "params")
+                        or {syntaxreads.field(view, declaredBorrow, "param")}
                     ) do
                         source(token.text)
                     end
@@ -1645,11 +1716,11 @@ export function install(c: state.Checker): state.StatHandlers
         if selfType and receiverMode == "takes" then
             resource, root = selfType, "self"
         else
-            for j, p in ipairs(S.field(view, body, "params") or {}) do
+            for j, p in ipairs(syntaxreads.field(view, body, "params") or {}) do
                 -- A bare `self` stands in the source and not in the function's type.
                 local position = j - (explicitSelf and 1 or 0)
-                if p ~= explicitSelf and S.field(view, p, "name") and paramModes[position] == "takes" then
-                    resource, root = params[position], S.field(view, p, "name").text
+                if p ~= explicitSelf and syntaxreads.field(view, p, "name") and paramModes[position] == "takes" then
+                    resource, root = params[position], syntaxreads.field(view, p, "name").text
                     break
                 end
             end
@@ -1659,7 +1730,7 @@ export function install(c: state.Checker): state.StatHandlers
         local affineFields = resource and resource.tag == "nominal" and resource.affineFields or nil
         if affineFields and #affineFields > 0 then
             local owned = {}
-            for _, field in ipairs(S.items(view, affineFields)) do
+            for _, field in ipairs(syntaxreads.items(view, affineFields)) do
                 owned[field] = true
             end
             consumingContext = {root = root, allowed = owned, done = {}}
@@ -1682,9 +1753,9 @@ export function install(c: state.Checker): state.StatHandlers
             and (consumingState.t.cleanups or {})[1]
             or nil
         local definesTerminal = consumingTerminal
-            and S.kind(view, consumingTerminal) == "method"
+            and syntaxreads.kind(view, consumingTerminal) == "method"
             and body.definedMember ~= nil
-            and S.field(view, consumingTerminal, "name") == body.definedMember
+            and syntaxreads.field(view, consumingTerminal, "name") == body.definedMember
         if consumingTerminal and not consumingContext and not definesTerminal then
             consumingState.auditedConsumer = true
             body.consumingEntry = consumingEntry
@@ -1707,10 +1778,10 @@ export function install(c: state.Checker): state.StatHandlers
                 return
             end
             local cleanups = (t as any).cleanups
-            for _, cleanup in ipairs(S.items(view, cleanups)) do
-                if S.kind(view, cleanup) == "method"
+            for _, cleanup in ipairs(syntaxreads.items(view, cleanups)) do
+                if syntaxreads.kind(view, cleanup) == "method"
                     and body.definedMember ~= nil
-                    and S.field(view, cleanup, "name") == body.definedMember
+                    and syntaxreads.field(view, cleanup, "name") == body.definedMember
                 then
                     return
                 end
@@ -1755,25 +1826,25 @@ export function install(c: state.Checker): state.StatHandlers
         end
 
         if selfType and receiverMode == "exclusive" then
-            lends("self", explicitSelf and S.field(view, explicitSelf, "name") or nil)
+            lends("self", explicitSelf and syntaxreads.field(view, explicitSelf, "name") or nil)
         end
         if selfType and receiverMode == "takes" then
-            holds("self", explicitSelf and S.field(view, explicitSelf, "name") or nil)
+            holds("self", explicitSelf and syntaxreads.field(view, explicitSelf, "name") or nil)
         end
-        for index, p in ipairs(S.field(view, body, "params") or {}) do
+        for index, p in ipairs(syntaxreads.field(view, body, "params") or {}) do
             local position = index - (explicitSelf and 1 or 0)
             if p ~= explicitSelf
-                and S.field(view, p, "name")
+                and syntaxreads.field(view, p, "name")
                 and not p.namedVararg
                 and paramModes[position] == "takes"
             then
-                holds(S.field(view, p, "name").text, S.field(view, p, "name"))
+                holds(syntaxreads.field(view, p, "name").text, syntaxreads.field(view, p, "name"))
             elseif p ~= explicitSelf
-                and S.field(view, p, "name")
+                and syntaxreads.field(view, p, "name")
                 and not p.namedVararg
                 and paramModes[position] == "exclusive"
             then
-                lends(S.field(view, p, "name").text, S.field(view, p, "name"))
+                lends(syntaxreads.field(view, p, "name").text, syntaxreads.field(view, p, "name"))
             end
         end
         c.constructorFieldStack[#c.constructorFieldStack + 1] = body.constructorOwner
@@ -1783,13 +1854,13 @@ export function install(c: state.Checker): state.StatHandlers
         body.partitionReturnSeen = {}
         if equalityGroups ~= nil then
             const scope = relations.assume(equalityGroups)
-            const ok, problem = pcall(c.checkBlock, S.field(view, body, "body"), true)
+            const ok, problem = pcall(c.checkBlock, syntaxreads.field(view, body, "body"), true)
             relations.restore(scope)
             if not ok then
                 error(problem, 0)
             end
         else
-            c.checkBlock(S.field(view, body, "body"), true) -- scope already pushed
+            c.checkBlock(syntaxreads.field(view, body, "body"), true) -- scope already pushed
         end
         restoreCapturedNarrowing()
         -- Running off the end returns nothing, which a declared result has to admit the
@@ -1798,17 +1869,17 @@ export function install(c: state.Checker): state.StatHandlers
         -- empty body is a stub, the way a LuaCATS library spells a signature, not a
         -- body that forgot to return.
         local stub = c.declarationFile
-            and S.field(view, body, "body") ~= nil
-            and #(S.field(view, S.field(view, body, "body"), "stats") or {}) == 0
+            and syntaxreads.field(view, body, "body") ~= nil
+            and #(syntaxreads.field(view, syntaxreads.field(view, body, "body"), "stats") or {}) == 0
         if annotated
             and #annotated > 0
             and not body.constructorOwner
             and not stub
-            and c.fallsThrough(S.field(view, body, "body"))
+            and c.fallsThrough(syntaxreads.field(view, body, "body"))
         then
             local missing = nil
-            for j, resultT in ipairs(S.items(view, annotated)) do
-                if not isA(T.nil_, resultT) then
+            for j, resultT in ipairs(syntaxreads.items(view, annotated)) do
+                if not isA(types.nil_, resultT) then
                     missing = j
                     break
                 end
@@ -1818,16 +1889,16 @@ export function install(c: state.Checker): state.StatHandlers
                 local endTok = last and cst.isToken(last) and last.text == "end" and last or nil
                 c.diag(
                     "NUPP2002",
-                    endTok or S.field(view, body, "body") or body,
+                    endTok or syntaxreads.field(view, body, "body") or body,
                     (
                         "control reaches the end of the function without returning result %d: %s"
-                    ):format(missing, T.tostring(annotated[missing]))
+                    ):format(missing, types.tostring(annotated[missing]))
                 )
             end
         end
         c.constructorFieldStack[#c.constructorFieldStack] = nil
         c.closureCaptureStack[#c.closureCaptureStack] = nil
-        if #captures > 0 and S.field(view, body, "body") then
+        if #captures > 0 and syntaxreads.field(view, body, "body") then
             -- A function checked again (an argument a call checks against
             -- each overload, or again with its expected type) takes its
             -- captures anew, so the binding statement made the first time
@@ -1837,36 +1908,38 @@ export function install(c: state.Checker): state.StatHandlers
                 captureStat = {kind = "localStmt", syntheticCapture = true}
                 body.captureBindingStat = captureStat
             end
-            syntaxview.detach(c.view, S.field(view, body, "body"))
-            if S.field(view, S.field(view, body, "body"), "stats")[1] ~= captureStat then
+            syntaxview.detach(c.view, syntaxreads.field(view, body, "body"))
+            if syntaxreads.field(view, syntaxreads.field(view, body, "body"), "stats")[1] ~= captureStat then
                 table.insert(body.body.stats, 1, captureStat)
             end
-            if S.field(view, body, "body")[1] ~= captureStat then
+            if syntaxreads.field(view, body, "body")[1] ~= captureStat then
                 table.insert(body.body, 1, captureStat)
             end
-            local previous = S.field(view, captureStat, "exprs") or {}
+            local previous = syntaxreads.field(view, captureStat, "exprs") or {}
             captureStat.names = {}
             captureStat.types = {}
             captureStat.exprs = {}
             captureStat.automaticOwners = {}
-            for j, capture in ipairs(S.items(view, captures)) do
+            for j, capture in ipairs(syntaxreads.items(view, captures)) do
                 local value: any = previous[j]
-                if not (value and S.field(view, value, "token") == S.field(view, capture, "token")) then
+                if not (
+                    value and syntaxreads.field(view, value, "token") == syntaxreads.field(view, capture, "token")
+                ) then
                     value = {
                         kind = "name",
-                        token = S.field(view, capture, "token"),
+                        token = syntaxreads.field(view, capture, "token"),
                         captureValue = true,
-                        S.field(view, capture, "token")
+                        syntaxreads.field(view, capture, "token")
                     }
                 end
-                captureStat.names[j] = S.field(view, capture, "token")
+                captureStat.names[j] = syntaxreads.field(view, capture, "token")
                 captureStat.exprs[j] = value
                 captureStat.automaticOwners[j] = capture.automaticOwner
                 if capture.automaticOwner then
                     capture.automaticOwner.stat = captureStat
                     capture.automaticOwner.index = j
                     capture.automaticOwner.expr = value
-                    capture.automaticOwner.type = S.field(view, capture, "type")
+                    capture.automaticOwner.type = syntaxreads.field(view, capture, "type")
                 end
             end
         end
@@ -1875,70 +1948,75 @@ export function install(c: state.Checker): state.StatHandlers
         -- pack, or as the expanding argument of a callable accepting the same symbolic
         -- tail. Any other use can duplicate or silently drop an owner at an
         -- instantiation the generic body cannot see yet.
-        if paramPackTail and S.kind(view, paramPackTail) == "generic" then
+        if paramPackTail and syntaxreads.kind(view, paramPackTail) == "generic" then
             local uses, transfers = 0, 0
             local transferred = {}
 
             local function isVararg(node)
-                return node and not cst.isToken(node) and S.kind(view, node) == "vararg"
+                return node and not cst.isToken(node) and syntaxreads.kind(view, node) == "vararg"
             end
 
             local function walk(node)
                 if not node or cst.isToken(node) then
                     return
                 end
-                if S.kind(view, node) == "funcbody" or S.kind(view, node) == "shortfn" then
+                if syntaxreads.kind(view, node) == "funcbody" or syntaxreads.kind(view, node) == "shortfn" then
                     return
                 end
                 body.packFaults = body.packFaults or faults(view, node)
-                if S.kind(view, node) == "vararg" then
+                if syntaxreads.kind(view, node) == "vararg" then
                     uses = uses + 1
                     return
-                elseif S.kind(view, node) == "returnStmt" then
+                elseif syntaxreads.kind(view, node) == "returnStmt" then
                     local on = handsPackOn(view, node)
                     node.handsPackOn = on ~= nil
                     if on ~= nil and on ~= node then
                         body.packCall = on
                     end
-                    local exprs = S.field(view, node, "exprs") or {}
+                    local exprs = syntaxreads.field(view, node, "exprs") or {}
                     local last = exprs[#exprs]
                     if isVararg(last)
-                        and S.field(view, retPack, "tail")
-                        and S.kind(view, S.field(view, retPack, "tail")) == "generic"
-                        and S.field(view, S.field(view, retPack, "tail"), "var") == S.field(view, paramPackTail, "var")
+                        and syntaxreads.field(view, retPack, "tail")
+                        and syntaxreads.kind(view, syntaxreads.field(view, retPack, "tail")) == "generic"
+                        and syntaxreads.field(
+                            view,
+                            syntaxreads.field(view, retPack, "tail"),
+                            "var"
+                        ) == syntaxreads.field(view, paramPackTail, "var")
                     then
                         transfers = transfers + 1
                         transferred[last] = true
                     end
-                elseif S.kind(view, node) == "call"
-                    or S.kind(view, node) == "methodCall"
-                    or S.kind(view, node) == "safeCall"
+                elseif syntaxreads.kind(view, node) == "call"
+                    or syntaxreads.kind(view, node) == "methodCall"
+                    or syntaxreads.kind(view, node) == "safeCall"
                 then
-                    local args = S.field(view, node, "args") and S.field(view, S.field(view, node, "args"), "exprs")
+                    local args = syntaxreads.field(view, node, "args")
+                        and syntaxreads.field(view, syntaxreads.field(view, node, "args"), "exprs")
                         or {}
                     local last = args[#args]
                     local signature = node.signatureType
                     local tail = signature
                         and signature.tag == "func"
-                        and S.field(view, S.field(view, signature, "paramPack"), "tail")
+                        and syntaxreads.field(view, syntaxreads.field(view, signature, "paramPack"), "tail")
                         or nil
                     if isVararg(last)
                         and tail
-                        and S.kind(view, tail) == "generic"
-                        and S.field(view, tail, "var") == S.field(view, paramPackTail, "var")
+                        and syntaxreads.kind(view, tail) == "generic"
+                        and syntaxreads.field(view, tail, "var") == syntaxreads.field(view, paramPackTail, "var")
                     then
                         transfers = transfers + 1
                         transferred[last] = true
                     end
                 end
-                for _, child in ipairs(S.items(view, node)) do
+                for _, child in ipairs(syntaxreads.items(view, node)) do
                     if not cst.isToken(child) and not transferred[child] then
                         walk(child)
                     end
                 end
             end
 
-            walk(S.field(view, body, "body"))
+            walk(syntaxreads.field(view, body, "body"))
             if uses ~= 0 or transfers ~= 1 then
                 c.diag(
                     "NUPP2605",
@@ -1957,10 +2035,10 @@ export function install(c: state.Checker): state.StatHandlers
             if terminal
                 and body.consumingEntry
                 and not terminal.moved
-                and fallsThrough(S.field(view, body, "body"))
+                and fallsThrough(syntaxreads.field(view, body, "body"))
             then
                 local declared = body.consumingEntry.definition
-                    and S.field(view, body.consumingEntry.definition, "token")
+                    and syntaxreads.field(view, body.consumingEntry.definition, "token")
                     or body
                 c.diag(
                     "NUPP2603",
@@ -2002,11 +2080,11 @@ export function install(c: state.Checker): state.StatHandlers
             local inferred = observedResultTypes(observedReturns)
             if inferred then
                 rets = inferred
-                retPack = T.pack(inferred)
+                retPack = types.pack(inferred)
             end
         end
         if not yieldPack and #protocolContext.yieldPacks > 0 then
-            yieldPack = T.packUnion(protocolContext.yieldPacks)
+            yieldPack = types.packUnion(protocolContext.yieldPacks)
             if published(body.publishedBy) then
                 -- Its callers are checked against what is written here, whether or not
                 -- this body has been checked yet, so what it yields is not the body's
@@ -2014,41 +2092,41 @@ export function install(c: state.Checker): state.StatHandlers
                 c.diag(
                     "NUPP2163",
                     body,
-                    ("this function yields %s, which its signature does not say"):format(T.tostringPack(yieldPack)),
+                    ("this function yields %s, which its signature does not say"):format(types.tostringPack(yieldPack)),
                     nil,
                     {help = "write yields(...) and resumes(...) after its parameters"}
                 )
             end
         end
         if not resumePack and yieldPack then
-            resumePack = T.pack({}, {kind = "unknown", type = T.any})
+            resumePack = types.pack({}, {kind = "unknown", type = types.any})
             -- Resumption is an input: it must satisfy every suspended callee,
             -- whereas yielded outputs are the union of what any callee produces.
-            for _, required in ipairs(S.items(view, protocolContext.resumePacks)) do
+            for _, required in ipairs(syntaxreads.items(view, protocolContext.resumePacks)) do
                 local alternatives = {}
                 for _, left in ipairs(resumePack.alternatives or {resumePack}) do
                     for _, right in ipairs(required.alternatives or {required}) do
-                        local symbolic = S.field(view, left, "tail")
-                            and S.kind(view, S.field(view, left, "tail")) ~= "unknown"
-                            and S.kind(view, S.field(view, left, "tail")) ~= "homogeneous"
-                            or S.field(view, right, "tail")
-                            and S.kind(view, S.field(view, right, "tail")) ~= "unknown"
-                            and S.kind(view, S.field(view, right, "tail")) ~= "homogeneous"
+                        local symbolic = syntaxreads.field(view, left, "tail")
+                            and syntaxreads.kind(view, syntaxreads.field(view, left, "tail")) ~= "unknown"
+                            and syntaxreads.kind(view, syntaxreads.field(view, left, "tail")) ~= "homogeneous"
+                            or syntaxreads.field(view, right, "tail")
+                            and syntaxreads.kind(view, syntaxreads.field(view, right, "tail")) ~= "unknown"
+                            and syntaxreads.kind(view, syntaxreads.field(view, right, "tail")) ~= "homogeneous"
                         local leftOpen = #left.head == 0
-                            and S.field(view, left, "tail")
-                            and S.kind(view, S.field(view, left, "tail")) == "unknown"
+                            and syntaxreads.field(view, left, "tail")
+                            and syntaxreads.kind(view, syntaxreads.field(view, left, "tail")) == "unknown"
                         local rightOpen = #right.head == 0
-                            and S.field(view, right, "tail")
-                            and S.kind(view, S.field(view, right, "tail")) == "unknown"
-                        local sameGeneric = S.field(view, left, "tail")
-                            and S.field(view, right, "tail")
-                            and S.kind(view, S.field(view, left, "tail")) == "generic"
-                            and S.kind(view, S.field(view, right, "tail")) == "generic"
-                            and S.field(
+                            and syntaxreads.field(view, right, "tail")
+                            and syntaxreads.kind(view, syntaxreads.field(view, right, "tail")) == "unknown"
+                        local sameGeneric = syntaxreads.field(view, left, "tail")
+                            and syntaxreads.field(view, right, "tail")
+                            and syntaxreads.kind(view, syntaxreads.field(view, left, "tail")) == "generic"
+                            and syntaxreads.kind(view, syntaxreads.field(view, right, "tail")) == "generic"
+                            and syntaxreads.field(
                                 view,
-                                S.field(view, left, "tail"),
+                                syntaxreads.field(view, left, "tail"),
                                 "var"
-                            ) == S.field(view, S.field(view, right, "tail"), "var")
+                            ) == syntaxreads.field(view, syntaxreads.field(view, right, "tail"), "var")
                             and #left.head == #right.head
                         -- Independent symbolic tails cannot be represented by a
                         -- single pack. Keep only combinations whose tail is known
@@ -2057,34 +2135,37 @@ export function install(c: state.Checker): state.StatHandlers
                         if not symbolic or left.id == right.id or leftOpen or rightOpen or sameGeneric then
                             local head = {}
                             for j = 1, math.max(#left.head, #right.head) do
-                                head[j] = T.intersection({T.packAt(left, j) or T.any, T.packAt(right, j) or T.any})
+                                head[j] = types.intersection({
+                                    types.packAt(left, j) or types.any,
+                                    types.packAt(right, j) or types.any
+                                })
                             end
-                            local tail = S.field(view, left, "tail") or S.field(view, right, "tail")
-                            if S.field(view, left, "tail")
-                                and S.field(view, right, "tail")
-                                and S.kind(view, S.field(view, left, "tail")) == "homogeneous"
-                                and S.kind(view, S.field(view, right, "tail")) == "homogeneous"
+                            local tail = syntaxreads.field(view, left, "tail") or syntaxreads.field(view, right, "tail")
+                            if syntaxreads.field(view, left, "tail")
+                                and syntaxreads.field(view, right, "tail")
+                                and syntaxreads.kind(view, syntaxreads.field(view, left, "tail")) == "homogeneous"
+                                and syntaxreads.kind(view, syntaxreads.field(view, right, "tail")) == "homogeneous"
                             then
                                 tail = {
                                     kind = "homogeneous",
-                                    type = T.intersection({
-                                        S.field(view, S.field(view, left, "tail"), "type"),
-                                        S.field(view, S.field(view, right, "tail"), "type")
+                                    type = types.intersection({
+                                        syntaxreads.field(view, syntaxreads.field(view, left, "tail"), "type"),
+                                        syntaxreads.field(view, syntaxreads.field(view, right, "tail"), "type")
                                     })
                                 }
-                            elseif S.field(view, right, "tail")
+                            elseif syntaxreads.field(view, right, "tail")
                                 and (
-                                    not S.field(view, left, "tail")
-                                    or S.kind(view, S.field(view, left, "tail")) == "unknown"
+                                    not syntaxreads.field(view, left, "tail")
+                                    or syntaxreads.kind(view, syntaxreads.field(view, left, "tail")) == "unknown"
                                 )
                             then
-                                tail = S.field(view, right, "tail")
-                            elseif S.field(view, left, "tail")
-                                and S.kind(view, S.field(view, left, "tail")) == "unknown"
+                                tail = syntaxreads.field(view, right, "tail")
+                            elseif syntaxreads.field(view, left, "tail")
+                                and syntaxreads.kind(view, syntaxreads.field(view, left, "tail")) == "unknown"
                             then
-                                tail = S.field(view, right, "tail")
+                                tail = syntaxreads.field(view, right, "tail")
                             end
-                            alternatives[#alternatives + 1] = T.pack(head, tail)
+                            alternatives[#alternatives + 1] = types.pack(head, tail)
                         end
                     end
                 end
@@ -2094,7 +2175,7 @@ export function install(c: state.Checker): state.StatHandlers
                     })
                     break
                 end
-                resumePack = T.packUnion(alternatives)
+                resumePack = types.packUnion(alternatives)
             end
         end
         -- A body that only ever raises never comes back, whether or not its return type
@@ -2103,8 +2184,8 @@ export function install(c: state.Checker): state.StatHandlers
         -- additionally forces the claim where the checker cannot see through a loop
         -- that never ends or a call it has no type for; a `return` the checker can see
         -- is caught the ordinary way, as a value that does not fit `never`.
-        local noreturn = c.alwaysRaises(S.field(view, body, "body"))
-            and not c.returnsSomewhere(S.field(view, body, "body"))
+        local noreturn = c.alwaysRaises(syntaxreads.field(view, body, "body"))
+            and not c.returnsSomewhere(syntaxreads.field(view, body, "body"))
         local predicate = writtenPredicate(body, params, true)
         local borrowsParam, borrowsSelf, borrowsParams, borrowsResult
         borrowsParam, borrowsSelf, borrowsParams, borrowsResult, retPack = writtenBorrows(
@@ -2139,7 +2220,7 @@ export function install(c: state.Checker): state.StatHandlers
         -- spell `preserves value`, since callable assignment keeps relations exactly.
         -- One the literal spelled is still its own and is still compared.
         if preservesResults and expectedSignature and expectedSignature.tag == "func" then
-            local wanted = (expectedSignature as T.Func).preservesResults or {}
+            local wanted = (expectedSignature as types.Func).preservesResults or {}
             local conformed = {}
             for result, source in pairs(preservesResults) do
                 if (explicitPreserves and explicitPreserves[result]) or wanted[result] == source then
@@ -2148,7 +2229,7 @@ export function install(c: state.Checker): state.StatHandlers
             end
             preservesResults = next(conformed) and conformed or nil
         end
-        local callable = T.func(
+        local callable = types.func(
             params,
             rets,
             vararg,
@@ -2179,7 +2260,7 @@ export function install(c: state.Checker): state.StatHandlers
             nil,
             borrowsResult,
             equalities
-        ) as T.Func
+        ) as types.Func
         -- Published on the checked body for consumers that need the exact
         -- resolved signature rather than the type spellings which produced it.
         -- In particular, AOT lowering reads the instantiated parameter and
@@ -2187,7 +2268,7 @@ export function install(c: state.Checker): state.StatHandlers
         -- aliases and inferred modes therefore cannot drift from checking.
         body.signatureType = callable
         if #captures > 0 then
-            return T.affine(callable, {T.closureCleanup()})
+            return types.affine(callable, {types.closureCleanup()})
         end
 
         return callable
@@ -2204,17 +2285,22 @@ export function install(c: state.Checker): state.StatHandlers
         local params, modes, paramNames = {}, {}, {}
         local inferredModes, declaredModes = inferredParameterModes(body or {})
         local scopedCandidates = scopedCallbackParameters(body or {}, false)
-        local explicitSelf = selfType and body and S.field(view, body, "params") and S.field(view, body, "params")[1]
+        local explicitSelf = selfType
+            and body
+            and syntaxreads.field(view, body, "params")
+            and syntaxreads.field(view, body, "params")[1]
         if not (
-            explicitSelf and S.field(view, explicitSelf, "name") and S.field(view, explicitSelf, "name").text == "self"
+            explicitSelf
+            and syntaxreads.field(view, explicitSelf, "name")
+            and syntaxreads.field(view, explicitSelf, "name").text == "self"
         ) then
             explicitSelf = nil
         end
         local typeParams, typeBounds, packParams, constParams, paramKinds
         c.pushScope()
-        if body and S.field(view, body, "generics") then
+        if body and syntaxreads.field(view, body, "generics") then
             typeParams, typeBounds, packParams, constParams, paramKinds = c.bindGenerics(
-                S.field(view, body, "generics"),
+                syntaxreads.field(view, body, "generics"),
                 "function"
             )
         end
@@ -2232,23 +2318,23 @@ export function install(c: state.Checker): state.StatHandlers
         local paramPackTail = nil
         local varargMode: any = nil
         local vararg = body and body.varargs or false
-        for sourceIndex, p in ipairs(body and S.field(view, body, "params") or {}) do
+        for sourceIndex, p in ipairs(body and syntaxreads.field(view, body, "params") or {}) do
             if p == explicitSelf then
                 -- The receiver added above is the leading `self` spelling.
-            elseif S.field(view, p, "name") and not p.namedVararg then
+            elseif syntaxreads.field(view, p, "name") and not p.namedVararg then
                 local mode = inferredModes[sourceIndex] or "borrows"
                 local priorSuppression = c.suppressInherentOwner
-                if S.field(view, p, "type") and (mode == "borrows" or mode == "exclusive") then
+                if syntaxreads.field(view, p, "type") and (mode == "borrows" or mode == "exclusive") then
                     c.suppressInherentOwner = true
                 end
-                local pt = S.field(view, p, "constDomainTok") and T.functionConst
-                    or S.field(view, p, "type") and c.resolveType(S.field(view, p, "type"))
-                    or T.any
+                local pt = syntaxreads.field(view, p, "constDomainTok") and types.functionConst
+                    or syntaxreads.field(view, p, "type") and c.resolveType(syntaxreads.field(view, p, "type"))
+                    or types.any
                 c.suppressInherentOwner = priorSuppression
                 if not declaredModes[sourceIndex]
-                    and scopedCandidates[S.field(view, p, "name").text]
+                    and scopedCandidates[syntaxreads.field(view, p, "name").text]
                     and rawType(pt).tag == "func"
-                    and not mentionedInNestedFunction(body, S.field(view, p, "name").text)
+                    and not mentionedInNestedFunction(body, syntaxreads.field(view, p, "name").text)
                 then
                     mode = "scoped"
                 end
@@ -2261,51 +2347,59 @@ export function install(c: state.Checker): state.StatHandlers
                 end
                 params[#params + 1] = pt
                 modes[#modes + 1] = mode
-                paramNames[#params] = S.field(view, p, "name").text
+                paramNames[#params] = syntaxreads.field(view, p, "name").text
             else
                 -- `...` and `...rest`, with or without an element annotation
                 vararg = true
-                varargMode = S.field(view, p, "modeTok") and S.field(view, p, "modeTok").text or nil
-                if S.field(view, p, "type") then
-                    if S.kind(view, S.field(view, p, "type")) == "tpack" then
-                        local pack = c.resolvePack(S.field(view, p, "type"))
-                        paramPackTail = S.field(view, pack, "tail")
+                varargMode = syntaxreads.field(view, p, "modeTok") and syntaxreads.field(view, p, "modeTok").text or nil
+                if syntaxreads.field(view, p, "type") then
+                    if syntaxreads.kind(view, syntaxreads.field(view, p, "type")) == "tpack" then
+                        local pack = c.resolvePack(syntaxreads.field(view, p, "type"))
+                        paramPackTail = syntaxreads.field(view, pack, "tail")
                     else
-                        varargType = c.resolveType(S.field(view, p, "type"))
+                        varargType = c.resolveType(syntaxreads.field(view, p, "type"))
                     end
                 end
             end
         end
-        local paramPack = T.pack(
+        local paramPack = types.pack(
             params,
             paramPackTail
             or (
                 vararg
-                and {kind = varargType and "homogeneous" or "unknown", type = varargType or T.any, mode = varargMode}
+                and {
+                    kind = varargType and "homogeneous" or "unknown",
+                    type = varargType or types.any,
+                    mode = varargMode
+                }
                 or nil
             ),
             modes
         )
-        local retPack = body and S.field(view, body, "returnPack") and c.resolvePack(S.field(view, body, "returnPack"))
-            or T.pack({}, {kind = "unknown", type = T.any})
+        local retPack = body
+            and syntaxreads.field(view, body, "returnPack")
+            and c.resolvePack(syntaxreads.field(view, body, "returnPack"))
+            or types.pack({}, {kind = "unknown", type = types.any})
         -- A hoisted method publishes this signature before its body is checked, so the
         -- terminal a result inherits has to be settled here too. Otherwise a caller
         -- reached through the published signature and one reached after the body was
         -- checked would disagree about the same declaration.
-        local rets: any = {T.any}
-        if body and S.field(view, body, "returnPack") then
+        local rets: any = {types.any}
+        if body and syntaxreads.field(view, body, "returnPack") then
             rets = {}
-            for j, ret in ipairs(T.pack(retPack.head, nil).head) do
+            for j, ret in ipairs(types.pack(retPack.head, nil).head) do
                 rets[j] = ret
             end
         end
-        local yieldPack = body and S.field(view, body, "yieldPack") and c.resolvePack(S.field(view, body, "yieldPack"))
+        local yieldPack = body
+            and syntaxreads.field(view, body, "yieldPack")
+            and c.resolvePack(syntaxreads.field(view, body, "yieldPack"))
             or nil
         local resumePack = body
-            and S.field(view, body, "resumePack")
-            and c.resolvePack(S.field(view, body, "resumePack"))
+            and syntaxreads.field(view, body, "resumePack")
+            and c.resolvePack(syntaxreads.field(view, body, "resumePack"))
             or nil
-        const equalities = typeEqualities.resolve(c, body and S.field(view, body, "equalities") or nil)
+        const equalities = typeequalities.resolve(c, body and syntaxreads.field(view, body, "equalities") or nil)
         const predicate = writtenPredicate(body, params, false)
         c.popScope()
 
@@ -2322,9 +2416,9 @@ export function install(c: state.Checker): state.StatHandlers
             rets,
             retPack,
             {
-                shared = S.field(view, retPack, "tail") == nil
+                shared = syntaxreads.field(view, retPack, "tail") == nil
                 and not retPack.alternatives
-                and borrowResults.shared(view, S.field(view, body, "rets")),
+                and borrowresults.shared(view, syntaxreads.field(view, body, "rets")),
                 elided = elided,
             }
         )
@@ -2339,7 +2433,7 @@ export function install(c: state.Checker): state.StatHandlers
             false
         )
 
-        local declared = T.func(
+        local declared = types.func(
             params,
             rets,
             vararg,
@@ -2374,16 +2468,14 @@ export function install(c: state.Checker): state.StatHandlers
         if selfType then
             -- The receiver joins the way it joins a checked method, so both name the
             -- same sources and the same parameters.
-            declared = require(
-                "nupp.compiler.types.generics"
-            ).addSelf(declared, body.receiverContractType or selfType, body.receiverMode)
+            declared = generics.addSelf(declared, body.receiverContractType or selfType, body.receiverMode)
         end
         if body.foreignOverloads and #body.foreignOverloads > 0 then
             local members = {declared}
-            for _, overload in ipairs(S.items(view, body.foreignOverloads)) do
+            for _, overload in ipairs(syntaxreads.items(view, body.foreignOverloads)) do
                 members[#members + 1] = c.resolveType(overload)
             end
-            return T.intersection(members)
+            return types.intersection(members)
         end
 
         return declared
@@ -2397,13 +2489,13 @@ export function install(c: state.Checker): state.StatHandlers
     -- the declaration is held to it too.
     local function promised(body: any, ft: Type): Type
         if body and (body as any).declaredNoSuspend then
-            ft = T.withYields(ft, false)
+            ft = types.withYields(ft, false)
         end
         if body and (body as any).declaredNoGc and ft.tag == "func" then
-            ft = T.funcWith(ft as T.Func, {noGc = true})
+            ft = types.funcWith(ft as types.Func, {noGc = true})
         end
         if body and (body as any).declaredUnsafe and ft.tag == "func" then
-            ft = T.funcWith(ft as T.Func, {unsafeCall = true})
+            ft = types.funcWith(ft as types.Func, {unsafeCall = true})
         end
 
         return ft
@@ -2440,7 +2532,7 @@ export function install(c: state.Checker): state.StatHandlers
     ---------------------------------------------------------------------
 
     local function checkLocalFuncStmt(stat: cst.LocalFuncStmt)
-        local nameTok, body = S.field(view, stat, "name"), S.field(view, stat, "body")
+        local nameTok, body = syntaxreads.field(view, stat, "name"), syntaxreads.field(view, stat, "body")
         if not nameTok or not body then
             return
         end
@@ -2450,18 +2542,19 @@ export function install(c: state.Checker): state.StatHandlers
         -- body makes to itself is typed by it rather than left unknown. A plain
         -- `...`, typed or untyped, is declared too. Generics, modes, named varargs and
         -- packs keep the refining bind below alone.
-        c.bindVar(nameTok.text, T.any, false, nameTok, "function", stat.isConst)
+        c.bindVar(nameTok.text, types.any, false, nameTok, "function", stat.isConst)
         local declared: any = body
-        if S.field(view, declared, "returnPack")
-            and not S.field(view, declared, "generics")
-            and not S.field(view, declared, "varargParam")
+        if syntaxreads.field(view, declared, "returnPack")
+            and not syntaxreads.field(view, declared, "generics")
+            and not syntaxreads.field(view, declared, "varargParam")
         then
             local plain = true
-            for _, p in ipairs(S.field(view, declared, "params") or {}) do
-                local typed = S.field(view, p, "type") ~= nil and S.kind(view, S.field(view, p, "type")) ~= "tpack"
+            for _, p in ipairs(syntaxreads.field(view, declared, "params") or {}) do
+                local typed = syntaxreads.field(view, p, "type") ~= nil
+                    and syntaxreads.kind(view, syntaxreads.field(view, p, "type")) ~= "tpack"
                 if p.namedVararg
-                    or S.field(view, p, "modeTok")
-                    or not typed and not (p.vararg and S.field(view, p, "type") == nil)
+                    or syntaxreads.field(view, p, "modeTok")
+                    or not typed and not (p.vararg and syntaxreads.field(view, p, "type") == nil)
                 then
                     plain = false
                     break
@@ -2483,7 +2576,7 @@ export function install(c: state.Checker): state.StatHandlers
         local checkedBody: any = body
         local borrowed = checkedBody.borrowCaptures or {}
         local takenRoots = {}
-        local takenLoans: {T.Loan}? = nil
+        local takenLoans: {types.Loan}? = nil
         for _, capture in ipairs(checkedBody.takenCaptures or {}) do
             if capture.facts and capture.facts.loans then
                 local held = takenLoans or {}
@@ -2497,7 +2590,7 @@ export function install(c: state.Checker): state.StatHandlers
             end
         end
         if #c.diags == diagnosticsBefore then
-            preferComptime.check(c, stat, body, false)
+            prefercomptime.check(c, stat, body, false)
         end
         -- A body that reads a captured owner is a borrow of it, and the binding says
         -- so in its type the way a function expression's does: every check that
@@ -2506,7 +2599,7 @@ export function install(c: state.Checker): state.StatHandlers
         -- call rather than held as a lexical loan.
         local boundType = ft
         if #borrowed > 0 and not c.ownershipKind(ft) then
-            boundType = T.borrowed(ft)
+            boundType = types.borrowed(ft)
         end
         c.bindVar(nameTok.text, boundType)
         local functionEntry = c.scope.vars[nameTok.text]
@@ -2518,10 +2611,10 @@ export function install(c: state.Checker): state.StatHandlers
             publishMutationSummary(functionEntry, checkedBody)
             if #borrowed > 0 or #takenRoots > 0 then
                 local roots = {}
-                for _, root in ipairs(S.items(view, takenRoots)) do
+                for _, root in ipairs(syntaxreads.items(view, takenRoots)) do
                     roots[#roots + 1] = root
                 end
-                for _, capture in ipairs(S.items(view, borrowed)) do
+                for _, capture in ipairs(syntaxreads.items(view, borrowed)) do
                     roots[#roots + 1] = capture.root
                 end
                 local facts = c.own.capabilityFacts(functionEntry)
@@ -2557,24 +2650,24 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.localFuncStmt = function(stat: cst.LocalFuncStmt)
-        if S.field(view, stat, "comptimeTok") then
-            comptimeFunction.checkLocal(c, stat, checkLocalFuncStmt)
+        if syntaxreads.field(view, stat, "comptimeTok") then
+            comptimefunction.checkLocal(c, stat, checkLocalFuncStmt)
         else
             checkLocalFuncStmt(stat)
         end
     end
 
     local function checkFuncStmt(stat: cst.FuncStmt)
-        local fname, body = S.field(view, stat, "name"), S.field(view, stat, "body")
-        if not fname or S.kind(view, fname) ~= "funcname" or not body then
+        local fname, body = syntaxreads.field(view, stat, "name"), syntaxreads.field(view, stat, "body")
+        if not fname or syntaxreads.kind(view, fname) ~= "funcname" or not body then
             return
         end
-        if S.field(view, fname, "base") then
-            local entry = c.lookupEntry(S.field(view, fname, "base").text)
+        if syntaxreads.field(view, fname, "base") then
+            local entry = c.lookupEntry(syntaxreads.field(view, fname, "base").text)
             c.markToken(
-                S.field(view, fname, "base"),
+                syntaxreads.field(view, fname, "base"),
                 entry and entry.definition,
-                entry and entry.t or T.any,
+                entry and entry.t or types.any,
                 entry and entry.definition and entry.definition.kind or "variable"
             )
         end
@@ -2595,52 +2688,61 @@ export function install(c: state.Checker): state.StatHandlers
         elseif ownerKey and memberTok then
             membersoutside.refuseImported(c, stat, ownerKey, memberTok)
         end
-        if S.field(view, fname, "method") then
+        if syntaxreads.field(view, fname, "method") then
             -- The receiver is one of the owner's values, which for a generic owner
             -- is the declaration applied to its own binders; a call binds them from
             -- the instance it is made on, as it does for an inline method.
-            selfType = owner and require("nupp.compiler.types.generics").ownInstance(owner) or T.any
+            selfType = owner and generics.ownInstance(owner) or types.any
         end
         -- `function R.drop(takes self: R)` may define the terminal its parameter's
         -- type selects; the body audit reads the member name to tell.
-        body.definedMember = owner and member and not S.field(view, fname, "method") and member or nil
-        if not S.field(view, fname, "method") and #fname == 1 and S.field(view, fname, "base") then
-            c.bindVar(S.field(view, fname, "base").text, T.any, false, S.field(view, fname, "base"), "function")
+        body.definedMember = owner and member and not syntaxreads.field(view, fname, "method") and member or nil
+        if not syntaxreads.field(view, fname, "method") and #fname == 1 and syntaxreads.field(view, fname, "base") then
+            c.bindVar(
+                syntaxreads.field(view, fname, "base").text,
+                types.any,
+                false,
+                syntaxreads.field(view, fname, "base"),
+                "function"
+            )
         end
         local earlyMemberDefinition = memberTok
-            and c.definition(memberTok, S.field(view, fname, "method") and "method" or "function")
+            and c.definition(memberTok, syntaxreads.field(view, fname, "method") and "method" or "function")
             or nil
         local diagnosticsBefore = #c.diags
         local priorOwner, priorMember, priorMethod = c.definingOwner, c.definingMember, c.definingMethod
-        c.definingOwner, c.definingMember, c.definingMethod = owner, member, S.field(view, fname, "method") ~= nil
+        c.definingOwner, c.definingMember, c.definingMethod = owner, member, syntaxreads.field(
+            view,
+            fname,
+            "method"
+        ) ~= nil
         local declared = owner
             and member
-            and (owner.byname[member] or not S.field(view, fname, "method") and owner.staticByname[member])
+            and (owner.byname[member] or not syntaxreads.field(view, fname, "method") and owner.staticByname[member])
             or nil
         local importedContract = owner ~= nil
             and owner.moduleName ~= nil
             and owner.moduleName ~= c.result.moduleName
             and declared ~= nil
             and declared.tag == "func"
-        local noSuspendContract = importedContract and (declared as T.Func).noYield == true
+        local noSuspendContract = importedContract and (declared as types.Func).noYield == true
         if declared
             and declared.tag == "func"
             and (
                 declared.borrowsSelf or declared.borrowsParam or declared.borrowsParams and #declared.borrowsParams > 0
             )
         then
-            if S.field(view, fname, "method") then
+            if syntaxreads.field(view, fname, "method") then
                 expectedReceiverModes[body] = declared.paramModes and declared.paramModes[1] or "plain"
             end
-            expectedFuncbodies[body] = S.field(view, fname, "method")
-                and require("nupp.compiler.types.generics").dropSelf(declared)
+            expectedFuncbodies[body] = syntaxreads.field(view, fname, "method") and generics.dropSelf(declared)
                 or declared
         end
         if noSuspendContract then
             c.nosuspend.region({body = (body as cst.Funcbody).body})
             c.noSuspendDepth = c.noSuspendDepth + 1
         end
-        if importedContract and (declared as T.Func).noGc == true then
+        if importedContract and (declared as types.Func).noGc == true then
             c.nogc.hold(body, syntaxview.firstToken(view, fname), "the declaration of this function says it")
         end
         body.publishedBy = owner or stat.exported == true or ownerKey == c.moduleLocal
@@ -2652,10 +2754,14 @@ export function install(c: state.Checker): state.StatHandlers
         expectedReceiverModes[body] = nil
         c.definingOwner, c.definingMember, c.definingMethod = priorOwner, priorMember, priorMethod
         if #c.diags == diagnosticsBefore then
-            preferComptime.check(c, stat, body, selfType ~= nil)
+            prefercomptime.check(c, stat, body, selfType ~= nil)
         end
-        if stat.exported and not S.field(view, fname, "method") and #fname == 1 and S.field(view, fname, "base") then
-            c.bindVar(S.field(view, fname, "base").text, ft, true, nil, "function", true)
+        if stat.exported
+            and not syntaxreads.field(view, fname, "method")
+            and #fname == 1
+            and syntaxreads.field(view, fname, "base")
+        then
+            c.bindVar(syntaxreads.field(view, fname, "base").text, ft, true, nil, "function", true)
         end
         c.raises.check(stat, body)
         local memberDefinition = earlyMemberDefinition
@@ -2663,9 +2769,9 @@ export function install(c: state.Checker): state.StatHandlers
             memberDefinition.type = ft
             local checkedBody: any = body
             mutationSummary(memberDefinition, checkedBody)
-            c.markToken(memberTok, memberDefinition, ft, S.kind(view, memberDefinition))
+            c.markToken(memberTok, memberDefinition, ft, syntaxreads.kind(view, memberDefinition))
         end
-        if not S.field(view, fname, "method") and ownerKey and memberTok and memberDefinition then
+        if not syntaxreads.field(view, fname, "method") and ownerKey and memberTok and memberDefinition then
             c.qualifiedFunctionEntries[ownerKey .. "." .. memberTok.text] = {t = ft, definition = memberDefinition,}
         end
         if stat.comptimeFunction then
@@ -2675,7 +2781,7 @@ export function install(c: state.Checker): state.StatHandlers
         end
         -- `function M.f()` puts f on the module table exactly as `M.f = ...` does, so
         -- what it exports records it the same way.
-        if not S.field(view, fname, "method") and ownerKey == c.moduleLocal and memberTok then
+        if not syntaxreads.field(view, fname, "method") and ownerKey == c.moduleLocal and memberTok then
             c.moduleFields[memberTok.text] = ft
             c.moduleFieldTokens[memberTok.text] = memberTok
             c.moduleFieldsUnwritten[memberTok.text] = leavesTypesUnwritten(view, body)
@@ -2687,7 +2793,7 @@ export function install(c: state.Checker): state.StatHandlers
             local declarations = c.moduleFunctionDeclarations[memberTok.text] or {}
             for j = #declarations, 1, -1 do
                 local pending = declarations[j]
-                if S.field(view, pending, "body") == body then
+                if syntaxreads.field(view, pending, "body") == body then
                     pending.signature = ft
                     break
                 end
@@ -2700,7 +2806,7 @@ export function install(c: state.Checker): state.StatHandlers
         -- accepted and then meant nothing, which is how this was found. A nominal
         -- owner already has its member on `byname`, where the type
         -- namespace rather than the value path answers for it.
-        if not S.field(view, fname, "method") and not owner and ownerKey and memberTok then
+        if not syntaxreads.field(view, fname, "method") and not owner and ownerKey and memberTok then
             c.applyFacts({[ownerKey .. "." .. memberTok.text] = ft})
         end
         local contract = owner and member and owner.metamethods and owner.metamethods[member] or nil
@@ -2709,13 +2815,10 @@ export function install(c: state.Checker): state.StatHandlers
             -- `R.__add = function(...)` does, so it answers to the same check. Its
             -- receiver is the declaration applied to its own binders, the way the
             -- contract reads it.
-            local supplied = S.field(view, fname, "method")
-                and require(
-                    "nupp.compiler.types.generics"
-                ).addSelf(
+            local supplied = syntaxreads.field(view, fname, "method")
+                and generics.addSelf(
                     ft,
-                    (body as any).receiverContractType
-                    or require("nupp.compiler.types.generics").ownInstance(owner as T.Nominal),
+                    (body as any).receiverContractType or generics.ownInstance(owner as types.Nominal),
                     body.receiverMode
                 )
                 or ft
@@ -2739,25 +2842,23 @@ export function install(c: state.Checker): state.StatHandlers
             -- Hoisting parks an undeclared definition under the static entry, so asking
             -- that first would only ever compare it against itself.
             local declaredMember = owner.byname[member]
-                or not S.field(view, fname, "method") and owner.staticByname[member]
+                or not syntaxreads.field(view, fname, "method") and owner.staticByname[member]
                 or nil
             if declaredMember and declaredMember.tag == "func" then
-                local supplied = S.field(view, fname, "method")
-                    and require(
-                        "nupp.compiler.types.generics"
-                    ).addSelf(ft, (body as any).receiverContractType or selfType, body.receiverMode)
+                local supplied = syntaxreads.field(view, fname, "method")
+                    and generics.addSelf(ft, (body as any).receiverContractType or selfType, body.receiverMode)
                     or ft
                 -- Past the receiver, however it was written. `function R:m()` and
                 -- `function R.m(self: R)` both name one, and what it is the owner
                 -- already fixes: the declaration and the definition reach the same
                 -- declaration by instantiations of it that are equal without being
                 -- identical.
-                local receiverNames = (declaredMember as T.Func).paramNames
-                local suppliedNames = (supplied as T.Func).paramNames
-                local receiver = S.field(view, fname, "method")
+                local receiverNames = (declaredMember as types.Func).paramNames
+                local suppliedNames = (supplied as types.Func).paramNames
+                local receiver = syntaxreads.field(view, fname, "method")
                     or receiverNames and receiverNames[1] == "self"
                     or suppliedNames and suppliedNames[1] == "self"
-                local declaredFunc, suppliedFunc = declaredMember as T.Func, supplied as T.Func
+                local declaredFunc, suppliedFunc = declaredMember as types.Func, supplied as types.Func
                 local generic = (owner.typeParams and #owner.typeParams > 0)
                     or (declaredFunc.typeParams and #declaredFunc.typeParams > 0)
                     or (suppliedFunc.typeParams and #suppliedFunc.typeParams > 0)
@@ -2767,11 +2868,18 @@ export function install(c: state.Checker): state.StatHandlers
                     c.diag(
                         "NUPP2118",
                         memberTok or fname,
-                        ("%s does not match what %s declares: %s"):format(member, S.field(view, owner, "name"), why),
+                        (
+                            "%s does not match what %s declares: %s"
+                        ):format(member, syntaxreads.field(view, owner, "name"), why),
                         nil,
-                        {help = ("the declaration is %s"):format(T.tostring(declaredMember))}
+                        {help = ("the declaration is %s"):format(types.tostring(declaredMember))}
                     )
                 end
+            end
+            -- A field that holds no function has nothing for this body to fill, so the
+            -- two only share a name.
+            if declaredMember and not holdsFunction(declaredMember) and not isA(ft, declaredMember) then
+                c.diag("NUPP2118", memberTok or fname, ("duplicate record member %q"):format(member))
             end
             -- A provider can implement another module's declared slot. Its
             -- body and inferred type belong here; the owner keeps its contract.
@@ -2779,11 +2887,11 @@ export function install(c: state.Checker): state.StatHandlers
                 return
             end
             local stored
-            if S.field(view, fname, "method") then
+            if syntaxreads.field(view, fname, "method") then
                 -- stored with the receiver as the first parameter, the shape
                 -- declaration files use; call sites drop it again
                 local receiver = (body as any).receiverContractType or selfType
-                owner.byname[member] = require("nupp.compiler.types.generics").addSelf(ft, receiver, body.receiverMode)
+                owner.byname[member] = generics.addSelf(ft, receiver, body.receiverMode)
                 owner.writeByname[member] = owner.byname[member]
                 owner.fieldDefs[member] = owner.fieldDefs[member] or memberDefinition
                 owner.writeFieldDefs[member] = owner.writeFieldDefs[member] or memberDefinition
@@ -2808,16 +2916,16 @@ export function install(c: state.Checker): state.StatHandlers
                 ] = {
                     owner = owner,
                     member = member,
-                    static = not S.field(view, fname, "method")
+                    static = not syntaxreads.field(view, fname, "method")
                     and (owner.declKind == "record" or owner.declKind == "interface"),
                     signature = stored,
                     body = body,
                 }
             end
         end
-        if not S.field(view, fname, "method") and #fname == 1 and S.field(view, fname, "base") then
+        if not syntaxreads.field(view, fname, "method") and #fname == 1 and syntaxreads.field(view, fname, "base") then
             -- A global function: a best-effort bind.
-            local functionEntry = c.bindVar(S.field(view, fname, "base").text, ft)
+            local functionEntry = c.bindVar(syntaxreads.field(view, fname, "base").text, ft)
             local checkedBody: any = body
             publishMutationSummary(functionEntry, checkedBody)
         end
@@ -2836,8 +2944,8 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.funcStmt = function(stat: cst.FuncStmt)
-        if S.field(view, stat, "comptimeTok") then
-            comptimeFunction.checkQualified(c, stat, checkFuncStmt)
+        if syntaxreads.field(view, stat, "comptimeTok") then
+            comptimefunction.checkQualified(c, stat, checkFuncStmt)
         else
             checkFuncStmt(stat)
         end

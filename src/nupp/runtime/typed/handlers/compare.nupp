@@ -1,10 +1,9 @@
 -- Comparisons of two typed slots: as a branch, or as a Boolean value.
-
-const declare = require("nupp.runtime.typed.declare")
-const native = require("nupp.runtime.vm.intrinsics")
-const slots = require("nupp.runtime.vm.slots")
-const values = require("nupp.runtime.vm.values")
-local {fieldA, fieldB, fieldC, fieldD, nextInstruction, jumpTarget} = require("nupp.runtime.typed.handlers.fields")
+import nupp.runtime.typed.declare
+import nupp.runtime.vm.slots
+import nupp.runtime.vm.values
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.typed.handlers.fields
 
 --- A jump by `d` instructions when `a < b`, `a <= b`, `a == b` or `a ~= b`.
 --- A float comparison with NaN is false, so `JNE` jumps.
@@ -86,11 +85,11 @@ export function jltI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if slots.readInteger(frame, ints, fieldA(pc)) < slots.readInteger(frame, ints, fieldB(pc)) then
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    if slots.readInteger(frame, ints, fields.fieldA(pc)) < slots.readInteger(frame, ints, fields.fieldB(pc)) then
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jleI64(
@@ -101,11 +100,11 @@ export function jleI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if slots.readInteger(frame, ints, fieldA(pc)) <= slots.readInteger(frame, ints, fieldB(pc)) then
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    if slots.readInteger(frame, ints, fields.fieldA(pc)) <= slots.readInteger(frame, ints, fields.fieldB(pc)) then
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jeqI64(
@@ -116,11 +115,11 @@ export function jeqI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if slots.readInteger(frame, ints, fieldA(pc)) == slots.readInteger(frame, ints, fieldB(pc)) then
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    if slots.readInteger(frame, ints, fields.fieldA(pc)) == slots.readInteger(frame, ints, fields.fieldB(pc)) then
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jneI64(
@@ -131,11 +130,11 @@ export function jneI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if slots.readInteger(frame, ints, fieldA(pc)) ~= slots.readInteger(frame, ints, fieldB(pc)) then
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    if slots.readInteger(frame, ints, fields.fieldA(pc)) ~= slots.readInteger(frame, ints, fields.fieldB(pc)) then
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jltF64(
@@ -146,11 +145,11 @@ export function jltF64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if slots.readFloat(frame, floats, fieldA(pc)) < slots.readFloat(frame, floats, fieldB(pc)) then
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    if slots.readFloat(frame, floats, fields.fieldA(pc)) < slots.readFloat(frame, floats, fields.fieldB(pc)) then
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jleF64(
@@ -161,11 +160,11 @@ export function jleF64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if slots.readFloat(frame, floats, fieldA(pc)) <= slots.readFloat(frame, floats, fieldB(pc)) then
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    if slots.readFloat(frame, floats, fields.fieldA(pc)) <= slots.readFloat(frame, floats, fields.fieldB(pc)) then
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jeqF64(
@@ -176,11 +175,11 @@ export function jeqF64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if slots.readFloat(frame, floats, fieldA(pc)) == slots.readFloat(frame, floats, fieldB(pc)) then
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    if slots.readFloat(frame, floats, fields.fieldA(pc)) == slots.readFloat(frame, floats, fields.fieldB(pc)) then
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function jneF64(
@@ -191,11 +190,11 @@ export function jneF64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    if slots.readFloat(frame, floats, fieldA(pc)) ~= slots.readFloat(frame, floats, fieldB(pc)) then
-        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    if slots.readFloat(frame, floats, fields.fieldA(pc)) ~= slots.readFloat(frame, floats, fields.fieldB(pc)) then
+        return intrinsics.dispatch(fields.jumpTarget(pc, fields.fieldD(pc)), regs, ints, floats, ctx, frame)
     end
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function ltI64(
@@ -206,10 +205,10 @@ export function ltI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local holds = slots.readInteger(frame, ints, fieldB(pc)) < slots.readInteger(frame, ints, fieldC(pc))
-    slots.writeValue(frame, regs, fieldA(pc), truth(holds))
+    local holds = slots.readInteger(frame, ints, fields.fieldB(pc)) < slots.readInteger(frame, ints, fields.fieldC(pc))
+    slots.writeValue(frame, regs, fields.fieldA(pc), truth(holds))
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function leI64(
@@ -220,10 +219,10 @@ export function leI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local holds = slots.readInteger(frame, ints, fieldB(pc)) <= slots.readInteger(frame, ints, fieldC(pc))
-    slots.writeValue(frame, regs, fieldA(pc), truth(holds))
+    local holds = slots.readInteger(frame, ints, fields.fieldB(pc)) <= slots.readInteger(frame, ints, fields.fieldC(pc))
+    slots.writeValue(frame, regs, fields.fieldA(pc), truth(holds))
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function eqI64(
@@ -234,10 +233,10 @@ export function eqI64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local holds = slots.readInteger(frame, ints, fieldB(pc)) == slots.readInteger(frame, ints, fieldC(pc))
-    slots.writeValue(frame, regs, fieldA(pc), truth(holds))
+    local holds = slots.readInteger(frame, ints, fields.fieldB(pc)) == slots.readInteger(frame, ints, fields.fieldC(pc))
+    slots.writeValue(frame, regs, fields.fieldA(pc), truth(holds))
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function ltF64(
@@ -248,10 +247,10 @@ export function ltF64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local holds = slots.readFloat(frame, floats, fieldB(pc)) < slots.readFloat(frame, floats, fieldC(pc))
-    slots.writeValue(frame, regs, fieldA(pc), truth(holds))
+    local holds = slots.readFloat(frame, floats, fields.fieldB(pc)) < slots.readFloat(frame, floats, fields.fieldC(pc))
+    slots.writeValue(frame, regs, fields.fieldA(pc), truth(holds))
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function leF64(
@@ -262,10 +261,10 @@ export function leF64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local holds = slots.readFloat(frame, floats, fieldB(pc)) <= slots.readFloat(frame, floats, fieldC(pc))
-    slots.writeValue(frame, regs, fieldA(pc), truth(holds))
+    local holds = slots.readFloat(frame, floats, fields.fieldB(pc)) <= slots.readFloat(frame, floats, fields.fieldC(pc))
+    slots.writeValue(frame, regs, fields.fieldA(pc), truth(holds))
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
 
 export function eqF64(
@@ -276,8 +275,8 @@ export function eqF64(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local holds = slots.readFloat(frame, floats, fieldB(pc)) == slots.readFloat(frame, floats, fieldC(pc))
-    slots.writeValue(frame, regs, fieldA(pc), truth(holds))
+    local holds = slots.readFloat(frame, floats, fields.fieldB(pc)) == slots.readFloat(frame, floats, fields.fieldC(pc))
+    slots.writeValue(frame, regs, fields.fieldA(pc), truth(holds))
 
-    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

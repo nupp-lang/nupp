@@ -3,9 +3,9 @@
 -- calls themselves are `cdef function` declarations in the modules that
 -- make them (hostfiles, hostpoll, hostprocess), each answering what its
 -- system call did or the negated error number, as Lua's C library would see.
-const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
-const strings = require("nupp.runtime.core.corestrings")
+import nupp.runtime.vm.heap
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.core.corestrings
 
 -- The error number of the calling thread.
 cdef function nupp_core_errno(): int32
@@ -36,11 +36,11 @@ end
 
 -- Appends string `s`'s bytes and a NUL to builder `b`, which C reads as the
 -- string up to its first NUL: the offset it starts at.
-export function append(h: heap.Heap*, borrows b: strings.Builder*, s: uint64): uint64
+export function append(h: heap.Heap*, borrows b: corestrings.Builder*, s: uint64): uint64
     @unsafe do
-        local start = strings.descriptor(b).len
-        if strings.append(h, b, strings.bytes(s), strings.length(s)) ~= 0ULL
-            or strings.appendWord(h, b, 0ULL, 1ULL) ~= 0ULL
+        local start = corestrings.descriptor(b).len
+        if corestrings.append(h, b, corestrings.bytes(s), corestrings.length(s)) ~= 0ULL
+            or corestrings.appendWord(h, b, 0ULL, 1ULL) ~= 0ULL
         then
             error("not enough memory")
         end
@@ -51,9 +51,9 @@ end
 
 -- Where builder `b`'s bytes from `offset` are, for a C call. Appending to
 -- `b` can move them.
-export function at(borrows b: strings.Builder*, offset: uint64): voidptr
+export function at(borrows b: corestrings.Builder*, offset: uint64): voidptr
     @unsafe do
-        return native.pointer(strings.descriptor(b).base + offset)
+        return intrinsics.pointer(corestrings.descriptor(b).base + offset)
     end
 end
 
@@ -69,11 +69,11 @@ end
 -- Whether string `s` holds a NUL, which a C path cannot.
 export function holdsNul(s: uint64): boolean
     @unsafe do
-        local base = native.pointer(strings.bytes(s))
-        local count = strings.length(s)
+        local base = intrinsics.pointer(corestrings.bytes(s))
+        local count = corestrings.length(s)
         local index: uint64 = 0ULL
         while index < count do
-            if native.load8(base, native.index(index)) == 0 then
+            if intrinsics.load8(base, intrinsics.index(index)) == 0 then
                 return true
             end
             index = index + 1ULL

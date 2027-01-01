@@ -2,8 +2,9 @@
 -- interpreters: each program is compiled by the chunk compiler with the typed
 -- lowering off and on, and run in this process. A pointer is an address C
 -- gave, or the storage of a struct or C array the program passed as one.
+import assert
+
 local loader: any = require
-local test = require("assert")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 
@@ -46,7 +47,7 @@ local function same(source: any, expected: any): nil
     for _, typed in ipairs({false, true}) do
         local ok, value = run(source, typed)
         assert(ok, value)
-        test.eq(value, expected, typed and "typed code" or "ordinary code")
+        assert.eq(value, expected, typed and "typed code" or "ordinary code")
     end
 end
 
