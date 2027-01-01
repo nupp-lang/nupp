@@ -2737,8 +2737,7 @@ Commands:
   mcp              Serve this project's debugger and compiler to an agent, over
                    MCP.
   import-c         Generate typed Nupp bindings from a C header.
-  migrate          Migrates retired serialization APIs, imports, methods, or a
-                   package's edition.
+  migrate          Migrates retired serialization APIs, or a package's edition.
   export-c         Export canonical C declarations for Nupp structs.
   lsp              Language-server and semantic source operations.
   snapshot         Read a save that `nupp.snapshot` wrote.
