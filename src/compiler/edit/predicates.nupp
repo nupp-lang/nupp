@@ -1,5 +1,6 @@
 -- Connect short-circuit edges directly to the next test or a shared
 -- terminal. These expressions contain only total scalar comparisons.
+import compiler.edit.statementrows
 import compiler.edit.tokens
 
 local type Term = {
@@ -113,12 +114,19 @@ local function expression(tree: Tree, minimum: integer, depth: integer): nil
     end
 end
 
-export function parse(c: tokens.Cursor, parameters: {string}, mask: integer, parameter: string?): {tokens.Statement}
+export function parse(
+    c: tokens.Cursor,
+    edges: statementrows.Columns,
+    parameters: {string},
+    mask: integer,
+    parameter: string?
+): {tokens.Statement}
     tokens.expect(c, "return")
     local at = c.token.at
     if parameter and (c.token.text == "true" or c.token.text == "false") then
         local t = literal(c)
-        return {{op = "return", left = t, right = t, yes = 0, no = 0, arguments = {}}}
+        statementrows.append(edges, 0, 0, 0)
+        return {{op = "return", left = t, right = t, arguments = {}}}
     end
     local tree: Tree = {terms = {}, booleans = {}, cursor = c, parameter = parameter}
     for i, name in ipairs(parameters) do
@@ -128,23 +136,21 @@ export function parse(c: tokens.Cursor, parameters: {string}, mask: integer, par
     local result: {tokens.Statement} = {}
     local last = #tree.terms
     for i, term in ipairs(tree.terms) do
-        result[
-            i
-        ] = {
-            left = term.left,
-            right = term.right,
-            op = term.op,
-            arguments = {},
-            yes = term.yes > 0 and term.yes or last - term.yes,
-            no = term.no > 0 and term.no or last - term.no
-        }
+        result[i] = {left = term.left, right = term.right, op = term.op, arguments = {}}
+        statementrows.append(
+            edges,
+            0,
+            term.yes > 0 and term.yes or last - term.yes,
+            term.no > 0 and term.no or last - term.no
+        )
         if parameter then
             tokens.textComparison(c, result[i], parameter)
         end
     end
     for _, value in ipairs({"1", "0"}) do
         local t: tokens.Token = {at = at, text = value}
-        result[#result + 1] = {op = "return", left = t, right = t, yes = 0, no = 0, arguments = {}}
+        statementrows.append(edges, 0, 0, 0)
+        result[#result + 1] = {op = "return", left = t, right = t, arguments = {}}
     end
 
     return result

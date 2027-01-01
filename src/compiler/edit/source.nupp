@@ -1,5 +1,6 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
+import compiler.edit.statementrows
 import compiler.edit.declarationrows
 import compiler.edit.nametext
 import compiler.edit.textslice
@@ -94,6 +95,7 @@ export type Declaration = {
     parameters: {string},
     arrayMask: integer?,
     byteMask: integer?,
+    edges: statementrows.Columns,
     body: {tokens.Statement},
     text: string,
     first: integer,
@@ -630,6 +632,7 @@ export function parseModule(text: string, previous: Module?): Module
         end
         local booleanGuards = boolMask ~= 0 and not booleanResult
         local body: {tokens.Statement} = {}
+        local edges = statementrows.new()
         local actions: {Action}, inputs: {string} = {}, {}
         local structured = false
         local wide = #params > 2 and not byteSpan
@@ -673,9 +676,9 @@ export function parseModule(text: string, previous: Module?): Module
                 end
             end
             if textInput and c.token.text == "if" then
-                infix.statement(c, body, 1, textInput, false, nil, true)
+                infix.statement(c, body, edges, 1, textInput, false, nil, true)
             else
-                body = predicates.parse(c, params, boolMask, textInput)
+                body = predicates.parse(c, edges, params, boolMask, textInput)
             end
         else
             if not textInput then
@@ -690,7 +693,7 @@ export function parseModule(text: string, previous: Module?): Module
                     reject(text, c.token.at, "expected a bare return or nil")
                 end
                 local absent: tokens.Token = {text = "nil", at = at}
-                body[1] = {left = absent, op = "return", right = absent, yes = 0, no = 0, arguments = {}}
+                body[1] = {left = absent, op = "return", right = absent, arguments = {}}
             elseif slice then
                 body[1] = textslice.result(c, params[1])
                 c.textSlice = nil
@@ -706,10 +709,14 @@ export function parseModule(text: string, previous: Module?): Module
                     end
                     body[1], digest = hash, true
                 else
-                    infix.statement(c, body, 1, textInput, textResult, nil, arrayPredicate)
+                    infix.statement(c, body, edges, 1, textInput, textResult, nil, arrayPredicate)
                 end
             end
         end
+        if #body == 1 and #edges.operators == 0 then
+            statementrows.append(edges, 0, 0, 0)
+        end
+        assert(#edges.operators == #body)
         c.byteSpan, c.pairResult, c.booleans, c.textSlice, c.nilResult = nil, nil, nil, nil, nil
         local maps = borrowedMap ~= nil
         if c.localMaps and not maps then
@@ -847,6 +854,7 @@ export function parseModule(text: string, previous: Module?): Module
             arrayPredicateBody = arrayPredicate or nil,
             arrayMask = arrayMask ~= 0 and arrayMask or nil,
             byteMask = byteMask ~= 0 and byteMask or nil,
+            edges = edges,
             body = body,
             text = text:sub(first, last),
             source = text,
