@@ -60,6 +60,7 @@ export type Cursor = {
     pairResult: boolean?,
     structReturn: boolean?,
     forwardBytes: boolean?,
+    forwardWords: boolean?,
     byteSpan: string?,
     source: string,
     next: integer,

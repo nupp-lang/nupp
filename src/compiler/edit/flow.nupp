@@ -51,6 +51,9 @@ export const WORD_UPDATE: integer = 100
 export const STRUCT_CALL: integer = 101
 export const WORD_TEST: integer = 102
 export const SET_TEST: integer = 103
+-- Transfer the caller's output descriptor directly to a fresh producer.
+export const FORWARD_UPDATE: integer = 104
+export const FORWARD_WORDS: integer = 105
 
 export function wordProducer(kind: integer): boolean
     return kind == WORD_PRODUCER or kind == WORD_UPDATE

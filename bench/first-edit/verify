@@ -17,6 +17,7 @@ export NUPP_CORE_FALLBACK=0 NUPP_CORE_AUTO_REBUILD=${NUPP_CORE_AUTO_REBUILD:-1}
     bench/first-edit/arrayproducers.nupp bench/first-edit/bytecopy.nupp bench/first-edit/valuewords.nupp \
     tests/compiler/ir/wordpredicates.nupp bench/first-edit/wordpredicates.nupp \
     tests/compiler/ir/wordguards.nupp bench/first-edit/wordguards.nupp \
+    tests/compiler/ir/setsharing.nupp bench/first-edit/setsharing.nupp \
     tests/compiler/ir/arraycallers.nupp bench/first-edit/arraycallers.nupp \
     tests/compiler/ir/arrayresults.nupp bench/first-edit/arrayresults.nupp \
     tests/compiler/ir/recordlinks.nupp bench/first-edit/recordlinks.nupp tests/compiler/ir/mixedrecords.nupp \

@@ -147,7 +147,14 @@ local function forwardEffects(
     effects: {[string]: integer}
 ): integer
     local called = effects[callee.text] or 0
-    if known[callee.text] ~= control.OPTIONAL_BYTES or called & (FRAMED | SUSPENDS) ~= FRAMED then
+    if d.arrayResult == "i64" then
+        local signature = known[callee.text]
+        if (signature ~= control.WORD_PRODUCER and signature ~= control.WORD_UPDATE)
+            or called & (FRAMED | SUSPENDS) ~= FRAMED
+        then
+            tokens.reject(d.source, callee.at, "expected a synchronous owned word producer")
+        end
+    elseif known[callee.text] ~= control.OPTIONAL_BYTES or called & (FRAMED | SUSPENDS) ~= FRAMED then
         tokens.reject(d.source, callee.at, "expected a synchronous span reader returning (bytes?, i64)")
     end
 
@@ -179,7 +186,7 @@ local function summary(
             end
             flags = flags | called
             growth = true
-        elseif callee and a.kind == "forwardBytes" then
+        elseif callee and (a.kind == "forwardBytes" or a.kind == "forwardWords") then
             flags = flags | forwardEffects(d, callee, known, effects)
         elseif callee and (a.span or a.byteView or a.unpack or a.byteCall or a.scan or a.kind == "arrayCall") then
             if wide and a.span then
@@ -305,7 +312,7 @@ local function summary(
         then
             flags = flags | FRAMED | FAILS
         end
-        if s.op == "forwardBytes" then
+        if s.op == "forwardBytes" or s.op == "forwardWords" then
             flags = flags | forwardEffects(d, s.left, known, effects)
         elseif s.op == "call" then
             -- Tail transfers forward the leading ABI arguments unchanged.
@@ -416,7 +423,7 @@ local function identity(
         end
     end
     for _, s in ipairs(d.body) do
-        if s.op == "call" or s.op == "forwardBytes" then
+        if s.op == "call" or s.op == "forwardBytes" or s.op == "forwardWords" then
             dependency(s.left.text)
         end
     end
@@ -547,7 +554,7 @@ local function callees(d: source.Declaration, known: ir.Signatures): ir.Signatur
     end
 
     for _, statement in ipairs(d.body) do
-        if statement.op == "forwardBytes" then
+        if statement.op == "forwardBytes" or statement.op == "forwardWords" then
             local name = statement.left.text
             leaves[name] = assert(known[name])
         end
@@ -754,6 +761,7 @@ local function compileBodies(
             if called
                 and action.kind ~= "arrayCall"
                 and action.kind ~= "forwardBytes"
+                and action.kind ~= "forwardWords"
                 and not callsBytesPair(action, known)
             then
                 if action.region or action.unpack or action.scan or action.byteView then

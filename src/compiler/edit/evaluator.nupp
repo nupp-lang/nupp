@@ -165,19 +165,29 @@ local function interpret(
                     return 0, flow.site(b, i), false, 0
                 end
                 values[v] = result
-            elseif k == flow.WORD_TEST or k == flow.SET_TEST then
+            elseif k == flow.WORD_TEST or k == flow.SET_TEST or k == flow.FORWARD_UPDATE or k == flow.FORWARD_WORDS then
                 local child = assert(assert(helpers)[b.names[i]])
                 local params = assert(child.arrayParams)
-                assert(child.boolResult and child.body.arity == 2 and params[1] == 1 and not child.byteMask)
+                local transfer = k == flow.FORWARD_UPDATE or k == flow.FORWARD_WORDS
+                assert(child.body.arity == 2 and params[1] == 1 and not child.byteMask)
                 local data: {{integer}} = {arrays[op.x]}
                 local scalar: integer = 0
-                if k == flow.SET_TEST then
+                if k == flow.SET_TEST or k == flow.FORWARD_WORDS then
                     assert(params[2] == 2)
                     data[2] = arrays[op.y]
                 else
                     assert(not params[2])
                     scalar = values[op.y + 1]
                 end
+                if transfer then
+                    assert(child.arrayResult == "i64" and not child.aliasResult)
+                    local length, site = interpret(child, 0, scalar, leaf, data, helpers, nil, nil, nil, published)
+                    if site ~= 0 then
+                        return 0, helperSite(g, child, site), false, 0
+                    end
+                    return length, 0, true, 0
+                end
+                assert(child.boolResult)
                 local flag, site = interpret(child, 0, scalar, leaf, data, helpers)
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
@@ -364,9 +374,9 @@ local function interpret(
             elseif k == flow.SECOND then
                 second = values[op.x + 1]
             elseif k == ir.RETURN then
-                if g.resultOwner and op.y ~= ir.ABSENT then
+                if (g.resultOwner or g.aliasResult) and op.y ~= ir.ABSENT then
                     local result = assert(published)
-                    result[1] = assert(arrays[g.resultOwner])
+                    result[1] = assert(arrays[g.resultOwner or b.numbers[i]])
                 end
                 return values[op.x + 1], 0, op.y ~= ir.ABSENT, second
             else
@@ -409,7 +419,7 @@ local function ownedResult(
     arguments: {{integer}}?,
     helpers: {[string]: Graph}?
 ): ({integer}, integer, integer)
-    assert(g.arrayResult and g.resultOwner)
+    assert(g.arrayResult and (g.resultOwner or g.arrayResult == "i64"))
     local published: {{integer}} = {}
     local length, site, _, second = interpret(g, x, y, leaf, arguments, helpers, nil, nil, nil, published)
     if site ~= 0 then

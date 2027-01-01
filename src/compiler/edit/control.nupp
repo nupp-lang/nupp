@@ -58,6 +58,9 @@ export const WORD_UPDATE: integer = -24
 export const STRUCT_PAIR: integer = -25
 export const WORD_TEST: integer = -26
 export const SET_TEST: integer = -27
+-- A possibly borrowed result cannot satisfy a fresh-owner contract.
+export const SHARED_UPDATE: integer = -28
+export const SHARED_WORDS: integer = -29
 
 export function nullaryProducerSignature(resultBytes: boolean): integer
     return resultBytes and U8_EMPTY or I64_EMPTY
@@ -89,6 +92,7 @@ export type Graph = {
     arrayParams: {[integer]: integer}?,
     arrayResult: string?,
     resultOwner: integer?,
+    aliasResult: boolean?,
     growing: {[integer]: boolean}?,
     safe: {[integer]: boolean}?,
     accesses: {[integer]: refinement.Proof}?,
@@ -395,7 +399,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local cursor: integer, edge: integer = 0, 0
     local resultOwner = g.resultOwner
     local forwarded = false
-    assert((resultOwner ~= nil) == (g.arrayResult ~= nil) or snapshotPair)
+    local words = not resultOwner and g.arrayResult == "i64"
+    local shared = false
+    assert((resultOwner ~= nil) == (g.arrayResult ~= nil) or snapshotPair or words)
+    if words then
+        assert(b.arity == 2 and paramsByOwner[1] == 1 and (#arrays == 1 or #arrays == 2 and paramsByOwner[2] == 2))
+        assert(not g.byteSpan and not g.span and not g.recordWidths and byteMask == 0 and boolMask == 0)
+        assert(not g.pairResult and not g.optionalResult and not g.boolResult and not g.waits)
+    end
     if resultOwner then
         assert(g.arrayResult == "u8" or g.arrayResult == "i64" or g.arrayResult == "bytes")
         if g.arrayResult == "bytes" then
@@ -445,7 +456,16 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             local op = b.operations[cursor]
             local k, v = op.kind, op.result
             local last = j == block.count
-            assert(last == (k == JUMP or k == ir.BRANCH or k == ir.RETURN or k == flow.FORWARD_BYTES))
+            assert(
+                last == (
+                    k == JUMP
+                    or k == ir.BRANCH
+                    or k == ir.RETURN
+                    or k == flow.FORWARD_BYTES
+                    or k == flow.FORWARD_UPDATE
+                    or k == flow.FORWARD_WORDS
+                )
+            )
             local produces = not last
             if g.span then
                 -- A fixed local passed by address may expose only its length.
@@ -768,6 +788,15 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(op.y == 0 and v == -1)
                 use(op.x)
                 produces = false
+            elseif k == flow.FORWARD_UPDATE or k == flow.FORWARD_WORDS then
+                assert(words and allocated == #arrays and paramsByOwner[op.x] and v == -1 and b.numbers[cursor] == 0)
+                if k == flow.FORWARD_WORDS then
+                    assert(paramsByOwner[op.y] and leaves[b.names[cursor]] == WORD_PRODUCER)
+                else
+                    use(op.y)
+                    assert(leaves[b.names[cursor]] == WORD_UPDATE)
+                end
+                calls, forwarded = true, true
             elseif k == flow.FORWARD_BYTES then
                 assert(snapshotPair and g.optionalResult and #arrays == 1 and allocated == 1)
                 assert(op.y == -1 and v == -1 and b.numbers[cursor] == 1)
@@ -780,12 +809,18 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 if g.boolResult then
                     assert(literals[op.x] == 0 or literals[op.x] == 1, "expected a boolean result")
                 end
-                if resultOwner and op.y ~= ir.ABSENT then
+                local returned = resultOwner
+                if words then
+                    returned = b.numbers[cursor]
+                    assert(paramsByOwner[returned] and g.aliasResult)
+                    shared = true
+                end
+                if returned and op.y ~= ir.ABSENT then
                     local before = snapshotPair and 2 or 1
                     assert(j > before)
                     local length = b.operations[cursor - before]
                     assert(length.kind == flow.LENGTH and length.result == op.x)
-                    assert(b.numbers[cursor - before] == resultOwner)
+                    assert(b.numbers[cursor - before] == returned)
                 end
                 assert(not g.pairResult or (j >= 2 and b.operations[cursor - 1].kind == flow.SECOND))
                 use(op.x)
@@ -838,6 +873,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         params[i], incoming[i], killed[i] = bound, need, made
     end
     assert(not snapshotPair or resultOwner or forwarded)
+    assert(shared == (g.aliasResult == true) and (not words or shared or forwarded))
     assert(allocated == #arrays)
     for owner, dynamic in pairs(growing) do
         assert(

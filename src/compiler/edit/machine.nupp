@@ -21,6 +21,7 @@ export type Instruction = {
     result: integer,
     immediate: integer?,
     returnTag: integer?,
+    aliasOwner: integer?,
     scanOptional: boolean?,
     field: integer?,
     name: string,
@@ -54,6 +55,10 @@ export function arrayTest(kind: integer): boolean
     return kind == flow.WORD_TEST or kind == flow.SET_TEST
 end
 
+export function forwardWords(kind: integer): boolean
+    return kind == flow.FORWARD_UPDATE or kind == flow.FORWARD_WORDS
+end
+
 export function arrayCall(kind: integer): boolean
     return kind == flow.BORROW
         or kind == flow.VIEW
@@ -61,6 +66,7 @@ export function arrayCall(kind: integer): boolean
         or kind == flow.BUFFER_CALL
         or arrayProducer(kind)
         or arrayTest(kind)
+        or forwardWords(kind)
         or kind == flow.SCAN
         or kind == flow.SCAN_RANGE
         or kind == flow.DECODE
@@ -159,11 +165,11 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif arrayCall(k) then
                     ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
-                    if arrayTest(k) then
-                        -- Descriptors have owner slots. Only a scalar test
+                    if arrayTest(k) or forwardWords(k) then
+                        -- Descriptors have owner slots. Only a scalar second
                         -- argument belongs in the register allocator.
                         ins.owner, ins.x, ins.y = op.x, -1, -1
-                        if k == flow.SET_TEST then
+                        if k == flow.SET_TEST or k == flow.FORWARD_WORDS then
                             ins.secondOwner = op.y
                         else
                             ins.x = op.y
@@ -206,6 +212,9 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     ins.x = op.x
                 elseif k == ir.RETURN then
                     ins.x, ins.returnTag = op.x, op.y
+                    if g.aliasResult then
+                        ins.aliasOwner = b.numbers[i]
+                    end
                 else
                     assert(k == control.JUMP)
                     ins.edge = op.y + 1
@@ -324,9 +333,11 @@ export function listing(f: Function): string
                     input ..= ", " .. x
                 end
                 s ..= "call.array " .. ins.name .. "(" .. input .. ") -> array" .. tostring(ins.owner)
-            elseif arrayTest(ins.kind) then
-                local other = ins.kind == flow.SET_TEST and "array" .. tostring(ins.secondOwner) or x
-                s ..= "test " .. ins.name .. "(array" .. tostring(ins.owner) .. ", " .. other .. ")"
+            elseif arrayTest(ins.kind) or forwardWords(ins.kind) then
+                local other = ins.secondOwner and "array" .. tostring(ins.secondOwner) or x
+                s = (
+                    forwardWords(ins.kind) and "return.array " or s .. "test "
+                ) .. ins.name .. "(array" .. tostring(ins.owner) .. ", " .. other .. ")"
             elseif ins.kind == flow.BUFFER_CALL then
                 s ..= "call.buffers " .. ins.name .. "(array" .. tostring(
                     ins.owner
@@ -359,6 +370,8 @@ export function listing(f: Function): string
                 s ..= ins.kind == flow.UNPACK and "unpack" or "presence"
             elseif ins.kind == flow.SECOND then
                 s = "second " .. x
+            elseif ins.kind == ir.RETURN and ins.aliasOwner then
+                s = "return.alias array" .. tostring(ins.aliasOwner) .. ", " .. x
             elseif ins.kind == ir.RETURN then
                 local tag = ins.returnTag
                 s = tag == ir.ABSENT and "return nil" or (tag == ir.PRESENT and "return present " or "return ") .. x

@@ -111,10 +111,10 @@ export function returnValues(
     c: Cursor,
     booleanResult: boolean?,
     allowForward: boolean?
-): (Expression, tokens.Token?, tokens.Token?)
+): (Expression, tokens.Token?, tokens.Token?, tokens.Token?)
     if booleanResult then
         local value = predicates.literal(c)
-        return {left = value, right = value, op = ""}, nil, nil
+        return {left = value, right = value, op = ""}, nil, nil, nil
     end
     local first: Expression
     if c.token.text == "nil" then
@@ -124,7 +124,7 @@ export function returnValues(
         first = expression(c)
     end
     local target = first.left
-    if c.forwardBytes
+    if (c.forwardBytes or c.forwardWords)
         and allowForward
         and first.op == ""
         and not target.index
@@ -133,18 +133,23 @@ export function returnValues(
         and target.text:match("^[%a_][%w_.]*$")
         and take(c, "(")
     then
-        expect(c, assert(c.byteSpan))
+        local input: tokens.Token? = nil
+        if c.forwardBytes then
+            expect(c, assert(c.byteSpan))
+        else
+            input = tokens.name(c)
+        end
         expect(c, ",")
-        local offset = parse(c)
+        local operand = parse(c)
         expect(c, ")")
-        return first, nil, offset
+        return first, nil, operand, input
     end
     if c.pairResult then
         expect(c, ",")
-        return first, parse(c), nil
+        return first, parse(c), nil, nil
     end
 
-    return first, nil, nil
+    return first, nil, nil, nil
 end
 
 export function element(c: Cursor): Expression
@@ -285,10 +290,19 @@ export function statement(
         ] = {left = literal, right = literal, op = "structReturn", yes = 0, no = 0, arguments = {}, structItems = items}
         return id
     end
-    if not branch and (c.pairResult or booleanResult) then
-        local first, second, offset = returnValues(c, booleanResult, true)
-        if offset then
-            body[id] = {left = first.left, right = offset, op = "forwardBytes", yes = 0, no = 0, arguments = {}}
+    if not branch and (c.pairResult or booleanResult or c.forwardWords) then
+        local first, second, operand, input = returnValues(c, booleanResult, true)
+        if operand then
+            body[
+                id
+            ] = {
+                left = first.left,
+                right = operand,
+                op = input and "forwardWords" or "forwardBytes",
+                yes = 0,
+                no = 0,
+                arguments = input and {input} or {}
+            }
             return id
         end
         body[

@@ -48,6 +48,7 @@ compiler.edit.machine arrayCall
 compiler.edit.machine arrayProducer
 compiler.edit.machine arrayTest
 compiler.edit.machine clobbers
+compiler.edit.machine forwardWords
 compiler.edit.machine frameRead
 compiler.edit.machine resultCall
 compiler.edit.machine scalarCall
@@ -60,6 +61,9 @@ compiler.edit.probe intern grows 1
 compiler.edit.recovery read
 compiler.edit.refinement inRange
 compiler.edit.session extent
+compiler.edit.source borrowedWordResult
+compiler.edit.source markAliasResult grows 1
+compiler.edit.source wordWrapper
 compiler.edit.task compute
 compiler.edit.task readWeak
 compiler.edit.typesyntax builtin

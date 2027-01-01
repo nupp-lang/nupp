@@ -103,6 +103,13 @@ export function check(f: machine.Function, p: allocation.Plan): nil
         end
     end
     assert(#p.owned == owned)
+    if g.aliasResult then
+        assert(g.arrayResult == "i64" and not g.resultOwner and not g.waits and not g.span and not g.byteSpan)
+        assert(g.body.arity == 2 and not g.pairResult and not g.optionalResult)
+        for owner = 1, #arrays do
+            assert(params[owner] and not (g.byteArrays and g.byteArrays[owner]))
+        end
+    end
     local results: {[integer]: integer} = {}
     -- Match struct calls by their first field and decoders by the
     -- presence flag, which survives even if the payload is discarded.
@@ -159,8 +166,8 @@ export function check(f: machine.Function, p: allocation.Plan): nil
         local sourceBlock = g.body.blocks[i]
         local last = sourceBlock.first + sourceBlock.count
         local terminator = g.body.operations[last]
-        if terminator.kind == flow.FORWARD_BYTES then
-            assert(block[#block].kind == flow.FORWARD_BYTES)
+        if terminator.kind == flow.FORWARD_BYTES or machine.forwardWords(terminator.kind) then
+            assert(block[#block].kind == terminator.kind)
         end
         for j, ins in ipairs(block) do
             local s = p.blocks[i][j]
@@ -207,6 +214,14 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(valuepredicates.has(ins.after, block[j + 1].x), "first result must stay live")
             elseif ins.kind == ir.RETURN then
                 assert((g.pairResult == true) == (j > 1 and block[j - 1].kind == flow.SECOND))
+                assert((g.aliasResult == true) == (ins.aliasOwner ~= nil))
+                if g.aliasResult then
+                    local owner = assert(ins.aliasOwner)
+                    assert(j == #block and j > 1 and ins.returnTag == 0 and params[owner])
+                    assert(g.body.numbers[last] == owner and g.body.numbers[last - 1] == owner)
+                    local length = block[j - 1]
+                    assert(length.kind == flow.LENGTH and length.owner == owner and length.result == ins.x)
+                end
                 if g.arrayResult then
                     assert(terminator.kind == ir.RETURN and ins.returnTag == terminator.y and ins.x == terminator.x)
                     if g.optionalResult then
@@ -337,24 +352,37 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 else
                     assert(ins.y == -1 and s.right == 0)
                 end
-                if ins.kind == flow.FORWARD_BYTES or ins.kind == flow.DECODE and ins.result == -1 then
+                if ins.kind == flow.FORWARD_BYTES
+                    or machine.forwardWords(ins.kind)
+                    or ins.kind == flow.DECODE and ins.result == -1
+                then
                     assert(s.dst == 0)
                 else
                     local resultType = machine.arrayTest(ins.kind) and ir.BOOL or ir.I64
                     assert(ins.result >= 0 and g.body.types[ins.result + 1] == resultType)
                 end
-                if machine.arrayTest(ins.kind) then
+                if machine.arrayTest(ins.kind) or machine.forwardWords(ins.kind) then
                     assert(not g.waits and not g.span and ins.immediate == nil)
-                    assert(j + 1 == #block and terminator.kind == ir.BRANCH and last - 2 > sourceBlock.first)
-                    local op = g.body.operations[last - 2]
-                    assert(op.kind == ins.kind and op.result == ins.result and ins.name == g.body.names[last - 2])
-                    local branch = block[j + 1]
-                    assert(branch.kind == ir.BRANCH and branch.x == ins.result and branch.name == "eq")
-                    assert(branch.immediate == 1 and branch.edge == terminator.y + 1)
+                    local call = last
+                    if machine.forwardWords(ins.kind) then
+                        assert(j == #block and ins.result == -1 and ins.edge == 0 and valueset.isEmpty(ins.after))
+                        assert(g.arrayResult == "i64" and not g.resultOwner and not g.byteSpan and owned == 0)
+                        assert(
+                            params[ins.owner] and (ins.kind == flow.FORWARD_UPDATE or params[assert(ins.secondOwner)])
+                        )
+                    else
+                        call = last - 2
+                        assert(j + 1 == #block and terminator.kind == ir.BRANCH and call > sourceBlock.first)
+                        local branch = block[j + 1]
+                        assert(branch.kind == ir.BRANCH and branch.x == ins.result and branch.name == "eq")
+                        assert(branch.immediate == 1 and branch.edge == terminator.y + 1)
+                    end
+                    local op = g.body.operations[call]
+                    assert(op.kind == ins.kind and op.result == ins.result and ins.name == g.body.names[call])
                     local packed = g.byteArrays or {}
                     assert(ins.owner == op.x and not packed[ins.owner] and not (g.byteSpan and ins.owner == 1))
                     assert(params[ins.owner] or growing[ins.owner])
-                    if ins.kind == flow.SET_TEST then
+                    if ins.kind == flow.SET_TEST or ins.kind == flow.FORWARD_WORDS then
                         local other = assert(ins.secondOwner)
                         assert(ins.x == -1 and s.left == 0 and other == op.y)
                         assert(not packed[other] and not (g.byteSpan and other == 1))

@@ -52,6 +52,7 @@ export function classify(d: source.Declaration): (integer, boolean)
         and (d.optionalResult and control.OPTIONAL_BYTES or d.pairResult and control.BYTES_PAIR or control.BYTES_RESULT)
         or d.arrayResult and #d.parameters == 0 and control.nullaryProducerSignature(d.arrayResult == "u8")
         or arrayHelper and control.producerSignature(d.arrayResult == "u8", inputBytes)
+        or wordHelper and d.aliasResult and (mask == 3 and control.SHARED_WORDS or control.SHARED_UPDATE)
         or wordHelper and (mask == 3 and control.WORD_PRODUCER or control.WORD_UPDATE)
         or d.span and control.SPAN
         or decode and control.DECODE

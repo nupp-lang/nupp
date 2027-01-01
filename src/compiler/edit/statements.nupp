@@ -368,8 +368,19 @@ export function sequence(
     while true do
         local token = c.token
         local kind = token.text
-        local decision = kind == "if" and not booleanResult and not c.byteSpan and not c.pairResult and #actions == 0
-        if depth == 0 and (kind == "return" or c.forwardBytes and kind == "end" or decision and startsDecision(c)) then
+        local decision = kind == "if"
+            and not booleanResult
+            and not c.byteSpan
+            and not c.pairResult
+            and not c.forwardWords
+            and #actions == 0
+        if depth == 0
+            and (
+                kind == "return"
+                or (c.forwardBytes or c.forwardWords) and kind == "end"
+                or decision and startsDecision(c)
+            )
+        then
             break
         end
         if depth > 0 and (kind == "else" or kind == "elseif" or kind == "end") then
@@ -381,15 +392,20 @@ export function sequence(
                 local items = infix.structLiteral(c)
                 actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = {}, structItems = items}
             else
-                local first, second, offset = returnValues(c, booleanResult, true)
-                if offset then
+                local first, second, argument, input = returnValues(c, booleanResult, true)
+                if argument then
+                    local args: {Expression} = {}
+                    if input then
+                        args[1] = {left = input, right = input, op = ""}
+                    end
+                    args[#args + 1] = {left = argument, right = argument, op = ""}
                     actions[
                         #actions + 1
                     ] = {
-                        kind = "forwardBytes",
+                        kind = input and "forwardWords" or "forwardBytes",
                         key = token,
                         fields = {},
-                        args = {{left = offset, right = offset, op = ""}},
+                        args = args,
                         callee = first.left
                     }
                 else

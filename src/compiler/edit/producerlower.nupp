@@ -76,6 +76,22 @@ export function predicate(
     return pair and flow.SET_TEST or flow.WORD_TEST, x, y
 end
 
+export function forwardWords(
+    ctx: Context,
+    names: {[string]: integer},
+    args: {infix.Expression},
+    callee: tokens.Token,
+    evaluate: function(infix.Expression): integer
+): (integer, integer, integer)
+    local x, y, pair = wordOperands(ctx, names, args, evaluate)
+    local leaves = ctx.leaves
+    if leaves and leaves[callee.text] ~= (pair and control.WORD_PRODUCER or control.WORD_UPDATE) then
+        tokens.reject(ctx.source, callee.at, "expected an owned word producer matching the argument types")
+    end
+
+    return pair and flow.FORWARD_WORDS or flow.FORWARD_UPDATE, x, y
+end
+
 export function operands(
     ctx: Context,
     names: {[string]: integer},

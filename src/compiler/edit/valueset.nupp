@@ -5,7 +5,10 @@ import compiler.edit.valuepredicates
 import compiler.edit.valuewords
 
 export function isEmpty(s: valuewords.Set): boolean
-    return #s == 0
+    if #s == 0 then
+        return true
+    end
+    return false
 end
 
 export function add(s: valuewords.Set, v: integer): valuewords.Set
@@ -18,31 +21,31 @@ export function add(s: valuewords.Set, v: integer): valuewords.Set
 end
 
 export function remove(s: valuewords.Set, v: integer): valuewords.Set
-    if not valuepredicates.has(s, v) then
-        return s
+    if valuepredicates.has(s, v) then
+        return setupdates.remove(s, v)
     end
-    return setupdates.remove(s, v)
+    return s
 end
 
 export function equal(a: valuewords.Set, b: valuewords.Set): boolean
-    if a == b then
+    if valuepredicates.equal(a, b) then
         return true
     end
-
-    return valuepredicates.equal(a, b)
+    return false
 end
 
 export function union(a: valuewords.Set, b: valuewords.Set): valuewords.Set
     if #a < #b then
-        a, b = b, a
-    end
-    for i, word in ipairs(b) do
-        if a[i] | word ~= a[i] then
-            return setupdates.union(a, b)
+        if valuepredicates.subset(a, b) then
+            return b
         end
+        return setupdates.union(b, a)
+    end
+    if valuepredicates.subset(b, a) then
+        return a
     end
 
-    return a
+    return setupdates.union(a, b)
 end
 
 export function difference(a: valuewords.Set, b: valuewords.Set): valuewords.Set

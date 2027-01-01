@@ -304,6 +304,7 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
     bindResult(d, names)
     local bound = bindArrayParameters(d, names)
     checkArraySignature(d)
+    source.markAliasResult(d)
     if d.arrayResult == "bytes" then
         if d.optionalResult then
             if not d.pairResult or not d.byteSpan or #d.parameters ~= 2 or d.arrayMask ~= 1 or d.byteMask then

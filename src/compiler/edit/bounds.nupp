@@ -178,7 +178,13 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
     local b = g.body
     local op = b.operations[i]
     local k, v, x, y = op.kind, op.result, op.x, op.y
-    if k == ir.BRANCH or k == control.JUMP or k == ir.RETURN or k == flow.FORWARD_BYTES then
+    if k == ir.BRANCH
+        or k == control.JUMP
+        or k == ir.RETURN
+        or k == flow.FORWARD_BYTES
+        or k == flow.FORWARD_UPDATE
+        or k == flow.FORWARD_WORDS
+    then
         return
     end
     if v >= 0 then
@@ -387,6 +393,8 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
                 or k == flow.STRUCT_CALL
                 or k == flow.DECODE
                 or k == flow.FORWARD_BYTES
+                or k == flow.FORWARD_UPDATE
+                or k == flow.FORWARD_WORDS
                 or k == flow.VIEW
             )
             and not (safeCalls and safeCalls[g.body.names[i]])
@@ -469,6 +477,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         arrayParams = g.arrayParams,
         growing = g.growing,
         resultOwner = g.resultOwner,
+        aliasResult = g.aliasResult,
         arrayResult = g.arrayResult,
         safe = safe,
         accesses = accesses

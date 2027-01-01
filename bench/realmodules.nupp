@@ -586,6 +586,7 @@ export function read(path: string): string
         or path == "compiler.edit.valuewords"
         or path == "compiler.edit.valuepredicates"
         or path == "compiler.edit.setupdates"
+        or path == "compiler.edit.valueset"
     then
         return buffers(text, false, nil)
     end

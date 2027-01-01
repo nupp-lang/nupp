@@ -51,6 +51,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?, structures:
         boolResult = d.boolResult,
         optionalResult = d.optionalResult,
         arrayResult = d.arrayResult,
+        aliasResult = d.aliasResult,
         pairResult = d.pairResult,
         span = d.span,
         body = b,
@@ -598,6 +599,27 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?, structures:
         open(params)
     end
 
+    local function checkWordWrapper(at: integer): nil
+        local inputs = d.arrayMask == 3 and 2 or 1
+        if not source.wordWrapper(d) or #arrays ~= inputs then
+            tokens.reject(d.source, at, "word array forwarding requires only the borrowed word array inputs")
+        end
+    end
+
+    local function forwardWords(s: Scope, callee: tokens.Token, args: {infix.Expression}): nil
+        checkWordWrapper(callee.at)
+        if bound(s, callee.text) then
+            tokens.reject(d.source, callee.at, "cannot call a local value")
+        end
+        local kind, x, y = producerlower.forwardWords(producers, s.arrays, args, callee, function(
+            e: infix.Expression
+        ): integer
+            return evaluate(s, e)
+        end)
+        emit(kind, x, y, callee.text, callee.at, -1)
+        b.numbers[#b.operations] = 0
+    end
+
     local function finishWith(s: Scope, e: infix.Expression?, second: tokens.Token?): nil
         local result = d.arrayResult
         if result then
@@ -624,6 +646,13 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?, structures:
                 local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
                 emit(flow.SECOND, extra, 0, "", second.at, -1)
                 emit(ir.RETURN, length, d.optionalResult and ir.PRESENT or 0, "", at)
+                return
+            end
+            if owner and borrowed[owner] and e and source.borrowedWordResult(d, e.left) and not second then
+                checkWordWrapper(at)
+                local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
+                emit(ir.RETURN, length, 0, "", at)
+                b.numbers[#b.operations] = owner
                 return
             end
             if not owner or borrowed[owner] or immutable[owner] or arrays[owner] ~= 0 or second then
@@ -792,6 +821,9 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?, structures:
             elseif a.kind == "forwardBytes" then
                 forwardBytes(s, assert(a.callee), a.args[1].left)
                 return true
+            elseif a.kind == "forwardWords" then
+                forwardWords(s, assert(a.callee), a.args)
+                return true
             elseif not region then
                 if a.scan then
                     scan(s, a)
@@ -947,6 +979,12 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?, structures:
         at = ret.left.at
         if ret.op == "forwardBytes" then
             forwardBytes(scope, ret.left, ret.right)
+        elseif ret.op == "forwardWords" then
+            local input, other = ret.arguments[1], ret.right
+            forwardWords(scope, ret.left, {
+                {left = input, right = input, op = ""},
+                {left = other, right = other, op = ""}
+            })
         elseif ret.structItems then
             finishStruct(scope, ret.structItems)
         elseif ret.op == "publish" then
@@ -984,7 +1022,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?, structures:
     if #d.body > 0 then
         finishBody(1)
     elseif not done then
-        tokens.reject(d.source, d.first, "expected an optional bytes return on every path")
+        tokens.reject(d.source, d.first, "expected a return on every path")
     end
     if d.arrayResult == "bytes" and not g.resultOwner and not hasForward then
         tokens.reject(d.source, d.first, "expected a present return of an owned immutable bytes value")

@@ -13,6 +13,7 @@ import tests.compiler.ir.arrayproducers
 import tests.compiler.ir.wordclients
 import tests.compiler.ir.wordpredicates
 import tests.compiler.ir.wordguards
+import tests.compiler.ir.setsharing
 import tests.compiler.ir.widegraph
 import tests.compiler.ir.widespills
 import compiler.edit.valuewords
@@ -1215,6 +1216,7 @@ M.arrayProducers = arrayproducers.adoption
 M.wordClients = wordclients.adoption
 M.wordPredicates = wordpredicates.adoption
 M.wordGuards = wordguards.adoption
+M.setSharing = setsharing.adoption
 M.fieldInputOutput = fieldio.adoption
 M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run

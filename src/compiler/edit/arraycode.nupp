@@ -114,10 +114,23 @@ local function descriptorLength(arm: boolean, reg: integer): string
     return arm and word(0xf9400120 | reg) or byte(x64fields.rex(reg, temp), 0x8b, modrm(reg, temp))
 end
 
-local function descriptorData(arm: boolean, reg: integer): string
+local function descriptorField(arm: boolean, reg: integer, field: integer): string
     local temp = scratch(arm)
-    return arm and word(0xf9400120 | armfields.scaled(arrayabi.DATA, reg))
-        or byte(x64fields.rex(reg, temp), 0x8b, 0x40 | modrm(reg, temp), arrayabi.DATA * 8)
+    return arm and word(0xf9400120 | armfields.scaled(field, reg))
+        or byte(x64fields.rex(reg, temp), 0x8b, 0x40 | modrm(reg, temp), field * 8)
+end
+
+-- The length is already in x0/rax. Copy the borrowed descriptor without
+-- moving its heap ownership or exposing a pointer to the wrapper's stack.
+export function aliasResult(target: native.Target, dest: integer, slot: integer): string
+    local arm = target == "arm64"
+    local temp = arm and 1 or 6
+    local code = descriptor(arm, slot, true, scratch(arm)) .. frameWord(arm, dest + arrayabi.LENGTH, 0, false)
+    for field = arrayabi.CAPACITY, arrayabi.DATA do
+        code ..= descriptorField(arm, temp, field) .. frameWord(arm, dest + field, temp, false)
+    end
+
+    return code .. native.load(target, temp, 0) .. frameWord(arm, dest + arrayabi.HEAP, temp, false)
 end
 
 export function length(arm: boolean, slot: integer, borrowed: boolean, reg: integer): string
@@ -132,7 +145,12 @@ end
 export function view(arm: boolean, slot: integer, borrowed: boolean, growing: boolean): string
     local data: integer, size: integer = arm and 0 or 7, arm and 1 or 6
     if borrowed then
-        return descriptor(arm, slot, true, scratch(arm)) .. descriptorLength(arm, size) .. descriptorData(arm, data)
+        return descriptor(
+            arm,
+            slot,
+            true,
+            scratch(arm)
+        ) .. descriptorLength(arm, size) .. descriptorField(arm, data, arrayabi.DATA)
     end
     local pointer = growing and stack(arm, slot + arrayabi.DATA, data, true) or address(arm, slot + 1, data)
 
@@ -193,7 +211,7 @@ export function cell(
     local base: integer = arm and 31 or 4
     if borrowed then
         code = descriptor(arm, slot, true, temp)
-        code ..= descriptorData(arm, temp)
+        code ..= descriptorField(arm, temp, arrayabi.DATA)
         base, offset = temp, 0
     elseif growing then
         code = stack(arm, slot + arrayabi.DATA, temp, true)

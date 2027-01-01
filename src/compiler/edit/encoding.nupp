@@ -455,7 +455,11 @@ export function encode(
         end
         -- The third argument register x3/rcx is outside the allocator.
         -- Reload the saved pointer last because x0 may hold either operand.
-        if ins.kind == flow.BUFFER_CALL or ins.kind == flow.WORD_PRODUCER or ins.kind == flow.SET_TEST then
+        if ins.kind == flow.BUFFER_CALL
+            or ins.kind == flow.WORD_PRODUCER
+            or ins.kind == flow.SET_TEST
+            or ins.kind == flow.FORWARD_WORDS
+        then
             local other = ins.kind == flow.WORD_PRODUCER and assert(ins.thirdOwner) or assert(ins.secondOwner)
             put(arraycode.descriptor(arm, p.arrays[other], borrowed(f, other), arm and 1 or 6))
         elseif ins.kind == flow.SCAN_RANGE or ins.kind == flow.DECODE then
@@ -591,7 +595,7 @@ export function encode(
                         }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, task.DONE)
                     )
                     patch(CALLEE_SITE - distance, "ne", false, "")
-                    if ins.kind == flow.FORWARD_BYTES then
+                    if ins.kind == flow.FORWARD_BYTES or machine.forwardWords(ins.kind) then
                         -- Keep the callee's length and DONE registers, and
                         -- leave its descriptor, presence and cursor in place.
                         patch(FINISH, "", false, "")
@@ -612,7 +616,9 @@ export function encode(
             elseif ins.kind == ir.RETURN then
                 -- On nil, keep the cleared frame descriptor and leave every
                 -- local heap flag set for the common cleanup path.
-                if resultOwner and ins.returnTag ~= ir.ABSENT then
+                if ins.aliasOwner then
+                    put(arraycode.aliasResult(f.target, frame.ARRAY_RESULT, p.arrays[assert(ins.aliasOwner)]))
+                elseif resultOwner and ins.returnTag ~= ir.ABSENT then
                     put(arraycode.result(f.target, frame.ARRAY_RESULT, p.arrays[resultOwner]))
                 end
                 presence(ins.returnTag == ir.PRESENT)
