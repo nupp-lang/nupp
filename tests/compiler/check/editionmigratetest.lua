@@ -481,7 +481,7 @@ function M.aLiteralThatIsNotTextIsFlagged()
 end
 
 function M.aFlaggedSiteIsADiagnosticWithItsRuleReasonAndPosition()
-    local src = "local function at(s: string): string\n    return s:sub(0)\nend\nreturn at\n"
+    local src = "local t: {integer} = {1}\nlocal walk = ipairs(t)\nreturn walk\n"
     local dir = tempProject({["nupp.lua"] = "return {}\n", ["at.nupp"] = src})
     local path = dir .. "/at.nupp"
     local plan = assert(migrate.planSource(src, path, envMod.new(dir, {cache = false})))
@@ -493,11 +493,11 @@ function M.aFlaggedSiteIsADiagnosticWithItsRuleReasonAndPosition()
     testAssert.eq(flag.diagnostic.notes[1], "rule: position", "which --json carries as a note")
     testAssert.eq(
         flag.diagnostic.message,
-        "`0` is a position the tool cannot follow to where it was counted",
+        "the iterator `ipairs` returns counts from 0 in edition 2",
         "and its reason"
     )
     testAssert.eq(flag.line, 2, "at its line")
-    testAssert.eq(flag.col, 18, "and column")
+    testAssert.eq(flag.col, 14, "and column")
     testAssert.eq(flag.diagnostic.span.file, path, "in its file")
     local values = require("nupp.tools.cli.report").diagnosticValues({flag.diagnostic})
     testAssert.eq(values[1].code, migrate.FLAGGED, "the JSON record has the code")
@@ -580,13 +580,12 @@ end
 function M.aRunGoesOnFromThePlansAnEarlierOneKept()
     local dir = tempProject({
         ["nupp.lua"] = "return {\n    include = {\"src\"},\n}\n",
-        ["src/main.nupp"] = "local t: {integer} = {1, 2}\nlocal function at(s: string, k: integer): string\n"
-        .. "    return s:sub(0)\nend\nreturn t[1], at\n",
+        ["src/main.nupp"] = "local t: {integer} = {1, 2}\nlocal walk = ipairs(t)\nreturn t[1], walk\n",
         ["src/broken.nupp"] = "local = 1\n",
     })
     local first = assert(migrate.planPackage(dir))
     testAssert.eq(#first.files, 1, "the module that parses is planned")
-    testAssert.eq(rules(first.flagged), "failed@1 position@3", "and the one that does not is flagged, not the end of the run")
+    testAssert.eq(rules(first.flagged), "failed@1 position@2", "and the one that does not is flagged, not the end of the run")
     local again = assert(migrate.planPackage(dir))
     testAssert.eq(again.files[1].text, first.files[1].text, "the kept plan is the same text")
     testAssert.eq(rules(again.files[1].rewrites), rules(first.files[1].rewrites), "the same rewrites")
