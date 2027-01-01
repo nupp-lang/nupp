@@ -129,7 +129,7 @@ local function bind(
     local aggregates = arguments.expand(d, names.types)
     local body = d.body
     d.body, d.actions = {}, {}
-    if body[1].op == "lookup" then
+    if body[1] and body[1].op == "lookup" then
         lookup(d, body[1], names)
         return d
     end
@@ -483,6 +483,8 @@ local function bind(
         d.body[i] = s
         if s.op == "call" then
             s.left = call(s.left)
+        elseif s.op == "forwardBytes" then
+            s.left, s.right = call(s.left), resolve(s.right)
         elseif s.op == "publish" then
             checkConversion("bytes", s.left.at)
         elseif s.op == "return" and s.left.literal == nil and s.left.text == "nil" then

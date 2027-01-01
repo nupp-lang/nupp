@@ -230,12 +230,12 @@ export function bytesPair(g: Graph): boolean
             g.body.arity == 1 and g.byteMask == 1 and not g.byteSpan and not g.optionalResult
             or g.body.arity == 3 and g.byteSpan == true and g.optionalResult == true and not g.byteMask
         )
-        and owner ~= nil
-        and immutable ~= nil
-        and immutable[owner] == true
         and params ~= nil
         and params[1] == 1
-        and not params[owner]
+        and (
+            owner ~= nil and immutable ~= nil and immutable[owner] == true and not params[owner]
+            or owner == nil and g.optionalResult == true and g.arrays ~= nil and #g.arrays == 1
+        )
         and not g.waits
         and not g.span
         and not g.boolResult
@@ -389,7 +389,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local defined = valuewords.empty()
     local cursor: integer, edge: integer = 0, 0
     local resultOwner = g.resultOwner
-    assert((resultOwner ~= nil) == (g.arrayResult ~= nil))
+    local forwarded = false
+    assert((resultOwner ~= nil) == (g.arrayResult ~= nil) or snapshotPair)
     if resultOwner then
         assert(g.arrayResult == "u8" or g.arrayResult == "i64" or g.arrayResult == "bytes")
         if g.arrayResult == "bytes" then
@@ -439,7 +440,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             local op = b.operations[cursor]
             local k, v = op.kind, op.result
             local last = j == block.count
-            assert(last == (k == JUMP or k == ir.BRANCH or k == ir.RETURN))
+            assert(last == (k == JUMP or k == ir.BRANCH or k == ir.RETURN or k == flow.FORWARD_BYTES))
             local produces = not last
             if g.span then
                 -- A fixed local passed by address may expose only its length.
@@ -720,7 +721,15 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(op.y == 0 and v == -1)
                 use(op.x)
                 produces = false
+            elseif k == flow.FORWARD_BYTES then
+                assert(snapshotPair and g.optionalResult and #arrays == 1 and allocated == 1)
+                assert(op.y == -1 and v == -1 and b.numbers[cursor] == 1)
+                assert(leaves[b.names[cursor]] == OPTIONAL_BYTES)
+                use(op.x)
+                use(1)
+                calls, forwarded = true, true
             elseif k == ir.RETURN then
+                assert(not snapshotPair or resultOwner or op.y == ir.ABSENT)
                 if g.boolResult then
                     assert(literals[op.x] == 0 or literals[op.x] == 1, "expected a boolean result")
                 end
@@ -781,6 +790,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         end
         params[i], incoming[i], killed[i] = bound, need, made
     end
+    assert(not snapshotPair or resultOwner or forwarded)
     assert(allocated == #arrays)
     for owner, dynamic in pairs(growing) do
         assert(

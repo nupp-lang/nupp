@@ -146,6 +146,20 @@ local function callsBytesPair(action: statements.Action, known: ir.Signatures): 
     return callee ~= nil and action.unpack ~= nil and not action.scan and known[callee.text] == control.BYTES_PAIR
 end
 
+local function forwardEffects(
+    d: source.Declaration,
+    callee: tokens.Token,
+    known: ir.Signatures,
+    effects: {[string]: integer}
+): integer
+    local called = effects[callee.text] or 0
+    if known[callee.text] ~= control.OPTIONAL_BYTES or called & (FRAMED | SUSPENDS) ~= FRAMED then
+        tokens.reject(d.source, callee.at, "expected a synchronous span reader returning (bytes?, i64)")
+    end
+
+    return called
+end
+
 local function summary(
     d: source.Declaration,
     effects: {[string]: integer},
@@ -160,7 +174,9 @@ local function summary(
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and (a.span or a.byteView or a.unpack or a.byteCall or a.scan or a.kind == "arrayCall") then
+        if callee and a.kind == "forwardBytes" then
+            flags = flags | forwardEffects(d, callee, known, effects)
+        elseif callee and (a.span or a.byteView or a.unpack or a.byteCall or a.scan or a.kind == "arrayCall") then
             if wide and a.span then
                 tokens.reject(d.source, callee.at, "cannot forward a wide frame to a span helper")
             end
@@ -275,7 +291,9 @@ local function summary(
         then
             flags = flags | FRAMED | FAILS
         end
-        if s.op == "call" then
+        if s.op == "forwardBytes" then
+            flags = flags | forwardEffects(d, s.left, known, effects)
+        elseif s.op == "call" then
             -- Tail transfers forward the leading ABI arguments unchanged.
             local prefix = (1 << #s.arguments) - 1
             local target = masks[s.left.text] or 0
@@ -379,7 +397,7 @@ local function identity(
         end
     end
     for _, s in ipairs(d.body) do
-        if s.op == "call" then
+        if s.op == "call" or s.op == "forwardBytes" then
             dependency(s.left.text)
         end
     end
@@ -506,6 +524,13 @@ local function callees(d: source.Declaration, known: ir.Signatures): ir.Signatur
         if callee then
             local signature = assert(known[callee.text])
             leaves[callee.text] = action.byteCall and signature == 2 and control.BYTE_CALL or signature
+        end
+    end
+
+    for _, statement in ipairs(d.body) do
+        if statement.op == "forwardBytes" then
+            local name = statement.left.text
+            leaves[name] = assert(known[name])
         end
     end
 
@@ -749,7 +774,11 @@ local function compileBodies(
         end
         for _, action in ipairs(d.actions) do
             local called = action.callee
-            if called and action.kind ~= "arrayCall" and not callsBytesPair(action, known) then
+            if called
+                and action.kind ~= "arrayCall"
+                and action.kind ~= "forwardBytes"
+                and not callsBytesPair(action, known)
+            then
                 if action.unpack or action.scan or action.byteView then
                     checkArrayCall(index, d.source, called)
                 else
@@ -820,7 +849,7 @@ local function compileBodies(
                 name = d.name,
                 source = d.source,
                 first = d.first,
-                forward = first.op == "call" and first.left.text or nil
+                forward = first and first.op == "call" and first.left.text or nil
             }
         end
         if code == nil then

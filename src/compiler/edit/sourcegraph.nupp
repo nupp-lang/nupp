@@ -764,6 +764,24 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         s.order[#s.order + 1], s.values[key] = key, payload
     end
 
+    local hasForward = false
+
+    local function forwardBytes(s: Scope, callee: tokens.Token, offset: tokens.Token): nil
+        if #arrays ~= 1 or borrowed[1] ~= 1 then
+            tokens.reject(d.source, callee.at, "cannot forward an optional bytes result with live array storage")
+        end
+        if s.values[callee.text] ~= nil or s.arrays[callee.text] ~= nil or s.presences[callee.text] ~= nil then
+            tokens.reject(d.source, callee.at, "cannot call a local value")
+        end
+        if leaves and leaves[callee.text] ~= control.OPTIONAL_BYTES then
+            tokens.reject(d.source, callee.at, "expected a span reader returning (bytes?, i64)")
+        end
+        local start = read(s, offset)
+        emit(flow.FORWARD_BYTES, start, -1, callee.text, callee.at, -1)
+        b.numbers[#b.operations] = 1
+        hasForward = true
+    end
+
     -- A terminating arm contributes no values to its enclosing join.
     local function sequence(s: Scope, first: integer, finish: integer, top: boolean): boolean
         local i = first
@@ -773,6 +791,9 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             at = a.key.at
             if a.kind == "return" then
                 finishWith(s, a.args[1], a.second)
+                return true
+            elseif a.kind == "forwardBytes" then
+                forwardBytes(s, assert(a.callee), a.args[1].left)
                 return true
             elseif not region then
                 if a.scan then
@@ -827,7 +848,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
                 open({})
                 local rightDone = sequence(right, region.alternate, region.finish, false)
                 if leftDone and rightDone then
-                    if region.finish < finish or top then
+                    if region.finish < finish or top and #d.body > 0 then
                         tokens.reject(d.source, a.key.at, "unreachable statement after conditional")
                     end
                     return true
@@ -877,7 +898,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
             scope.order[#scope.order + 1], scope.values[key] = key, args[word]
         end
     end
-    sequence(scope, 1, #d.actions + 1, true)
+    local done = sequence(scope, 1, #d.actions + 1, true)
     if #arrays > 0 then
         g.arrays = arrays
     end
@@ -927,7 +948,9 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     local function finishBody(id: integer): nil
         local ret = d.body[id]
         at = ret.left.at
-        if ret.op == "publish" then
+        if ret.op == "forwardBytes" then
+            forwardBytes(scope, ret.left, ret.right)
+        elseif ret.op == "publish" then
             assert(d.arrayResult == "bytes")
             publish(ret)
         elseif ret.yes ~= 0 then
@@ -959,8 +982,12 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         end
     end
 
-    finishBody(1)
-    if d.arrayResult == "bytes" and not g.resultOwner then
+    if #d.body > 0 then
+        finishBody(1)
+    elseif not done then
+        tokens.reject(d.source, d.first, "expected an optional bytes return on every path")
+    end
+    if d.arrayResult == "bytes" and not g.resultOwner and not hasForward then
         tokens.reject(d.source, d.first, "expected a present return of an owned immutable bytes value")
     end
     if next(growing) ~= nil then

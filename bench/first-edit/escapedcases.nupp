@@ -8,8 +8,7 @@ import compiler.edit.task
 import compiler.edit.workspace
 import tests.compiler.ir.escapedcases
 
-local function run(target: native.Target): nil
-    local root = escapedcases.ROOT
+local function run(target: native.Target, root: string): nil
     local work = workspace.open(root, target, 1)
     local revision = assert(workspace.refresh(work, realmodules.capture(root)))
     local group: integer = 0
@@ -18,18 +17,18 @@ local function run(target: native.Target): nil
 
     local function launch(): nil
         group += 1
-        local path = ".nupp/escapedcases_" .. target .. "_" .. tostring(group)
+        local path = ".nupp/escapedcases_" .. target .. "_" .. root .. "_" .. tostring(group)
         local image = link.update(path, revision, probes, nil)
         link.verify(image)
         arrayprobes.launch(image.path, expected)
         probes, expected = {}, ""
     end
 
-    for _, case in ipairs(escapedcases.cases()) do
+    for _, case in ipairs(escapedcases.cases(root)) do
         probes[
             #probes + 1
         ] = {
-            name = escapedcases.SCAN,
+            name = root .. ".scan",
             x = 0,
             y = 0,
             z = case.start,
@@ -63,5 +62,7 @@ local function run(target: native.Target): nil
     workspace.close(work)
 end
 
-run("arm64")
-run("x86_64")
+for _, root in ipairs({escapedcases.ROOT, escapedcases.DISPATCH}) do
+    run("arm64", root)
+    run("x86_64", root)
+end

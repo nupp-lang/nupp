@@ -1,30 +1,25 @@
--- Decode the adopted double-quoted literal and validate the resulting bytes.
+-- Scan from the opening quote. All offsets are zero based.
 import compiler.edit.escaped
 import compiler.edit.literals
-import compiler.edit.utf8scan
+import compiler.edit.rawliteral
 
--- The lexer uses one-based source positions.
-export function scan(source: string, at: integer): (string?, integer)
-    if at < 1 or source:byte(at) ~= 34 then
-        return nil, at
+export function scan(text: string, start: integer): (string?, integer)
+    if start < 0 then
+        return nil, start
     end
-    local first = at + 1
-    local stop = literals.chunkEnd(source, at) + 1
-    local marker = source:byte(stop)
-    if marker ~= 92 then
-        local text = source:sub(first, stop - 1)
-        local invalid = utf8scan.invalidOffset(text)
-        if invalid < #text then
-            return nil, first + invalid
+    if start >= #text then
+        return nil, start
+    end
+    if assert(text:byte(start + 1)) ~= 34 then
+        return nil, start
+    end
+    local first = start + 1
+    local stop = literals.chunkEnd(text, first)
+    if stop < #text then
+        if assert(text:byte(stop + 1)) == 92 then
+            return escaped.scan(text, start)
         end
-        if marker == 34 then
-            return text, stop + 1
-        end
-
-        return nil, stop
     end
 
-    local text, cursor = escaped.scan(source, at - 1)
-
-    return text, cursor + 1
+    return rawliteral.scan(text, first)
 end

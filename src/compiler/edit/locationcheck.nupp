@@ -154,6 +154,12 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
         end
         assert(#p.blocks[i] == #block)
+        local sourceBlock = g.body.blocks[i]
+        local last = sourceBlock.first + sourceBlock.count
+        local terminator = g.body.operations[last]
+        if terminator.kind == flow.FORWARD_BYTES then
+            assert(block[#block].kind == flow.FORWARD_BYTES)
+        end
         for j, ins in ipairs(block) do
             local s = p.blocks[i][j]
             transfer(f, p, state, s.moves, false)
@@ -200,16 +206,15 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             elseif ins.kind == ir.RETURN then
                 assert((g.pairResult == true) == (j > 1 and block[j - 1].kind == flow.SECOND))
                 if g.arrayResult then
-                    local source = g.body.blocks[i]
-                    local op = g.body.operations[source.first + source.count]
-                    assert(op.kind == ir.RETURN and ins.returnTag == op.y and ins.x == op.x)
+                    assert(terminator.kind == ir.RETURN and ins.returnTag == terminator.y and ins.x == terminator.x)
                     if g.optionalResult then
-                        local owner = assert(g.resultOwner)
-                        assert(control.bytesPair(g))
-                        assert(growing[owner] and not params[owner] and arrays[owner] == 0)
-                        assert(
-                            ins.returnTag == ir.PRESENT or ins.returnTag == ir.ABSENT and f.facts.literals[ins.x] == 0
-                        )
+                        if ins.returnTag == ir.ABSENT then
+                            assert(f.facts.literals[ins.x] == 0)
+                        else
+                            local owner = assert(g.resultOwner)
+                            assert(ins.returnTag == ir.PRESENT and control.bytesPair(g))
+                            assert(growing[owner] and not params[owner] and arrays[owner] == 0)
+                        end
                     end
                 end
             end
@@ -259,13 +264,22 @@ export function check(f: machine.Function, p: allocation.Plan): nil
             end
             if machine.arrayCall(ins.kind) then
                 assert(p.arrays[ins.owner] ~= nil, "borrow requires array storage")
-                if ins.kind == flow.SCAN or ins.kind == flow.SCAN_RANGE or ins.kind == flow.DECODE then
+                if ins.kind == flow.SCAN
+                    or ins.kind == flow.SCAN_RANGE
+                    or ins.kind == flow.DECODE
+                    or ins.kind == flow.FORWARD_BYTES
+                then
                     assert(g.byteSpan and not g.waits and ins.owner == 1 and params[1] == 1)
                     assert(ins.y == 1 and ins.immediate == nil and g.body.types[2] == ir.I64)
                     if ins.kind == flow.SCAN_RANGE or ins.kind == flow.DECODE then
                         assert(s.left ~= B, "fourth argument overlaps span length register")
                     end
-                    if ins.kind == flow.DECODE then
+                    if ins.kind == flow.FORWARD_BYTES then
+                        assert(j == #block and terminator.kind == flow.FORWARD_BYTES)
+                        assert(g.arrayResult == "bytes" and g.optionalResult and g.pairResult and g.body.arity == 3)
+                        assert(terminator.x == ins.x and ins.name == g.body.names[last] and ins.edge == 0)
+                        assert(ins.result == -1 and valueset.isEmpty(ins.after))
+                    elseif ins.kind == flow.DECODE then
                         local output = assert(ins.secondOwner)
                         assert(output > 1 and output <= allocated and (params[output] or growing[output]))
                         local immutable = g.immutable
@@ -298,7 +312,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 else
                     assert(ins.y == -1 and s.right == 0)
                 end
-                if ins.kind == flow.DECODE and ins.result == -1 then
+                if ins.kind == flow.FORWARD_BYTES or ins.kind == flow.DECODE and ins.result == -1 then
                     assert(s.dst == 0)
                 else
                     assert(ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)

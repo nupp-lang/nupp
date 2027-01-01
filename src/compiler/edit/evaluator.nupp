@@ -165,6 +165,25 @@ local function interpret(
                     return 0, flow.site(b, i), false, 0
                 end
                 values[v] = result
+            elseif k == flow.FORWARD_BYTES then
+                local child = assert(assert(helpers)[b.names[i]])
+                assert(control.bytesPair(child) and child.optionalResult)
+                local length, site, present, cursor = interpret(
+                    child,
+                    0,
+                    0,
+                    leaf,
+                    {arrays[1]},
+                    helpers,
+                    values[op.x + 1],
+                    nil,
+                    nil,
+                    published
+                )
+                if site ~= 0 then
+                    return 0, helperSite(g, child, site), false, 0
+                end
+                return length, 0, present, cursor
             elseif k == flow.DECODE then
                 local child = assert(assert(helpers)[b.names[i]])
                 assert(

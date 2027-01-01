@@ -54,6 +54,7 @@ export function arrayCall(kind: integer): boolean
         or kind == flow.SCAN
         or kind == flow.SCAN_RANGE
         or kind == flow.DECODE
+        or kind == flow.FORWARD_BYTES
 end
 
 export function frameRead(kind: integer): boolean
@@ -156,6 +157,10 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                         ins.secondOwner, ins.y, ins.scanOptional = op.y, 1, true
                     elseif k == flow.SCAN_RANGE then
                         ins.x, ins.y = op.y, 1
+                    elseif k == flow.FORWARD_BYTES then
+                        -- The return goes through the shared frame. Only the
+                        -- offset and saved span length are scalar inputs.
+                        ins.y = 1
                     elseif k == flow.SCAN then
                         -- The IR uses y as a result tag. Both calls consume
                         -- the length in SSA value 1, even on a direct return.
@@ -278,6 +283,8 @@ export function listing(f: Function): string
                 ) .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN_RANGE then
                 s ..= "range " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
+            elseif ins.kind == flow.FORWARD_BYTES then
+                s = "return.bytes " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN then
                 local action = ins.scanOptional and "scan " or "offset "
                 s ..= action .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"

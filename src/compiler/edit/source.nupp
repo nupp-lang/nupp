@@ -409,6 +409,7 @@ export function parseModule(text: string): Module
         local structured = false
         local wide = #params > 2 and not byteSpan
         c.byteSpan, c.pairResult = byteSpan, pairResult or nil
+        c.forwardBytes = bytesPair and optionalResult or nil
         if booleanGuards then
             if pairResult or optionalResult or textResult or resultType or parameterTypes then
                 reject(text, fn.at, "boolean guards require i64 and boolean inputs and an i64 result")
@@ -438,9 +439,11 @@ export function parseModule(text: string): Module
             if not textInput then
                 structured = statements.sequence(c, layouts, inputs, actions, 0, arrayPredicate)
             end
-            infix.statement(c, body, 1, textInput, textResult, nil, arrayPredicate)
+            if not c.forwardBytes or c.token.text ~= "end" then
+                infix.statement(c, body, 1, textInput, textResult, nil, arrayPredicate)
+            end
         end
-        c.byteSpan, c.pairResult, c.booleans = nil, nil, nil
+        c.byteSpan, c.pairResult, c.booleans, c.forwardBytes = nil, nil, nil, nil
         if byteMask ~= 0 or arrayPredicate then
             for _, a in ipairs(actions) do
                 if a.kind == "yield" then
@@ -474,7 +477,9 @@ export function parseModule(text: string): Module
             reject(text, fn.at, "expected one Array<u8> parameter for a bytes result")
         end
         if bytesPair then
-            if #body ~= 1 or not body[1].second then
+            if not optionalBytes and (#body ~= 1 or not body[1].second)
+                or optionalBytes and #body > 0 and (#body ~= 1 or not body[1].second and body[1].op ~= "forwardBytes")
+            then
                 reject(text, fn.at, "expected a single final return of bytes and i64")
             end
             for _, a in ipairs(actions) do
@@ -514,7 +519,7 @@ export function parseModule(text: string): Module
                 end
             end
         end
-        if #actions > 0 and #body ~= 1 then
+        if #actions > 0 and #body ~= 1 and not (optionalBytes and #body == 0) then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
         end
         local last = c.token.at + 2
@@ -584,7 +589,7 @@ export function parse(text: string): {Declaration}
     end
 
     for _, d in ipairs(unit.functions) do
-        if d.body[1].op == "lookup" then
+        if d.body[1] and d.body[1].op == "lookup" then
             reject(text, d.body[1].left.at, "use the module resolver for constant maps")
         end
         if d.textResult then

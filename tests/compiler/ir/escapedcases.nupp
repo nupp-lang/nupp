@@ -8,19 +8,23 @@ import compiler.edit.textliteral
 import compiler.edit.workspace
 
 export const ROOT = "compiler.edit.escaped"
-export const SCAN = ROOT .. ".scan"
+export const DISPATCH = "compiler.edit.textliteral"
 const DIGIT = "compiler.edit.literals.digit"
 const SIMPLE = "compiler.edit.literals.simpleByte"
 
 export type Case = {
     text: string,
     start: integer,
-    frees: integer
+    frees: integer,
+    cursor: integer?,
+    value: string?
 }
 
-export function cases(): {Case}
-    return {
-        {text = [[""]], start = 0, frees = 0},
+export function cases(root: string): {Case}
+    local shared: {
+        Case
+    } = {
+        {text = [[""]], start = 0, frees = 0, cursor = 2, value = ""},
         {text = "", start = 0, frees = 0},
         {text = [["ok"]], start = -1, frees = 0},
         {text = [["ok"]], start = 4, frees = 0},
@@ -29,16 +33,38 @@ export function cases(): {Case}
         {text = [["\xC3\169\z   A"]], start = 0, frees = 2},
         {text = [["a\xG0"]], start = 0, frees = 2},
         {text = [["\256"]], start = 0, frees = 0},
-        {text = [["\xFF\q"]], start = 0, frees = 2},
-        {text = [[prefix "a\xC3\q"]], start = 7, frees = 2},
+        {text = [["\xFF\q"]], start = 0, frees = 2, cursor = 1},
+        {text = [[prefix "a\xC3\q"]], start = 7, frees = 2, cursor = 9},
         {text = [["\xED\xA0\x80"]], start = 0, frees = 2},
         {text = [[skip "never closes]], start = 5, frees = 2}
     }
+    if root == DISPATCH then
+        local raw: {
+            Case
+        } = {
+            {text = "x\"a\0é\" tail", start = 1, frees = 2, cursor = 7, value = "a\0é"},
+            {text = [["abc]], start = 0, frees = 2, cursor = 4},
+            {text = "\"x\ny\"", start = 0, frees = 2, cursor = 2},
+            {text = "\"a" .. string.char(255), start = 0, frees = 2, cursor = 2},
+            {text = "\"a" .. string.char(195) .. [[\q"]], start = 0, frees = 2, cursor = 2},
+            {text = [["a\x00"tail]], start = 0, frees = 2, cursor = 7, value = "a\0"},
+            {text = [["wrong"]], start = 2, frees = 0, cursor = 2}
+        }
+        for _, case in ipairs(raw) do
+            shared[#shared + 1] = case
+        end
+    end
+
+    return shared
 end
 
 export function reference(case: Case): (string?, integer)
-    local value, cursor = textliteral.scan(case.text, case.start + 1)
-    return value, cursor - 1
+    local value, cursor = textliteral.scan(case.text, case.start)
+    if case.cursor ~= nil then
+        assert(value == case.value and cursor == case.cursor, case.text)
+    end
+
+    return value, cursor
 end
 
 local function bytes(text: string): {integer}
@@ -54,17 +80,17 @@ local function unexpected(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-export function adoption(): nil
-    local edition = realmodules.capture(ROOT)
-    local work = workspace.open(ROOT, "arm64", 1)
+local function checkScanner(root: string): nil
+    local edition = realmodules.capture(root)
+    local work = workspace.open(root, "arm64", 1)
     local revision = assert(workspace.refresh(work, edition))
     local graphs: {[string]: control.Graph} = {}
-    for slot, declaration in ipairs(modules.resolve(ROOT, edition)) do
+    for slot, declaration in ipairs(modules.resolve(root, edition)) do
         local graph = sourcegraph.lower(declaration)
         assert(graph.slot == slot and revision.entries[slot].name == declaration.name)
         graphs[declaration.name] = graph
     end
-    local scan = assert(graphs[SCAN])
+    local scan = assert(graphs[root .. ".scan"])
     assert(scan.arrayResult == "bytes" and scan.optionalResult and scan.pairResult and scan.byteSpan)
 
     local function leaf(name: string, value: integer): integer
@@ -86,7 +112,7 @@ export function adoption(): nil
         assert(storage.pack(input) == case.text)
     end
 
-    for _, case in ipairs(cases()) do
+    for _, case in ipairs(cases(root)) do
         check(case)
     end
     check({text = [["]] .. string.rep("a", 513) .. [[\x00"]], start = 0, frees = 2})
@@ -98,4 +124,34 @@ export function adoption(): nil
         assert(result == nil and at == start and site == 0)
     end
     workspace.close(work)
+end
+
+local function rejectForwarding(): nil
+    local edition = realmodules.capture(DISPATCH)
+    local root = "invalidforward"
+    local work = workspace.open(root, "arm64", 1)
+    for _, body in ipairs({
+        [[return utf8scan.invalidOffset(text)]],
+        [[return escaped.scan(text)]],
+        [[local output: Array<u8> = {}
+    output:push(65)
+    return escaped.scan(text, start)]]
+    }) do
+        edition[
+            root
+        ] = [[import compiler.edit.escaped
+import compiler.edit.utf8scan
+export function run(text: Span<u8>, start: i64): (bytes?, i64)
+    ]]
+            .. body
+            .. "\nend"
+        assert(not pcall(workspace.refresh, work, edition), body)
+    end
+    workspace.close(work)
+end
+
+export function adoption(): nil
+    checkScanner(ROOT)
+    checkScanner(DISPATCH)
+    rejectForwarding()
 end

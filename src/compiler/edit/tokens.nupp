@@ -52,6 +52,7 @@ export type Statement = {
 export type Cursor = {
     booleans: {[string]: boolean}?,
     pairResult: boolean?,
+    forwardBytes: boolean?,
     byteSpan: string?,
     source: string,
     next: integer,
@@ -82,7 +83,8 @@ export function advance(c: Cursor): Token
     end
     local at = start + 1
     if text:byte(at) == 34 then
-        local value, nextAt = textliteral.scan(text, at)
+        local value, cursor = textliteral.scan(text, start)
+        local nextAt = cursor + 1
         if value == nil then
             reject(text, nextAt, "invalid string literal")
         end

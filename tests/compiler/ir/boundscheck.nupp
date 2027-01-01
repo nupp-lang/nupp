@@ -211,7 +211,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
     local proof, safe = facts.removed[at], facts.safe[at]
     assert(not proof or k == flow.BOUNDS, "bounds proof for a different opcode")
     assert(not safe or k == arithmetic.ADD or k == arithmetic.SUB, "overflow proof for a different opcode")
-    if v >= 0 and k ~= ir.BRANCH and k ~= control.JUMP and k ~= ir.RETURN then
+    if v >= 0 and k ~= ir.BRANCH and k ~= control.JUMP and k ~= ir.RETURN and k ~= flow.FORWARD_BYTES then
         forget(s, v)
     end
     if k == ir.CONSTANT then
@@ -326,6 +326,8 @@ export function check(g: control.Graph, facts: bounds.Facts, signatures: ir.Sign
             leaves[b.names[at]] = 1
         elseif op.kind == flow.ARRAY_PRODUCER or op.kind == flow.RESULT_CALL then
             leaves[b.names[at]] = assert(assert(signatures)[b.names[at]])
+        elseif op.kind == flow.FORWARD_BYTES then
+            leaves[b.names[at]] = control.OPTIONAL_BYTES
         elseif op.kind == flow.DECODE then
             leaves[b.names[at]] = control.DECODE
         elseif op.kind == flow.SCAN_RANGE then

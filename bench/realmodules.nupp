@@ -562,7 +562,11 @@ export function read(path: string): string
         local result, signatures = unbound:gsub("%): string", "): bytes")
         assert(signatures == 1)
         return buffers(result, true, nil)
-    elseif path == "compiler.edit.literalbytes" or path == "compiler.edit.escaped" then
+    elseif path == "compiler.edit.literalbytes"
+        or path == "compiler.edit.escaped"
+        or path == "compiler.edit.rawliteral"
+        or path == "compiler.edit.textliteral"
+    then
         return buffers(text, true, nil, true)
     elseif path == "compiler.edit.quoted"
         or path == "compiler.edit.literaloffset"

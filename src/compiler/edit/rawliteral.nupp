@@ -1,0 +1,33 @@
+-- Without escapes every byte maps directly back to its source offset.
+import compiler.edit.literalbytes
+
+local function read(text: string, output: {integer}, first: integer): (integer?, integer)
+    local at = first
+    while at < #text do
+        local byte = assert(text:byte(at + 1))
+        if byte == 34 then
+            return #output, at + 1
+        end
+        if byte == 10 then
+            return nil, at
+        end
+        output[#output + 1] = byte
+        at += 1
+    end
+
+    return nil, at
+end
+
+export function scan(text: string, first: integer): (string?, integer)
+    local output: {integer} = {}
+    local size, cursor = read(text, output, first)
+    local data, invalid = literalbytes.checked(output)
+    if invalid < #data then
+        return nil, first + invalid
+    end
+    if size == nil then
+        return nil, cursor
+    end
+
+    return data, cursor
+end
