@@ -188,8 +188,11 @@ const expr = expressions.expression  -- accepted: a function statement in `expre
 ```
 
 A call through the copy at top level is still a call and is refused. A
-function stored in a constant (`export const f = function() ... end`) is
-stored when its statement runs, so copying it is refused like any value.
+constant that names a function (`export const f = compute`) is stored when
+its statement runs, so copying it is refused like any value. A call that
+reaches a copy at run time before its module has started raises
+"m.f was called before m finished starting: they import each other, and
+top-level code ran first".
 Start-up is not reordered: two modules where one reads the other's constant
 at top level stay an error in both directions.
 
