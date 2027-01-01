@@ -159,7 +159,7 @@ tasksfamilytest taskslifecycletest
 workerstartuptest workersupporttest boundedcachetest portablefiletest
 processfiletest processprovidertest processtest scalaradapterstest
 processlifecycletest processdrivingtest processteardowntest
-jsonpolicytest valuebuildertest standardtabletest typefactoriestest interntest flattypestest typerevisionstest weakmetatabletest
+jsonpolicytest valuebuildertest standardtabletest typefactoriestest loadingtest interntest flattypestest typerevisionstest weakmetatabletest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "unit"
