@@ -15,7 +15,6 @@ compiler.edit.callabi wordPairArity
 compiler.edit.control arrayPair
 compiler.edit.control bytesPair
 compiler.edit.control bytesSignature
-compiler.edit.control checkRecordCall
 compiler.edit.control countFact grows 1
 compiler.edit.control hasSpanDestination
 compiler.edit.control nullaryProducerSignature
@@ -27,6 +26,7 @@ compiler.edit.fieldreader little
 compiler.edit.fieldwriter append grows 1
 compiler.edit.fieldwriter words grows 1
 compiler.edit.flow wordProducer
+compiler.edit.graphinputs checkRecordCall
 compiler.edit.infix binaryOperator
 compiler.edit.ir comparison
 compiler.edit.ir evaluate
@@ -67,6 +67,7 @@ compiler.edit.refinement inRange
 compiler.edit.session extent
 compiler.edit.source borrowedWordResult
 compiler.edit.source markAliasResult grows 1
+compiler.edit.source recordArrayField
 compiler.edit.source wordWrapper
 compiler.edit.task compute
 compiler.edit.task readWeak

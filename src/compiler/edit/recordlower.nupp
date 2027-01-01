@@ -76,7 +76,7 @@ export function call(
         local fields = assert(assert(d.recordLinks)[parameter])
         local child = assert(fields[link])
         if child.nested then
-            tokens.reject(d.source, argument.at, "cannot borrow a child record with further record references")
+            tokens.reject(d.source, argument.at, "cannot borrow a child record with nested references")
         end
         actual = child.key
     end

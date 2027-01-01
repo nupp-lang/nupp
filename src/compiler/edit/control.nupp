@@ -4,6 +4,7 @@
 import compiler.edit.bitwise
 import compiler.edit.arithmetic
 import compiler.edit.flow
+import compiler.edit.graphinputs
 import compiler.edit.ir
 import compiler.edit.refinement
 import compiler.edit.rows
@@ -279,34 +280,13 @@ export function hasSpanDestination(g: Graph): boolean
     return g.byteSpan == true and g.byteMask == 2
 end
 
--- Low five bits select one of at most 24 payload words. Zero in
--- the upper bits means the original record, otherwise follow one
--- nonoptional reference at the indicated one-based field index.
 export function checkField(g: Graph, arg: integer, path: integer, flag: boolean?): nil
-    assert(math.type(path) == "integer" and path >= 0)
-    local width = assert(assert(g.recordWidths)[arg])
-    local mask = assert(assert(g.recordScalars)[arg])
-    local flags = g.recordFlags and g.recordFlags[arg] or 0
-    local parent, offset = path >> 5, path & 31
-    if parent ~= 0 then
-        local links = assert(assert(g.recordLinks)[arg])
-        local child = assert(links[parent], "not a record reference")
-        width, mask, flags = child.width, child.scalars, child.flags or 0
-    end
-    assert(offset < width and (flag and flags or mask) & (1 << offset) ~= 0, "wrong record field type")
+    graphinputs.checkField(g, arg, path, flag)
 end
 
--- A layout key includes its declaration identity. Equal field shapes
--- alone do not authorize borrowing one nominal record as another.
 export function checkRecordCall(g: Graph, arg: integer, field: integer, name: string): nil
     assert(not g.waits and g.body.types[arg] == ir.RECORD)
-    local key = assert(assert(g.recordKeys)[arg])
-    if field ~= 0 then
-        local link = assert(assert(assert(g.recordLinks)[arg])[field])
-        assert(not link.nested)
-        key = assert(link.key)
-    end
-    assert(assert(g.recordInputs)[name] == key, "wrong record argument type")
+    graphinputs.checkRecordCall(g, arg, field, name)
 end
 
 -- A mask that fits in six bits leaves a count in 0..63. An SSA
@@ -370,34 +350,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local arrays = g.arrays or {}
     local accesses = g.accesses or {}
     local paramsByOwner = g.arrayParams or {}
-    local mixed = hasSpanDestination(g)
     local growing = g.growing or {}
     local pushed: {[integer]: boolean} = {}
-    local borrowed: {[integer]: boolean} = {}
+    local borrowed = graphinputs.verify(g, b.arity, g.waits ~= nil)
+    local widths = g.recordWidths or {}
     local arrayFields = g.arrayFields or {}
-    local fieldMasks: {[integer]: integer} = {}
-    for owner, field in pairs(arrayFields) do
-        local arg = assert(paramsByOwner[owner])
-        local width = assert(assert(g.recordWidths)[arg])
-        assert(math.type(field) == "integer" and field >= 1 and field <= width)
-        assert(not g.byteArrays or not g.byteArrays[owner])
-        local bit = 1 << (field - 1)
-        local prior = fieldMasks[arg] or 0
-        assert(prior & bit == 0, "duplicate array field")
-        fieldMasks[arg] = prior | bit
-    end
-    for owner, arg in pairs(paramsByOwner) do
-        assert(owner >= 1 and owner <= #arrays and arrays[owner] == 0)
-        assert(arg >= 1 and arg <= b.arity)
-        if arrayFields[owner] then
-            assert(assert(assert(g.recordArrays)[arg]) & assert(fieldMasks[arg]) == fieldMasks[arg])
-        else
-            assert(not borrowed[arg - 1] and not g.recordWidths)
-            assert(not g.byteSpan or owner == 1 or (mixed and owner == 2 and arg == 3))
-            assert(b.arity <= 2 or g.byteSpan or (owner == 1 and arg == 1), "unexpected wide array parameter")
-            borrowed[arg - 1] = true
-        end
-    end
     local byteArrays = g.byteArrays or {}
     local immutable = g.immutable or {}
     for owner, frozen in pairs(immutable) do
@@ -407,67 +364,6 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             "bytes cannot escape as a mutable array"
         )
     end
-    local byteMask: integer = 0
-    for owner, packed in pairs(byteArrays) do
-        assert(packed and arrays[owner] ~= nil)
-        local arg = paramsByOwner[owner]
-        if arg then
-            assert(not g.span and (not g.byteSpan and arg <= 2 or mixed and owner == 2 and arg == 3))
-            byteMask = byteMask | (1 << (arg - (mixed and 2 or 1)))
-        end
-    end
-    assert(byteMask == (g.byteMask or 0), "byte array parameter mismatch")
-    local widths = g.recordWidths or {}
-    local scalars = g.recordScalars or {}
-    local flags = g.recordFlags or {}
-    for arg, bits in pairs(g.recordArrays or {}) do
-        assert(
-            math.type(bits) == "integer"
-            and bits > 0
-            and bits >> assert(widths[arg]) == 0
-            and bits & (assert(scalars[arg]) | (flags[arg] or 0)) == 0
-        )
-    end
-    for arg, bits in pairs(flags) do
-        assert(math.type(bits) == "integer" and bits > 0 and bits >> assert(widths[arg]) == 0)
-        assert(bits & assert(scalars[arg]) == 0)
-    end
-    for arg, mask in pairs(scalars) do
-        assert(math.type(mask) == "integer" and mask >= 0 and mask >> assert(widths[arg]) == 0)
-    end
-    for arg, links in pairs(g.recordLinks or {}) do
-        local width = assert(widths[arg])
-        for index, child in pairs(links) do
-            assert(math.type(index) == "integer" and index >= 1 and index <= width)
-            assert(
-                (assert(scalars[arg]) | (flags[arg] or 0) | (g.recordArrays and g.recordArrays[arg] or 0))
-                & (1 << (index - 1)) == 0,
-                "reference overlaps scalar"
-            )
-            assert(math.type(child.width) == "integer" and child.width > 0 and child.width <= flow.MAX_FIELDS)
-            local bits = child.flags or 0
-            assert(math.type(bits) == "integer" and bits >= 0 and bits >> child.width == 0)
-            assert(math.type(child.scalars) == "integer" and child.scalars >= 0 and child.scalars >> child.width == 0)
-            assert(child.scalars & bits == 0 and (child.scalars | bits) ~= 0)
-        end
-    end
-    for arg, width in pairs(widths) do
-        assert(scalars[arg] ~= nil and boolMask & (1 << (arg - 1)) == 0, "missing or conflicting record field types")
-        assert(arg >= 1 and arg <= b.arity and arg <= 2 and width > 0 and width <= flow.MAX_FIELDS)
-        assert(not g.waits and not g.byteSpan and not g.span)
-    end
-    if g.byteSpan then
-        -- The span occupies two words. A mutable byte destination uses
-        -- the third word, leaving the fourth for an optional scalar.
-        assert(b.arity >= 2 and paramsByOwner[1] == 1 and not g.span)
-        if mixed then
-            assert((b.arity == 3 or b.arity == 4) and paramsByOwner[2] == 3 and byteArrays[2] and not g.waits)
-        end
-    end
-    if g.span then
-        assert(b.arity == 1 and #arrays == 1 and paramsByOwner[1] == 1)
-    end
-    assert(#arrays <= flow.MAX_FIELDS and (#arrays == 0 or not g.waits))
     local allocated, total = 0, 0
     local filled: {integer} = {}
     local defined = valuewords.empty()
@@ -479,7 +375,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     assert((resultOwner ~= nil) == (g.arrayResult ~= nil) or snapshotPair or words)
     if words then
         assert(b.arity == 2 and paramsByOwner[1] == 1 and (#arrays == 1 or #arrays == 2 and paramsByOwner[2] == 2))
-        assert(not g.byteSpan and not g.span and not g.recordWidths and byteMask == 0 and boolMask == 0)
+        assert(not g.byteSpan and not g.span and not g.recordWidths and (g.byteMask or 0) == 0 and boolMask == 0)
         assert(not g.pairResult and not g.optionalResult and not g.boolResult and not g.waits)
     end
     if resultOwner then

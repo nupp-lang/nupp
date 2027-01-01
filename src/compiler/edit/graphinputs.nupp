@@ -1,0 +1,166 @@
+-- Verify input storage separately from SSA control flow. Field masks
+-- describe the full layout, even when a function borrows only a subset.
+import compiler.edit.flow
+import compiler.edit.source
+
+export type Inputs = {
+    recordWidths: {[integer]: integer}?,
+    recordKeys: {[integer]: string}?,
+    recordInputs: {[string]: string}?,
+    recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
+    recordArrays: {[integer]: integer}?,
+    recordScalars: {[integer]: integer}?,
+    recordFlags: {[integer]: integer}?,
+    arrayFields: {[integer]: integer}?,
+    arrayParams: {[integer]: integer}?,
+    byteArrays: {[integer]: boolean}?,
+    byteMask: integer?,
+    boolMask: integer?,
+    byteSpan: boolean?,
+    span: boolean?,
+    arrays: {integer}?
+}
+
+-- Low five bits select one of at most 24 payload words. Zero in
+-- the upper bits means the original record, otherwise follow one
+-- nonoptional reference at the indicated one-based field index.
+export function checkField(g: Inputs, arg: integer, path: integer, flag: boolean?): nil
+    assert(math.type(path) == "integer" and path >= 0)
+    local width = assert(assert(g.recordWidths)[arg])
+    local mask = assert(assert(g.recordScalars)[arg])
+    local flags = g.recordFlags and g.recordFlags[arg] or 0
+    local parent, offset = path >> 5, path & 31
+    if parent ~= 0 then
+        local links = assert(assert(g.recordLinks)[arg])
+        local child = assert(links[parent], "not a record reference")
+        width, mask, flags = child.width, child.scalars, child.flags or 0
+    end
+    assert(offset < width and (flag and flags or mask) & (1 << offset) ~= 0, "wrong record field type")
+end
+
+-- A layout key includes its declaration identity. Equal field shapes
+-- alone do not authorize borrowing one nominal record as another.
+export function checkRecordCall(g: Inputs, arg: integer, field: integer, name: string): nil
+    local keys = assert(g.recordKeys)
+    local key = assert(keys[arg])
+    if field ~= 0 then
+        local link = assert(assert(assert(g.recordLinks)[arg])[field])
+        assert(not link.nested)
+        key = assert(link.key)
+    end
+    assert(assert(g.recordInputs)[name] == key, "wrong record argument type")
+    -- Same-type arguments may alias. A callee could invalidate a live
+    -- descriptor borrow through either name, even on another SSA value.
+    local fields = g.arrayFields
+    if fields and next(fields) then
+        local params = assert(g.arrayParams)
+        for owner in pairs(fields) do
+            assert(assert(keys[assert(params[owner])]) ~= key, "record call conflicts with borrowed array field")
+        end
+    end
+end
+
+local function records(g: Inputs, arity: integer, suspended: boolean): nil
+    local boolMask = g.boolMask or 0
+    local widths = g.recordWidths or {}
+    local keys = g.recordKeys or {}
+    for arg, key in pairs(keys) do
+        assert(widths[arg] and key ~= "", "unexpected record key")
+    end
+    local scalars = g.recordScalars or {}
+    local flags = g.recordFlags or {}
+    local arrays = g.recordArrays or {}
+    for arg, bits in pairs(arrays) do
+        assert(
+            math.type(bits) == "integer"
+            and bits > 0
+            and bits >> assert(widths[arg]) == 0
+            and bits & (assert(scalars[arg]) | (flags[arg] or 0)) == 0
+        )
+    end
+    for arg, bits in pairs(flags) do
+        assert(math.type(bits) == "integer" and bits > 0 and bits >> assert(widths[arg]) == 0)
+        assert(bits & assert(scalars[arg]) == 0)
+    end
+    for arg, mask in pairs(scalars) do
+        assert(math.type(mask) == "integer" and mask >= 0 and mask >> assert(widths[arg]) == 0)
+    end
+    for arg, links in pairs(g.recordLinks or {}) do
+        local width = assert(widths[arg])
+        for index, child in pairs(links) do
+            assert(math.type(index) == "integer" and index >= 1 and index <= width)
+            assert(
+                (assert(scalars[arg]) | (flags[arg] or 0) | (arrays[arg] or 0)) & (1 << (index - 1)) == 0,
+                "overlapping record fields"
+            )
+            assert(math.type(child.width) == "integer" and child.width > 0 and child.width <= flow.MAX_FIELDS)
+            local bits = child.flags or 0
+            assert(math.type(bits) == "integer" and bits >= 0 and bits >> child.width == 0)
+            assert(math.type(child.scalars) == "integer" and child.scalars >= 0 and child.scalars >> child.width == 0)
+            assert(child.scalars & bits == 0 and (child.scalars | bits) ~= 0)
+        end
+    end
+    for arg, width in pairs(widths) do
+        assert(scalars[arg] ~= nil and boolMask & (1 << (arg - 1)) == 0, "missing or conflicting record field types")
+        assert(math.type(arg) == "integer" and arg >= 1 and arg <= arity and arg <= 2)
+        assert(math.type(width) == "integer" and width > 0 and width <= flow.MAX_FIELDS and keys[arg])
+        assert(not suspended and not g.byteSpan and not g.span)
+    end
+end
+
+export function verify(g: Inputs, arity: integer, suspended: boolean): {[integer]: boolean}
+    records(g, arity, suspended)
+    local arrays = g.arrays or {}
+    local paramsByOwner = g.arrayParams or {}
+    local mixed = g.byteSpan == true and g.byteMask == 2
+    local borrowed: {[integer]: boolean} = {}
+    local arrayFields = g.arrayFields or {}
+    local fieldMasks: {[integer]: integer} = {}
+    for owner, field in pairs(arrayFields) do
+        local arg = assert(paramsByOwner[owner])
+        local width = assert(assert(g.recordWidths)[arg])
+        assert(math.type(field) == "integer" and field >= 1 and field <= width)
+        assert(not g.byteArrays or not g.byteArrays[owner])
+        local bit = 1 << (field - 1)
+        local mask = assert(assert(g.recordArrays)[arg])
+        assert(mask & bit ~= 0, "not an array field")
+        local prior = fieldMasks[arg] or 0
+        assert(prior & bit == 0, "duplicate array field")
+        fieldMasks[arg] = prior | bit
+    end
+    for owner, arg in pairs(paramsByOwner) do
+        assert(math.type(owner) == "integer" and owner >= 1 and owner <= #arrays and arrays[owner] == 0)
+        assert(math.type(arg) == "integer" and arg >= 1 and arg <= arity)
+        if not arrayFields[owner] then
+            assert(not borrowed[arg - 1] and not g.recordWidths)
+            assert(not g.byteSpan or owner == 1 or (mixed and owner == 2 and arg == 3))
+            assert(arity <= 2 or g.byteSpan or (owner == 1 and arg == 1), "unexpected wide array parameter")
+            borrowed[arg - 1] = true
+        end
+    end
+    local byteArrays = g.byteArrays or {}
+    local byteMask: integer = 0
+    for owner, packed in pairs(byteArrays) do
+        assert(packed and arrays[owner] ~= nil)
+        local arg = paramsByOwner[owner]
+        if arg then
+            assert(not g.span and (not g.byteSpan and arg <= 2 or mixed and owner == 2 and arg == 3))
+            byteMask = byteMask | (1 << (arg - (mixed and 2 or 1)))
+        end
+    end
+    assert(byteMask == (g.byteMask or 0), "byte array parameter mismatch")
+    if g.byteSpan then
+        -- The span occupies two words. A mutable byte destination uses
+        -- the third word, leaving the fourth for an optional scalar.
+        assert(arity >= 2 and paramsByOwner[1] == 1 and not g.span)
+        if mixed then
+            assert((arity == 3 or arity == 4) and paramsByOwner[2] == 3 and byteArrays[2] and not suspended)
+        end
+    end
+    if g.span then
+        assert(arity == 1 and #arrays == 1 and paramsByOwner[1] == 1)
+    end
+    assert(#arrays <= flow.MAX_FIELDS and (#arrays == 0 or not suspended))
+
+    return borrowed
+end

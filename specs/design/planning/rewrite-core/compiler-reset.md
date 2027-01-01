@@ -630,11 +630,15 @@ now unpacks that pair and appends the bytes to a
   a typed string after validation succeeds. Compile the token record,
   hash-consing index and binary writer. The [bucket selector and
   collision loop](unified-backend.md#hash-consing-collision-checks)
-  now compile from the production functions. The index still needs
-  a record containing a map of arrays and a shared budget reference.
+  compile from the production functions. A [five-input caller](unified-backend.md#borrowed-records-and-hash-bucket-calls)
+  can compute the key and debit a shared budget through a child record.
+  A bucket helper can mutate a borrowed array and return two integers.
+  The full index still needs a map of arrays, construction and a
+  recoverable budget failure.
   [Borrowed records](unified-backend.md#larger-graphs-and-borrowed-records)
-  now support scalar reads and writes through inline structs and one
-  nonoptional record reference. The binary writer can pass two array
+  support integer and boolean fields through inline structs and one
+  nonoptional record reference. A local can borrow a direct word-array
+  field. The binary writer can pass two array
   descriptors to a helper. Its [field encoders](unified-backend.md#publishing-binary-fields)
   now return bytes directly from local buffers. The writer still needs
   the digest boundary and padding. The [source location reader](unified-backend.md#returning-source-locations)

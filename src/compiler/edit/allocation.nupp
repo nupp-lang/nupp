@@ -3,7 +3,6 @@
 import compiler.edit.arrayabi
 import compiler.edit.coloring
 import compiler.edit.recovery
-import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.valuewords

@@ -4,7 +4,6 @@
 import compiler.edit.cons
 import compiler.edit.callabi
 import compiler.edit.control
-import compiler.edit.bitwise
 import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
@@ -13,6 +12,7 @@ import compiler.edit.producerlower
 import compiler.edit.graphbuilder
 import compiler.edit.recordlower
 import compiler.edit.source
+import compiler.edit.sourceoperands
 import compiler.edit.statements
 import compiler.edit.infix
 import compiler.edit.tokens
@@ -74,217 +74,22 @@ export function lower(
         return graphbuilder.emit(b, d.source, #constants, kind, x, y, name, position, resultType)
     end
 
-    local function array(s: Scope, name: string, at: integer): integer
-        local owner = s.arrays[name]
-        if owner == nil then
-            tokens.reject(d.source, at, "expected an array " .. name)
-        end
-
-        return owner
-    end
-
-    local function arrayOp(kind: integer, owner: integer, x: integer, y: integer, at: integer): integer
-        if d.byteSpan and owner == 1 then
-            if kind == flow.LENGTH then
-                -- The length is the second entry word, not a descriptor field.
-                x = 1
-            elseif kind ~= flow.ARGARRAY and kind ~= flow.LOAD and kind ~= flow.BOUNDS then
-                tokens.reject(d.source, at, "cannot mutate a read-only byte span")
-            end
-        end
-        if immutable[owner]
-            and (kind == flow.INIT or kind == flow.STORE or kind == flow.PUSH or kind == flow.CLEAR)
-        then
-            tokens.reject(d.source, at, "cannot mutate immutable bytes")
-        end
-        local ty = (kind == flow.LENGTH or kind == flow.LOAD) and ir.I64 or -1
-        local result = emit(kind, x, y, "", at, ty)
-        b.numbers[#b.operations] = owner
-
-        return result
-    end
+    local operandContext: sourceoperands.Context = {
+        body = b,
+        text = d.source,
+        byteSpan = d.byteSpan,
+        recordFields = recordFields,
+        booleans = booleans,
+        byteArrays = byteArrays,
+        immutable = immutable,
+        literals = literals,
+        constants = constants,
+        counts = counts,
+        offsets = offsets
+    }
 
     local function readBoolean(t: tokens.Token): integer?
-        local parameter = booleans[t.text]
-        if parameter ~= nil then
-            return parameter
-        end
-        local field = recordFields and recordFields[t.text]
-        if field and field.flag then
-            return recordlower.access(b, d.source, #constants, flow.GETFIELD, field, -1, t.at)
-        end
-
-        return nil
-    end
-
-    local function readScalar(s: Scope, t: tokens.Token): integer
-        if s.presences[t.text] ~= nil then
-            tokens.reject(d.source, t.at, "decoder result may only be tested for nil")
-        end
-        if booleans[t.text] ~= nil then
-            tokens.reject(d.source, t.at, "a boolean parameter is only valid as a guard")
-        end
-        local projected = lexicalscope.projection(s, d.source, t)
-        if projected ~= nil then
-            return projected
-        end
-        local field = recordFields and recordFields[t.text]
-        if field then
-            if field.array then
-                tokens.reject(d.source, t.at, "expected a local borrow of the array field")
-            end
-            if field.flag then
-                tokens.reject(d.source, t.at, "cannot use a boolean field as an integer")
-            end
-            return recordlower.access(b, d.source, #constants, flow.GETFIELD, field, -1, t.at)
-        end
-        if t.text:sub(1, 1) == "#" then
-            return arrayOp(flow.LENGTH, array(s, t.text:sub(2), t.at), -1, -1, t.at)
-        end
-        local id = s.values[t.text]
-        if id ~= nil then
-            return id
-        end
-        if not t.text:match("^%-?%d+$") then
-            tokens.reject(d.source, t.at, "unknown integer " .. t.text)
-        end
-        local n = source.integerValue(d.source, t)
-        local prior = literals[n]
-        if prior ~= nil then
-            return prior
-        end
-        if #b.blocks == 1 then
-            local first = emit(ir.CONSTANT, 0, 0, "", t.at)
-            b.numbers[#b.operations], literals[n] = n, first
-            control.countFact(counts, first, ir.CONSTANT, n, 0)
-            return first
-        end
-        local v = value(ir.I64)
-        literals[n] = v
-        control.countFact(counts, v, ir.CONSTANT, n, 0)
-        constants[#constants + 1], offsets[#offsets + 1] = n, t.at
-
-        return v
-    end
-
-    local function subscript(s: Scope, t: tokens.Token): (integer, integer)
-        local owner = array(s, assert(t.text:match("^([%a_][%w_]*)")), t.at)
-        local sub = assert(t.index)
-        local index = readScalar(s, {text = sub.left.text, at = sub.left.at})
-        local right = sub.right
-        if right then
-            local op = assert(sub.op)
-            local offset = readScalar(s, {text = right.text, at = right.at})
-            index = emit(assert(arithmetic.classify(op)), index, offset, op, assert(sub.operatorAt))
-        end
-
-        return owner, index
-    end
-
-    local function bounds(owner: integer, index: integer, at: integer): nil
-        local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
-        arrayOp(flow.BOUNDS, owner, index, length, at)
-    end
-
-    local function operand(s: Scope, t: tokens.Token): integer
-        local bracket = t.bracket
-        if bracket ~= nil then
-            local owner, index = subscript(s, t)
-            local bytes = byteArrays[owner] == true or d.byteSpan == true and owner == 1
-            if t.widenByte and (s.values.i64 ~= nil or s.arrays.i64 ~= nil) then
-                tokens.reject(d.source, t.at, "i64 conversion is shadowed by a local value")
-            end
-            if bytes ~= (t.widenByte == true) then
-                local message = bytes and "expected i64 conversion of a byte element"
-                    or "i64 byte conversion requires a byte array or span"
-                tokens.reject(d.source, t.at, message)
-            end
-            bounds(owner, index, bracket)
-
-            return arrayOp(flow.LOAD, owner, index, -1, bracket)
-        end
-
-        return readScalar(s, t)
-    end
-
-    local function binary(kind: integer, x: integer, y: integer, op: string, at: integer, right: tokens.Token): integer
-        if (kind == bitwise.SHL or kind == bitwise.SHR) and not counts[y] then
-            tokens.reject(d.source, right.at, "expected a shift count known to be between 0 and 63")
-        end
-        local v = emit(kind, x, y, op, at)
-        control.countFact(counts, v, kind, x, y)
-
-        return v
-    end
-
-    local function read(s: Scope, t: tokens.Token): integer
-        local terms = t.infix
-        if not terms then
-            return operand(s, t)
-        end
-        -- Emit in source evaluation order. Every checked operation keeps
-        -- its own site, even when an enclosing operation discards its value.
-        local stack: {integer} = {}
-        local depth: integer = 0
-        for i, term in ipairs(terms) do
-            local kind = arithmetic.classify(term.text) or bitwise.classify(term.text)
-            if kind then
-                assert(depth >= 2)
-                depth -= 1
-                stack[
-                    depth
-                ] = binary(kind, stack[depth], stack[depth + 1], term.text, term.at, tokens.fromTerm(terms[i - 1]))
-            else
-                depth += 1
-                stack[depth] = operand(s, tokens.fromTerm(term))
-            end
-        end
-        assert(depth == 1)
-
-        return stack[1]
-    end
-
-    local function evaluate(s: Scope, e: infix.Expression): integer
-        local x = read(s, e.left)
-        if e.op == "" then
-            return x
-        end
-        local kind = arithmetic.classify(e.op) or bitwise.classify(e.op)
-        if not kind then
-            tokens.reject(d.source, assert(e.operatorAt), "expected a checked scalar operation")
-        end
-
-        return binary(kind, x, read(s, e.right), e.op, assert(e.operatorAt), e.right)
-    end
-
-    local function element(s: Scope, owner: integer, e: infix.Expression): integer
-        local conversion = e.narrowAt
-        if conversion and (s.values.u8 ~= nil or s.arrays.u8 ~= nil) then
-            tokens.reject(d.source, conversion, "u8 conversion is shadowed by a local value")
-        end
-        if not byteArrays[owner] then
-            if conversion then
-                tokens.reject(d.source, conversion, "u8 conversion requires a byte array element")
-            end
-            return evaluate(s, e)
-        end
-        if e.op == "" and e.left.text:match("^%-?%d+$") then
-            local n = source.integerValue(d.source, e.left)
-            if n < 0 or n > 255 then
-                tokens.reject(d.source, conversion or e.left.at, "integer outside u8 range")
-            end
-            return evaluate(s, e)
-        end
-        if not conversion then
-            tokens.reject(d.source, e.left.at, "expected u8 conversion of a byte array element")
-        end
-        local item = evaluate(s, e)
-        local low = readScalar(s, {text = "0", at = conversion})
-        local limit = readScalar(s, {text = "256", at = conversion})
-        emit(flow.ASSERT, item, low, "ge", conversion, -1)
-        emit(flow.ASSERT, item, limit, "lt", conversion, -1)
-
-        return item
+        return sourceoperands.readBoolean(operandContext, t)
     end
 
     local function edge(): integer
@@ -308,18 +113,21 @@ export function lower(
             if lexicalscope.contains(s, callee.text) or booleans[callee.text] ~= nil then
                 tokens.reject(d.source, callee.at, "cannot call a local value as a predicate")
             end
-            local one = readScalar(s, {text = "1", at = position})
+            local one = sourceoperands.readScalar(operandContext, at, s, {text = "1", at = position})
             local kind, x, y = producerlower.predicate(producers, s.arrays, guard, function(
                 e: infix.Expression
             ): integer
-                return evaluate(s, e)
+                return sourceoperands.evaluate(operandContext, at, s, e)
             end)
             local result = emit(kind, x, y, callee.text, callee.at, ir.BOOL)
             b.numbers[#b.operations] = 0
             v = emit(ir.COMPARE, result, one, "eq", position)
         elseif test.op == "nil" or test.op == "boolean" then
             local absent = test.op == "nil"
-            local expected = readScalar(s, {text = absent and "0" or "1", at = position})
+            local expected = sourceoperands.readScalar(operandContext, at, s, {
+                text = absent and "0" or "1",
+                at = position
+            })
             local flag: integer? = nil
             if absent then
                 flag = s.presences[test.left.text]
@@ -333,7 +141,11 @@ export function lower(
             end
             v = emit(ir.COMPARE, flag, expected, "eq", position)
         else
-            local name, x, y, invert = ir.comparison(test.op, read(s, test.left), read(s, test.right))
+            local name, x, y, invert = ir.comparison(
+                test.op,
+                sourceoperands.read(operandContext, at, s, test.left),
+                sourceoperands.read(operandContext, at, s, test.right)
+            )
             v, flip = emit(ir.COMPARE, x, y, name, position), invert
         end
         emit(ir.BRANCH, v, #b.edges, "", at)
@@ -394,7 +206,7 @@ export function lower(
                 operands = producerlower.operands(producers, s.arrays, a, frozen, bytesPair, function(
                     e: infix.Expression
                 ): integer
-                    return evaluate(s, e)
+                    return sourceoperands.evaluate(operandContext, at, s, e)
                 end)
             end
             local owner = #arrays + 1
@@ -402,7 +214,7 @@ export function lower(
             if (operands and operands.bytes) or kind == "list" and a.byteArray then
                 byteArrays[owner] = true
             end
-            arrayOp(flow.LIST, owner, -1, -1, at)
+            sourceoperands.arrayOp(operandContext, flow.LIST, owner, -1, -1, at)
             if frozen then
                 immutable[owner] = true
             end
@@ -419,31 +231,45 @@ export function lower(
                 end
             else
                 for i, expression in ipairs(a.args) do
-                    local index = readScalar(s, {text = tostring(i - 1), at = expression.left.at})
-                    local item = element(s, owner, expression)
-                    arrayOp(flow.INIT, owner, index, item, expression.left.at)
+                    local index = sourceoperands.readScalar(operandContext, at, s, {
+                        text = tostring(i - 1),
+                        at = expression.left.at
+                    })
+                    local item = sourceoperands.element(operandContext, at, s, owner, expression)
+                    sourceoperands.arrayOp(operandContext, flow.INIT, owner, index, item, expression.left.at)
                 end
             end
             s.arrays[key] = owner
         elseif kind == "clear" then
-            arrayOp(flow.CLEAR, array(s, key, at), -1, -1, at)
+            sourceoperands.arrayOp(
+                operandContext,
+                flow.CLEAR,
+                sourceoperands.array(operandContext, s, key, at),
+                -1,
+                -1,
+                at
+            )
         elseif kind == "push" then
-            local owner = array(s, key, at)
-            local item = element(s, owner, a.args[1])
+            local owner = sourceoperands.array(operandContext, s, key, at)
+            local item = sourceoperands.element(operandContext, at, s, owner, a.args[1])
             if borrowed[owner] == nil then
                 growing[owner] = true
             end
-            arrayOp(flow.PUSH, owner, item, -1, assert(a.methodAt))
+            sourceoperands.arrayOp(operandContext, flow.PUSH, owner, item, -1, assert(a.methodAt))
         elseif kind == "assert" then
             if s.values[key] ~= nil or s.arrays[key] ~= nil then
                 tokens.reject(d.source, at, "cannot call a local value")
             end
             local test = a.args[1]
-            local name, x, y, flip = ir.comparison(test.op, read(s, test.left), read(s, test.right))
+            local name, x, y, flip = ir.comparison(
+                test.op,
+                sourceoperands.read(operandContext, at, s, test.left),
+                sourceoperands.read(operandContext, at, s, test.right)
+            )
             local predicate = flip and (name == "lt" and "ge" or "ne") or name
             emit(flow.ASSERT, x, y, predicate, at, -1)
         elseif kind == "call" then
-            call(s, assert(a.callee), evaluate(s, a.args[1]))
+            call(s, assert(a.callee), sourceoperands.evaluate(operandContext, at, s, a.args[1]))
         elseif kind == "bind" or kind == "alias" then
             local e, callee = a.args[1], a.callee
             local alias = e.op == "" and not callee and s.arrays[e.left.text] or nil
@@ -481,11 +307,11 @@ export function lower(
                             count
                         ),
                         function(arg: infix.Expression): integer
-                            return evaluate(s, arg)
+                            return sourceoperands.evaluate(operandContext, at, s, arg)
                         end
                     )
                 else
-                    local argument = evaluate(s, e)
+                    local argument = sourceoperands.evaluate(operandContext, at, s, e)
                     first = call(s, assert(callee), argument, flow.PAIR_CALL)
                 end
                 local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
@@ -514,7 +340,7 @@ export function lower(
                     local result = widecall.lower(g, d.source, constants, a, arity, masks, readBoolean, function(
                         arg: infix.Expression
                     ): integer
-                        return evaluate(s, arg)
+                        return sourceoperands.evaluate(operandContext, at, s, arg)
                     end)
                     s.order[#s.order + 1], s.values[key] = key, result
                     return
@@ -525,7 +351,7 @@ export function lower(
                 if e.left.index or e.left.widenByte or not statements.arrayName(e) then
                     tokens.reject(d.source, e.left.at, "expected a mutable Array<u8> argument")
                 end
-                local owner = array(s, e.left.text, e.left.at)
+                local owner = sourceoperands.array(operandContext, s, e.left.text, e.left.at)
                 if not byteArrays[owner] or immutable[owner] then
                     tokens.reject(d.source, e.left.at, "expected a mutable Array<u8> argument")
                 end
@@ -549,7 +375,7 @@ export function lower(
                         growing[fields] = true
                     end
                 end
-                local argument = fields or evaluate(s, second)
+                local argument = fields or sourceoperands.evaluate(operandContext, at, s, second)
                 local result = call(s, target, argument, fields and flow.BUFFER_CALL or flow.BYTE_CALL)
                 b.numbers[#b.operations] = owner
                 if borrowed[owner] == nil then
@@ -561,7 +387,7 @@ export function lower(
                 if e.op ~= "" or e.left.bracket or s.values[target.text] or s.arrays[target.text] then
                     tokens.reject(d.source, target.at, "expected a borrowed array argument")
                 end
-                local owner = array(s, e.left.text, e.left.at)
+                local owner = sourceoperands.array(operandContext, s, e.left.text, e.left.at)
                 if (byteArrays[owner] == true) ~= (a.byteView == true) or d.byteSpan and owner == 1 then
                     tokens.reject(d.source, e.left.at, "array and borrowed span element types differ")
                 end
@@ -583,7 +409,7 @@ export function lower(
             elseif kind == "alias" then
                 tokens.reject(d.source, e.left.at, "expected an array alias")
             else
-                local x = evaluate(s, e)
+                local x = sourceoperands.evaluate(operandContext, at, s, e)
                 s.order[#s.order + 1] = key
                 s.values[key] = callee and call(s, callee, x) or x
             end
@@ -612,21 +438,21 @@ export function lower(
                     end
                     item = flag
                 else
-                    local x = evaluate(s, expression)
+                    local x = sourceoperands.evaluate(operandContext, at, s, expression)
                     item = callee and call(s, callee, x) or x
                 end
                 recordlower.access(b, d.source, #constants, flow.SETFIELD, field, item, a.key.at)
             elseif bracket ~= nil then
-                local owner, index = subscript(s, a.key)
+                local owner, index = sourceoperands.subscript(operandContext, at, s, a.key)
                 if byteArrays[owner] and callee then
                     tokens.reject(d.source, callee.at, "expected u8 conversion of a byte array element")
                 end
-                local x = element(s, owner, a.args[1])
+                local x = sourceoperands.element(operandContext, at, s, owner, a.args[1])
                 local item = callee and call(s, callee, x) or x
-                bounds(owner, index, bracket)
-                arrayOp(flow.STORE, owner, index, item, bracket)
+                sourceoperands.bounds(operandContext, owner, index, bracket)
+                sourceoperands.arrayOp(operandContext, flow.STORE, owner, index, item, bracket)
             elseif s.values[key] ~= nil then
-                local x = evaluate(s, a.args[1])
+                local x = sourceoperands.evaluate(operandContext, at, s, a.args[1])
                 s.values[key] = callee and call(s, callee, x) or x
             else
                 tokens.reject(d.source, at, "expected a scalar assignment")
@@ -672,7 +498,7 @@ export function lower(
         local kind, x, y = producerlower.forwardWords(producers, s.arrays, args, callee, function(
             e: infix.Expression
         ): integer
-            return evaluate(s, e)
+            return sourceoperands.evaluate(operandContext, at, s, e)
         end)
         emit(kind, x, y, callee.text, callee.at, -1)
         b.numbers[#b.operations] = 0
@@ -684,7 +510,7 @@ export function lower(
         end
         g.resultOwner = owner
         growing[owner] = true
-        local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
+        local length = sourceoperands.arrayOp(operandContext, flow.LENGTH, owner, -1, -1, at)
         emit(ir.RETURN, length, 0, "", at)
     end
 
@@ -697,9 +523,9 @@ export function lower(
                 if not second then
                     tokens.reject(d.source, at, "expected an i64 companion for the bytes result")
                 end
-                local extra = read(s, second)
+                local extra = sourceoperands.read(operandContext, at, s, second)
                 if not e and d.optionalResult then
-                    local zero = readScalar(s, {text = "0", at = at})
+                    local zero = sourceoperands.readScalar(operandContext, at, s, {text = "0", at = at})
                     emit(flow.SECOND, extra, 0, "", second.at, -1)
                     emit(ir.RETURN, zero, ir.ABSENT, "", at)
                     return
@@ -711,14 +537,14 @@ export function lower(
                     tokens.reject(d.source, at, "all present returns must transfer the same bytes owner")
                 end
                 g.resultOwner = owner
-                local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
+                local length = sourceoperands.arrayOp(operandContext, flow.LENGTH, owner, -1, -1, at)
                 emit(flow.SECOND, extra, 0, "", second.at, -1)
                 emit(ir.RETURN, length, d.optionalResult and ir.PRESENT or 0, "", at)
                 return
             end
             if owner and borrowed[owner] and e and source.borrowedWordResult(d, e.left) and not second then
                 checkWordWrapper(at)
-                local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
+                local length = sourceoperands.arrayOp(operandContext, flow.LENGTH, owner, -1, -1, at)
                 emit(ir.RETURN, length, 0, "", at)
                 b.numbers[#b.operations] = owner
                 return
@@ -736,16 +562,16 @@ export function lower(
         local tag = d.optionalResult and ir.PRESENT or 0
         local first: integer
         if e then
-            first = evaluate(s, e)
+            first = sourceoperands.evaluate(operandContext, at, s, e)
         else
             if not d.optionalResult then
                 tokens.reject(d.source, at, "nil requires an optional result")
             end
-            first = readScalar(s, {text = "0", at = at})
+            first = sourceoperands.readScalar(operandContext, at, s, {text = "0", at = at})
             tag = ir.ABSENT
         end
         if second then
-            local extra = read(s, second)
+            local extra = sourceoperands.read(operandContext, at, s, second)
             emit(flow.SECOND, extra, 0, "", second.at, -1)
         end
         emit(ir.RETURN, first, tag, "", at)
@@ -753,8 +579,8 @@ export function lower(
 
     local function finishStruct(s: Scope, items: {tokens.StructItem}): nil
         local fields = assert(d.structFields)
-        local first = read(s, items[1].value)
-        local second = read(s, items[2].value)
+        local first = sourceoperands.read(operandContext, at, s, items[1].value)
+        local second = sourceoperands.read(operandContext, at, s, items[2].value)
         if items[1].key.text ~= fields[1] then
             first, second = second, first
         end
@@ -776,7 +602,7 @@ export function lower(
         local destination: integer? = nil
         if a.decode then
             local target = a.args[2].left
-            destination = array(s, target.text, target.at)
+            destination = sourceoperands.array(operandContext, s, target.text, target.at)
             if not byteArrays[destination] or immutable[destination] then
                 tokens.reject(d.source, target.at, "expected a mutable Array<u8> decoder destination")
             end
@@ -784,7 +610,7 @@ export function lower(
                 growing[destination] = true
             end
         end
-        local offset = evaluate(s, destination and a.args[3] or a.args[2])
+        local offset = sourceoperands.evaluate(operandContext, at, s, destination and a.args[3] or a.args[2])
         local fields = structures and structures[callee.text]
         if fields or leaves and leaves[callee.text] == control.STRUCT_PAIR then
             if not fields
@@ -805,13 +631,13 @@ export function lower(
         end
         if not miss and not destination then
             local third = a.args[3]
-            local endValue = third and evaluate(s, third) or 0
+            local endValue = third and sourceoperands.evaluate(operandContext, at, s, third) or 0
             local value = emit(third and flow.SCAN_RANGE or flow.SCAN, offset, endValue, callee.text, callee.at, ir.I64)
             b.numbers[#b.operations] = 1
             s.order[#s.order + 1], s.values[key] = key, value
             return
         end
-        local zero = miss and readScalar(s, {text = "0", at = miss.at})
+        local zero = miss and sourceoperands.readScalar(operandContext, at, s, {text = "0", at = miss.at})
         local payload = emit(
             destination and flow.DECODE or flow.SCAN,
             offset,
@@ -859,7 +685,7 @@ export function lower(
         if leaves and leaves[callee.text] ~= control.OPTIONAL_BYTES then
             tokens.reject(d.source, callee.at, "expected a span reader returning (bytes?, i64)")
         end
-        local start = read(s, offset)
+        local start = sourceoperands.read(operandContext, at, s, offset)
         emit(flow.FORWARD_BYTES, start, -1, callee.text, callee.at, -1)
         b.numbers[#b.operations] = 1
         hasForward = true
@@ -982,7 +808,7 @@ export function lower(
             if byteMask & bit ~= 0 then
                 byteArrays[owner] = true
             end
-            arrayOp(flow.ARGARRAY, owner, args[word], -1, d.first)
+            sourceoperands.arrayOp(operandContext, flow.ARGARRAY, owner, args[word], -1, d.first)
         elseif boolMask & bit ~= 0 then
             booleans[key] = args[word]
         elseif not recordWidths or not recordWidths[i] then
@@ -997,7 +823,7 @@ export function lower(
         local owner = #arrays + 1
         arrays[owner], scope.arrays[field.path], borrowed[owner] = 0, owner, field.parameter
         arrayFields[owner] = field.slot
-        arrayOp(flow.ARGARRAY, owner, args[field.parameter], -1, d.first)
+        sourceoperands.arrayOp(operandContext, flow.ARGARRAY, owner, args[field.parameter], -1, d.first)
     end
     if next(arrayFields) then
         g.arrayFields, g.arrayParams = arrayFields, borrowed
@@ -1018,7 +844,7 @@ export function lower(
             tokens.reject(d.source, at, "bytes conversion is shadowed by a local value")
         end
         local buffer = ret.arguments[1]
-        local input = array(scope, buffer.text, buffer.at)
+        local input = sourceoperands.array(operandContext, scope, buffer.text, buffer.at)
         if not byteArrays[input] or immutable[input] then
             tokens.reject(d.source, buffer.at, "expected a mutable Array<u8> buffer")
         end
@@ -1035,33 +861,33 @@ export function lower(
         local output = #arrays + 1
         arrays[output], byteArrays[output], growing[output] = 0, true, true
         g.resultOwner = output
-        arrayOp(flow.LIST, output, -1, -1, at)
+        sourceoperands.arrayOp(operandContext, flow.LIST, output, -1, -1, at)
 
-        local zero = readScalar(scope, {text = "0", at = at})
-        local one = readScalar(scope, {text = "1", at = at})
+        local zero = sourceoperands.readScalar(operandContext, at, scope, {text = "0", at = at})
+        local one = sourceoperands.readScalar(operandContext, at, scope, {text = "1", at = at})
         local header = #b.blocks
         local entry = jump()
         b.edges[entry], g.arguments[entry] = header, {zero}
         local index = value(ir.I64)
         open({index})
-        local length = arrayOp(flow.LENGTH, input, -1, -1, at)
+        local length = sourceoperands.arrayOp(operandContext, flow.LENGTH, input, -1, -1, at)
         local more = emit(ir.COMPARE, index, length, "lt", at)
         emit(ir.BRANCH, more, #b.edges, "", at)
         local yes, no = edge(), edge()
 
         b.edges[yes] = #b.blocks
         open({})
-        length = arrayOp(flow.LENGTH, input, -1, -1, at)
-        arrayOp(flow.BOUNDS, input, index, length, at)
-        local byte = arrayOp(flow.LOAD, input, index, -1, at)
-        arrayOp(flow.PUSH, output, byte, -1, at)
+        length = sourceoperands.arrayOp(operandContext, flow.LENGTH, input, -1, -1, at)
+        sourceoperands.arrayOp(operandContext, flow.BOUNDS, input, index, length, at)
+        local byte = sourceoperands.arrayOp(operandContext, flow.LOAD, input, index, -1, at)
+        sourceoperands.arrayOp(operandContext, flow.PUSH, output, byte, -1, at)
         local nextIndex = emit(arithmetic.ADD, index, one, "+", at)
         local back = jump()
         b.edges[back], g.arguments[back] = header, {nextIndex}
 
         b.edges[no] = #b.blocks
         open({})
-        local written = arrayOp(flow.LENGTH, output, -1, -1, at)
+        local written = sourceoperands.arrayOp(operandContext, flow.LENGTH, output, -1, -1, at)
         emit(ir.RETURN, written, 0, "", at)
     end
 

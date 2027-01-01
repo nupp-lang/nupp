@@ -1,0 +1,263 @@
+-- Lower scalar expressions and checked accesses without changing source
+-- evaluation order. Statement lowering shares the same constant pool.
+import compiler.edit.arithmetic
+import compiler.edit.bitwise
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.graphbuilder
+import compiler.edit.infix
+import compiler.edit.ir
+import compiler.edit.lexicalscope
+import compiler.edit.recordlower
+import compiler.edit.rows
+import compiler.edit.source
+import compiler.edit.tokens
+
+local type Scope = lexicalscope.Scope
+
+export type Context = {
+    body: rows.Body,
+    text: string,
+    byteSpan: boolean?,
+    recordFields: {[string]: source.RecordField}?,
+    booleans: {[string]: integer},
+    byteArrays: {[integer]: boolean},
+    immutable: {[integer]: boolean},
+    literals: {[integer]: integer},
+    constants: {integer},
+    counts: {[integer]: boolean},
+    offsets: {integer}
+}
+
+local function emit(
+    ctx: Context,
+    kind: integer,
+    x: integer,
+    y: integer,
+    name: string,
+    at: integer,
+    resultType: integer?
+): integer
+    return graphbuilder.emit(ctx.body, ctx.text, #ctx.constants, kind, x, y, name, at, resultType)
+end
+
+export function array(ctx: Context, s: Scope, name: string, at: integer): integer
+    local owner = s.arrays[name]
+    if owner == nil then
+        tokens.reject(ctx.text, at, "expected an array " .. name)
+    end
+
+    return owner
+end
+
+export function arrayOp(ctx: Context, kind: integer, owner: integer, x: integer, y: integer, at: integer): integer
+    if ctx.byteSpan and owner == 1 then
+        if kind == flow.LENGTH then
+            -- The length is the second entry word, not a descriptor field.
+            x = 1
+        elseif kind ~= flow.ARGARRAY and kind ~= flow.LOAD and kind ~= flow.BOUNDS then
+            tokens.reject(ctx.text, at, "cannot mutate a read-only byte span")
+        end
+    end
+    if ctx.immutable[owner]
+        and (kind == flow.INIT or kind == flow.STORE or kind == flow.PUSH or kind == flow.CLEAR)
+    then
+        tokens.reject(ctx.text, at, "cannot mutate immutable bytes")
+    end
+    local ty = (kind == flow.LENGTH or kind == flow.LOAD) and ir.I64 or -1
+    local result = emit(ctx, kind, x, y, "", at, ty)
+    ctx.body.numbers[#ctx.body.operations] = owner
+
+    return result
+end
+
+export function readBoolean(ctx: Context, t: tokens.Token): integer?
+    local parameter = ctx.booleans[t.text]
+    if parameter ~= nil then
+        return parameter
+    end
+    local field = ctx.recordFields and ctx.recordFields[t.text]
+    if field and field.flag then
+        return recordlower.access(ctx.body, ctx.text, #ctx.constants, flow.GETFIELD, field, -1, t.at)
+    end
+
+    return nil
+end
+
+export function readScalar(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer
+    if s.presences[t.text] ~= nil then
+        tokens.reject(ctx.text, t.at, "decoder result may only be tested for nil")
+    end
+    if ctx.booleans[t.text] ~= nil then
+        tokens.reject(ctx.text, t.at, "a boolean parameter is only valid as a guard")
+    end
+    local projected = lexicalscope.projection(s, ctx.text, t)
+    if projected ~= nil then
+        return projected
+    end
+    local field = ctx.recordFields and ctx.recordFields[t.text]
+    if field then
+        if field.array then
+            tokens.reject(ctx.text, t.at, "expected a local borrow of the array field")
+        end
+        if field.flag then
+            tokens.reject(ctx.text, t.at, "cannot use a boolean field as an integer")
+        end
+        return recordlower.access(ctx.body, ctx.text, #ctx.constants, flow.GETFIELD, field, -1, t.at)
+    end
+    if t.text:sub(1, 1) == "#" then
+        return arrayOp(ctx, flow.LENGTH, array(ctx, s, t.text:sub(2), t.at), -1, -1, t.at)
+    end
+    local id = s.values[t.text]
+    if id ~= nil then
+        return id
+    end
+    if not t.text:match("^%-?%d+$") then
+        tokens.reject(ctx.text, t.at, "unknown integer " .. t.text)
+    end
+    local n = source.integerValue(ctx.text, t)
+    local prior = ctx.literals[n]
+    if prior ~= nil then
+        return prior
+    end
+    if #ctx.body.blocks == 1 then
+        local first = emit(ctx, ir.CONSTANT, 0, 0, "", t.at)
+        ctx.body.numbers[#ctx.body.operations], ctx.literals[n] = n, first
+        control.countFact(ctx.counts, first, ir.CONSTANT, n, 0)
+        return first
+    end
+    local v = graphbuilder.value(ctx.body, ctx.text, origin, ir.I64)
+    ctx.literals[n] = v
+    control.countFact(ctx.counts, v, ir.CONSTANT, n, 0)
+    ctx.constants[#ctx.constants + 1], ctx.offsets[#ctx.offsets + 1] = n, t.at
+
+    return v
+end
+
+export function subscript(ctx: Context, origin: integer, s: Scope, t: tokens.Token): (integer, integer)
+    local owner = array(ctx, s, assert(t.text:match("^([%a_][%w_]*)")), t.at)
+    local sub = assert(t.index)
+    local index = readScalar(ctx, origin, s, {text = sub.left.text, at = sub.left.at})
+    local right = sub.right
+    if right then
+        local op = assert(sub.op)
+        local offset = readScalar(ctx, origin, s, {text = right.text, at = right.at})
+        index = emit(ctx, assert(arithmetic.classify(op)), index, offset, op, assert(sub.operatorAt))
+    end
+
+    return owner, index
+end
+
+export function bounds(ctx: Context, owner: integer, index: integer, at: integer): nil
+    local length = arrayOp(ctx, flow.LENGTH, owner, -1, -1, at)
+    arrayOp(ctx, flow.BOUNDS, owner, index, length, at)
+end
+
+local function operand(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer
+    local bracket = t.bracket
+    if bracket ~= nil then
+        local owner, index = subscript(ctx, origin, s, t)
+        local bytes = ctx.byteArrays[owner] == true or ctx.byteSpan == true and owner == 1
+        if t.widenByte and (s.values.i64 ~= nil or s.arrays.i64 ~= nil) then
+            tokens.reject(ctx.text, t.at, "i64 conversion is shadowed by a local value")
+        end
+        if bytes ~= (t.widenByte == true) then
+            local message = bytes and "expected i64 conversion of a byte element"
+                or "i64 byte conversion requires a byte array or span"
+            tokens.reject(ctx.text, t.at, message)
+        end
+        bounds(ctx, owner, index, bracket)
+
+        return arrayOp(ctx, flow.LOAD, owner, index, -1, bracket)
+    end
+
+    return readScalar(ctx, origin, s, t)
+end
+
+local function binary(
+    ctx: Context,
+    kind: integer,
+    x: integer,
+    y: integer,
+    op: string,
+    at: integer,
+    right: tokens.Token
+): integer
+    if (kind == bitwise.SHL or kind == bitwise.SHR) and not ctx.counts[y] then
+        tokens.reject(ctx.text, right.at, "expected a shift count known to be between 0 and 63")
+    end
+    local v = emit(ctx, kind, x, y, op, at)
+    control.countFact(ctx.counts, v, kind, x, y)
+
+    return v
+end
+
+export function read(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer
+    local terms = t.infix
+    if not terms then
+        return operand(ctx, origin, s, t)
+    end
+    -- Emit in source evaluation order. Every checked operation keeps
+    -- its own site, even when an enclosing operation discards its value.
+    local stack: {integer} = {}
+    local depth: integer = 0
+    for i, term in ipairs(terms) do
+        local kind = arithmetic.classify(term.text) or bitwise.classify(term.text)
+        if kind then
+            assert(depth >= 2)
+            depth -= 1
+            stack[
+                depth
+            ] = binary(ctx, kind, stack[depth], stack[depth + 1], term.text, term.at, tokens.fromTerm(terms[i - 1]))
+        else
+            depth += 1
+            stack[depth] = operand(ctx, origin, s, tokens.fromTerm(term))
+        end
+    end
+    assert(depth == 1)
+
+    return stack[1]
+end
+
+export function evaluate(ctx: Context, origin: integer, s: Scope, e: infix.Expression): integer
+    local x = read(ctx, origin, s, e.left)
+    if e.op == "" then
+        return x
+    end
+    local kind = arithmetic.classify(e.op) or bitwise.classify(e.op)
+    if not kind then
+        tokens.reject(ctx.text, assert(e.operatorAt), "expected a checked scalar operation")
+    end
+
+    return binary(ctx, kind, x, read(ctx, origin, s, e.right), e.op, assert(e.operatorAt), e.right)
+end
+
+export function element(ctx: Context, origin: integer, s: Scope, owner: integer, e: infix.Expression): integer
+    local conversion = e.narrowAt
+    if conversion and (s.values.u8 ~= nil or s.arrays.u8 ~= nil) then
+        tokens.reject(ctx.text, conversion, "u8 conversion is shadowed by a local value")
+    end
+    if not ctx.byteArrays[owner] then
+        if conversion then
+            tokens.reject(ctx.text, conversion, "u8 conversion requires a byte array element")
+        end
+        return evaluate(ctx, origin, s, e)
+    end
+    if e.op == "" and e.left.text:match("^%-?%d+$") then
+        local n = source.integerValue(ctx.text, e.left)
+        if n < 0 or n > 255 then
+            tokens.reject(ctx.text, conversion or e.left.at, "integer outside u8 range")
+        end
+        return evaluate(ctx, origin, s, e)
+    end
+    if not conversion then
+        tokens.reject(ctx.text, e.left.at, "expected u8 conversion of a byte array element")
+    end
+    local item = evaluate(ctx, origin, s, e)
+    local low = readScalar(ctx, origin, s, {text = "0", at = conversion})
+    local limit = readScalar(ctx, origin, s, {text = "256", at = conversion})
+    emit(ctx, flow.ASSERT, item, low, "ge", conversion, -1)
+    emit(ctx, flow.ASSERT, item, limit, "lt", conversion, -1)
+
+    return item
+end

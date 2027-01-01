@@ -1865,6 +1865,49 @@ The [driver](../../../../bench/first-edit/packedfields.nupp) checks the
 first byte and later offsets in signed executables. The evaluator
 compares every byte, including zeros and values above 127.
 
+### Borrowed records and hash bucket calls
+
+The selector can now pass a record, four integers and the task frame
+into a function. A record parameter keeps its identity across calls.
+A borrowed child must match the nominal type of the helper's parameter.
+The caller includes that layout in its incremental key. Boolean fields
+have their own mask. Only normalized values may reach a boolean store
+or a branch.
+
+The [five-input probe](../../../../tests/compiler/ir/fiveinputs.nupp)
+has the input shape of `cons.intern`. It calls the production triple
+encoder and debits a shared budget. It keeps the proposed ID and key
+live across the calls. The fourth and fifth arguments
+use x4 and x5 on ARM64 and r9 and r8 on x64. The task frame remains
+in x2 or rdx. The x64 prologue saves r9 before either extra input
+can reuse that register.
+
+| Target | Cold refresh | Four bodies | Probe body | 10,000 calls with launch |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64 | 9.92 ms | 748 B | 320 B | 9.01 ms |
+| x64 under Rosetta | 8.10 ms | 656 B | 276 B | 22.74 ms |
+
+A single worker refreshed an empty workspace on the MBP. Each cold
+time is one observation. Capture, workspace creation, linking and
+signing are outside the timer. Execution includes setting up each
+record and frame. The table gives the median of three runs after one
+warmup. Other validation ran concurrently. This measures a caller
+with the same signature as the index operation. The full operation
+still needs map lookup and insertion, and the seed still drives the build.
+
+A [bucket call](../../../../bench/first-edit/bucketcalls.nupp) passes a
+mutable word-array descriptor followed by two or three integers. The
+callee returns a pair. The first result arrives in the return register.
+The second comes from the task frame on success. A failure propagates
+with its original site. A call that might resize the array invalidates
+length facts for borrowed aliases.
+
+A [record field](../../../../tests/compiler/ir/recordarrays.nupp) can
+hold that descriptor by reference. The caller borrows the descriptor
+and reads the current data pointer after growth. An alias of the record
+sees the same update. Clearing the array through that alias invalidates
+a prior length guard and leaves the bounds check at the indexed read.
+
 ## Evidence from the loop
 
 ### What the original listings establish
