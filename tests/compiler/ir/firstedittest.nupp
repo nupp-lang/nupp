@@ -51,6 +51,7 @@ import tests.compiler.ir.indexclients
 import tests.compiler.ir.sharingresults
 import tests.compiler.ir.interncases
 import tests.compiler.ir.egraphcases
+import tests.compiler.ir.bddcases
 import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
 import tests.compiler.ir.arrayproducers
@@ -1429,6 +1430,7 @@ M.spanByteResults = digestcases.consumer
 M.sharingResults = sharingresults.adoption
 M.packedInterning = interncases.adoption
 M.nativeSaturation = egraphcases.adoption
+M.nativeDecisions = bddcases.adoption
 M.arrayResults = arrayresults.adoption
 M.arrayCalls = arraycallers.adoption
 M.arrayProducers = arrayproducers.adoption

@@ -1,0 +1,282 @@
+-- One ordered decision diagram per function. Atom and node IDs are
+-- positive. Zero denotes a terminal edge or an exhausted construction.
+import compiler.edit.capacity
+import compiler.edit.interning
+import compiler.edit.nodekey
+import compiler.edit.workbudget
+
+export type Diagram = {
+    ranks: {integer},
+    variables: {integer},
+    positive: {integer},
+    negative: {integer},
+    computed: {[integer]: integer},
+    numbers: {integer},
+    order: {integer},
+    pending: {integer}
+}
+
+export function new(): Diagram
+    return {
+        ranks = {},
+        variables = {},
+        positive = {},
+        negative = {},
+        computed = {},
+        numbers = {},
+        order = {},
+        pending = {}
+    }
+end
+
+local function count(d: Diagram): integer
+    local variables = d.variables
+    return #variables
+end
+
+local function append(d: Diagram, variable: integer, yes: integer, no: integer): integer
+    local variables = d.variables
+    local positive = d.positive
+    local negative = d.negative
+    local numbers = d.numbers
+    variables[#variables + 1] = variable
+    positive[#positive + 1] = yes
+    negative[#negative + 1] = no
+    numbers[#numbers + 1] = 0
+
+    return #variables
+end
+
+local function intern(d: Diagram, index: interning.Index, variable: integer, yes: integer, no: integer): integer
+    local used = count(d)
+    if yes ~= 0 and yes == no then
+        return yes
+    end
+    local id = used + 1
+    local prior = interning.intern(index, variable, yes, no, id)
+    if index.budget.left < 0 then
+        return 0
+    end
+    if prior ~= id then
+        return prior
+    end
+    if id > capacity.NODES then
+        return 0
+    end
+    local result = append(d, variable, yes, no)
+
+    return result
+end
+
+export function terminal(d: Diagram, index: interning.Index, variable: integer): integer
+    local id = intern(d, index, variable, 0, 0)
+    return id
+end
+
+-- Ties between children choose the negative side. An equal test
+-- outranks both, including when one child repeats the test.
+local function least(d: Diagram, test: integer, yes: integer, no: integer): integer
+    local ranks = d.ranks
+    local variables = d.variables
+    local y = yes - 1
+    local n = no - 1
+    local a = variables[y + 1] - 1
+    local b = variables[n + 1] - 1
+    local first = b
+    if ranks[a + 1] < ranks[b + 1] then
+        first = a
+    end
+    local t = test - 1
+    if ranks[t + 1] <= ranks[first + 1] then
+        return test
+    end
+
+    return first + 1
+end
+
+local function restrict(d: Diagram, id: integer, first: integer, side: integer): integer
+    local variables = d.variables
+    local positive = d.positive
+    local negative = d.negative
+    local at = id - 1
+    if variables[at + 1] ~= first then
+        return id
+    end
+    if side == 1 then
+        return positive[at + 1]
+    end
+
+    return negative[at + 1]
+end
+
+local function lookup(d: Diagram, key: integer): integer
+    local computed = d.computed
+    local cached = computed[key]
+    if cached == nil then
+        return 0
+    end
+
+    return cached
+end
+
+local function remember(d: Diagram, key: integer, result: integer): integer
+    local computed = d.computed
+    computed[key] = result
+    return result
+end
+
+-- Reuse the high water mark across all expansions of this function.
+local function save(d: Diagram, offset: integer, yes: integer, no: integer, first: integer): integer
+    local pending = d.pending
+    if #pending == offset then
+        pending[#pending + 1] = yes
+        pending[#pending + 1] = no
+        pending[#pending + 1] = first
+        pending[#pending + 1] = 0
+    else
+        local n = offset + 1
+        local f = offset + 2
+        local p = offset + 3
+        pending[offset + 1] = yes
+        pending[n + 1] = no
+        pending[f + 1] = first
+        pending[p + 1] = 0
+    end
+
+    return offset + 4
+end
+
+local function word(d: Diagram, at: integer): integer
+    local pending = d.pending
+    return pending[at + 1]
+end
+
+local function retain(d: Diagram, at: integer, result: integer): integer
+    local pending = d.pending
+    pending[at + 1] = result
+    return 0
+end
+
+-- Each pending expansion saves both children, the least predicate and
+-- a slot for the positive result. The test is constant across cofactors.
+export function choose(d: Diagram, index: interning.Index, test: integer, yes: integer, no: integer): integer
+    assert(yes > 0)
+    assert(no > 0)
+    local depth: integer = 0
+    local result: integer = 0
+    local a = yes
+    local b = no
+    while result == 0 or depth > 0 do
+        if result == 0 then
+            -- Charge before reducing or looking up a computed result.
+            local left = workbudget.consume(index.budget)
+            if left < 0 then
+                return 0
+            end
+            if a == b then
+                result = a
+            else
+                local key = nodekey.triple(test, a, b)
+                local cached = lookup(d, key)
+                if cached > 0 then
+                    result = cached
+                else
+                    local first = least(d, test, a, b)
+                    local positive = restrict(d, a, first, 1)
+                    if first == test then
+                        local negative = restrict(d, b, first, 0)
+                        local id = intern(d, index, test, positive, negative)
+                        if id == 0 then
+                            return 0
+                        end
+                        local saved = remember(d, key, id)
+                        result = saved
+                    else
+                        local nextDepth = save(d, depth, a, b, first)
+                        depth = nextDepth
+                        local alsoPositive = restrict(d, b, first, 1)
+                        a = positive
+                        b = alsoPositive
+                    end
+                end
+            end
+        else
+            local y = depth - 4
+            local n = y + 1
+            local f = y + 2
+            local p = y + 3
+            local oldYes = word(d, y)
+            local oldNo = word(d, n)
+            local first = word(d, f)
+            local prior = word(d, p)
+            if prior == 0 then
+                local _saved = retain(d, p, result)
+                local negative = restrict(d, oldYes, first, 0)
+                local alsoNegative = restrict(d, oldNo, first, 0)
+                a = negative
+                b = alsoNegative
+                result = 0
+            else
+                local id = intern(d, index, first, prior, result)
+                if id == 0 then
+                    return 0
+                end
+                local key = nodekey.triple(test, oldYes, oldNo)
+                local saved = remember(d, key, id)
+                result = saved
+                depth = y
+            end
+        end
+    end
+
+    return result
+end
+
+-- Number reachable nodes in positive-before-negative postorder. Dead
+-- cofactors must not enter native flag analysis.
+export function visit(d: Diagram, root: integer): integer
+    local pending = d.pending
+    local positive = d.positive
+    local negative = d.negative
+    local numbers = d.numbers
+    local order = d.order
+    assert(#order == 0)
+    local depth: integer = 1
+    local start: integer = 0
+    if #pending == 0 then
+        pending[#pending + 1] = root
+    else
+        pending[start + 1] = root
+    end
+    while depth > 0 do
+        local top = depth - 1
+        local id = pending[top + 1]
+        local at = id - 1
+        local yes = positive[at + 1]
+        local no = negative[at + 1]
+        local child: integer = 0
+        if yes > 0 then
+            local a = yes - 1
+            local b = no - 1
+            if numbers[a + 1] == 0 then
+                child = yes
+            elseif numbers[b + 1] == 0 then
+                child = no
+            end
+        end
+        if child == 0 then
+            depth = top
+            order[#order + 1] = id
+            numbers[at + 1] = #order
+        else
+            if depth == #pending then
+                pending[#pending + 1] = child
+            else
+                pending[depth + 1] = child
+            end
+            depth += 1
+        end
+    end
+
+    return #order
+end
