@@ -13,7 +13,6 @@ import nupp.compiler.check.state
 import nupp.compiler.syntax.syntaxview
 import nupp.compiler.syntax.syntaxfields
 import nupp.compiler
-import nupp.compiler.comptime.results
 
 local type View = syntaxview.View
 
@@ -81,8 +80,8 @@ local function evaluate(c: state.Checker, body: any): (string?, string?)
     if failure or envelope or not region then
         return nil, source
     end
-    local resultsValue = results as {text: function(string): string}
-    local text = resultsValue.text(region)
+    local results = require("nupp.compiler.comptime.results") as {text: function(string): string}
+    local text = results.text(region)
     if text:sub(1, 1) == "{" then
         return nil, source
     end

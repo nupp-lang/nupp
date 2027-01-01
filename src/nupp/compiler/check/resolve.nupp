@@ -11,6 +11,7 @@ because the useful thing to say is rarely "unknown type": it is that the name
 belongs to a module this file has not required, or that a declaration of it
 exists but is not visible here.
 ]]
+import nupp.compiler.check.errorresults
 import nupp.compiler.check.moduleaccess
 import nupp.compiler.apiidentity
 import nupp.compiler.check.editiontypes
@@ -34,7 +35,8 @@ import nupp.compiler.check.borrowresults
 import nupp.compiler.check.typeequalities
 import nupp.compiler.types.fixedwidth
 import nupp.compiler.syntax.syntaxfields
-import nupp.compiler.types.generics
+
+local generics = require("nupp.compiler.types.generics")
 
 --- The ownership type constructors, by the name each is written with.
 -- The C status constructors. `Success<T, N>` says the call succeeded when it
@@ -1320,7 +1322,7 @@ export function install(c: state.Checker): nil
                     -- the spelling would throw away which declaration the reader asked
                     -- about -- and `Lines.Item` and `string` are not the same question.
                     local written = compiler.types.projection(step, typeName)
-                    local projected = generics.normalize(written).type
+                    local projected = require("nupp.compiler.types.generics").normalize(written).type
                     local sites = c.associatedDefinitions(step, typeName)
                     c.markToken(lastTok, sites[1], written, "type")
                     lastTok.additionalDefinitions = #sites > 1 and sites or nil
@@ -1386,7 +1388,7 @@ export function install(c: state.Checker): nil
                             -- the checker, the written projection and its deciding
                             -- declaration to tooling.
                             local written = compiler.types.projection(owner, typeName)
-                            local projected = generics.normalize(written).type
+                            local projected = require("nupp.compiler.types.generics").normalize(written).type
                             local sites = c.associatedDefinitions(owner, typeName)
                             c.markToken(lastTok, sites[1], written, "type")
                             lastTok.additionalDefinitions = #sites > 1 and sites or nil
@@ -1998,13 +2000,10 @@ export function install(c: state.Checker): nil
             local varargMode = nil
             local varargModeToken = nil
             local typeParams, typeBounds, packParams, constParams, paramKinds
-            local declaredGenerics = syntaxfields.Tfunc.generics(view, node)
-            if declaredGenerics then
+            local generics = syntaxfields.Tfunc.generics(view, node)
+            if generics then
                 c.pushScope()
-                typeParams, typeBounds, packParams, constParams, paramKinds = c.bindGenerics(
-                    declaredGenerics,
-                    "type-function"
-                )
+                typeParams, typeBounds, packParams, constParams, paramKinds = c.bindGenerics(generics, "type-function")
             end
             local paramPackTail = nil
             for _, p in ipairs(syntaxfields.Tfunc.params(view, node)) do
@@ -2062,7 +2061,8 @@ export function install(c: state.Checker): nil
                 paramModes
             )
             local returnPack = syntaxfields.Tfunc.returnPack(view, node)
-            local retPack = returnPack and c.resolvePack(returnPack) or compiler.types.pack({})
+            local retPack = returnPack and errorresults.correlate(c, c.resolvePack(returnPack))
+                or compiler.types.pack({})
             -- A callable field and a bodyless declaration say what they produce here.
             -- Packs are interned. A result relation adjusts the callable's view of a
             -- slot, so never write through the canonical pack's `head` array: doing
