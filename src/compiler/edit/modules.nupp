@@ -6,6 +6,7 @@ import compiler.edit.arithmetic
 import compiler.edit.bitwise
 import compiler.edit.layouts
 import compiler.edit.literals
+import compiler.edit.mapruntime
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.infix
@@ -29,6 +30,7 @@ local type Scope = {
 }
 
 local type Unit = {
+    helpers: {tokens.Token}?,
     text: string,
     syntax: source.Module,
     public: Scope,
@@ -127,6 +129,11 @@ local function bind(
     d.name = path .. "." .. raw.name
     d.inputs = table.clone(raw.inputs)
     local aggregates = arguments.expand(d, names.types)
+    if d.localMaps
+        and (d.arrayResult or d.structResult or d.pairResult or d.optionalResult or d.boolResult or d.textResult)
+    then
+        tokens.reject(d.source, d.first, "expected an i64 return type for a function with local maps")
+    end
     local body = d.body
     d.body, d.actions = {}, {}
     if body[1] and body[1].op == "lookup" then
@@ -215,6 +222,9 @@ local function bind(
     end
 
     local function resolveOperand(t: tokens.Token): tokens.Token
+        if t.internal and locals[t.text] then
+            return t
+        end
         if t.widenByte then
             checkConversion("i64", t.at)
         end
@@ -274,7 +284,7 @@ local function bind(
 
     local function call(t: tokens.Token, action: statements.Action?): tokens.Token
         local root = t.text:match("^([^.]+)") or ""
-        if records[root] or aggregates and aggregates[root] then
+        if not (action and action.mapHelper) and (records[root] or aggregates and aggregates[root]) then
             tokens.reject(d.source, t.at, "cannot call an aggregate parameter")
         end
         if action and action.decode then
@@ -288,6 +298,10 @@ local function bind(
             local input = not first.left.index and not first.left.widenByte and statements.arrayName(first)
             if not input or not array(input) or bytes[input] or d.byteSpan and input == d.parameters[1] then
                 tokens.reject(d.source, first.left.at, "expected an Array<i64> argument for a word pair call")
+            end
+            if action.mapHelper then
+                -- Only compiler-generated calls can name the implicit dependency.
+                return t
             end
         end
         if action and action.byteCall then
@@ -690,7 +704,14 @@ local function bindConstant(text: string, item: source.Constant, names: Scope, p
     tokens.reject(text, t.at, "expected a constant of the declared type, got " .. t.text)
 end
 
-local function bindModule(path: string, text: string, syntax: source.Module, units: Cache, old: Unit?): Unit
+local function bindModule(
+    path: string,
+    text: string,
+    syntax: source.Module,
+    units: Cache,
+    old: Unit?,
+    helpers: {tokens.Token}?
+): Unit
     local names, public = scope(), scope()
     for _, item in ipairs(syntax.imports) do
         local api = assert(units[item.path]).public
@@ -769,7 +790,14 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         public = old.public
     end
 
-    return {text = text, syntax = syntax, public = public, declarations = declarations, requests = requests}
+    return {
+        text = text,
+        syntax = syntax,
+        public = public,
+        declarations = declarations,
+        requests = requests,
+        helpers = helpers
+    }
 end
 
 -- Merge demand across reachable callers, including cached callers. Emit
@@ -854,7 +882,14 @@ export function prepareEdit(path: string, text: string, previous: Cache): Edit
     if not sameOutline(old, text, syntax) then
         return edit
     end
-    local unit = bindModule(path, text, syntax, previous, old)
+    local helpers = mapruntime.uses(syntax)
+    if (helpers ~= nil) ~= (old.helpers ~= nil) then
+        return edit
+    end
+    if helpers then
+        mapruntime.check(text, helpers, assert(previous[mapruntime.PATH]).declarations)
+    end
+    local unit = bindModule(path, text, syntax, previous, old, helpers)
     edit.unit = unit
     if next(old.requests) or next(unit.requests) then
         return edit
@@ -863,6 +898,9 @@ export function prepareEdit(path: string, text: string, previous: Cache): Edit
     for i, d in ipairs(unit.declarations) do
         local before = old.declarations[i]
         if d.text ~= before.text then
+            if mapruntime.changed(path, before, d) then
+                return edit
+            end
             if #d.inputs ~= #before.inputs then
                 return edit
             end
@@ -904,10 +942,12 @@ export function stage(
         local old = previous[path]
         local reuse = old and old.text == text
         local syntax: source.Module
+        local helpers: {tokens.Token}? = nil
         if old and reuse then
-            syntax = old.syntax
+            syntax, helpers = old.syntax, old.helpers
         else
             syntax = candidate and candidate.syntax or source.parseModule(text)
+            helpers = mapruntime.uses(syntax)
             result.parsed[#result.parsed + 1] = path
         end
         for _, item in ipairs(syntax.imports) do
@@ -924,9 +964,18 @@ export function stage(
                 reuse = false
             end
         end
+        if helpers then
+            if loading[mapruntime.PATH] or files[mapruntime.PATH] == nil then
+                local why = loading[mapruntime.PATH] and "cyclic map runtime dependency "
+                    or "missing map runtime module "
+                tokens.reject(text, helpers[1].at, why .. mapruntime.PATH)
+            end
+            visit(mapruntime.PATH)
+            mapruntime.check(text, helpers, assert(result.units[mapruntime.PATH]).declarations)
+        end
         local unit = old
         if not unit or not reuse then
-            unit = (candidate and candidate.unit) or bindModule(path, text, syntax, result.units, old)
+            unit = (candidate and candidate.unit) or bindModule(path, text, syntax, result.units, old, helpers)
             result.bound[#result.bound + 1] = path
         end
         for _, d in ipairs(unit.declarations) do

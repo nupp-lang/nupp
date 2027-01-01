@@ -315,6 +315,11 @@ export function lower(
                     first = call(s, assert(callee), argument, flow.PAIR_CALL)
                 end
                 local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
+                -- A map assignment discards both prior-value results. Keep
+                -- them out of subsequent joins and loop parameters.
+                if a.mapHelper and #a.args == 4 then
+                    return
+                end
                 s.order[#s.order + 1], s.values[key] = key, first
                 s.order[#s.order + 1], s.values[extra.text] = extra.text, second
             elseif a.recordCall or callee and leaves and leaves[callee.text] == control.RECORD_CALL then

@@ -9,6 +9,7 @@ import compiler.edit.statements
 import compiler.edit.tokens
 import compiler.edit.typesyntax
 import compiler.edit.predicates
+import compiler.edit.localmaps
 
 local type Cursor = tokens.Cursor
 const take = tokens.take
@@ -52,6 +53,7 @@ export type Declaration = {
     optionalResult: boolean?,
     arrayResult: string?,
     aliasResult: boolean?,
+    localMaps: boolean?,
     pairResult: boolean?,
     textInput: boolean?,
     textResult: boolean?,
@@ -533,7 +535,15 @@ export function parseModule(text: string): Module
             end
         end
         c.byteSpan, c.pairResult, c.booleans = nil, nil, nil
-        c.forwardBytes, c.forwardWords, c.structReturn = nil, nil, nil
+        local maps = c.localMaps == true
+        c.forwardBytes, c.forwardWords, c.structReturn, c.localMaps = nil, nil, nil, nil
+        if maps then
+            if suspended or generic or pairResult or optionalResult or booleanResult or textResult or arrayResult then
+                reject(text, fn.at, "local word maps require a synchronous i64 result")
+            end
+            localmaps.lower(text, params, actions, body)
+            structured = true
+        end
         if byteMask ~= 0 or arrayPredicate then
             for _, a in ipairs(actions) do
                 if a.kind == "yield" then
@@ -624,6 +634,7 @@ export function parseModule(text: string): Module
             byteSpan = byteSpan and true or nil,
             optionalResult = optionalResult or nil,
             arrayResult = arrayResult,
+            localMaps = maps or nil,
             pairResult = pairResult or nil,
             parameterTypes = parameterTypes,
             resultType = resultType,
@@ -678,6 +689,9 @@ export function parse(text: string): {Declaration}
     end
 
     for _, d in ipairs(unit.functions) do
+        if d.localMaps then
+            reject(text, d.first, "use the module resolver for local maps")
+        end
         if d.body[1] and d.body[1].op == "lookup" then
             reject(text, d.body[1].left.at, "use the module resolver for constant maps")
         end

@@ -1,0 +1,58 @@
+-- Mutable local word maps call two fixed helpers from the supplied
+-- edition. These names never enter the user's import or local scope.
+import compiler.edit.callabi
+import compiler.edit.source
+import compiler.edit.tokens
+
+export const PATH = "compiler.edit.wordmap"
+
+-- Retain the first use of each helper for diagnostics. A cached unit
+-- visits its implicit dependency without rescanning function bodies.
+export function uses(syntax: source.Module): {tokens.Token}?
+    local helpers: {tokens.Token}? = nil
+    for _, d in ipairs(syntax.functions) do
+        if not d.localMaps then
+            continue
+        end
+        for _, action in ipairs(d.actions) do
+            if action.mapHelper then
+                local t = assert(action.callee)
+                if not helpers then
+                    helpers = {t}
+                elseif t.text ~= helpers[1].text then
+                    return {helpers[1], t}
+                end
+            end
+        end
+    end
+
+    return helpers
+end
+
+export function check(text: string, helpers: {tokens.Token}, declarations: {source.Declaration}): nil
+    for _, t in ipairs(helpers) do
+        local put = t.text == PATH .. ".put"
+        assert(put or t.text == PATH .. ".find")
+        local found = false
+        for _, d in ipairs(declarations) do
+            if d.name == t.text and d.public and not d.generic then
+                local signature = callabi.classify(d)
+                if callabi.wordPairArity(signature) ~= (put and 4 or 3) then
+                    local args = put and "Array<i64>, i64, i64, i64" or "Array<i64>, i64, i64"
+                    tokens.reject(text, t.at, "expected map runtime " .. t.text .. "(" .. args .. "): (i64, i64)")
+                end
+                found = true
+                break
+            end
+        end
+        if not found then
+            tokens.reject(text, t.at, "missing exported map runtime helper " .. t.text)
+        end
+    end
+end
+
+-- A body edit can stay on the single-unit path unless it changes
+-- the ABI relied on by implicit callers.
+export function changed(path: string, before: source.Declaration, after: source.Declaration): boolean
+    return path == PATH and callabi.classify(before) ~= callabi.classify(after)
+end

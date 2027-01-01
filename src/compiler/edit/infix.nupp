@@ -193,7 +193,7 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
         local look: Cursor = {source = c.source, next = c.next, token = left}
         advance(look)
         local op = look.token
-        if c.byteSpan and op.text == "==" then
+        if (c.byteSpan or c.localMaps) and op.text == "==" then
             advance(look)
             if look.token.text == "nil" then
                 local absent = advance(look)

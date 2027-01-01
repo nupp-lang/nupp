@@ -1,0 +1,229 @@
+-- Lower named local word maps to the compiler's array-call ABI. Run
+-- before module binding so generated owner names never enter source.
+import compiler.edit.infix
+import compiler.edit.statements
+import compiler.edit.tokens
+
+local type Map = {
+    storage: tokens.Token,
+    declared: boolean
+}
+local type Maps = {[string]: Map}
+
+local function hidden(prefix: string, id: integer, at: integer): tokens.Token
+    return {text = "$" .. prefix .. tostring(id), at = at, internal = true}
+end
+
+local function expression(t: tokens.Token): infix.Expression
+    return {left = t, right = t, op = ""}
+end
+
+local function root(t: tokens.Token): string?
+    return t.text:match("^#?([%a_][%w_]*)")
+end
+
+local function check(text: string, maps: Maps, token: tokens.Token?): nil
+    if not token then
+        return
+    end
+    local terms = token.infix
+    if terms then
+        for _, term in ipairs(terms) do
+            check(text, maps, tokens.fromTerm(term))
+        end
+        return
+    end
+    local name = root(token)
+    if name and maps[name] then
+        tokens.reject(text, token.at, "local maps may only be read or written by key")
+    end
+    local index = token.index
+    if index then
+        check(text, maps, {text = index.left.text, at = index.left.at})
+        local right = index.right
+        if right then
+            check(text, maps, {text = right.text, at = right.at})
+        end
+    end
+end
+
+local function checkExpression(text: string, maps: Maps, value: infix.Expression): nil
+    check(text, maps, value.left)
+    if value.op ~= "" then
+        check(text, maps, value.right)
+    end
+end
+
+local function checkItems(text: string, maps: Maps, items: {tokens.StructItem}?): nil
+    if items then
+        for _, item in ipairs(items) do
+            check(text, maps, item.value)
+        end
+    end
+end
+
+local function keyExpression(text: string, maps: Maps, target: tokens.Token): infix.Expression
+    local index = target.index
+    if not index or target.widenByte then
+        tokens.reject(text, target.at, "expected a local map key")
+    end
+    local left = {text = index.left.text, at = index.left.at}
+    local right = index.right
+    local value: infix.Expression = right
+        and {
+            left = left,
+            right = {text = right.text, at = right.at},
+            op = assert(index.op),
+            operatorAt = index.operatorAt
+        }
+        or expression(left)
+    checkExpression(text, maps, value)
+
+    return value
+end
+
+local function helper(
+    name: string,
+    key: tokens.Token,
+    companion: tokens.Token,
+    at: integer,
+    args: {infix.Expression}
+): statements.Action
+    args[#args + 1] = expression({text = "0", at = at})
+    return {
+        kind = "bind",
+        key = key,
+        unpack = companion,
+        callee = {text = "compiler.edit.wordmap." .. name, at = at},
+        mapHelper = true,
+        wordPair = true,
+        fields = {},
+        args = args
+    }
+end
+
+local function narrow(text: string, actions: {statements.Action}, i: integer, name: string): tokens.Token
+    local guard, miss = actions[i + 1], actions[i + 2]
+    local region = guard and guard.region
+    if not guard
+        or not region
+        or guard.kind ~= "if"
+        or guard.key.text ~= "if"
+        or region.test.op ~= "nil"
+        or region.test.left.text ~= name
+        or region.alternate ~= i + 3
+        or region.finish ~= i + 3
+        or not miss
+        or miss.kind ~= "return"
+        or #miss.args ~= 1
+        or miss.second
+    then
+        tokens.reject(text, actions[i].key.at, "expected an immediate nil guard returning an i64 on a missing key")
+    end
+    local value = miss.args[1]
+    if tokens.references(value.left, name) or tokens.references(value.right, name) then
+        tokens.reject(text, miss.key.at, "cannot use a map value on the missing edge")
+    end
+    local flag = hidden("present", i, region.test.left.at)
+    local zero = {text = "0", at = region.test.right.at}
+    region.test = {left = flag, right = zero, op = "==", operatorAt = region.test.operatorAt}
+
+    return flag
+end
+
+export function lower(text: string, parameters: {string}, actions: {statements.Action}, body: {tokens.Statement}): nil
+    local maps: Maps = {}
+    for i, a in ipairs(actions) do
+        if a.kind == "localMap" then
+            local name = a.key.text
+            if maps[name] then
+                tokens.reject(text, a.key.at, "duplicate local map " .. name)
+            end
+            maps[name] = {storage = hidden("map", i, a.key.at), declared = false}
+        end
+    end
+    for _, name in ipairs(parameters) do
+        if maps[name] then
+            tokens.reject(text, assert(maps[name]).storage.at, "cannot shadow a parameter with a local map")
+        end
+    end
+
+    local sawRegion = false
+    for i, a in ipairs(actions) do
+        if a.region then
+            sawRegion = true
+        end
+        local target = root(a.key)
+        local destination = target and maps[target]
+        local value = a.args[1]
+        if a.kind == "localMap" then
+            local binding = assert(destination)
+            if sawRegion then
+                tokens.reject(text, a.key.at, "local maps must be initialized before control flow")
+            end
+            binding.declared = true
+            actions[i] = {kind = "list", key = binding.storage, fields = {}, args = {}}
+        elseif destination and a.kind == "write" and a.key.index then
+            if not destination.declared or not value or a.callee or value.narrowAt then
+                tokens.reject(text, a.key.at, "expected an initialized map and an i64 value")
+            end
+            local at = assert(a.key.bracket)
+            local key = keyExpression(text, maps, a.key)
+            checkExpression(text, maps, value)
+            actions[i] = helper("put", hidden("prior", i, at), hidden("present", i, at), at, {
+                expression(destination.storage),
+                key,
+                value
+            })
+        else
+            check(text, maps, a.key)
+            check(text, maps, a.callee)
+            check(text, maps, a.constructor)
+            check(text, maps, a.unpack)
+            check(text, maps, a.second)
+            local readName = value and root(value.left)
+            local from = readName and maps[readName]
+            if value
+                and from
+                and a.kind == "bind"
+                and not a.callee
+                and not a.unpack
+                and value.op == ""
+                and value.left.index
+            then
+                if not from.declared or a.scalar or value.narrowAt then
+                    tokens.reject(text, value.left.at, "expected an initialized map and an inferred local binding")
+                end
+                local at = assert(value.left.bracket)
+                local key = keyExpression(text, maps, value.left)
+                local flag = narrow(text, actions, i, a.key.text)
+                actions[i] = helper("find", a.key, flag, at, {expression(from.storage), key})
+            else
+                for _, arg in ipairs(a.args) do
+                    checkExpression(text, maps, arg)
+                end
+            end
+            local region = a.region
+            if region then
+                checkExpression(text, maps, region.test)
+            end
+            local miss = a.scanMiss
+            if miss then
+                if miss.first then
+                    checkExpression(text, maps, miss.first)
+                end
+                check(text, maps, miss.second)
+            end
+            checkItems(text, maps, a.structItems)
+        end
+    end
+    for _, row in ipairs(body) do
+        check(text, maps, row.left)
+        check(text, maps, row.right)
+        check(text, maps, row.second)
+        for _, arg in ipairs(row.arguments) do
+            check(text, maps, arg)
+        end
+        checkItems(text, maps, row.structItems)
+    end
+end
