@@ -148,16 +148,16 @@ local boxSpec = "void *[1]"
 local pointerBox = foreign.new(boxSpec)
 local pointerSize = foreign.sizeof("void *")
 function M.movable(value)
-    if value.closed
+    if value._closed
         or value.storagekind ~= "packed"
-        or value.dispose ~= M.dispose
-        or not value.allocation
-        or not value.allocation.owner
+        or value._dispose ~= M.dispose
+        or not value._allocation
+        or not value._allocation.owner
     then
         return nil
     end
 
-    return tags[tostring(foreign.typeof(value.pointer))]
+    return tags[tostring(foreign.typeof(value._pointer))]
 end
 
 function M.parts(value)
@@ -165,13 +165,13 @@ function M.parts(value)
     if not tag then
         return nil
     end
-    pointerBox[0] = value.pointer
+    pointerBox[0] = value._pointer
     local bytes = foreign.string(pointerBox, pointerSize)
-    value.allocation.owner = nil
-    value.allocation.pointer = nil
-    value.allocation = nil
-    value.pointer = nil
-    value.closed = true
+    value._allocation.owner = nil
+    value._allocation.pointer = nil
+    value._allocation = nil
+    value._pointer = nil
+    value._closed = true
 
     return bytes, value.count, tag
 end
@@ -185,13 +185,13 @@ function M.fromparts(pointer, count, tag, metatable)
 
     return setmetatable(
         {
-            pointer = data,
-            element = nil,
-            descriptor = nil,
-            columns = {},
-            allocation = {owner = pointer, pointer = data, count = count},
-            dispose = M.dispose,
-            closed = false,
+            _pointer = data,
+            _element = nil,
+            _descriptor = nil,
+            _columns = {},
+            _allocation = {owner = pointer, pointer = data, count = count},
+            _dispose = M.dispose,
+            _closed = false,
             count = count,
             storagekind = "packed",
             fingerprint = ""
