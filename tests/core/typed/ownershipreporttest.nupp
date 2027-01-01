@@ -1,6 +1,6 @@
 -- Where a file's typed bytecode keeps what its functions build and are given, and who
 -- owns it (nupp.compiler.vm.ownershipreport), as `nupp bc --ownership` lists it.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local M = {}
 
 local loader: any = byname.load

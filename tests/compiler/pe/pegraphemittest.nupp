@@ -3,7 +3,7 @@
 -- ARM64 words, and `place` binds the calls of that code where it is put.
 -- The graph here is built by hand, so nothing is derived or run. The x86-64
 -- encoder, selector, calling conventions and relocations are held to fixed bytes.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 

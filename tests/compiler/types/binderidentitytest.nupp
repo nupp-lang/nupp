@@ -1,4 +1,4 @@
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local types: any = loader("nupp.compiler.types")
 local modules: any = loader("nupp.tools.build.modules")

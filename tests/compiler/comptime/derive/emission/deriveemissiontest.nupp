@@ -1,7 +1,7 @@
 -- What a derive emits: the exact runtime feature manifest it records, and a
 -- runtime kept apart from the program's own first line.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.derive")

@@ -2,7 +2,7 @@
 -- storage over both providers, matching cleanup for a system arena and a
 -- limit, and a block that cannot close while a view of it is live.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local project: any = loader(

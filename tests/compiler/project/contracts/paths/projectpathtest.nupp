@@ -3,7 +3,7 @@
 -- relative path that climbs out of its root is not a module beneath it.
 import compiler.filepath
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.projectfixture")

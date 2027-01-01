@@ -1,4 +1,4 @@
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.buildprogressfixture")
 local terminal: any = fixture.terminal

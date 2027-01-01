@@ -1,4 +1,4 @@
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local planner = dofile("tests/core/guests/shardplan.nupp")
 local deal = loader("nupp.tools.test.deal")

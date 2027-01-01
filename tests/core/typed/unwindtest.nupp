@@ -2,7 +2,7 @@
 -- frames it leaves (nupp.core.bytecode.unwind): each frame's cleanup records
 -- in release order, innermost frame first, up to the task or worker boundary.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.

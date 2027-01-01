@@ -2,7 +2,7 @@
 -- rechecks only its module, and a field layout edit rechecks the module that
 -- reads the layout.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.projectfixture")

@@ -1,5 +1,5 @@
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 -- The generators of the runtime's own modules ask which module a dot read takes

@@ -3,7 +3,7 @@
 import tests.helpers.conformance
 import tests.helpers.typedchunks
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 -- The compiler is internal to the `nupp` namespace, so it is reached by name.
 local loader: any = byname.load

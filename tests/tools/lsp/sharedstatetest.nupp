@@ -9,7 +9,7 @@
 -- watcher event, as an editor that missed one, or a CLI agent, would leave
 -- them.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local fs: any = loader("nupp.compiler.fs")

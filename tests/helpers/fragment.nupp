@@ -1,6 +1,6 @@
 --[[
 The checker, as the tests reach it.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 A test source is a fragment rather than a program. It binds what the case is
 about and stops: it does not return its module, does not use what it declares,

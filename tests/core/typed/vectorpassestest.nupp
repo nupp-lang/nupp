@@ -8,7 +8,7 @@ import assert
 import tests.compiler.checks.passgraphs
 import tests.compiler.checks.passspans
 import tests.compiler.checks.passsums
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 -- The compiler's own modules are internal to the `nupp` namespace, so the
 -- suite reaches them by name when it runs.

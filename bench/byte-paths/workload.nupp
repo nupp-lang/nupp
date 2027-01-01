@@ -3,7 +3,7 @@
 -- The readers, buffers, leases and spans are held as `any`: each route makes
 -- the calls it is measured for, in the order it is measured in, and a library
 -- a workload does not use is not loaded, so it is not in the memory reported.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local bytes: any = loader("bytes")
 local streams: any = loader("io")

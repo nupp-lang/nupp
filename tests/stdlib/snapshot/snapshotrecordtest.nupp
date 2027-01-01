@@ -1,6 +1,6 @@
 import nupp.snapshot
 import tests.stdlib.snapshot.channelpolicy
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 -- Metatables exist only for `.lua` input, whose graphs the codec still saves.
 local legacy: any = byname.load("tests.helpers.legacymetatables")

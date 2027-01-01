@@ -3,7 +3,7 @@
 -- them today and run against their current outputs. The geometry library is
 -- measured against these, so they stay as they are while the library changes.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local M = {}

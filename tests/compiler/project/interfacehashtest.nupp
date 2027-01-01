@@ -4,7 +4,7 @@ compares, and each declaration's, which tell a reader of one from a reader of
 another.
 ]]
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local incremental: any = loader("nupp.compiler.project.incremental")

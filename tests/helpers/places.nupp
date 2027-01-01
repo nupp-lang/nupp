@@ -1,6 +1,6 @@
 -- Where a diagnostic is, as a test names it. A diagnostic holds byte offsets, so
 -- a line needs the source the test checked, or the file on disk without it.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local source: any = loader("nupp.compiler.diagnosticsource")

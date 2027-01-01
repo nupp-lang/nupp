@@ -1,6 +1,6 @@
 --[[
 A `nupp` command, run in this process.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 `nupp.tools.main` is two lines around `nupp.tools.cli`: read the arguments,
 exit with the status `cli.main` returns. A suite about what a command prints

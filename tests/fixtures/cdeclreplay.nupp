@@ -1,7 +1,7 @@
 -- What the C declaration service replays, each case over declarations of its own.
 -- A program of its own, since forgetting the declarations would take them from
 -- every suite of a test worker. Prints each difference, then "done".
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local service: any = loader("nupp.compiler.corecdecl")
 local json: any = loader("nupp.serde.internal.json.values")

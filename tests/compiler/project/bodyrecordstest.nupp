@@ -1,7 +1,7 @@
 -- Checking one function at a time: an edit walks the functions it can change and no
 -- others, and every answer is the one a session that kept nothing gives.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.projectfixture")

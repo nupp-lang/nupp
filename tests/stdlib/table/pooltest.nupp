@@ -1,7 +1,7 @@
 -- table.Pool: retained record instances, cleared on release.
 import assert
 import tests.helpers.allocation
-import tests.helpers.byname
+import nupp.tools.test.byname
 import table.{Pool}
 
 const Pool = table.Pool

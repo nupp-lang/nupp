@@ -1,7 +1,7 @@
 --[[
 Independent module instances for lifecycle fixtures. Each facade retains one
 provider.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 An instance runs a module's body again with its own `require`, so each one
 holds its own provider state. The module's Nupp source is compiled as a module

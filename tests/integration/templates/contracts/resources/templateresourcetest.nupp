@@ -2,7 +2,7 @@
 -- built-ins is what is there, and a carried built-in scaffolds the same bytes
 -- as its directory.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.templatefixture")

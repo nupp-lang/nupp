@@ -1,7 +1,7 @@
 -- Each provider passes the contract its binding declares, and the target
 -- bindings and direct aliases hand back the selected provider itself.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")

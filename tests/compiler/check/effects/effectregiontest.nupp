@@ -1,5 +1,5 @@
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 -- Allocation- and raising-free checked regions and their observed module sidecars.

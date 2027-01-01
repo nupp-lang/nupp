@@ -1,6 +1,6 @@
 -- The allocations a file's typed bytecode leaves on the collected heap
 -- (nupp.compiler.vm.fallbackreport), as `nupp bc --fallbacks` lists them.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local M = {}
 
 local loader: any = byname.load

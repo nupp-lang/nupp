@@ -7,7 +7,7 @@ import tests.helpers.scratchdir
 import tests.helpers.typedbytes
 import tests.helpers.typedir
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local admit: any = loader("nupp.core.ir.admit")

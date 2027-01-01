@@ -1,5 +1,5 @@
 -- The app template scaffolds a project that checks, builds, tests and runs.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.templatefixture")
 local M = {}

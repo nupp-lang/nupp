@@ -1,6 +1,6 @@
 -- The modules a source names, read from its text (nupp.compiler.syntax.namedmodules).
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local namedmodules: any = loader("nupp.compiler.syntax.namedmodules")

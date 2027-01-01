@@ -5,7 +5,7 @@
 -- string; the first argument picks another: an error object shown by its
 -- __tostring as lua.c shows one, a text already naming the command line,
 -- and values with no string form, shown as the VM shows them.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local function fails(n: integer): integer
     if n > 0 then

@@ -2,7 +2,7 @@
 -- tests/fixtures/evals/semantics.nupp runs on one project environment and reports that
 -- its self-test passed.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local M = {}
 

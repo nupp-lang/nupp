@@ -4,7 +4,7 @@ directory, so even a single shell command per file adds up on Windows.
 ]]
 
 import compiler.filepath
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local fs: any = loader("nupp.compiler.fs")

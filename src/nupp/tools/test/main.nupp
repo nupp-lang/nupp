@@ -9,6 +9,7 @@ import io.cli
 import serde.json
 import nupp.tools.test.runner
 import nupp.tools.test.shell
+import nupp.tools.test.byname
 
 const byteapi = bytes
 const terminal = cli
@@ -41,6 +42,7 @@ const _CARRIED: {
     os.info,
     require("utf8"),
     byteapi.compress,
+    byname.load,
     byteapi.Buffer,
     json,
     io.Path.of,

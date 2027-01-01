@@ -4,7 +4,7 @@ in which order, and what goes on.
 ]]
 import tests.helpers.typedir
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local ir: any = loader("nupp.core.ir.graph")

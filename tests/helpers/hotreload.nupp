@@ -4,7 +4,7 @@ Hot-reload cases' projects, sessions and watching runs. A case wrapped by
 restores the core compiler's environment and removes the projects it made.
 ]]
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")

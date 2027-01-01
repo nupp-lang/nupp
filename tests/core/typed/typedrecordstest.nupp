@@ -3,7 +3,7 @@
 -- (nupp.compiler.vm.typedrecords): a construction only field accesses see is
 -- placed, one anything else sees keeps its table.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.

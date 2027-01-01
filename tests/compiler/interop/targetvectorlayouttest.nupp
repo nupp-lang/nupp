@@ -3,7 +3,7 @@
 -- and the layout of a struct holding such fields, which the generated C
 -- declaration, the native emitter and the load-time check are all held to.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local targetLayout: any = loader("nupp.compiler.targetlayout")

@@ -2,7 +2,7 @@
 The open-binding prerequisite is a separate project. None of its models can
 reach the compiler's reflection/derive tables or the existing serde schema.
 ]]
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local json: any = loader("testjson")

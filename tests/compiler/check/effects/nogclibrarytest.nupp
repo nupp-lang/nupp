@@ -7,7 +7,7 @@
 -- function, and the arguments it may grow. Write it again with
 --
 --     NUPP_NOGC_LIBRARY_WRITE=1 ./bin/nupp test nogclibrarytest
-import tests.helpers.byname
+import nupp.tools.test.byname
 local M = {}
 
 local loader: any = byname.load

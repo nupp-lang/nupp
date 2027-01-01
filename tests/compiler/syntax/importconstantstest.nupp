@@ -1,5 +1,5 @@
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 -- The build steps that collect a module's numeric constants read every constant

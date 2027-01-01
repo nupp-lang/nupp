@@ -2,7 +2,7 @@
 A process backend driven by a script, for the process suites: the platform
 neutral state machine is checked against it rather than a real child.
 ]]
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 loader("nupp.runtime.standardcoroutine")

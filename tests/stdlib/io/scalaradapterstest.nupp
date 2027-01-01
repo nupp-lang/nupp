@@ -1,7 +1,7 @@
 -- Scalar readers, writers and duplexes over plain sources and targets share
 -- pending bytes, chaining, flush and failure behaviour.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local adapters: any = loader("nupp.io.internal.scalars")

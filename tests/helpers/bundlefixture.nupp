@@ -6,7 +6,7 @@ image appended, which runs with nothing beside it -- so what is asserted here
 is what docs/reference/distribution.md promises about stamped programs.
 ]]
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 export const HERE: any = loader("tests.helpers.paths").absoluteTests

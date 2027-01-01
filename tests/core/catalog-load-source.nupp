@@ -5,7 +5,7 @@
 -- syntax error, and loadfile and dofile over a file.
 import nupp.runtime.luaload
 import nupp.core.catalogloadhelper
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[

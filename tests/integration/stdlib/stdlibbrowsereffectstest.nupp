@@ -1,7 +1,7 @@
 -- The browser host's GPU resources, effect dispatch, responses and
 -- suspension sources: cancelled and malformed work is released or refused.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 

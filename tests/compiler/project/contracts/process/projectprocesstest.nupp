@@ -2,7 +2,7 @@
 -- its wall-clock deadline, returns what a completed child wrote, and runs
 -- under a memory ceiling where the host has one.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local process: any = loader("nupp.compiler.process")

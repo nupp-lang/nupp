@@ -11,7 +11,7 @@
 -- nothing. The modules the compiler carries are held to the same: one that requires a
 -- module missing from the list can fail its own check, and then everything it exports
 -- is unknown, down to which of its values need closing.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local lexer: any = loader("nupp.compiler.syntax.lexer")
 local namedmodules: any = loader("nupp.compiler.syntax.namedmodules")

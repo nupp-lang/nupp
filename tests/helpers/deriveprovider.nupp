@@ -1,7 +1,7 @@
 --[[
 End-to-end coverage for public and compiler-shipped comptime providers.
 ]]
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 export const json: any = loader("testjson")

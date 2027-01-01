@@ -4,7 +4,7 @@ import compiler.filepath
 import tests.helpers.failurereports
 
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local fs: any = loader("nupp.compiler.fs")

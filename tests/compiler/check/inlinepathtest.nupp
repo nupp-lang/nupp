@@ -4,7 +4,7 @@
 -- import instead, and its fix does the spelling. Every case here checks a source,
 -- applies the fix the lint attached, and checks the result again: a fix that leaves
 -- the lint reporting, or that changes what the program means, is the failure.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
 local legacy: any = byname.load("tests.helpers.legacymetatables")

@@ -9,6 +9,7 @@ import nupp.compiler.project.env
 import nupp.tools.test.options
 import nupp.tools.test.suites.{Suite}
 import nupp.internal.loading
+import nupp.tools.test.byname
 
 const _LOADS_LUALOAD = "@requires-dynamically nupp.runtime.luaload"
 
@@ -37,6 +38,9 @@ export type Loaded = {
 -- Loading it puts the `require` that finds a project's own modules in the globals,
 -- which have to hold it before a queue worker records what to go back to.
 loading.image("nupp.runtime.luaload")
+
+-- Carried for the suites, which load modules by name through it.
+local _ = byname
 
 const HOOKS: {[string]: boolean} = {beforeAll = true, afterAll = true, beforeEach = true, afterEach = true}
 

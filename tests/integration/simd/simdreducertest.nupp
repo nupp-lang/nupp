@@ -1,7 +1,7 @@
 -- Independent reducer contracts: a level-at-a-time tree, never the runtime's
 -- online partial stack, decides the expected association.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local simd: any = loader("simd")

@@ -1,5 +1,5 @@
 -- Checks a module for what its functions' summaries say (nupp.compiler.analysis).
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local parser = loader("nupp.compiler.syntax.parser")
 local check = loader("tests.helpers.fragment")

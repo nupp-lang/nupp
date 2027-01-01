@@ -7,7 +7,7 @@ import tests.helpers.typedir
 import tests.helpers.typedcross
 import tests.helpers.typedruns
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local adapters: any = loader("nupp.core.lowering.own.typed.adapters")

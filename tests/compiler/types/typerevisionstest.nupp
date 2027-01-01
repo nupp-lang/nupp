@@ -1,6 +1,6 @@
 -- Which types a replaced check lets go of (nupp.compiler.types.revisions).
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local revisions: any = loader("nupp.compiler.types.revisions")

@@ -9,7 +9,7 @@ needed. A bad index ends the function with an answer that names the turn it was
 met on, where the compiler's own graphs panic.
 ]]
 import tests.compiler.checks.passgraphs
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local flat: any = loader("nupp.compiler.vm.graphflat")

@@ -5,7 +5,7 @@ Which functions of a typed IR module are verified before one of them runs
 import tests.helpers.typedbytes
 import tests.helpers.typedir
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local admit: any = loader("nupp.core.ir.admit")

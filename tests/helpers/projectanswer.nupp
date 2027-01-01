@@ -3,7 +3,7 @@ Runs the program a project fixture builds, apart from the fixture itself: this
 starts the built binary, which is the one start the project suites that only
 build and inspect do not need.
 ]]
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.projectfixture")

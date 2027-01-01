@@ -1,6 +1,6 @@
 --[[
 This checkout's compiler, spelled for a suite that composes shell command lines.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 `bin/nupp` is a launcher. Before the compiler starts it chooses a core
 generation and asks whether the sources still match it, which is several

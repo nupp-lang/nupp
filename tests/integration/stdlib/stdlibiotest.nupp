@@ -3,7 +3,7 @@
 import tests.helpers.stdlibcheck
 
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local byteapi: any = loader("bytes")

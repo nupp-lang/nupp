@@ -1,4 +1,4 @@
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local process: any = loader("nupp.compiler.process")
 local json: any = loader("testjson")

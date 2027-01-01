@@ -3,7 +3,7 @@
 -- cases assert is what the file on disk says after a run, and running them here
 -- would mean rewriting the timings the rest of this run is packed from.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local M = {}

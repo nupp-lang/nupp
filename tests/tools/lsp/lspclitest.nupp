@@ -1,6 +1,6 @@
 -- Command-line semantic operations, driven through the real launcher.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local json: any = loader("testjson")

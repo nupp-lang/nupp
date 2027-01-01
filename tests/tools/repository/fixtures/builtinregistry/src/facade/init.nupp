@@ -1,5 +1,5 @@
 import seededbuiltin.reader
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local seeded = byname.load("seededbuiltin")
 

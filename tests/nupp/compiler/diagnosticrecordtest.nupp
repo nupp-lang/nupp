@@ -1,7 +1,7 @@
 -- One record holds what the compiler says about a program: byte offsets, and no
 -- line or column. Whoever prints it works those out from the source.
 import nupp.compiler
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 -- Their types are known, which named arguments need.

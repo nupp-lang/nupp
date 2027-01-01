@@ -1,6 +1,6 @@
 -- What a function's results are and which fields it replaces, as its callers and
 -- importers read it (nupp.compiler.ownershipeffects).
-import tests.helpers.byname
+import nupp.tools.test.byname
 local M = {}
 
 local loader: any = byname.load

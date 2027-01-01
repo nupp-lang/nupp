@@ -2,7 +2,7 @@
 -- source alone defines the library's interface to the language server, the
 -- incremental graph and the documentation extractor.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.templatefixture")

@@ -7,7 +7,7 @@
 import tests.stdlib.io.gpu.gpusupport
 
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local memory: any = loader("nupp.runtime.provider.wgpumemory")

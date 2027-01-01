@@ -1,7 +1,7 @@
 -- This module hands itself to `types.derive.helper`. A module does not import itself,
 -- and one written with `export` has no other name for itself yet.
 import tests.fixtures.derivewitness
-import tests.helpers.byname
+import nupp.tools.test.byname
 const derive2 = byname.load("types.derive")
 
 @annotation(targets = {"field", "record"})

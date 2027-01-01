@@ -2,7 +2,7 @@
 -- reached, restored in order, and discarded in reverse when a restore or the
 -- candidate fails.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")

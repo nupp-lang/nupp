@@ -13,7 +13,7 @@ code is made but not run, since the runtime calls in it would need the runtime.
 ]]
 import tests.compiler.checks.passgraphs
 import tests.compiler.checks.passgraphs.{Graph, Random}
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local allocationcheck: any = loader("nupp.compiler.backend.allocationcheck")

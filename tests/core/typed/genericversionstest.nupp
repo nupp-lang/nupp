@@ -6,7 +6,7 @@ program answers the same with them as without.
 import tests.helpers.typedchunks
 
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")

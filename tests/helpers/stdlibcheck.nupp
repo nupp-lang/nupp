@@ -3,7 +3,7 @@ The standard library suites' fragment checker. Every suite that loads it
 shares one environment rooted at the tests directory, so the prelude loads
 once and module fixtures resolve.
 ]]
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local places: any = loader("tests.helpers.places")

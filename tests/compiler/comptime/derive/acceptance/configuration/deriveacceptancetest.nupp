@@ -1,7 +1,7 @@
 -- A debug derive replaces the compiler's configuration boilerplate: the
 -- derived record has the handwritten one's defaults and debug text.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.deriveacceptance")

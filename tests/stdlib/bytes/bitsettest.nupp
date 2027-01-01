@@ -6,7 +6,7 @@
 -- this compares against a naive set-of-positions oracle instead of asserting
 -- particular internals.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 

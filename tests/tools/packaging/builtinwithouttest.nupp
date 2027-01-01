@@ -6,7 +6,7 @@
 -- same way. These build the closure fixtures over a fixture builtin
 -- (`NUPP_BUILTIN_FIXTURE`), since the registry starts empty.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local json: any = loader("testjson")

@@ -1,5 +1,5 @@
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 -- The `associated type` surface: parsing, round-tripping, formatting, erasure.

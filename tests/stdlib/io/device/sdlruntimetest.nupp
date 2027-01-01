@@ -3,7 +3,7 @@
 -- Without the library the live case is skipped, and NUPP_REQUIRE_SDL3 makes
 -- that a failure.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local sdl: any = loader("nupp.runtime.provider.sdl")

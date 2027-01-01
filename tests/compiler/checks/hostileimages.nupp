@@ -18,7 +18,7 @@
 -- floor of cases (`budget.nupp`).
 import tests.compiler.checks.budget
 import tests.helpers.conformance
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")

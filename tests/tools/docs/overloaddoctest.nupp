@@ -2,7 +2,7 @@
 -- Invalid examples name their intended diagnostic in a leading `-- reports:`
 -- comment.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")

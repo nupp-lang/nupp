@@ -1,7 +1,7 @@
 -- Fields declared `weak`, which name an object without keeping it alive
 -- (nupp.compiler.check.weakfields).
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local weakfields: any = loader("nupp.compiler.check.weakfields")

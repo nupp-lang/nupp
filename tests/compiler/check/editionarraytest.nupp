@@ -3,7 +3,7 @@ Edition 2's `Array<T>` as a program uses it: named with nothing imported, built 
 literal, indexed from 0, bounded, looped over, and grown only by its methods.
 ]]
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 

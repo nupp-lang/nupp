@@ -1,7 +1,7 @@
 -- Code that is loaded as it runs, from the typed IR and on the running program's values
 -- (nupp.core.ir.hosted), as a compile-time body is in a native compiler.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local chunks: any = loader("nupp.compiler.vm.corechunk")

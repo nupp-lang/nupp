@@ -132,7 +132,7 @@ import compiler.edit.source
 import compiler.edit.store
 import compiler.edit.task
 import compiler.edit.workspace
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local M = {}
 const PROGRAM = [[local function sign(x: i64): i64

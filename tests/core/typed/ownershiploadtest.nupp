@@ -6,7 +6,7 @@ change.
 ]]
 import tests.helpers.conformance
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")

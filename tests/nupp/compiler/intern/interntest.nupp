@@ -4,7 +4,7 @@
 -- once, and never the source of a byte a cache or an image writes.
 import nupp.compiler.intern
 import nupp.compiler.fs
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local test = byname.load("assert")
 

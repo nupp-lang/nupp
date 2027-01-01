@@ -6,7 +6,7 @@ about plans alone needs no process boundary; the scaffolding acceptance
 helpers in helpers.templatefixture build on it.
 ]]
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 export const testAssert: any = assert

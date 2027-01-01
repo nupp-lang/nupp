@@ -1,4 +1,4 @@
-import tests.helpers.byname
+import nupp.tools.test.byname
 local digest = byname.load("bytes").digest
 local M = {}
 

@@ -1,4 +1,4 @@
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local state: any = loader("tests.helpers.providerstate")
 local io2: any = loader("io")

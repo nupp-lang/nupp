@@ -6,7 +6,7 @@ only what the section has in it is defined here, and the reading is the wire for
 ]]
 import tests.helpers.typedir
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local checker: any = loader("nupp.core.ir.verify")

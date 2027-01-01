@@ -1,7 +1,7 @@
 -- What a check read (nupp.compiler.project.edges): a record holds in a later
 -- session exactly while the module and everything it read are unchanged.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local incremental: any = loader("nupp.compiler.project.incremental")

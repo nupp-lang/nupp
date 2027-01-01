@@ -1,7 +1,7 @@
 -- Functions that promise to stay off the collected heap, by an annotation of their own
 -- or the type a body is checked against (nupp.compiler.check.nogc).
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local nogc: any = loader("nupp.compiler.check.nogc")

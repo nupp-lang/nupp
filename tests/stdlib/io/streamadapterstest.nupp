@@ -1,7 +1,7 @@
 import bytes.span
 import assert
 import bytes.{Buffer}
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local type Reader = io.Reader
 local type Writer = io.Writer

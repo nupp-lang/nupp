@@ -2,7 +2,7 @@
 -- one: what names a kept runtime, that a damaged one is not used, and that
 -- scripts/core-self-build builds a runtime only when there is none to take.
 import compiler.filepath
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local test: any = loader("assert")

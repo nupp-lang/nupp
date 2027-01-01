@@ -2,7 +2,7 @@
 -- HTTP/1.1 peer. This covers the two suspension-driver modes in addition to the
 -- provider's byte paths.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 -- Files open through an untyped call: the suites hand them to dynamic

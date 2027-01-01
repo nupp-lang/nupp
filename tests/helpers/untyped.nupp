@@ -1,5 +1,5 @@
 -- The compiler is internal to the `nupp` namespace, so it is reached by name.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 

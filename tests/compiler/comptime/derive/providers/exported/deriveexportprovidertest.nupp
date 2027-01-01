@@ -1,7 +1,7 @@
 -- A derive attached through an export wrapper, and an exported record as the
 -- witness its module publishes.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.deriveprovider")

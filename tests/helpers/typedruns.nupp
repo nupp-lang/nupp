@@ -2,7 +2,7 @@
 Programs in the portable typed IR (nupp.core.ir.graph) that use the parts of the runtime
 native code calls: strings, the core library, packs, errors, dynamic values, functions
 with captures, methods and waits. Each takes two integers and gives one, or fails.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 The interpreter runs them in the suite irprogramstest, and native code in
 tests/core/units/typed.nupp, both held to `CASES`.

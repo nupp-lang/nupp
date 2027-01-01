@@ -1,5 +1,5 @@
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 -- Lua spellings a .nupp file refuses because they read as something else:
 -- `not a == b`, and `;` between table fields.

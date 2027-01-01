@@ -3,7 +3,7 @@
 -- the tasks that share the main thread's scheduler. Without the library the
 -- cases are skipped, and NUPP_REQUIRE_SDL3 makes that a failure.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local sdl: any = loader("nupp.runtime.provider.sdl")

@@ -3,7 +3,7 @@ Acceptance workloads for the closed derive result model. These are deliberately
 larger than unit recipes: compiler configuration, manifest-cache
 JSON corpora, and the external Tecs MCP request shape.
 ]]
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 export const parser: any = loader("nupp.compiler.syntax.parser")

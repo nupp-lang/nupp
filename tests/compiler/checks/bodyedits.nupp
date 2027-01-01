@@ -1,6 +1,6 @@
 -- Edits function bodies in FILE and compares each check with one that keeps nothing.
 -- `bin/nupp run tests/compiler/checks/bodyedits.nupp FILE` must print `differ 0`.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 
 local function read(at: string): string

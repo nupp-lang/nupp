@@ -1,7 +1,7 @@
 -- Interface defaults and record methods that read the running program's
 -- globals reclaim their closure temporaries.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")

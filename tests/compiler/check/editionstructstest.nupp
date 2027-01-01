@@ -1,7 +1,7 @@
 -- `nupp migrate --edition 2` flags each site where edition 2's copy of a struct
 -- changes what an edition 1 program means, and changes none of them.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it by name.
 local loader: any = byname.load

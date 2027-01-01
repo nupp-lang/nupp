@@ -2,7 +2,7 @@
 -- and one that breaks each rule it checks; and the loader that runs it on
 -- every code section it admits (nupp.core.bytecode.loader).
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.

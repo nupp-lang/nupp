@@ -1,4 +1,4 @@
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
 local fixture: any = loader("tests.helpers.benchprocess")

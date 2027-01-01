@@ -1,6 +1,6 @@
 --[[
 `nupp fmt` over a whole project, driven through the real binary.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 Naming files formats those files; naming none asks about the project. The
 second is the one with teeth: it decides which files a `-w` is allowed to

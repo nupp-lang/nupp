@@ -3,7 +3,7 @@
 -- the program names the library after each build: "@lib" beside its bundle,
 -- "path" where this machine keeps it. Each build must reach the piece store
 -- of NUPP_CACHE_HOME as a process of its own would.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local guestbuild: any = loader("nupp.core.guestbuild")
 

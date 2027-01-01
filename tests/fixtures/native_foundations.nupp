@@ -1,5 +1,5 @@
 import bytes.span
-import tests.helpers.byname
+import nupp.tools.test.byname
 local indexed = byname.load("bytes.span")
 local system = {}
 local TENTH = math.f32.narrow(0.1)

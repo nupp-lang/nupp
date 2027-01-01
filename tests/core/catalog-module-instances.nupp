@@ -4,7 +4,7 @@
 -- for an ordinary module and for a core call module alike, honors its
 -- checked record and positions its errors in its own source.
 import nupp.runtime.luaload
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-instance-module.chunk"
 

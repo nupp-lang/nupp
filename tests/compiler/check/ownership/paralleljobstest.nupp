@@ -6,7 +6,7 @@ disjoint regions with shared inputs are admitted.
 The rules are specs/todo/runtime/parallel-game-storage.md, "Region authority".
 ]]
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")

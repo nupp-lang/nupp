@@ -4,7 +4,7 @@
 -- and `simd.transpose` fold the lanes. The kernels here are compiled and run,
 -- and their answers are held to what the same source means in lanes.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")

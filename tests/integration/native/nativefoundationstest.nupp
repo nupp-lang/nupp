@@ -2,7 +2,7 @@
 -- system-shaped source exercises every independent foundation and answers
 -- what it computed.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")

@@ -2,7 +2,7 @@
 -- one, and what running one can reach.
 import compiler
 import nupp.snapshot
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local testAssert: any = loader("assert")

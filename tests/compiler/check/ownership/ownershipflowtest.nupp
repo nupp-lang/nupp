@@ -1,7 +1,7 @@
 -- Table-driven capability laundering matrix. Each row is a language transport, not a
 -- diagnostic spelling: accepted rows must keep the obligation usable exactly once;
 -- rejected rows must stop weakening at the first unsafe boundary.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")

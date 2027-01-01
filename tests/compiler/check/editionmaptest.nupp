@@ -4,7 +4,7 @@ imported, built from a keyed literal, nil for a missing key, in the order keys w
 added, and hashed by a key's own `__hash`.
 ]]
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 

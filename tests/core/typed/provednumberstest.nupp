@@ -2,7 +2,7 @@
 -- what the typed lowering's classes make of it (nupp.compiler.vm.coretyping).
 import tests.core.typed.plainnumbers
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 -- The compiler's own modules, which a program outside it cannot name.
 local loader: any = byname.load

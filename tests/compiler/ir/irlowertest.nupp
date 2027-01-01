@@ -6,7 +6,7 @@ out, and what some of their operations are.
 import tests.helpers.typedir
 
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local check: any = loader("nupp.compiler.check")

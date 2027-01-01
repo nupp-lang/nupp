@@ -1,6 +1,6 @@
 -- A cold project builds files and line readers.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local process: any = loader("nupp.compiler.process")

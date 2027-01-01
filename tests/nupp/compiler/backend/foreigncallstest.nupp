@@ -3,7 +3,7 @@
 -- the platform this runs on. Clang also builds the functions to Windows' own, so
 -- that one runs on any arm64 machine.
 import nupp.compiler.backend.backend.{Options}
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local suite: any = (byname.load as any)("assert").suite
 -- The backend's modules come from the compiler running this, which holds them

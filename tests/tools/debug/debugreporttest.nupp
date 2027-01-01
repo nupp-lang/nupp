@@ -2,7 +2,7 @@
 -- and paths), over reports written by hand.
 import assert
 import tests.helpers.failurereports
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local paths: any = loader("nupp.tools.debug.paths")

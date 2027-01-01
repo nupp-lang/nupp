@@ -1,5 +1,5 @@
 --- Writes functions of the portable typed IR for tests, and the types they use.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 

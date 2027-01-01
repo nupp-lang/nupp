@@ -2,7 +2,7 @@
 A function of the portable typed IR (nupp.core.ir.graph) whose blocks read what earlier
 ones defined, made from one whose blocks have all they read as parameters. A parameter
 that every edge gives the same value is that value, which then dominates the block.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 A parameter stays that an operation's edge gives, as an error, and so does an unfinished
 object, whose fields its block tells.

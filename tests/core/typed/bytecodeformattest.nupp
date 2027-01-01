@@ -2,7 +2,7 @@
 -- and `WIDE`, constant pools and frame layout tables through their encoders
 -- and decoders.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.

@@ -10,7 +10,7 @@ over memory as it is or over a span that is counted.
 ]]
 import tests.compiler.checks.passgraphs
 import tests.compiler.checks.passspans
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local flat: any = loader("nupp.compiler.vm.graphflat")

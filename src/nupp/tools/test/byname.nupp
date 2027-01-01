@@ -3,15 +3,13 @@ Loading a module by name in a test.
 
 A suite that replaces a module, or loads one only for some cases, takes it by name as it
 runs rather than by an `import`. What it names may be a file of the project or a module
-of the running compiler. Tests may not import the compiler's own loader
-(`nupp.internal.loading`), which is internal to its package, so this is the one place in
-them that reaches the program's.
+of the running compiler. The test runner carries this module, so a suite reaches the
+program's loader through it and never writes a load of its own.
 ]]
+import nupp.internal.loading
 
 --- Module `name`, loaded now if it has not been. Raises when no such module is found, or
 --- the module raises.
 export function load(name: string): any
-    local loader: function(string): any = require
-
-    return loader(name)
+    return loading.program(name)
 end

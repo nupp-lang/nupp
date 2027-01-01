@@ -1,7 +1,7 @@
 -- SIMD loads and stores over columnar and packed spans: packed column
 -- descriptors, arguments evaluated once, and fields named at run time.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")

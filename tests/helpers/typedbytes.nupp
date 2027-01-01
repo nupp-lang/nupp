@@ -1,6 +1,6 @@
 --- Changes the bytes of a typed IR module as somebody would who also puts every digest
 --- right, so that what refuses them is what they say.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 

@@ -2,7 +2,7 @@
 -- links are reported rather than followed, a manifest is required, and no path
 -- may leave the destination.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.templatefixture")

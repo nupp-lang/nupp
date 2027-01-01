@@ -4,7 +4,7 @@ operation of a function, and the metamethods they call.
 ]]
 import tests.helpers.typedir
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local dynamic: any = loader("nupp.core.ir.dynamic")

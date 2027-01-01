@@ -9,7 +9,7 @@
 -- So the two are compared directly: an environment that was forbidden the cache
 -- against one that used it, root by root.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local envMod: any = loader("nupp.compiler.project.env")

@@ -2,7 +2,7 @@
 -- and relative checks report the same ranges, and a captured run puts `print`
 -- back whether the program passes or fails.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")

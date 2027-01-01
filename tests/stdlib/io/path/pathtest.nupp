@@ -9,7 +9,7 @@
 -- normalised, and a path that is *sliced* keeps the spelling the caller wrote.
 -- Asking for a path's parent asks about that path, not about a tidier one.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")

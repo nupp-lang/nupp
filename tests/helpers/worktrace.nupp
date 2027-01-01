@@ -1,6 +1,6 @@
 --[[
 Records the compiler work a test run repeats.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 Installed by the runner when NUPP_TEST_WORKTRACE names a directory. Each
 process appends one JSON line per call to the entry points suites reach --

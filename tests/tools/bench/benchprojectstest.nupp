@@ -17,7 +17,7 @@
 -- Name each check so CI can deal independent benchmark projects to different
 -- runners. Each project still checks its own manifest and source tree.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local fs: any = loader("nupp.compiler.fs")

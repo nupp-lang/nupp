@@ -1,5 +1,5 @@
 -- Where a function stores its parameters, as its callers and importers read it.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local M = {}
 
 local loader: any = byname.load

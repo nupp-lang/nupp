@@ -3,7 +3,7 @@
 -- program. Each case holds a graph in a suspended coroutine and changes it between
 -- captures.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local coresnapshot = loader("nupp.runtime.provider.coresnapshot")

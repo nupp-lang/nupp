@@ -3,7 +3,7 @@
 -- that its self-test passed. Each task starts processes, because an evaluation
 -- grades one by how `nupp run` exits.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local M = {}
 

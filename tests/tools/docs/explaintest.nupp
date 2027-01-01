@@ -4,7 +4,7 @@
 -- example, because it is read as authoritative. So every `wrong` is compiled and
 -- has to report its code, and every `right` is compiled and has to not.
 import compiler.filepath
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local explain: any = loader("nupp.tools.explain")

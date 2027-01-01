@@ -3,7 +3,7 @@ Task scopes driven from a suite: `scoped` does what leaving a block's
 `local scope = coroutine.scope(...)` does, and `raises` answers a body's
 failure.
 ]]
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 loader("nupp.runtime.standardcoroutine")

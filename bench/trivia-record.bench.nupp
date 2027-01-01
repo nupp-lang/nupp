@@ -2,7 +2,7 @@
 -- Run: nupp bench --file bench/trivia-record.bench.nupp
 import debug.bench
 import debug.bench.{Invocation}
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 -- The benchmark is outside the compiler package but intentionally measures its
 -- private lexer surface, so keep this one import dynamic.

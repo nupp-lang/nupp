@@ -2,7 +2,7 @@
 -- by its range count, scalar count and a hash of its ranges, so a change to
 -- the generator or the Unicode version shows up here as a deliberate edit.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local unicode: any = loader("regex.internal.unicode")

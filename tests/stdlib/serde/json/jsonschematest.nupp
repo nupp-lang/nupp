@@ -4,7 +4,7 @@
 -- is the arrangement that always drifts. So every command that declares one is
 -- run for real and its output validated against it. A field that goes away, or
 -- changes type, or stops being written, fails here.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local json: any = loader("testjson")
 

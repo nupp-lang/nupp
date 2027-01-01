@@ -11,7 +11,7 @@
 -- `instructions`, `bytes`, `refused` with the count and an example of each reason, and
 -- `runtime` with the count of each runtime function called. NUPP_NATIVE_SHARD=N/OF
 -- takes one part in OF.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local arg: any = io.cli.args
 local backends: any = loader("nupp.compiler.backend.list")

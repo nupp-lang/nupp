@@ -1,5 +1,5 @@
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 -- Restore policies: `nupp.snapshot.policy<T, D>(...)` is resolved by the type it
 -- covers, one per type, in the package that declares the type, and a descriptor

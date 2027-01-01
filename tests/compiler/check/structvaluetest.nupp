@@ -1,7 +1,7 @@
 -- A struct as an edition 2 value: each new place holds bytes of its own, reading in
 -- place shares them, and `==` compares them field by field.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it by name.
 local loader: any = byname.load

@@ -4,7 +4,7 @@
 -- provider, as a program does, so it proves the binding, blocking readiness and real
 -- child lifecycle together.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")

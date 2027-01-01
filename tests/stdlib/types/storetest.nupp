@@ -7,7 +7,7 @@
 -- reject a wrong write through a key without rejecting the annotation-driven
 -- declaration every caller writes.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 

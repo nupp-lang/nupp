@@ -2,7 +2,7 @@
 Execute contract fixtures against one real project environment. The compiler
 and its library modules stay warm; project modules keep a per-case lifetime.
 ]]
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local globals: any = _G

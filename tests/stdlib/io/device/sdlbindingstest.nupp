@@ -3,7 +3,7 @@
 -- what tests/fixtures/sdl3/abi.c printed from the pinned headers; without it
 -- the layout case is skipped, and NUPP_REQUIRE_SDL3 makes that a failure.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local json: any = loader("nupp.codec.json.provider")

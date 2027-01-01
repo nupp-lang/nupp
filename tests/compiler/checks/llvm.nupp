@@ -16,7 +16,7 @@ import tests.compiler.checks.passgraphs
 import tests.compiler.checks.passspans
 import tests.compiler.checks.passsums
 import tests.compiler.checks.passgraphs.{Graph, Outcome}
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local flatgraph: any = loader("nupp.compiler.llvm.flatgraph")

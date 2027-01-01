@@ -2,7 +2,7 @@
 --
 -- The cases lower each admitted program to a VM image and execute the resulting
 -- straight-line control flow.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 
 local parser: any = loader("nupp.compiler.syntax.parser")

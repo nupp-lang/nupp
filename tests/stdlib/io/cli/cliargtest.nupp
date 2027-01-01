@@ -2,7 +2,7 @@
 -- terminal helpers off the `io` facade, shares the application colour policy,
 -- and leaves no bare `arg` global.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")

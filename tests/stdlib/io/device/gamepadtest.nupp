@@ -2,7 +2,7 @@
 -- a slot's address, the level queries, and the handle's lifecycle. No SDL3
 -- library is needed.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local namedmodules: any = loader("nupp.compiler.syntax.namedmodules")

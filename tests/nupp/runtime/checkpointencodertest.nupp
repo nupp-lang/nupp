@@ -5,7 +5,7 @@
 import nupp.runtime.provider.coresnapshot
 import nupp.runtime.storage
 import nupp.runtime.scheduler
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local legacy: any = byname.load("tests.helpers.legacymetatables")
 -- The suspended closures reach the library through these upvalues rather

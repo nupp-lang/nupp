@@ -2,7 +2,7 @@
 -- command, and inspect the artifacts rather than reaching into its implementation.
 import compiler.filepath
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")

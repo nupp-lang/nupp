@@ -2,7 +2,7 @@ import bytes
 import bytes.allocator
 import ffi
 import nupp.runtime.storagecalls
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local SharedBytes = bytes.SharedBytes
 assert(bytes == bytes, "the bytes require shares its canonical table")

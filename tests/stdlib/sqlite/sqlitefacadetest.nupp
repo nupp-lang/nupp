@@ -2,7 +2,7 @@
 -- refuses, the error it raises rendered and named, and the checker refusing a
 -- statement that would outlive its connection. SQLite itself is exercised on the
 -- native core by the guest cases (tests/core/catalog-sqlite-*.nupp).
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
 local json: any = loader("testjson")

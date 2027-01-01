@@ -1,7 +1,7 @@
 -- The public JSON policy is fixed by Nupp rather than inherited from a provider's
 -- build options. These checks exercise the shipped Nupp provider directly.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 

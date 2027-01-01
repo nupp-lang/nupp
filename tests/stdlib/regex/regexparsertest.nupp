@@ -1,7 +1,7 @@
 -- The regex parser: the IR it builds, the sets atoms resolve to, and the
 -- byte span of each refusal.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local parser: any = loader("regex.internal.parser")

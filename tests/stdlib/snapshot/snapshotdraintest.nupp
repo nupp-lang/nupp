@@ -1,7 +1,7 @@
 import nupp.snapshot
 
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local operations: any = loader("nupp.runtime.operations")

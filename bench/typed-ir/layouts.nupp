@@ -2,7 +2,7 @@
 What the typed IR's record layouts cost on graphs (specs/design/planning/rewrite-core/portable-ir-layout.md):
 bytes, and the time and memory it takes to open a module, verify it and read all of it. One
 row for each layout, over the same functions.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
     LIST=file-of-paths nupp run bench/typed-ir/layouts.nupp     # lowered programs, dumped
     nupp run bench/typed-ir/layouts.nupp                        # functions made here

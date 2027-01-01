@@ -1,7 +1,7 @@
 -- Scalar intrinsic aliases and namespaces follow writes to them: a written or
 -- rebound alias loses its static identity, and an unrelated shadow keeps it.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")

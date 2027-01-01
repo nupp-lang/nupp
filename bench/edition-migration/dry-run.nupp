@@ -9,7 +9,7 @@
 -- module's counts are appended to `build/edition-dry-run.tsv` as it is
 -- planned, so an interrupted run keeps what it reached; `--summarize` writes
 -- the page from that file alone.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 -- The compiler's own modules, which only its sources may import by name.
 local loader: any = byname.load

@@ -6,7 +6,7 @@
 -- at the point where that forces a second padded block.
 import assert
 import nupp.digest.internal.sha256
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local data = byname.load("bytes").digest
 

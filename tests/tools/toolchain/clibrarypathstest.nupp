@@ -7,7 +7,7 @@
 -- the real script over a synthetic toolchain driver that only records what it
 -- was asked to build, so nothing is compiled.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local libraries: any = loader("nupp.compiler.project.libraries")

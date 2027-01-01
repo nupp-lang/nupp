@@ -1,7 +1,7 @@
 -- The standard table library keeps the host table and its own `move`, and
 -- the fallback `move` behaves as the pinned host's does.
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")

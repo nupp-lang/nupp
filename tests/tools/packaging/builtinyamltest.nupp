@@ -9,7 +9,7 @@
 -- Each build is a core binary, minutes apiece. Set NUPP_BUILTIN_CLOSURE_RECORD
 -- to a path prefix to keep each run's package sizes.
 import testjson
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local closure: any = loader("tests.tools.packaging.builtinclosure")

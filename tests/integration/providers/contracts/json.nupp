@@ -1,5 +1,5 @@
 --[[
-import tests.helpers.byname
+import nupp.tools.test.byname
 Behavioral contract vectors for the `data.json` contract.
 
 The runtime contract loads this checked module only when its explicit `test` method

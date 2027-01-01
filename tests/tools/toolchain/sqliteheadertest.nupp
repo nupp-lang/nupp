@@ -9,7 +9,7 @@
 -- exact scalar, and a variadic tail as such. The destructors the codec passes
 -- as the word SQLITE_TRANSIENT is, and a narrow encoding passed as a 32-bit
 -- integer, are the documented exceptions.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local importc: any = loader("nupp.compiler.cinterop.importc")
 local libraries: any = loader("nupp.compiler.project.libraries")

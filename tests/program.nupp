@@ -1,7 +1,7 @@
 -- A checked fragment as a running program: compiled to a core chunk by the
 -- chunk compiler the core compiler carries, which is how `nupp run` and
 -- `nupp test` execute Nupp.
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 

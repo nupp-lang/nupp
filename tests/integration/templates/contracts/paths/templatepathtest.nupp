@@ -1,6 +1,6 @@
 -- The paths a template's plan writes: a value holding a separator, two files
 -- becoming one path, and the destinations a plan may write into.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local plans: any = loader("tests.helpers.templateplan")
 local fs: any = loader("nupp.compiler.fs")

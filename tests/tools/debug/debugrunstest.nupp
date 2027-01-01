@@ -2,7 +2,7 @@
 -- (nupp.tools.debug.runs, reporting and disclosure).
 import compiler.filepath
 import assert
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local disclosure: any = loader("nupp.tools.debug.disclosure")

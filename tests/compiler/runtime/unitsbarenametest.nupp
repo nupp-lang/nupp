@@ -1,7 +1,7 @@
 -- The `compiler` module used by its bare name, as other library modules are. Nothing
 -- here may require it: a call the checker does not know by name loses its types and
 -- stops when it runs.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 local testAssert: any = loader("assert")
 

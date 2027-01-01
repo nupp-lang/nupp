@@ -6,7 +6,7 @@
 --
 -- TARGET is a platform such as x86_64-unknown-linux-gnu, and this one without it.
 -- NUPP_CORE_BRIDGE is what runs the executable, if this machine doesn't.
-import tests.helpers.byname
+import nupp.tools.test.byname
 local loader: any = byname.load
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io

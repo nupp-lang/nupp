@@ -17,7 +17,7 @@ which the transport already holds.
 ]]
 
 import serde.json
-import tests.helpers.byname
+import nupp.tools.test.byname
 
 local loader: any = byname.load
 local lsp: any = loader("nupp.tools.lsp")
