@@ -19,11 +19,12 @@ import nupp.compiler.cinterop.ccompiler
 import nupp.compiler.hash
 import nupp.compiler.types.revisions
 import nupp.compiler.types
+import nupp.internal.loading
 
 -- C type inspection only needs LuaJIT. File and preprocessor operations resolve
 -- their host services lazily so the browser can use the same declaration model.
 local function hostService(name: string): any
-    return require("nupp.compiler." .. name)
+    return loading.image("nupp.compiler." .. name)
 end
 
 --- What a struct tag already stands for in the program being checked, so a header met

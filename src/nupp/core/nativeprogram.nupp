@@ -27,8 +27,9 @@ import nupp.core.programparts.{Found}
 import nupp.core.lowering.own.typed.unit.{Constant, Lowered}
 import nupp.core.lowering.own.typed.shapes.{Table}
 import nupp.core.ir.module.{Module}
+import nupp.core
 
-const units = require("nupp.core.ir.unit")
+const units = core.ir.unit
 
 const WORD_BYTES = 8
 

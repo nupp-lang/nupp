@@ -28,6 +28,7 @@ import nupp.tools.vm.corec
 import nupp.tools.vm.corefacts
 import nupp.tools.vm.coreowned
 import nupp.tools.vm.nativecompiler
+import nupp.tools.cli.schema
 
 local APPLICATION: any? = nil
 
@@ -87,16 +88,16 @@ local function writeSchema(argv: {string}): integer?
     if subject.cliname() == "lsp" and argv[argumentStart] == "--schema" then
         return error.forCommand("lsp")("--schema answers for one operation: nupp lsp <operation> --schema")
     end
-    local schema = subject.reportSchema and subject.reportSchema() or nil
-    if schema == nil then
+    local schemaValue = subject.reportSchema and subject.reportSchema() or nil
+    if schemaValue == nil then
         return nil
     end
     local arguments: {string} = {}
     for index = argumentStart, #argv do
         arguments[#arguments + 1] = argv[index]
     end
-    if require("nupp.tools.cli.schema").requests(subject, arguments) then
-        report.write(schema)
+    if schema.requests(subject, arguments) then
+        report.write(schemaValue)
         return 0
     end
 

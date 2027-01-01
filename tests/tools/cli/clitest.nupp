@@ -570,7 +570,7 @@ function M.serializationMigrationChecksBeforeReplacingTheSource(): nil
     end
 
     local source = [[
-local serde = require("serde")
+import serde
 @derive(nupp.derive.Serde)
 local record Value
     count: integer
@@ -595,7 +595,7 @@ function M.migrateJsonListsEveryPlanAfterAFailure(): nil
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
     local source = [[
-local serde = require("serde")
+import serde
 @derive(nupp.derive.Serde)
 local record Value
     count: integer
@@ -881,7 +881,7 @@ function M.runGivesTheProgramItsOwnArgTable(): nil
         ] = "local args = io.cli.args\n"
         .. "local library = require(\"io.cli\")\n"
         .. "assert(library.args == args and library ~= args)\n"
-        .. "local later = require(\"later\")\n"
+        .. "import later\n"
         .. "assert(require(\"io.cli\").args == args)\n"
         .. "print(args[0], args[1], args[2], #args, later)\n",
         ["later.nupp"] = "local answer = comptime do\n    return 6 * 7\nend\n\nreturn answer\n",
@@ -1489,7 +1489,7 @@ function M.aChildForkingOnItsOwnScopeChecksInAProject(): nil
         "src/scopes.nupp",
         table.concat(
             {
-                "local jobs = require(\"jobs\")",
+                "import jobs",
                 "",
                 "export function total(paths: {[string]: string}): integer",
                 "    local sum: integer = 0",
@@ -1529,7 +1529,7 @@ function M.aChildForkingOnItsOwnScopeChecksInAProject(): nil
         "src/main.nupp",
         table.concat(
             {
-                "local scopes = require(\"scopes\")",
+                "import scopes",
                 "print(scopes.total({a = \"b\"}), scopes.first({\"m\"}))",
                 "do local scope = coroutine.scope() ;",
                 "    scope:spawn(function(): nil scope:cancel(\"done\") end)",

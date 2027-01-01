@@ -34,7 +34,7 @@ end
 function M.runKeepsEntryModuleIdentityForAnAbsolutePath(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return {include = {\"src\"}}\n",
-        ["src/example/main.nupp"] = "local value = require(\"example.internal.value\")\nprint(value)\n",
+        ["src/example/main.nupp"] = "import example.internal.value\nprint(value)\n",
         ["src/example/internal/value.nupp"] = "return \"inside\"\n",
     })
     assert.eq(capture(dir, {"run", "src/example/main.nupp"}), "inside\n", "the package may import its internal module")

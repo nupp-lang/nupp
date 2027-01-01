@@ -748,9 +748,8 @@ local function warning(message: string, ...: string): nil
     end
 end
 
-rawset(_G, "warn", warning)
-
---- Lua's `warn`, which the `warn` module publishes.
+--- Joins its arguments into one warning; a single "@off" or "@on" turns warnings off or
+--- on.
 --- @internal
 export const warner = warning
 

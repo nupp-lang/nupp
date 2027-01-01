@@ -567,7 +567,7 @@ function M.aRecordNamesTheLibraryItsCheckRead(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return {include = {\"src\"}}",
         ["src/plain.nupp"] = "export function up(n: number): number\n    return math.floor(n)\nend\n",
-        ["src/reads.nupp"] = "local warn = require(\"warn\")\n\nexport const said = warn\n",
+        ["src/reads.nupp"] = "import warn\n\nexport const said = warn\n",
     })
     local source = bundled.source
 
@@ -623,7 +623,7 @@ function M.aReaderOfTheLibraryStandsUntilAnInterfaceItReadMoves(): nil
         ["nupp.lua"] = "return {include = {\"src\"}}",
         [
             "src/reads.nupp"
-        ] = "local warn = require(\"warn\")\n\nexport function size(): integer\n    return warn.made().size\nend\n",
+        ] = "import warn\n\nexport function size(): integer\n    return warn.made().size\nend\n",
     })
     local source = bundled.source
 
@@ -690,10 +690,10 @@ function M.aReaderOfALibraryTypeThroughAnotherModuleRecordsIt(): nil
         ["nupp.lua"] = "return {include = {\"src\"}}",
         [
             "src/middle.nupp"
-        ] = "local warn = require(\"warn\")\n\nexport function made(): warn.Part\n    return warn.part()\nend\n",
+        ] = "import warn\n\nexport function made(): warn.Part\n    return warn.part()\nend\n",
         [
             "src/reads.nupp"
-        ] = "local middle = require(\"middle\")\n\nexport function size(): integer\n    return middle.made().size\nend\n",
+        ] = "import middle\n\nexport function size(): integer\n    return middle.made().size\nend\n",
     })
     local source = bundled.source
 
@@ -739,7 +739,7 @@ function M.aLibraryTypeIsNotLookedUpInAProjectFileOfItsName(): nil
         ["src/holds.nupp"] = "export const ffi = require(\"ffi\")\n",
         [
             "src/reads.nupp"
-        ] = "local holds = require(\"holds\")\n\nexport function size(): integer?\n    return holds.ffi.sizeof(\"int\")\nend\n",
+        ] = "import holds\n\nexport function size(): integer?\n    return holds.ffi.sizeof(\"int\")\nend\n",
     })
     local checked: {string} = {}
     local inc = incremental.new(dir, {
@@ -1076,10 +1076,8 @@ local twice = {}
 end
 return twice
 ]],
-        [
-            "src/user.nupp"
-        ] = [[
-local twice = require("twice")
+        ["src/user.nupp"] = [[
+import twice
 const FOUR = twice.of(2)
 export function value(): integer return FOUR end
 ]],

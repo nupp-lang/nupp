@@ -232,7 +232,7 @@ function M.runtimeConstantsAreNumbersTheGeneratedCCanHold(): nil
     local check = runtimeconstants.check
     local path = "src/nupp/runtime/core/a.nupp"
     local lines = {
-        "const heap = require(\"nupp.runtime.vm.heap\")",
+        "import nupp.runtime.vm.heap",
         "export const LIMIT: uint64 = 0xFFFFULL -- the most",
         "const HALF = 0.5",
         "const NAME = \"a = b\"",

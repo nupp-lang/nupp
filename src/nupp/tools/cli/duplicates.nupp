@@ -3,10 +3,11 @@ import nupp.compiler.fs
 import io.cli
 import nupp.compiler.project.env
 import nupp.tools.cli.error
+import nupp.tools.cli.report
 
 local usageError = error.forCommand("duplicates")
 
-local cliReport = require("nupp.tools.cli.report")
+local cliReport = report
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -101,25 +102,25 @@ local function run(values: any): integer
         end
         sources[#sources + 1] = {file = fs.canonical(path), text = source, error = err}
     end
-    local report = duplicates.scan(sources, options)
+    local reportValue = duplicates.scan(sources, options)
     if #paths == 0 then
-        report.ok, report.complete = false, false
-        report.diagnostics = cliReport.diagnosticValues({
+        reportValue.ok, reportValue.complete = false, false
+        reportValue.diagnostics = cliReport.diagnosticValues({
             cliReport.runDiagnostic(cliReport.MANIFEST, "no source files found under the project's include roots")
         })
     end
     if values.format == "json" then
-        cliReport.write(report)
+        cliReport.write(reportValue)
     else
         io.stdout:write(
             string.format(
                 "%d duplicate groups in %d files (%s matching)\n",
-                #report.groups,
-                report.filesScanned,
+                #reportValue.groups,
+                reportValue.filesScanned,
                 options.mode
             )
         )
-        for i, group in ipairs(report.groups) do
+        for i, group in ipairs(reportValue.groups) do
             io.stdout:write(string.format("\n%d. %d tokens, %d occurrences\n", i, group.tokenCount, #group.occurrences))
             for _, occurrence in ipairs(group.occurrences) do
                 io.stdout:write(
@@ -137,10 +138,10 @@ local function run(values: any): integer
                 )
             end
         end
-        if report.truncated then
+        if reportValue.truncated then
             io.stdout:write("\nReport truncated; increase --max-groups to see more groups.\n")
         end
-        for _, diagnostic in ipairs(report.diagnostics) do
+        for _, diagnostic in ipairs(reportValue.diagnostics) do
             io.stderr:write(
                 (
                     diagnostic.file
@@ -149,12 +150,12 @@ local function run(values: any): integer
                 ) .. diagnostic.message .. "\n"
             )
         end
-        if not report.complete then
+        if not reportValue.complete then
             io.stderr:write("Duplicate audit is incomplete.\n")
         end
     end
 
-    return report.ok and 0 or 1
+    return reportValue.ok and 0 or 1
 end
 
 --- Finds repeated statements across project sources, including function sections.

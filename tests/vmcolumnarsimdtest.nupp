@@ -23,8 +23,8 @@ function M.columnFieldsUsePackedDescriptorsAndEvaluateArgumentsOnce(): nil
     local parsed: any = parser.parse(
         [[
 local Array = table.Array
-local span = require("bytes.span")
-local simd = require("simd")
+import bytes.span
+import simd
 local struct Row
     x: float32
     y: float32
@@ -87,8 +87,8 @@ function M.checkedDynamicAndPackedFieldsReadTheNamedField(): nil
     for _, entry in ipairs(entries) do
         local source: string = [[
 local Array = table.Array
-local simd = require("simd")
-local span = require("bytes.span")
+import simd
+import bytes.span
 local struct Row
     x: float32
     y: float32

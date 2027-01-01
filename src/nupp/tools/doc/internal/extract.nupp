@@ -2361,6 +2361,9 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                                 result.imports[binding.text] = imported
                             end
                         end
+                    elseif value and value.kind == "name" and value.token and result.imports[value.token.text] then
+                        -- A second local name for a module the file imports.
+                        result.imports[binding.text] = result.imports[value.token.text]
                     end
                 end
             end

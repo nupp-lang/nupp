@@ -4,7 +4,7 @@
 -- coroutine or by another closure. Each part sets one bit of the result.
 -- Objects are built in functions of their own and dropped through table
 -- fields, so no register of the function that collects still holds one.
-local own = require("own")
+import own
 
 local score: integer = 0
 local closed: {integer} = {}

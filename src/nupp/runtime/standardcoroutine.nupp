@@ -84,18 +84,26 @@ to the turn.
 
 --- @namespace coroutine
 
-local source1 = require("nupp.tasks")
+import nupp.tasks
 
-local suspension = require("nupp.suspension")
-local constructors = require("nupp.runtime.coroutineconstructors")
-local cancellation = require("nupp.suspension.cancellation")
-local suspensionContract = require("nupp.suspension.contracts")
+import nupp.runtime.coroutineconstructors
+import nupp.suspension.contracts
+import nupp.workers.internal.channeltypes
+import nupp.runtime.timeprovider
+import nupp.suspension
+import nupp.suspension.cancellation
+import nupp.workers.inspection
+import nupp.workers.progress
+import nupp.runtime
+
+local source1 = tasks
+
+local constructors = coroutineconstructors
+local suspensionContract = contracts
 local workerContract = require("nupp.workers.contracts")
-local inspection = require("nupp.workers.inspection")
-local progress = require("nupp.workers.progress")
-local channelTypes = require("nupp.workers.internal.channeltypes")
-local clockContract = require("nupp.runtime.contracts")
-local selectedTime = require("nupp.runtime.timeprovider").provider
+local channelTypes = channeltypes
+local clockContract = runtime.contracts
+local selectedTime = timeprovider.provider
 
 local function missingClock(...: any): never
     error("nupp.time: no clock provider is available", 2)

@@ -228,7 +228,7 @@ function M.publicStringSpanRefsRejectDirectUnsafeStores(): nil
     assert.eq(
         diagsOf(
             [[
-local span = require("bytes.span")
+import bytes.span
 local function use(text: string): nil
     local view = span.fromstring(text)
     local pointer = view:ref()

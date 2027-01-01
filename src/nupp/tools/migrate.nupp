@@ -1,9 +1,14 @@
 -- Shared source migration planner. The CLI and editor adapter consume these exact
 -- edits so they cannot grow separate interpretations of a migration.
 
-local diagnosticMod = require("nupp.compiler.diagnostic")
-local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
+import nupp.compiler.diagnostic
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.cst
+import nupp.compiler.check
+import nupp.compiler.syntax.lexer
+import nupp.compiler.project.env
+
+local diagnosticMod = diagnostic
 
 export record Edit
     offset: integer
@@ -58,9 +63,8 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
     if #parsed.errors > 0 then
         return nil, parsed.errors[1].message, parsed.errors[1]
     end
-    local env = given or require("nupp.compiler.project.env").new(".", {cache = false})
-    require("nupp.compiler.check").check(parsed, path, env as {[string]: any}, {legacySerializationMigration = true})
-    local lexer = require("nupp.compiler.syntax.lexer")
+    local envValue = given or env.new(".", {cache = false})
+    check.check(parsed, path, envValue as {[string]: any}, {legacySerializationMigration = true})
     local edits: {Edit} = {}
     local problem: any = nil
     local used: {[string]: boolean} = {}
@@ -540,17 +544,13 @@ end
 --- @return why there is none, as a line
 --- @return the same reason as a diagnostic, with its code and, for a parse error,
 ---   its position
-export function plan(source: string, path: string, dialect: string?, env: table?): (Plan?, string?, any)
+export function plan(source: string, path: string, dialect: string?, envValue: table?): (Plan?, string?, any)
     if path:match("%.nupp$") then
-        if dialect == "imports" then
-            local env = env or require("nupp.compiler.project.env").new(".", {cache = false})
-            return require("nupp.tools.importmigrate").plan(source, path, env)
-        end
         if dialect ~= nil and dialect ~= "auto" and dialect ~= "serde" then
-            local message = "a Nupp source migration requires the serde or imports dialect"
+            local message = "a Nupp source migration requires the serde dialect"
             return nil, message, diagnosticMod.about(path, "NUPP0003", message)
         end
-        return serdePlan(source, path, env)
+        return serdePlan(source, path, envValue)
     end
     local message = "unsupported migration source extension in " .. path
 

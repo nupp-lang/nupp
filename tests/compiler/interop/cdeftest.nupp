@@ -269,7 +269,7 @@ function M.countedByteSpansCarryNulBothWays(): nil
             "cdef function countedbytesfill(",
             "   borrows output: uint8* countedBy(count), count: uint64",
             "): uint64 from\"" .. library .. "\"",
-            "local span = require(\"bytes.span\")",
+            "import bytes.span",
             "local sent = \"\\0a\\0\\0b\\1\\0\"",
             "local digest = countedbytesdigest(span.fromstring(sent))",
             "local buffer = bytes.Buffer.create()",

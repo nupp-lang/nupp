@@ -1,6 +1,7 @@
 @!internal
 import serde.json.internal.contracts
+import nupp.runtime.provider.portablejson
 
-local provider: contracts.Provider = require("nupp.runtime.provider.portablejson")
+local provider: contracts.Provider = portablejson
 
 return provider

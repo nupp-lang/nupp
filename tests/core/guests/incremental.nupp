@@ -108,7 +108,7 @@ end
 ]]
 
 local PLAN: any = [[
-local shapes = require("incrementalcase.shapes")
+import incrementalcase.shapes
 const {type Count} = require("incrementalcase.units")
 
 export function floor(rooms: Count): integer
@@ -118,9 +118,9 @@ end
 
 -- The same plan, now reading the counts module as well.
 local PLAN_COUNTING: any = [[
-local shapes = require("incrementalcase.shapes")
+import incrementalcase.shapes
 const {type Count} = require("incrementalcase.units")
-local counts = require("incrementalcase.counts")
+import incrementalcase.counts
 
 export function floor(rooms: Count): integer
     return rooms * shapes.area(3, 4) + counts.total(0)
@@ -161,7 +161,7 @@ end
 
 -- Two modules that import each other, so one can't be checked without the other.
 local NEAR: any = [[
-local far = require("incrementalcase.far")
+import incrementalcase.far
 
 export type Step = integer
 
@@ -201,9 +201,9 @@ end
 ]]
 
 local MAIN: any = [[
-local counts = require("incrementalcase.counts")
-local near = require("incrementalcase.near")
-local plan = require("incrementalcase.plan")
+import incrementalcase.counts
+import incrementalcase.near
+import incrementalcase.plan
 
 export const result = counts.total(10) + plan.floor(2) + near.walk(3)
 ]]

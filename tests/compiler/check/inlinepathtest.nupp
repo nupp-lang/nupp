@@ -262,7 +262,7 @@ function M.theFixWritesFormattedSource(): nil
         for _, source in ipairs({
             "export function read(): (string?, string?)\n    return app.files.read(\"a\")\nend\n",
             "export function read(): (string?, string?)\n    return app.files.read(\"a\")\nend\n",
-            "const other = require(\"app.span\")\n\nexport function read(): (string?, string?)\n"
+            "import app.span\n\nexport function read(): (string?, string?)\n"
             .. "    return app.files.read(\"a\")\nend\n",
             "return app.files.read(\"a\")\n",
             "@!internal\nreturn app.files.read(\"a\")\n",
@@ -302,7 +302,7 @@ end
 
 function M.leavesTypesReachedThroughAnExplicitBinding(): nil
     withUserModules(function(env)
-        local source = "local files = require(\"app.files\")\nlocal value: files.Reader = nil as any\nreturn value\n"
+        local source = "import app.files\nlocal value: files.Reader = nil as any\nreturn value\n"
         assert(#diagnostics(source, env) == 0)
     end)
 end

@@ -4,6 +4,8 @@ Parse and check: the sequence the commands that inspect a checked tree share.
 import nupp.compiler.fs
 import nupp.compiler
 import nupp.compiler.project
+import nupp.internal.loading
+const _LOADS_NUPP_TOOLS_CLI_REPORT = "@requires-dynamically nupp.tools.cli.report"
 
 --- Reads, parses and checks a file, reporting every diagnostic the way the text
 --- form reports them. Returns the parse and the source it came from, or nil once
@@ -39,8 +41,10 @@ export function check(
         source, readErr = fs.readFile(path)
     end
     if not source then
-        require(
-            "nupp.tools.cli.report"
+        (
+            loading.image(
+                "nupp.tools.cli.report"
+            ) as {fileFailure: function(path: string, err: string?, help: string, collected: {any}?): any}
         ).fileFailure(path, readErr, "check that the path exists and is readable", collected)
         return nil
     end

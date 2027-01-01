@@ -198,7 +198,7 @@ function M.aCheckedRangeDischargesMatchingSpanBoundsOnly(): nil
     local found = refusals(
         table.concat(
             {
-                "local span = require(\"bytes.span\")",
+                "import bytes.span",
                 "local indexed = require(\"bytes.span\")",
                 "local struct Value n: integer end",
                 "const storage = carray(Value, 4)",
@@ -221,7 +221,7 @@ function M.rangeProofsRequireStableSpanIdentities(): nil
     local found = refusals(
         table.concat(
             {
-                "local span = require(\"bytes.span\")",
+                "import bytes.span",
                 "local indexed = require(\"bytes.span\")",
                 "local struct Value n: integer end",
                 "const storage = carray(Value, 2)",
@@ -241,7 +241,7 @@ function M.rangeProofsDoNotEnterNestedFunctions(): nil
     local found = refusals(
         table.concat(
             {
-                "local span = require(\"bytes.span\")",
+                "import bytes.span",
                 "local indexed = require(\"bytes.span\")",
                 "local struct Value n: integer end",
                 "const storage = carray(Value, 2)",
@@ -490,7 +490,7 @@ function M.importedRegionAndReturnPathsUseArgumentPositions(): nil
 end
 
 local RELATIONAL_PROVIDER = [[
-local span = require("bytes.span")
+import bytes.span
 local M = {}
 function M.get(borrows values: span.Span<uint8>, index: integer): integer
     return values[index]
@@ -509,7 +509,7 @@ end
 return M
 ]]
 local RELATIONAL_CALLER = [[
-local span = require("bytes.span")
+import bytes.span
 local D = require("dep")
 const values = span.fromstring("abc")
 ]]
@@ -722,7 +722,7 @@ end
 
 function M.forgedArgumentMappingsDoNotEstablishBounds(): nil
     local source = [[
-local span = require("bytes.span")
+import bytes.span
 local D = require("tests.fixtures.crossmodulefacts")
 const values = span.fromstring("abc")
 for index = 1, #values do

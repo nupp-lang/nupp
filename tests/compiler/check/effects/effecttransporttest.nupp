@@ -432,7 +432,7 @@ end
 
 function M.aReExportChainKeepsTheFactAcrossTwoBoundaries(): nil
     local _, result = moduleTypeOf(
-        "local F = require(\"fixtures.effectsfacade\")\nlocal f = F.safe\nreturn f",
+        "import fixtures.effectsfacade\nlocal f = effectsfacade.safe\nreturn f",
         "consumer"
     )
     local t = localType(result, "f")
@@ -525,7 +525,7 @@ local function withProject(depSource: any, run: any): any
 
     local depPath, mainPath = dir .. "/dep.nupp", dir .. "/main.nupp"
     write(depPath, depSource)
-    write(mainPath, table.concat({"local dep = require(\"dep\")", "local f = dep.waiter", "return f",}, "\n"))
+    write(mainPath, table.concat({"import dep", "local f = dep.waiter", "return f",}, "\n"))
     local inc = incremental.new(dir)
     local ok, err = pcall(run, inc, depPath, mainPath, write)
     loader("tests.helpers.scratchdir").remove(dir)
@@ -588,10 +588,7 @@ function M.aNominalMethodThatStartsYieldingInvalidatesDependents(): nil
     write(depPath, QUIET_METHOD)
     write(
         mainPath,
-        table.concat(
-            {"local dep = require(\"dep\")", "local value = dep.Thing(n = 1)", "@nosuspend do value:waiter() end",},
-            "\n"
-        )
+        table.concat({"import dep", "local value = dep.Thing(n = 1)", "@nosuspend do value:waiter() end",}, "\n")
     )
     local inc = incremental.new(dir)
     local ok, err = pcall(function()

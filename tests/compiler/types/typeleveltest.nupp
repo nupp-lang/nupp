@@ -2502,7 +2502,7 @@ function M.simdSpeciesIdentityIsInvariantAndComparisonsReturnMasks(): nil
         table.concat(
             {
                 "local array = table.Array",
-                "local simd = require(\"simd\")",
+                "import simd",
                 "local species = assert(simd.species(array.float))",
                 "local fixed = assert(simd.species(array.float, 8))",
                 "local left: simd.Vector<float32, simd.Preferred> = nil as any",
@@ -2518,7 +2518,7 @@ function M.simdSpeciesIdentityIsInvariantAndComparisonsReturnMasks(): nil
         codes(
             table.concat(
                 {
-                    "local simd = require(\"simd\")",
+                    "import simd",
                     "local function wrong(value: simd.Vector<float64, simd.Fixed<4>>): simd.Vector<float64, simd.Fixed<8>>",
                     "   return value",
                     "end",
@@ -2533,7 +2533,7 @@ function M.simdSpeciesIdentityIsInvariantAndComparisonsReturnMasks(): nil
         codes(
             table.concat(
                 {
-                    "local simd = require(\"simd\")",
+                    "import simd",
                     "local left: simd.Vector<float32, simd.Preferred> = nil as any",
                     "local right: simd.Vector<float32, simd.Preferred> = nil as any",
                     "return left & right",
@@ -2547,7 +2547,7 @@ end
 
 function M.simdMaskEqualityReturnsLaneMasksAndRejectsOrdering(): nil
     local prefix = [[
-local simd = require("simd")
+import simd
 local left: simd.Mask<uint8, simd.Fixed<3>> = nil as any
 local right: simd.Mask<uint8, simd.Fixed<3>> = nil as any
 ]]
@@ -2575,7 +2575,7 @@ function M.narrowStorageWidthsAreValidOnlyInsideCompilerOwnedSimdFamilies(): nil
         table.concat(
             {
                 "local array = table.Array",
-                "local simd = require(\"simd\")",
+                "import simd",
                 "local species = assert(simd.species(array.uint8))",
                 "local vector: simd.Vector<uint8, simd.Preferred> = nil as any",
                 "local mask: simd.Mask<uint8, simd.Preferred> = vector == vector",
@@ -2596,7 +2596,7 @@ function M.simdHorizontalContractsPreserveTheirNestedIntrinsicIdentity(): nil
     clean(
         table.concat(
             {
-                "local simd = require(\"simd\")",
+                "import simd",
                 "local horizontal = simd.horizontal",
                 "local ordered = horizontal.orderedsum",
                 "local value: simd.Vector<float32, simd.Fixed<8>> = nil as any",
@@ -2610,7 +2610,7 @@ function M.simdHorizontalContractsPreserveTheirNestedIntrinsicIdentity(): nil
         codes(
             table.concat(
                 {
-                    "local simd = require(\"simd\")",
+                    "import simd",
                     "local value: simd.Vector<uint32, simd.Fixed<8>> = nil as any",
                     "return simd.horizontal.orderedsum(value)",
                 },
@@ -2623,7 +2623,7 @@ end
 
 function M.exactReducerLifecycleAndTypesAreChecked(): nil
     local source = [[
-local simd = require("simd")
+import simd
 @gpu
 local function total(seed: uint32): uint32
     local fold = simd.reducer.wrappingsum(table.Array.uint32, seed)
@@ -2640,7 +2640,7 @@ return total
     assert.eq(codes((source:gsub("fold:add%(seed%)", "fold:add(true)"))), "NUPP2006")
     clean(
         [[
-local simd = require("simd")
+import simd
 local minimum: simd.IntegerArgMin<uint64> = simd.reducer.integerargmin(table.Array.uint64)
 local flag: boolean = simd.reducer.any():value()
 local count: uint64 = simd.reducer.count():value()
@@ -2650,30 +2650,27 @@ return minimum, flag, count
 end
 
 function M.floatingReducerStateIsPrivateToTheSimdModule(): nil
-    assert.eq(
-        codes([[
-local simd = require("simd")
+    assert.eq(codes([[
+import simd
 local sum = simd.reducer.orderedsum(0.0)
 local total = sum._total
 ]]),
         "NUPP2209"
     )
     assert.eq(
-        codes(
-            [[
-local simd = require("simd")
+        codes([[
+import simd
 local sum = simd.reducer.compensatedsum(0.0)
 sum._compensation = 1.0
 return sum:value()
-]]
-        ),
+]]),
         "NUPP2209"
     )
 end
 
 -- Every reducer a constructor answers is a type the caller can write down.
 function M.everyFloatingReducerNamesItsType(): nil
-    local lines = {"local simd = require(\"simd\")"}
+    local lines = {"import simd"}
     for _, name in ipairs({
         "OrderedSum",
         "PairwiseSum",
@@ -2700,7 +2697,7 @@ end
 function M.everyReducerContributesThroughAddAndIsAReducer(): nil
     clean(
         [[
-local simd = require("simd")
+import simd
 local function finish<T>(reducer: simd.Reducer<T>): T
     return reducer:value()
 end
@@ -2723,7 +2720,7 @@ return finish(product), finish(pairwise), finish(algebraic), finish(ordered), fi
     assert.eq(
         codes(
             [[
-local simd = require("simd")
+import simd
 local product = simd.reducer.orderedproduct(1.0)
 product:multiply(2.0)
 return product:value()
@@ -2739,7 +2736,7 @@ function M.integerReducersAreSelectedByTheirElementType(): nil
     clean(
         [[
 local array = table.Array
-local simd = require("simd")
+import simd
 local sum: simd.WrappingSum<int32> = simd.reducer.wrappingsum<int32>(array.int32, 0)
 local product: simd.Reducer<uint64> = simd.reducer.wrappingproduct(array.uint64, 1ULL)
 local bits: simd.AndBits<uint32> = simd.reducer.andbits(array.uint32, math.u32.wrap(7))
@@ -2749,23 +2746,20 @@ return sum, product, bits, least, position
 ]]
     )
     assert.eq(
-        codes(
-            [[
+        codes([[
 local array = table.Array
-local simd = require("simd")
+import simd
 return simd.reducer.wrappingsum<uint32>(array.int32, 0)
-]]
-        )
+]])
             :match("NUPP%d+"),
         "NUPP2006"
     )
     assert.eq(
         codes([[
 local array = table.Array
-local simd = require("simd")
+import simd
 return simd.reducer.xorbits(array.float, 0)
-]])
-            :match("NUPP%d+"),
+]]):match("NUPP%d+"),
         "NUPP2116"
     )
 end
@@ -2773,7 +2767,7 @@ end
 -- The ordering policy leads the name, as it does in `orderedSum`.
 function M.theOrderedPrefixSumNamesItsPolicyFirst(): nil
     local source = [[
-local simd = require("simd")
+import simd
 local value: simd.Vector<float32, simd.Fixed<4>> = nil as any
 local prefix: simd.Vector<float32, simd.Fixed<4>> = value:NAME()
 return prefix
@@ -2786,7 +2780,7 @@ function M.reducerLifecyclesAreCheckedWithoutTargetLowering(): nil
     clean(
         table.concat(
             {
-                "local simd = require(\"simd\")",
+                "import simd",
                 "@gpu",
                 "local function total(): number",
                 "   local sum = simd.reducer.orderedsum(0.0)",
@@ -2804,7 +2798,7 @@ function M.reducerLifecyclesAreCheckedWithoutTargetLowering(): nil
     local found = diagnostics(
         table.concat(
             {
-                "local simd = require(\"simd\")",
+                "import simd",
                 "@gpu",
                 "local function total(): number",
                 "   local sum = simd.reducer.orderedsum(0.0)",

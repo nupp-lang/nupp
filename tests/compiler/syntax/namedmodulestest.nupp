@@ -13,7 +13,7 @@ import app.shapes.{
     Point,
     Line
 }
-const older = require("app.older")
+import app.older
 export app.internal.parts.{Part, build}
 
 export function late(): any
@@ -26,7 +26,7 @@ end
 ]]
 
 function M.everyFormNamesItsModuleOnce(): nil
-    local names: {string} = namedmodules.inText(SOURCE .. "local again = require(\"app.older\")\n")
+    local names: {string} = namedmodules.inText(SOURCE .. "import app.older\n")
     table.sort(names)
     assert.eq(
         table.concat(names, " "),

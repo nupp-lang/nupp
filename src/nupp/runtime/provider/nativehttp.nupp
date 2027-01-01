@@ -30,9 +30,15 @@ import nupp.io.http.contracts
 import nupp.io.http.internal.transport
 import nupp.io.internal.bytes
 import nupp.runtime.storage
+import nupp.internal.loading
+const _LOADS_NUPP_IO = "@requires-dynamically nupp.io"
 
--- Kept as a require: an import of nupp.io would bind `io`, the built-in library's name.
-local privateIo = require("nupp.io")
+const _LOADS_SPAN = "@requires-dynamically nupp.mem.span"
+
+-- Loaded by name: an import of nupp.io would bind `io`, the built-in library's name.
+local privateIo = loading.image(
+    "nupp.io"
+) as {toError: function(reason: string | io.Error | nil, kind: string?): io.Error?}
 local spanText: function(borrows source: const uint8[?], count: integer): string = storage.string as any
 local http = {}
 local redirectState: any = metatable.weak("k")
@@ -969,7 +975,7 @@ function http.Client.send(self, borrows request: http.Request): (http.Response?,
             body = concrete:tostring()
             -- Kept as a require: an import of nupp.mem.span would bind `span`, which
             -- bytes.span has.
-        elseif (require("nupp.mem.span") as any).__sharedRef(concrete) ~= nil then
+        elseif (loading.image("nupp.mem.span") as any).__sharedRef(concrete) ~= nil then
             local source = concrete as span.Span<uint8>
             bodyKind = BODY_INLINE
             bodyLength = #source

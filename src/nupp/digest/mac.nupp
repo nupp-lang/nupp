@@ -4,6 +4,7 @@ import nupp.digest.internal.macprovider
 import bytes.span.{Span}
 import nupp.digest.internal.contracts.{Digest}
 import nupp.internal.loading
+import nupp.digest.internal.context
 
 const _PROVIDER_REQUIRES = "@requires-dynamically nupp.runtime.provider.mac"
 
@@ -27,7 +28,7 @@ end
 --- @return the unfinished incremental context
 function MacFormat.create(self, key: string): Mac
     local state = self._implementation:create(key)
-    return require("nupp.digest.internal.context").wrap(state, self.name, self.digestsize)
+    return context.wrap(state, self.name, self.digestsize)
 end
 
 --- Computes a complete value and closes its context.

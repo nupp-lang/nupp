@@ -1,7 +1,7 @@
 -- events: addressed synchronous delivery over pooled and arena-backed storage.
 import assert
 
-local events = require("events")
+import events
 local {type Pool} = require("table")
 const Pool = table.Pool
 

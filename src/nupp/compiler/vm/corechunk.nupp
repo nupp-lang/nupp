@@ -7,43 +7,68 @@ declaration binds is a field of the running program's `_G`, and a module it
 requires is the running program's, found by name as the call runs.
 ]]
 import compiler.filepath
+import nupp.compiler.vm.programgraph
+import nupp.compiler.vm.coregraphexecutable
+import nupp.compiler.vm.coreartifact
+import nupp.core.ir.seal
+import nupp.compiler.vm.corewatchmanifest
+import nupp.runtime.provider.corerecord
+import nupp.runtime.provider.corederive
+import nupp.runtime.provider.coreforeignvalue
+import nupp.runtime.provider.coremanaged
+import nupp.runtime.provider.corecallable
+import nupp.runtime.provider.corefrozen
+import nupp.runtime.provider.coresha256
+import nupp.compiler.syntax.parser
+import nupp.compiler.syntax.cst
+import nupp.compiler.syntax.triviaarena
+import nupp.compiler.bundled
+import nupp.compiler.vm.graphcalls
+import nupp.compiler.pe.route
+import nupp.compiler.vm.coretarget
+import nupp.runtime.chunkcode
+import nupp.compiler.vm.variablerows
+import nupp.compiler.syntax.lexer
+import nupp.compiler.vm.recordcallables
+import nupp.compiler.fs
+import nupp.compiler.hash
+import nupp.compiler.builtinextensions
+import nupp.compiler.check
+import nupp.internal.loading
+import nupp.compiler.ir.program
+import nupp.compiler.types
+import nupp.compiler.project.incremental
+import nupp.compiler.project.edges
+import nupp.compiler.project.store
+import nupp.compiler.project.fingerprint
+import nupp.compiler.stable
+import nupp.compiler.cinterop.cheader
+
+const _LOADS_TRIVIATABLE = "@requires-dynamically nupp.compiler.syntax.triviaarena.table"
+
+const _LOADS_ENV = "@requires-dynamically nupp.compiler.project.env"
 
 const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
-local parser = require("nupp.compiler.syntax.parser")
-local types = require("nupp.compiler.types")
-local cst = require("nupp.compiler.syntax.cst")
-local triviaarena = require("nupp.compiler.syntax.triviaarena")
-local checker: any = require("nupp.compiler.check")
-local environment: any = require("nupp.compiler.project.env")
-local bundled = require("nupp.compiler.bundled")
-local program = require("nupp.compiler.vm.programgraph")
-local graphcalls = require("nupp.compiler.vm.graphcalls")
-local route = require("nupp.compiler.pe.route")
-local executable = require("nupp.compiler.vm.coregraphexecutable")
-local coretarget = require("nupp.compiler.vm.coretarget")
-local writer = require("nupp.compiler.vm.coreartifact")
-const programs = require("nupp.compiler.ir.program")
-const seals = require("nupp.core.ir.seal")
-const chunkcode = require("nupp.runtime.chunkcode")
-local variablerows = require("nupp.compiler.vm.variablerows")
-local watchmanifest = require("nupp.compiler.vm.corewatchmanifest")
-local lexer = require("nupp.compiler.syntax.lexer")
-local recordcallables = require("nupp.compiler.vm.recordcallables")
-local recordruntime = require("nupp.runtime.provider.corerecord")
-local deriveruntime = require("nupp.runtime.provider.corederive")
-local foreignruntime = require("nupp.runtime.provider.coreforeignvalue")
+local checker: any = check
+local environment: any = loading.image("nupp.compiler.project.env")
+local programValue = programgraph
+local executable = coregraphexecutable
+local writer = coreartifact
+const programs = program
+const seals = seal
+local watchmanifest = corewatchmanifest
+local recordruntime = corerecord
+local deriveruntime = corederive
+local foreignruntime = coreforeignvalue
 -- A chunk's `own.manage` calls this factory module through its require
 -- (managedcalls), so the compiler's image carries it.
-local managedruntime = require("nupp.runtime.provider.coremanaged")
+local managedruntime = coremanaged
 -- So is the factory a chunk's function taking owned captures calls
 -- (ownedcallables).
-local callableruntime = require("nupp.runtime.provider.corecallable")
+local callableruntime = corecallable
 -- And the reader of the tables a chunk's `comptime` blocks produced
 -- (frozenvalues).
-local frozenruntime = require("nupp.runtime.provider.corefrozen")
-local fs = require("nupp.compiler.fs")
-local hash = require("nupp.compiler.hash")
-local builtinextensions = require("nupp.compiler.builtinextensions")
+local frozenruntime = corefrozen
 
 -- The module cache's parts, required on first use rather than with this module.
 -- The store reads plain data through a codec a core compiles from Lua source,
@@ -55,11 +80,11 @@ local cacheParts: any = nil
 local function cache(): any
     if cacheParts == nil then
         cacheParts = {
-            incremental = require("nupp.compiler.project.incremental"),
-            edges = require("nupp.compiler.project.edges"),
-            store = require("nupp.compiler.project.store"),
-            fingerprint = require("nupp.compiler.project.fingerprint"),
-            stable = require("nupp.compiler.stable"),
+            incremental = incremental,
+            edges = edges,
+            store = store,
+            fingerprint = fingerprint,
+            stable = stable,
         }
     end
 
@@ -143,7 +168,7 @@ local function untyped(node: any): nil
 end
 
 -- The core has no FFI: the lexer keeps its trivia in tables.
-triviaarena.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
+triviaarena.installDefault(loading.image("nupp.compiler.syntax.triviaarena.table"))
 
 -- Whether module instances are checked in a project's environment
 -- (`useEnvironment`), which keeps nothing.
@@ -186,7 +211,7 @@ local function checkingEnvironment(moduleInstance: boolean?): any
             -- C declarations a checked module makes (`cdef`, import-c) are read
             -- by the C-header service: the VM's libclang on the host, the
             -- core's corecdecl over the same library on the core.
-            compilerServices = {cheader = require("nupp.compiler.cinterop.cheader")},
+            compilerServices = {cheader = cheader},
             -- The checkout's nupp.lua configures its projects, not a chunk;
             -- reading it would load Lua text from within `load`.
             config = {include = roots}
@@ -245,7 +270,7 @@ local function recordingSession(): any
             cache = false,
             nativeCompilerServices = false,
             settleCycles = true,
-            compilerServices = {cheader = require("nupp.compiler.cinterop.cheader")},
+            compilerServices = {cheader = cheader},
             config = {include = roots}
         })
     end
@@ -544,7 +569,7 @@ export function describe(
     local diagnostics = checked(tree, path, MODULE, nil, nil, closed, sourceIdentity(CHUNK_SOURCE, text))
     tree.moduleName = tree.moduleName or MODULE
     eachArguments(tree.root, untyped)
-    local catalog = program.describe(
+    local catalog = programValue.describe(
         {
             {
                 name = MODULE,
@@ -797,7 +822,7 @@ export function describeModule(
     -- untyped; the call still passes it as a value.
     eachArguments(tree.root, untyped)
     requiresThroughEnvironment(tree.root, path)
-    local catalog = program.describe(
+    local catalog = programValue.describe(
         {{name = name, path = path, chunkname = source or "@" .. display, parsed = tree, diagnostics = diagnostics}},
         name,
         {
@@ -862,7 +887,7 @@ local function compiled(
         return described(describer, text, display, source, function(catalog: any): any
             catalog.runtimeTarget = snapshot
             catalog.replaceable = watched == true
-            local compiled = program.compile(catalog, profile(watched))
+            local compiled = programValue.compile(catalog, profile(watched))
             if isTyped then
                 return seals.seal(programs.of(compiled).unit)
             end
@@ -1029,13 +1054,19 @@ end
 --- What a unit's tree says as strict module `name`, and the module's value. `types`
 --- are types it may name beside the prelude's. `identity` is what the unit was made
 --- from, which tells its declarations from other units'.
-export function checkUnit(tree: any, path: string, name: string, types: {[string]: any}, identity: string): ({any}, any)
+export function checkUnit(
+    tree: any,
+    path: string,
+    name: string,
+    typesValue: {[string]: any},
+    identity: string
+): ({any}, any)
     markOpening(tree.root)
     local options = {
         moduleName = name,
         declarationModule = sourceIdentity(UNIT_SOURCE, identity),
         strict = true,
-        types = types
+        types = typesValue
     }
     local diagnostics, value = checker.check(tree, path, unitEnvironment(), options)
 
@@ -1071,7 +1102,7 @@ export function compileUnit(unit: CheckedUnit): (string?, string?)
             eachArguments(root, untyped)
             requiresThroughEnvironment(root, unit.path)
 
-            return program.describe(
+            return programValue.describe(
                 {
                     {
                         name = unit.module,
@@ -1102,7 +1133,7 @@ end
 --- all of it (program.inventory), or nil and a message where it does not parse.
 export function inventory(text: string, display: string): (any, string?)
     return described(describe, text, display, nil, function(catalog: any): any
-        return program.inventory(catalog, profile())
+        return programValue.inventory(catalog, profile())
     end)
 end
 
@@ -1189,7 +1220,7 @@ local function userKey(): string?
 end
 
 local function sha256(text: string): string
-    local hex = require("nupp.runtime.provider.coresha256").sha256(text)
+    local hex = coresha256.sha256(text)
 
     return (hex:gsub("%x%x", function(pair: string): string
         return string.char(tonumber(pair, 16) as integer)
@@ -1372,19 +1403,19 @@ end
 export function keepModule(directory: string, path: string, entry: string, text: string, chunk: string): nil
     -- A check that did not record its reads keeps nothing. Stamp the chunk
     -- with the target its compile used, even if the facts file has changed.
-    local session, check = held.session, lastCheck
-    if session == nil or check == nil or check.text ~= text or check.target == nil then
+    local session, checkValue = held.session, lastCheck
+    if session == nil or checkValue == nil or checkValue.text ~= text or checkValue.target == nil then
         trace(path, "not kept: the check did not go through the session")
         return
     end
-    local stamp, key = cacheStamp(check.target), userKey()
+    local stamp, key = cacheStamp(checkValue.target), userKey()
     if stamp == nil or key == nil then
         trace(path, "not kept: no compiler identity or no key")
         return
     end
     local records = {directory = directory, stamp = stamp as string}
     sweep(directory, records)
-    local record, why = cache().edges.recordOf(session, path, cache().edges.contentDigest(text), check.deps)
+    local record, why = cache().edges.recordOf(session, path, cache().edges.contentDigest(text), checkValue.deps)
     if record == nil then
         trace(path, "not kept: " .. tostring(why))
         return

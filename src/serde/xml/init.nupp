@@ -29,6 +29,9 @@ import serde.xml.internal.writer.{Writer}
 import nupp.internal.metatable
 import serde.xml.internal
 import serde.xml.internal.tree
+import nupp.internal.loading
+import nupp.serde.internal.declaration.{Options}
+const _LOADS_NUPP_SERDE_INTERNAL_DECLARATION = "@requires-dynamically nupp.serde.internal.declaration"
 
 export serde.xml.internal.chars.{isname}
 export serde.xml.internal.plan.{FieldOptions}
@@ -36,7 +39,7 @@ export serde.xml.internal.text.{counters, escapeattribute, escapetext}
 export serde.xml.internal.tree.{Attribute, Element}
 export serde.xml.internal.writer.{Writer}
 
-local declarations = require("nupp.serde.internal.declaration")
+local declarations = loading.image("nupp.serde.internal.declaration") as {source: function(bound: any): (any, Options?)}
 
 local type Cursor = internal.cursor.Cursor
 
@@ -378,7 +381,7 @@ export type CodecOptions = {
     namespace: string?,
     wrappers: {string}?,
     anyroot: boolean?,
-    serde: declarations.Options?,
+    serde: Options?,
     fields: {[string]: FieldOptions}?,
     records: {[string]: {[string]: FieldOptions}}?,
     unknownmembers: ("reject" | "ignore")?,

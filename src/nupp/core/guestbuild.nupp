@@ -49,10 +49,22 @@ import nupp.compiler
 import nupp.core.projectpieces
 import nupp.core.sharedcache
 import nupp.compiler.project.nativeplaincodec
+import nupp.compiler.project.env
+import nupp.compiler.check
+import nupp.compiler.vm.graph
+import nupp.compiler.project.incremental
+import nupp.runtime.chunkfiles
+import nupp.compiler.vm.corechunk
+import nupp.compiler.project.libraries
+import nupp.internal.loading
 
-local checker: any = require("nupp.compiler.check")
-local environment: any = require("nupp.compiler.project.env")
-require("nupp.compiler.hostservices")
+const _LOADS_HOSTSERVICES = "@requires-dynamically nupp.compiler.hostservices"
+const _LOADS_PROJECTCONFIG = "@requires-dynamically nupp.compiler.project.projectconfig"
+const _LOADS_HASH = "@requires-dynamically nupp.compiler.hash"
+
+local checker: any = check
+local environment: any = env
+loading.image("nupp.compiler.hostservices")
 
 -- The provider a task scope's worker calls reach (nupp.runtime.scheduler).
 const WORKER_PROVIDER = "nupp.runtime.provider.workers"
@@ -108,7 +120,6 @@ local function unansweredhost(name: string): boolean
     if name:sub(1, #VM_HOST_PREFIX) ~= VM_HOST_PREFIX then
         return false
     end
-    local graph: any = require("nupp.compiler.vm.graph")
 
     local function answered(module: string): boolean
         return graph.coremodule(module) ~= module or graph.corecallmodule(module)
@@ -136,7 +147,6 @@ local function cliextras(): {string}
     for name in text:sub(start, stop):gmatch("\"([^\"]*)\"") do
         for module in name:gmatch("[%w%._]+") do
             -- A VM host provider the core replaces is carried as the core's.
-            local graph: any = require("nupp.compiler.vm.graph")
             local relative = "src/" .. (graph.coremodule(module) as string):gsub("%.", "/")
             local source = contents(root .. "/" .. relative .. ".nupp")
             if source == nil then
@@ -526,7 +536,6 @@ local CASES: {[string]: {
     gcend = {fixture = "catalog-gc-end", version = 8},
     gcexit = {fixture = "catalog-gc-exit", version = 8},
     logwarn = {fixture = "catalog-log-warn", version = 8, follow = true},
-    gcwarn = {fixture = "catalog-gc-warn", version = 8},
     gcraise = {fixture = "catalog-gc-raise", version = 8},
     processlayer = {
         fixture = "catalog-process-layer",
@@ -1033,7 +1042,6 @@ const NATIVE_HOST_LOADER = "nupp.runtime.native"
 -- The library module under `src/`, or the generated one, that module `name` loads from
 -- on the core, or nil for a host module the core does not answer.
 local function librarypath(root: string, name: string): string?
-    local graph: any = require("nupp.compiler.vm.graph")
     local relative = (graph.coremodule(name) as string):gsub("%.", "/")
     for _, candidate in ipairs({"src/" .. relative, "src/" .. relative .. "/init", GENERATED .. relative}) do
         local file = io.open(root .. "/" .. candidate .. ".nupp", "rb")
@@ -1129,7 +1137,6 @@ local function requiredmodules(root: any, source: string, follow: boolean): ({st
     local found: {string} = {}
     local dynamic: {[string]: boolean} = {}
     local mandatory: {[string]: boolean} = {}
-    local graph: any = require("nupp.compiler.vm.graph")
 
     local function add(name: string, optional: boolean): nil
         found[#found + 1] = name
@@ -1292,7 +1299,6 @@ end
 -- read (`seen`), which answers true to end a cycle. Without it every
 -- library a module may load reads and parses all it reaches again.
 local function portable(root: string, library: string, seen: {[string]: boolean}?, known: {[string]: boolean}?): boolean
-    local graph: any = require("nupp.compiler.vm.graph")
     if library == "src/" .. NATIVE_HOST_LOADER:gsub("%.", "/")
         and graph.coremodule(NATIVE_HOST_LOADER) == NATIVE_HOST_LOADER
         and not graph.corecallmodule(NATIVE_HOST_LOADER)
@@ -1362,7 +1368,6 @@ end
 -- that needs one the core has no answer for. Modules that require one another all fail
 -- `portable` when one of them does, so this looks at each for a reason of its own.
 local function rejected(root: string, library: string): string
-    local graph: any = require("nupp.compiler.vm.graph")
     local queue: {string} = {library}
     local queued: {[string]: boolean} = {[library] = true}
     local at: integer = 1
@@ -1531,9 +1536,8 @@ local single = false
 export function checkedProject(root: string, libraryOnly: boolean?): any
     local directory = libraryOnly and root .. "/src" or root
     if sharedProjects[directory] == nil then
-        local incremental: any = require("nupp.compiler.project.incremental")
-        require("nupp.compiler.project.projectconfig")
-        require("nupp.compiler.hash")
+        loading.image("nupp.compiler.project.projectconfig")
+        loading.image("nupp.compiler.hash")
         local markdownSearch = {libraryOnly and root .. "/build/core-guests/lib" or "build/core-guests/lib"}
         local runtime = os.getenv("NUPP_CORE_RUNTIME")
         if runtime ~= nil then
@@ -1559,8 +1563,8 @@ export function checkedProject(root: string, libraryOnly: boolean?): any
             config.build = {outDir = ".nupp/build"}
         end
         if packagedLibraries then
-            local libraries: any = require("nupp.compiler.project.libraries")
-            packagedBindings = libraries.resolve(root, config, {packaged = true}).bindings
+            local librariesValue: any = libraries
+            packagedBindings = librariesValue.resolve(root, config, {packaged = true}).bindings
             config._nativeLibraryBindings = packagedBindings
         end
         sharedProjects[directory] = incremental.new(directory, {
@@ -1633,10 +1637,10 @@ export function packagedLibraryFiles(bundle: string, projectBindings: table?): (
     end
     -- The standard bindings resolve on first use, so each the bundle names is
     -- asked by name: asking one it does not name would build its library.
-    local libraries: any = require("nupp.compiler.project.libraries")
+    local librariesValue: any = libraries
     local standard: {string} = {}
-    for name, library in pairs(libraries.STANDARD as {[string]: any}) do
-        for _, file in ipairs(libraries.installedFilenames(library.name)) do
+    for name, library in pairs(librariesValue.STANDARD as {[string]: any}) do
+        for _, file in ipairs(librariesValue.installedFilenames(library.name)) do
             if bundle:find("@lib/" .. file .. "\0", 1, true) ~= nil then
                 standard[#standard + 1] = name
                 break
@@ -1644,7 +1648,7 @@ export function packagedLibraryFiles(bundle: string, projectBindings: table?): (
         end
     end
     table.sort(standard)
-    libraries.provisionAll(bindings, standard)
+    librariesValue.provisionAll(bindings, standard)
     for _, name in ipairs(standard) do
         take(bindings[name])
     end
@@ -1719,7 +1723,6 @@ local function moduleRequests(
         reached[#reached + 1] = request
     end
 
-    local graph: any = require("nupp.compiler.vm.graph")
     local required, dynamic = requiredmodules(parsed.root or parsed, source, follow)
     local omitted = projectEntry ~= nil and builtins.omitsCompiler(projectEntry.inc.env.config._without)
     for _, name in ipairs(required) do
@@ -2521,7 +2524,6 @@ local function programCatalog(
     -- A program that takes a library function as a value carries the
     -- functions that make those calls, before its entry.
     if version >= 8 then
-        local graph: any = require("nupp.compiler.vm.graph")
         local takes = false
         for _, name in ipairs(names) do
             local path = modulePath(root, name)
@@ -2686,8 +2688,8 @@ local function programCatalog(
             timings["compile check"] = (timings["compile check"] or 0) + os.clock() - checking
             parsed, diagnostics = assert(checked.result, "checked guest result required"), checked.diags
         else
-            local env = environment.new(root, {memoryOnly = true, cache = false, nativeCompilerServices = false})
-            diagnostics = checker.check(parsed, path, env, {
+            local checkEnv = environment.new(root, {memoryOnly = true, cache = false, nativeCompilerServices = false})
+            diagnostics = checker.check(parsed, path, checkEnv, {
                 moduleName = declared,
                 strict = false,
                 lints = {["unused-binding"] = "off"}
@@ -3261,16 +3263,15 @@ end
 --- module's source compiles as a module instance, as a require of a module
 --- the image does not carry would compile it on the core (nupp.runtime.luaload).
 export function sourceChunk(path: string): (string?, string?)
-    local corechunk: any = require("nupp.compiler.vm.corechunk")
-    local chunkfiles: any = require("nupp.runtime.chunkfiles")
+    local corechunkValue: any = corechunk
     local text = read(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. path)
     if path:sub(-#NUPP_SUFFIX) == NUPP_SUFFIX then
-        local bytes, problem = corechunk.compileModule(text, path, "@" .. path)
+        local bytes, problem = corechunkValue.compileModule(text, path, "@" .. path)
 
         return bytes and chunkfiles.contents(text, bytes as string), problem
     end
     -- loadfile skips a Unix exec line.
-    local bytes, problem = corechunk.compile(chunkfiles.execLineSkipped(text), path, "@" .. path)
+    local bytes, problem = corechunkValue.compile(chunkfiles.execLineSkipped(text), path, "@" .. path)
 
     return bytes and chunkfiles.contents(text, bytes as string), problem
 end
@@ -3491,15 +3492,15 @@ export function guest(
         name: string,
         bytes: string
     }} = {}
-    local corechunk: any = case.instances and vm.corechunk
-    if corechunk then
+    local corechunkValue: any = case.instances and vm.corechunk
+    if corechunkValue then
         -- Its instance fixtures may require other fixtures, staged here.
-        corechunk.checkingRoot(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/build/core-guest-programs/source")
+        corechunkValue.checkingRoot(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/build/core-guest-programs/source")
     end
     for _, name in ipairs(case.instances or {}) do
         local display = "tests/core/" .. name .. ".nupp"
         -- Its path is outside src/, so it can't name the module.
-        local bytes, problem = corechunk.compileProgram(
+        local bytes, problem = corechunkValue.compileProgram(
             read(assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/" .. display),
             display,
             nil,

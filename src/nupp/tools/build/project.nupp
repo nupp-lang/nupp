@@ -8,28 +8,35 @@ in the build cache, not by timestamps.
 ]]
 import compiler.filepath
 import nupp.internal.loading
+import nupp.compiler.comptime.materialize.observe
+import nupp.core.builtinclosure
+import nupp.compiler.targetlayout
+import nupp.tools.build.testbuild
+import nupp.compiler.packagemanifest
+import nupp.compiler.process
+import nupp.compiler.fs
+import nupp.tools.build.cache
+import nupp.compiler.project.fingerprint
+import nupp.tools.build.manifest
+import nupp.tools.build.projectgraph
+import nupp.tools.build.deps
+import nupp.tools.build.generators
+import nupp.tools.build.checkstate
+import nupp.tools.build.workspaceinterfaces
+import nupp.compiler.stable
+import nupp.compiler.project.libraries
+import nupp.compiler.diagnostics
+import nupp.tools.build.tasks
+import nupp.tools.build.modules
+import nupp.tools.build.platform
+import nupp.tools.build.progress
+import nupp.compiler.project.incremental
+const _LOADS_NUPP_TOOLS_CLI_REPORT = "@requires-dynamically nupp.tools.cli.report"
 
-const {type Stats} = require("nupp.tools.build.modules")
-const {type Inc} = require("nupp.compiler.project.incremental")
-
-local packagemanifest = require("nupp.compiler.packagemanifest")
-local process = require("nupp.compiler.process")
-local fs = require("nupp.compiler.fs")
-local cache = require("nupp.tools.build.cache")
-local fingerprint = require("nupp.compiler.project.fingerprint")
-local manifest = require("nupp.tools.build.manifest")
-const {type Failure as ProjectFailure, type Graph as ProjectGraph} = require("nupp.tools.build.projectgraph")
-const projectgraph = require("nupp.tools.build.projectgraph")
-local tasks = require("nupp.tools.build.tasks")
-local deps = require("nupp.tools.build.deps")
-local generators = require("nupp.tools.build.generators")
-local modules = require("nupp.tools.build.modules")
-local buildPlatform = require("nupp.tools.build.platform")
-local checkstate = require("nupp.tools.build.checkstate")
-local libraryConfig = require("nupp.compiler.project.libraries")
-local materializeObserve = require("nupp.compiler.comptime.materialize.observe")
-local progressMod = require("nupp.tools.build.progress")
-local workspaceinterfaces = require("nupp.tools.build.workspaceinterfaces")
+local buildPlatform = platform
+local libraryConfig = libraries
+local materializeObserve = observe
+local progressMod = progress
 
 --- What a build was asked for, over and above what the manifest says.
 ---
@@ -72,7 +79,7 @@ export type BuildOptions = {
     testBuild: boolean?,
 
     --- How many modules were checked, generated and reused.
-    stats: Stats?,
+    stats: modules.Stats?,
 
     --- When to say what the run is doing and what it cost: "always", "never", or
     --- "auto", which means only when standard error is a terminal. Absent, the answer
@@ -141,7 +148,6 @@ local normalize, join = filepath.normalize, filepath.join
 local readFile, writeFile = fs.readFile, fs.writeFile
 local listFiles = fs.listFiles
 
-local stable = require("nupp.compiler.stable")
 local loadState, saveState = cache.loadState, cache.saveState
 local toolFingerprint = fingerprint.toolFingerprint
 local targetConfig = tasks.targetConfig
@@ -207,11 +213,13 @@ local function say(opts: {diagnostics: {any}?}?, code: string, text: string): ni
         return
     end
     local message = text:gsub("\n$", "")
-    local diagnostics = (opts as {diagnostics: {any}?}).diagnostics as {any}
-    diagnostics[
-        #diagnostics + 1
-    ] = require(
-        "nupp.tools.cli.report"
+    local diagnosticsValue = (opts as {diagnostics: {any}?}).diagnostics as {any}
+    diagnosticsValue[
+        #diagnosticsValue + 1
+    ] = (
+        loading.image(
+            "nupp.tools.cli.report"
+        ) as {runDiagnostic: function(code: string, msg: string, help: string?, file: string?): any}
     ).runDiagnostic(code, message, nil, code == "NUPP0002" and packagemanifest.named(".") or nil)
 end
 
@@ -234,23 +242,23 @@ export function retireOutputs(previous: {string}, outputs: {[string]: boolean}, 
     end
 end
 
-local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem: ProjectFailure?): nil
-    local diagnostics = opts.diagnostics
-    if problem ~= nil and diagnostics ~= nil then
-        diagnostics[#diagnostics + 1] = problem
+local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem: projectgraph.Failure?): nil
+    local diagnosticsValue = opts.diagnostics
+    if problem ~= nil and diagnosticsValue ~= nil then
+        diagnosticsValue[#diagnosticsValue + 1] = problem
     else
         say(opts, "NUPP0002", tostring(reason) .. "\n")
     end
 end
 
-local buildWorkspace: function(root: string, opts: BuildOptions, graph: ProjectGraph<manifest.Config>): integer
+local buildWorkspace: function(root: string, opts: BuildOptions, graph: projectgraph.Graph<manifest.Config>): integer
 
 local function buildOne(
     root: string?,
     opts: BuildOptions?,
     knownConfig: manifest.Config?,
     workspace: workspaceinterfaces.Context?
-): (integer, workspaceinterfaces.Snapshot?, Inc?)
+): (integer, workspaceinterfaces.Snapshot?, incremental.Inc?)
     root, opts = root or ".", (opts or {}) as BuildOptions
     -- Started before the manifest is read, because a build takes as long as it takes
     -- from where the caller asked for one, and a reader timing it with a wristwatch is
@@ -297,7 +305,7 @@ local function buildOne(
             end
         end
         table.sort(without)
-        local problems = require("nupp.core.builtinclosure").unknown(without)
+        local problems = builtinclosure.unknown(without)
         if #problems > 0 then
             say(opts, "NUPP0003", "nupp: " .. problems[1] .. "\n")
             return 1
@@ -368,7 +376,7 @@ local function buildOne(
         and target.platforms == nil
         and target.layoutTarget == nil
     then
-        target.layoutTarget = require("nupp.compiler.targetlayout").hostKey()
+        target.layoutTarget = targetlayout.hostKey()
     end
     config._target = target
     config._platform = selectedPlatform
@@ -505,10 +513,10 @@ local function buildOne(
     -- this build's leftovers. Only its test build is written to travel.
     newState.root = fs.absolute(root)
     if oldState.root ~= nil and oldState.root ~= newState.root then
-        local carried, libraries = oldState.testBuild, oldState.nativeLibraries
+        local carried, librariesValue = oldState.testBuild, oldState.nativeLibraries
         oldState = cache.emptyState()
         -- The libraries are names, and the test build's key reads them.
-        oldState.testBuild, oldState.nativeLibraries = carried, libraries
+        oldState.testBuild, oldState.nativeLibraries = carried, librariesValue
     end
     -- Every other target's record is carried through untouched, so building one does
     -- not make the others look like they produced nothing.
@@ -546,7 +554,7 @@ local function buildOne(
         return 1
     end
     newState.generators = generated
-    local testBuild = require("nupp.tools.build.testbuild")
+    local testBuild = testbuild
     local testInput: string? = nil
     if opts.testBuild and not checkOnly and workspace == nil and not selectedPlatform and opts.paths == nil then
         report:at("test-build:lookup")
@@ -570,7 +578,7 @@ local function buildOne(
                     if opts.diagnostics then
                         opts.diagnostics[#opts.diagnostics + 1] = diagnostic
                     else
-                        require("nupp.compiler.diagnostics").report({diagnostic})
+                        diagnostics.report({diagnostic})
                     end
                 end
                 if package.config:sub(1, 1) ~= "\\" then
@@ -693,8 +701,8 @@ local function buildOne(
             -- each, with the chain of requires that reached it.
             for _, refusal in ipairs((outputs as any).builtinRefusals as {any}) do
                 if opts.diagnostics ~= nil then
-                    local diagnostics = opts.diagnostics as {any}
-                    diagnostics[#diagnostics + 1] = refusal
+                    local diagnosticsValue = opts.diagnostics as {any}
+                    diagnosticsValue[#diagnosticsValue + 1] = refusal
                 else
                     io.stderr:write("nupp: " .. refusal.message .. "\n")
                 end
@@ -779,11 +787,11 @@ local function buildOne(
         local after = testBuild.input(root, outDir, config, target, newState, contentDigest)
         local outputs = testBuild.outputs(mine, contentDigest)
         if after == testInput and outputs ~= nil then
-            local diagnostics, count, effects = {}, 0, {}
+            local diagnosticsValue, count, effects = {}, 0, {}
             for _, record in pairs(newState.modules) do
                 count = count + 1
                 for _, diagnostic in ipairs(record.diags or {}) do
-                    diagnostics[#diagnostics + 1] = diagnostic
+                    diagnosticsValue[#diagnosticsValue + 1] = diagnostic
                 end
             end
             for name in pairs(result.effects or {}) do
@@ -803,7 +811,7 @@ local function buildOne(
                     host = testHost,
                     hostHash = testHostHash,
                     modules = count,
-                    diagnostics = diagnostics,
+                    diagnostics = diagnosticsValue,
                     produced = opts.produced or {},
                 },
                 root
@@ -837,10 +845,10 @@ local function buildOne(
     return 0
 end
 
-buildWorkspace = function(root: string, opts: BuildOptions, graph: ProjectGraph<manifest.Config>): integer
+buildWorkspace = function(root: string, opts: BuildOptions, graph: projectgraph.Graph<manifest.Config>): integer
     local exported: {[string]: workspaceinterfaces.Snapshot} = {}
     local reached: {[string]: workspaceinterfaces.Owners} = {}
-    local producers: {[string]: Inc} = {}
+    local producers: {[string]: incremental.Inc} = {}
     local compiled, reused = 0, 0
     -- Each kind's counts summed over the members, in the order kinds first appear.
     local queryCounts: {any} = {}
@@ -1078,10 +1086,10 @@ export function runTask(root: string?, name: string, args: {string}?): integer
         io.stderr:write(tostring(err) .. "\n");
         return 1
     end
-    local tasks = config.tasks or {}
+    local tasksValue = config.tasks or {}
     -- The guard below is what decides whether there is a task at all; the cast only
     -- says that indexing a map of them yields one.
-    local task = tasks[name] as manifest.Task
+    local task = tasksValue[name] as manifest.Task
     if type(task) ~= "table" or type(task.argv) ~= "table" then
         io.stderr:write("nupp: no task named " .. tostring(name) .. "; see `nupp task --list`\n")
         return 1
@@ -1176,7 +1184,7 @@ export function clean(root: string?, opts: CleanOptions?): integer
                     "nupp.tools.build.package"
                 ).binaryOutput(".", target, target.name or opts.target, outDir, selectedPlatform)
                 candidates[#candidates + 1] = raw
-                if require("nupp.tools.build.platform").isPosix(selectedPlatform) then
+                if platform.isPosix(selectedPlatform) then
                     candidates[#candidates + 1] = raw .. ".tar"
                 end
             end
@@ -1224,9 +1232,9 @@ export function clean(root: string?, opts: CleanOptions?): integer
         say(opts, "NUPP0002", tostring(err) .. "\n");
         return 1
     end
-    local tasks = opts.target and {described} or described.tasks
+    local tasksValue = opts.target and {described} or described.tasks
     local candidates: {[string]: boolean} = {}
-    for _, task in ipairs(tasks) do
+    for _, task in ipairs(tasksValue) do
         local path, pathErr = safeCleanPath(task.outDir)
         if not path then
             say(opts, "NUPP0002", "nupp: refusing to clean " .. pathErr .. "\n")

@@ -1,27 +1,31 @@
 import bytes.internal.allocatorcontract.{Allocator, Block}
 
+import bytes.span
+import bytes.internal.allocatorcontract
+import nupp.mem
+import nupp.runtime
+import bytes.internal.allocatorpages
+import nupp.internal.loading
+
+const _STORAGE_REQUIRES = "@requires-dynamically nupp.array.internal.storage"
+
 export bytes.internal.allocatorcontract.{Allocator, Block}
 
-local contract = require("bytes.internal.allocatorcontract")
-local span = require("bytes.span")
-local spans = require("nupp.mem.span")
-local physical = require("nupp.runtime.storage")
-local pages = require("bytes.internal.allocatorpages")
-local type Page = pages.Page
-local type ArenaState = pages.ArenaState
+local type Page = allocatorpages.Page
+local type ArenaState = allocatorpages.ArenaState
 
-local storage = require("nupp.array.internal.storage") as {
+local storage = loading.image("nupp.array.internal.storage") as {
     allocatebytes: @nosuspend function(integer, integer): (uint8[?], any),
     freebytes: @nosuspend function(borrows owner: any): nil,
     finalizer: function(close: @nosuspend function(): nil): any
 }
-local fill = physical.fill as @nosuspend function(borrows pointer: any, integer, integer): nil
+local fill = runtime.storage.fill as @nosuspend function(borrows pointer: any, integer, integer): nil
 local readBytes = rawget(
-    spans as table,
+    mem.span as table,
     "__arrayRead"
 ) as function(borrows anchor: any, any, integer): span.Span<uint8> borrows (anchor)
 local writeBytes = rawget(
-    spans as table,
+    mem.span as table,
     "__arrayWrite"
 ) as function(borrows anchor: any, any, integer): span.Writable<uint8> borrows (anchor)
 
@@ -41,7 +45,7 @@ local function validate(count: integer, alignment: integer): nil
     end
 end
 
-local record SystemBlock is contract.Block
+local record SystemBlock is allocatorcontract.Block
     @readonly size: integer
     @readonly alignment: integer
     _owner: any
@@ -69,7 +73,7 @@ function SystemBlock.close(takes self): nil
     end
 end
 
-local record System is contract.Allocator
+local record System is allocatorcontract.Allocator
 end
 
 function System.allocate(self, count: integer, alignment: integer): Block
@@ -118,7 +122,7 @@ local function pagePointer(page: Page, offset: integer): any
     end
 end
 
-local record ArenaBlock is contract.Block
+local record ArenaBlock is allocatorcontract.Block
     @readonly size: integer
     @readonly alignment: integer
     _state: ArenaState
@@ -145,7 +149,7 @@ function ArenaBlock.close(takes self): nil
         local state = self._state
         state.leased = state.leased - 1
         if state.closed and state.leased == 0 then
-            pages.release(state)
+            allocatorpages.release(state)
         end
     end
 end
@@ -166,7 +170,7 @@ local function pageFor(state: ArenaState, count: integer, alignment: integer): (
     end
 end
 
-export record Arena is contract.Allocator
+export record Arena is allocatorcontract.Allocator
     @readonly _state: ArenaState
     @readonly _backing: Allocator
     @readonly _pageSize: integer
@@ -189,7 +193,7 @@ function Arena.allocate(self, count: integer, alignment: integer): Block
                 backing:close()
                 error("nupp: arena backing returned an incompatible block", 2)
             end
-            page = pages.Page(
+            page = allocatorpages.Page(
                 capacity = capacity,
                 alignment = backing.alignment,
                 used = 0,
@@ -228,7 +232,7 @@ end
 
 function Arena.close(self): nil
     @nosuspend do
-        pages.release(self._state, true)
+        allocatorpages.release(self._state, true)
     end
 end
 
@@ -238,9 +242,9 @@ export function arena(pageSize: integer?, allocator: Allocator?): Arena
     if capacity == 0 then
         error("nupp: byte arena page size must be positive", 2)
     end
-    local state = pages.ArenaState(pages = {}, leased = 0, closed = false)
+    local state = allocatorpages.ArenaState(pages = {}, leased = 0, closed = false)
     local close: @nosuspend function(): nil = function(): nil
-        pages.release(state, true)
+        allocatorpages.release(state, true)
     end
 
     return Arena(
@@ -251,7 +255,7 @@ export function arena(pageSize: integer?, allocator: Allocator?): Arena
     )
 end
 
-local record RequestLimit is contract.Allocator
+local record RequestLimit is allocatorcontract.Allocator
     @readonly _backing: Allocator
     @readonly _maximum: integer
 end

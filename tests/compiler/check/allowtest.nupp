@@ -78,7 +78,7 @@ end
 local lintFixtures = {
     NUPP2120 = {
         reports = "return lints.get(\"NUPP2107\")",
-        quiet = source("local lints = require(\"nupp.compiler.lints\")", "return lints.get(\"NUPP2107\")"),
+        quiet = source("import nupp.compiler.lints", "return lints.get(\"NUPP2107\")"),
     },
     NUPP2107 = {
         reports = COLOR .. "\n" .. CHAIN,
@@ -184,7 +184,7 @@ local lintFixtures = {
     },
     NUPP2519 = {
         reports = source(
-            "const arena = require(\"nupp.runtime.vm.arena\")",
+            "import nupp.runtime.vm.arena",
             "local function work(): uint64",
             "   do local stack = arena.openGrowable(4096) ;",
             "      do local scratch = arena.openGrowable(4096) ;",
@@ -195,7 +195,7 @@ local lintFixtures = {
             "return work"
         ),
         quiet = source(
-            "const arena = require(\"nupp.runtime.vm.arena\")",
+            "import nupp.runtime.vm.arena",
             "local function work(): uint64",
             "   do local stack = arena.openGrowable(4096) ;",
             "      do local scratch = arena.open(4096) ;",
@@ -227,10 +227,7 @@ local lintFixtures = {
     },
     -- `sweep` is a module of this project that exports and that the compiler does
     -- not carry, so a path to it is the file's own dependency.
-    NUPP2520 = {
-        reports = "return sweep.rate({})",
-        quiet = source("const sweep = require(\"sweep\")", "return sweep.rate({})"),
-    },
+    NUPP2520 = {reports = "return sweep.rate({})", quiet = source("import sweep", "return sweep.rate({})"),},
     NUPP2521 = {
         reports = source(
             "local function f(enabled: boolean?): boolean",
@@ -242,25 +239,17 @@ local lintFixtures = {
     },
     NUPP2522 = {
         reports = source(
-            [[local snapshot = require("nupp.snapshot")]],
+            [[import nupp.snapshot]],
             [[return snapshot.save({}, {policies = {{shape = "Cache", transient = {"scratch"}}}})]]
         ),
         quiet = source(
-            [[local snapshot = require("nupp.snapshot")]],
+            [[import nupp.snapshot]],
             [[return snapshot.save({}, {policies = {{shape = "Cache"}}})]]
         ),
     },
     NUPP2523 = {
-        reports = source(
-            "const harness = require(\"harness\")",
-            "const parent = harness.parent",
-            "return parent(\"a/b\")"
-        ),
-        quiet = source(
-            "const harness = require(\"harness\")",
-            "const directory = harness.parent",
-            "return directory(\"a/b\")"
-        ),
+        reports = source("import harness", "const parent = harness.parent", "return parent(\"a/b\")"),
+        quiet = source("import harness", "const directory = harness.parent", "return directory(\"a/b\")"),
     },
 }
 

@@ -196,8 +196,8 @@ end
 function suite.aHelperThatStartsAProcessCountsForWhatRequiresIt(): nil
     local helpers = startingHelpers({
         ["helpers.shell"] = "local pipe = " .. DIRECT[1] .. "(command)\n",
-        ["helpers.wrapper"] = "local shell = require(\"helpers.shell\")\n",
-        ["tools.harness"] = "local w = require(\"helpers.wrapper\")\n",
+        ["helpers.wrapper"] = "import helpers.shell\n",
+        ["tools.harness"] = "import helpers.wrapper\n",
         ["helpers.importer"] = "import helpers.shell\n",
         ["helpers.paths"] = "-- " .. DIRECT[1] .. " is only named here\nreturn {}\n",
     })
@@ -206,7 +206,7 @@ function suite.aHelperThatStartsAProcessCountsForWhatRequiresIt(): nil
     assert(helpers["tools.harness"], "a module outside tests/helpers counts as a helper does")
     assert(not helpers["helpers.paths"], "a comment is not a process start")
     assert(
-        starts("local w = require(\"helpers.wrapper\")\n" .. DIRECT[2] .. "(\"true\")\n", helpers) == 2,
+        starts("import helpers.wrapper\n" .. DIRECT[2] .. "(\"true\")\n", helpers) == 2,
         "both starts count"
     )
     assert(starts("check(\"" .. DIRECT[1] .. "('true')\")\n", helpers) == 0, "a call a string spells is not one")

@@ -83,7 +83,7 @@ function M.cliWatchCommitsAndKeepsTheLastGoodGeneration(): nil
                 "main.nupp"
             ] = table.concat(
                 {
-                    "local watched = require(\"watched\")",
+                    "import watched",
                     "local write = require(\"writer\")",
                     "debug.reload.poll()",
                     "print(watched.value())",
@@ -177,8 +177,8 @@ export function value(): integer return %d end
     end
 
     local program = [[
-const watched = require("watched")
-const snapshot = require("nupp.snapshot")
+import watched
+import nupp.snapshot
 const write = require("writer")
 local graph = {value = watched.value}
 local before = watched.make(4)
@@ -229,7 +229,7 @@ function M.cliWorkersUseTheLoadedSourceGeneration(): nil
     local function generation(offset: any)
         return (
             [[
-const dependency = require("dependency")
+import dependency
 export function value(base: integer): integer
     return base + dependency.value() + %s
 end
@@ -245,7 +245,7 @@ end
     end
 
     local work = [[
-const watched = require("watched")
+import watched
 do local scope = coroutine.scope(1) ;
     print(scope:work(10, watched.value):await())
 end
@@ -361,7 +361,7 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement(): nil
                 table.concat(
                     {
                         "cdef function hot_native_value(): int32 from \"mini\"",
-                        "local replace = require(\"replace\")",
+                        "import replace",
                         "debug.reload.poll()",
                         "print(hot_native_value())",
                         ("replace(%q, %q)"):format(replacement, current),

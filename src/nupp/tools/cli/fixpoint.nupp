@@ -18,14 +18,15 @@ import nupp.tools.build.project
 import nupp.tools.cli.error
 import serde.json
 import nupp.tools.vm.packaging
+import nupp.tools.cli.report
 
 local usageError = error.forCommand("fixpoint")
 
 local REPORT_SCHEMA = {
     type = "object",
     properties = {
-        ok = require("nupp.tools.cli.report").OK,
-        diagnostics = require("nupp.tools.cli.report").DIAGNOSTICS,
+        ok = report.OK,
+        diagnostics = report.DIAGNOSTICS,
         kind = {
             type = "string",
             enum = {"compiler", "binary"},
@@ -42,12 +43,12 @@ local REPORT_SCHEMA = {
 }
 
 -- Says why the run stopped, on stderr unless the report carries it.
-local function report(asJson: boolean, code: string, message: string): any
+local function reported(asJson: boolean, code: string, message: string): any
     if not asJson then
         io.stderr:write(message, "\n")
     end
 
-    return require("nupp.tools.cli.report").runDiagnostic(code, message)
+    return report.runDiagnostic(code, message)
 end
 
 -- `nupp fixpoint --runtime core`: three stages, the last two built by the
@@ -71,7 +72,7 @@ local function coreFixpoint(
 
     local function fail(reason: string): integer
         result.reason = reason
-        diagnostics[#diagnostics + 1] = report(asJson, "NUPP0004", "nupp: core fixpoint failed: " .. reason)
+        diagnostics[#diagnostics + 1] = reported(asJson, "NUPP0004", "nupp: core fixpoint failed: " .. reason)
 
         return 1
     end
@@ -173,16 +174,15 @@ local function run(options: any): integer
     if values.binary then
         code = project.binaryFixpoint(".", {result = asJson and result or nil, diagnostics = collected})
     elseif config == nil then
-        diagnostics[#diagnostics + 1] = report(asJson, "NUPP0002", tostring(manifestErr))
+        diagnostics[#diagnostics + 1] = reported(asJson, "NUPP0002", tostring(manifestErr))
         code = 1
     elseif config.selfHost == nil then
-        diagnostics[#diagnostics + 1] = report(asJson, "NUPP0003", "nupp: this project declares no selfHost compiler")
+        diagnostics[#diagnostics + 1] = reported(asJson, "NUPP0003", "nupp: this project declares no selfHost compiler")
         code = 1
     else
         code = coreFixpoint(values, config, asJson, result, diagnostics)
     end
     if asJson then
-        local report = require("nupp.tools.cli.report")
         result.ok = code == 0
         result.kind = values.binary and "binary" or "compiler"
         result.diagnostics = report.diagnosticValues(diagnostics)

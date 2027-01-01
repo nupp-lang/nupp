@@ -377,8 +377,8 @@ function M.filesystemNamesAreOsPathsEverywhere(): nil
     assertClean(
         table.concat(
             {
-                "const http = require(\"io.http\")",
-                "const net = require(\"io.net\")",
+                "import io.http",
+                "import io.net",
                 "const paths = require(\"io\")",
                 "const process = require(\"io\")",
                 "local function send(where: os.Path): nil",
@@ -404,7 +404,7 @@ function M.optionBagsArePlainTables(): nil
     assertClean(
         table.concat(
             {
-                "const http = require(\"io.http\")",
+                "import io.http",
                 "local options: http.Options = {timeoutms = 5000, maxconnections = 2}",
                 "do local client = http.Client.create(options) end",
                 "do local client = http.Client.create({useragent = \"nupp/1\"}) end",
@@ -413,15 +413,15 @@ function M.optionBagsArePlainTables(): nil
         )
     )
     assert.eq(
-        (diagsOf(table.concat({"const http = require(\"io.http\")", "local options = http.Options()",}, "\n"))),
+        (diagsOf(table.concat({"import io.http", "local options = http.Options()",}, "\n"))),
         "NUPP2004:2",
         "http.Options is not a record to construct"
     )
     assertClean(
         table.concat(
             {
-                "const net = require(\"io.net\")",
-                "const tls = require(\"io.net.tls\")",
+                "import io.net",
+                "import io.net.tls",
                 "local stream = assert(net.connect({host = \"example.com\", port = 443}))",
                 "local session = tls.tlsclient(stream)",
                 "print(session)",

@@ -117,8 +117,8 @@ end
 -- are its own, so the rules the checker keeps for the library's don't hold for them.
 function M.aProgramsOwnTypeIsNotTheLibrarys(): nil
     local source = [[
-local region = require("region")
-local simd = require("simd")
+import region
+import simd
 export record Enemy
     hp: integer
 end
@@ -177,13 +177,13 @@ end
 -- the program's module publishes from the library's is still the library's.
 function M.aProgramsOwnFunctionIsNotTheLibrarys(): nil
     local source = [[
-local assert = require("assert")
-local handles = require("own")
+import assert
+import own
 local {range} = require("bytes.span")
 export function count(value: integer?): integer
     assert.that(value)
-    handles.drop(3)
-    handles.drop(3)
+    own.drop(3)
+    own.drop(3)
     return range(1, 2)
 end
 ]]
@@ -257,7 +257,7 @@ function M.aProgramsOwnFunctionInACycleIsNotTheLibrarys(): nil
             [
                 "src/own.nupp"
             ] = [[
-local middle = require("middle")
+import middle
 export function first(): integer
     return middle.second()
 end
@@ -268,13 +268,13 @@ end
             [
                 "src/middle.nupp"
             ] = [[
-local own = require("own")
+import own
 export function second(): integer
     local count = 3
     return own.drop(count) + own.drop(count)
 end
 ]],
-            ["src/main.nupp"] = "local own = require(\"own\")\nexport const COUNT = own.first() + own.drop(1)\n",
+            ["src/main.nupp"] = "import own\nexport const COUNT = own.first() + own.drop(1)\n",
         },
         function(errors, env)
             assert.eq(errors, "", errors)
@@ -302,7 +302,7 @@ end
             [
                 "src/main.nupp"
             ] = [[
-local own = require("own")
+import own
 export function size(count: own.Count): integer
     local handle = own.Handle(size = count)
     return handle.size + own.Handle(size = 1).size
@@ -328,10 +328,10 @@ function M.aProgramsOwnTableOfFunctionsIsNotTheLibrarys(): nil
         files[
             "src/main.nupp"
         ] = [[
-local handles = require("own")
+import own
 export function twice(count: integer): nil
-    handles.drop(count)
-    handles.drop(count)
+    own.drop(count)
+    own.drop(count)
 end
 ]]
         inProject(files, function(errors, env)
@@ -392,10 +392,10 @@ function M.aManifestIsNotAModuleOfTheProgram(): nil
         files[
             "src/main.nupp"
         ] = [[
-local spans = require("bytes.span")
+import bytes.span
 
 export function filled(text: string): boolean
-    return #spans.fromstring(text) > 0
+    return #span.fromstring(text) > 0
 end
 ]]
         local dir = projects.create(files)

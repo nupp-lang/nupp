@@ -22,7 +22,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/main.nupp"
         ] = [[
-const http = require("io.http")
+import io.http
 
 do local client = http.Client.create() ;
     print("mixed native provider")
