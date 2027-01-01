@@ -177,7 +177,7 @@ local function identity(
     local parts: {
         string
     } = {
-        d.structured and "edition2-loop-v7" or "edition2-i64-frame-v9",
+        d.structured and "edition2-loop-v8" or "edition2-i64-frame-v9",
         target,
         tostring(share),
         tostring(flags),
@@ -295,7 +295,14 @@ local function needsProofs(d: source.Declaration): boolean
         return true
     end
     for _, a in ipairs(d.actions) do
-        if a.kind == "list" or a.kind == "arrayCall" or a.kind == "assert" or a.unpack or a.byteCall or a.byteView then
+        if a.kind == "list"
+            or a.kind == "arrayCall"
+            or a.kind == "assert"
+            or a.kind == "while" and not d.suspended
+            or a.unpack
+            or a.byteCall
+            or a.byteView
+        then
             return true
         end
     end
