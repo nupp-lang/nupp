@@ -6,6 +6,7 @@ import compiler.edit.modules
 import compiler.edit.selectionorder
 import compiler.edit.source
 import compiler.edit.tokenarena
+import compiler.edit.workspace
 import tests.helpers.conformance
 import assert
 
@@ -150,6 +151,23 @@ conformance.case(
         assert.eq(table.concat(selectionorder.distribute({1, 1, 1}, 2), ","), "0,1,0")
     end
 )
+
+conformance.case("incremental-compiler#reusing-a-live-front-end", "a second target reuses source units", function(): nil
+    local files: modules.Sources = {main = "export function run(x: i64): i64 return x end"}
+    local first = workspace.open("main", "arm64", 1)
+    local arm = assert(workspace.refresh(first, files))
+    local child = workspace.fork(first, "x86_64", 1)
+    local other = assert(workspace.refresh(child, files))
+    assert(child.units.main == first.units.main and #child.parsed == 0 and #child.bound == 0)
+    assert(other.target == "x86_64" and arm.target == "arm64" and other.entries[1].code ~= arm.entries[1].code)
+end)
+
+conformance.case("incremental-compiler#cold-name-lookup", "word collisions preserve first use", function(): nil
+    local a = tokenarena.new("else emit else emit")
+    tokenarena.read(a, 5)
+    assert.eq(table.concat(a.rows.nameIds, ","), "1,2,1,2,0")
+    assert(a.values[1] == "else" and a.values[2] == "emit")
+end)
 
 conformance.case(
     "incremental-compiler#first-workload",
