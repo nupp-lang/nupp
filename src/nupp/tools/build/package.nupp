@@ -25,6 +25,7 @@ import nupp.compiler.project.incremental
 import nupp.tools.build.cache.{ModuleRecord}
 import nupp.tools.build.manifest.{Config, Resource, Target}
 import nupp.core.guestprogramproducer
+import nupp.compiler.project.libraries
 
 local normalize, join = fs.normalize, fs.join
 local dirname, basename = fs.dirname, fs.basename
@@ -358,7 +359,7 @@ end
 -- bundle that names them, so a library the program never binds is never in
 -- its package.
 local function bindingOwnedFiles(): {[string]: boolean}
-    local librariesValue: any = require("nupp.compiler.project.libraries")
+    local librariesValue: any = libraries
     local owned: {[string]: boolean} = {}
 
     local function excludeLibrary(name: string): nil

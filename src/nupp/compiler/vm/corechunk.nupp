@@ -33,10 +33,11 @@ import nupp.compiler.vm.recordcallables
 import nupp.compiler.fs
 import nupp.compiler.hash
 import nupp.compiler.builtinextensions
+import nupp.compiler.check
 
 const {lineAndColumn} = diagnosticsource
 local types = require("nupp.compiler.types")
-local checker: any = require("nupp.compiler.check")
+local checker: any = check
 local environment: any = require("nupp.compiler.project.env")
 local program = programgraph
 local executable = coregraphexecutable

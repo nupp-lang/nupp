@@ -29,11 +29,12 @@ import nupp.compiler.comptime.materialize.providers
 import nupp.compiler.comptime.materialize.ir
 import nupp.compiler.check.state
 import nupp.compiler.check.mutation
+import nupp.compiler.check.index
 
 -- Named by its whole path: the folder's own module is not loaded for it.
 const checkState = state
 const checkMutation = mutation
-const checkIndex = require("nupp.compiler.check.index")
+const checkIndex = index
 const checkCallexpr = require("nupp.compiler.check.callexpr")
 
 local callexpr = checkCallexpr as {install: function(checkState.Checker): checkState.ExprHandlers}

@@ -23,6 +23,9 @@ import nupp.tools.internal.sortedjson
 import nupp.tools.doc.markdownhost
 import nupp.tools.build.manifest
 import nupp.tools.doc.html
+import nupp.tools.doc.api
+import nupp.tools.doc.page
+import nupp.tools.doc.home
 
 local diagnosticMod = diagnostic
 const {type LexError} = lexer
@@ -46,11 +49,11 @@ local highlightMod = require("nupp.tools.doc.internal.highlight")
 local htmlMod = html
 local assetsMod = assets
 local urlsMod = urls
-local apiMod = require("nupp.tools.doc.api")
-local pageMod = require("nupp.tools.doc.page")
+local apiMod = api
+local pageMod = page
 local collectionMod = collection
 local sweepMod = sweep
-local homeMod = require("nupp.tools.doc.home")
+local homeMod = home
 local frontmatterMod = frontmatter
 local diagnosticsMod = require("nupp.tools.doc.diagnostics")
 local stdlibMod = require("nupp.tools.doc.stdlib")

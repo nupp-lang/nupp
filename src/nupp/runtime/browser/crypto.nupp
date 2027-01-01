@@ -18,8 +18,9 @@ provider instance is copied into a child Lua state.
 ]]
 import nupp.runtime.contracts
 import nupp.runtime.browser.response
+import bytes
 
-local byteapi = require("bytes")
+local byteapi = bytes
 
 local function invalid(kind: string): never
     error("nupp: browser crypto returned invalid " .. kind, 3)

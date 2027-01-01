@@ -13,8 +13,9 @@ import sqlite.internal.contracts
 import nupp.runtime.filetransfers
 import nupp.runtime.restorepolicies
 import nupp.runtime.core.sqlitecodec
+import nupp.digest.digest
 
-const digests = require("nupp.digest.digest")
+const digests = digest
 
 -- A failure the codec answered for a statement, raised.
 local function statementFailure(borrows statement: sqlitecodec.Statement, status: int32, sql: string): never

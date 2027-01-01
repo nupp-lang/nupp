@@ -10,8 +10,9 @@ import nupp.core.lowering.own.typed
 import nupp.core.ir.module
 import nupp.core.lowering.own.typed.state.{Layout}
 import nupp.core.lowering.own.typed.shapes.{Table}
+import nupp.core.ir.layout
 
-const layouts = require("nupp.core.ir.layout")
+const layouts = layout
 
 --- One of the module's constants, by its kind and what names it (`Layout.constantAt`).
 export type Constant = {

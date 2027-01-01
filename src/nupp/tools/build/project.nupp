@@ -24,6 +24,8 @@ import nupp.tools.build.generators
 import nupp.tools.build.checkstate
 import nupp.tools.build.workspaceinterfaces
 import nupp.compiler.stable
+import nupp.compiler.project.libraries
+import nupp.compiler.diagnostics
 
 const {type Stats} = require("nupp.tools.build.modules")
 const {type Inc} = incremental
@@ -32,7 +34,7 @@ const {type Failure as ProjectFailure, type Graph as ProjectGraph} = projectgrap
 local tasks = require("nupp.tools.build.tasks")
 local modules = require("nupp.tools.build.modules")
 local buildPlatform = require("nupp.tools.build.platform")
-local libraryConfig = require("nupp.compiler.project.libraries")
+local libraryConfig = libraries
 local materializeObserve = observe
 local progressMod = require("nupp.tools.build.progress")
 
@@ -574,7 +576,7 @@ local function buildOne(
                     if opts.diagnostics then
                         opts.diagnostics[#opts.diagnostics + 1] = diagnostic
                     else
-                        require("nupp.compiler.diagnostics").report({diagnostic})
+                        diagnostics.report({diagnostic})
                     end
                 end
                 if package.config:sub(1, 1) ~= "\\" then

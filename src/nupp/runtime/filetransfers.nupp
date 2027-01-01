@@ -5,8 +5,9 @@ import nupp.runtime.filecalls
 import nupp.runtime.filesystemfd
 import nupp.runtime.filesystemerror
 import nupp.runtime.provider.coretemporary
+import nupp.digest.digest
 
-const digests = require("nupp.digest.digest")
+const digests = digest
 
 const READ_BYTES = 65536
 const MAX_EXACT_INTEGER = 9007199254740991

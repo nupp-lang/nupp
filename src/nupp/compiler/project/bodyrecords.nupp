@@ -13,8 +13,9 @@ import nupp.internal.metatable
 import nupp.compiler.project.query
 import nupp.compiler.stable
 import nupp.compiler.project.views
+import nupp.compiler.project.store
 
-local storeMod = require("nupp.compiler.project.store")
+local storeMod = store
 
 -- One file's records, with what the end of its check read, which no one function did.
 local type File = {

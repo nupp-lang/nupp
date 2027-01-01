@@ -10,6 +10,7 @@ import nupp.compiler.stable
 import nupp.compiler.project.checkinputs
 import nupp.compiler.syntax.lexer
 import nupp.compiler.types.generics
+import nupp.compiler.types
 
 const assert2 = require("assert")
 
@@ -1050,7 +1051,7 @@ export function literalRaise(fn: any, callsite: any): any
     )
     local literal = lexer.stringValue(token.text)
     local checked = held.occurrences[argument].inferredType
-    local typesValue = require("nupp.compiler.types")
+    local typesValue = types
     need(
         literal ~= nil
         and checked
@@ -1109,7 +1110,7 @@ local function externalDeclaration(fn: any, callsite: any, moduleName: string, f
     end
     need(member and memberDefinition == definition, label .. " checked member identity differs")
     local resolved = generics.specializeSelf(record, member, record)
-    local typesValue = require("nupp.compiler.types")
+    local typesValue = types
     -- Imported dot members retain resolvedType before the checker applies its
     -- interned sendable callable view. Both identities must still agree.
     need(
