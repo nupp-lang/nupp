@@ -5,8 +5,8 @@ import compiler.edit.bitwise
 import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.ir
+import compiler.edit.storage
 import compiler.edit.task
-import compiler.edit.seedbytes
 import compiler.edit.utf8scan
 
 local type Graph = control.Graph
@@ -262,7 +262,7 @@ local function interpret(
                 if #input > 0xffffffff then
                     return 0, 1, false, 0
                 end
-                local hash = bytes.digest("sha256"):compute(seedbytes.copy(input))
+                local hash = bytes.digest("sha256"):compute(storage.pack(input))
                 local octets: {integer} = {}
                 for j = 1, 32 do
                     octets[j] = assert(hash:byte(j))
@@ -763,7 +763,7 @@ export function evaluateSlice(
         return nil, site
     end
     assert(#published == 1 and #published[1] == length)
-    local text = seedbytes.copy(published[1])
+    local text = storage.pack(published[1])
     assert(utf8scan.invalidOffset(text) == #text, "invalid UTF-8 result")
 
     return text, 0

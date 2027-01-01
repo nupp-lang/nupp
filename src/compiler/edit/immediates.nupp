@@ -1,8 +1,6 @@
 -- Encode an integer register load in the target's instruction byte order.
 import compiler.edit.fieldwriter
-import compiler.edit.seedbytes
-
-const bytes = seedbytes.copy
+import compiler.edit.storage
 
 export function arm(reg: integer, n: integer): string
     local output: {integer} = {}
@@ -37,7 +35,7 @@ export function arm(reg: integer, n: integer): string
         i += 1
     end
 
-    return bytes(output)
+    return storage.pack(output)
 end
 
 export function x64(reg: integer, n: integer): string
@@ -75,5 +73,5 @@ export function x64(reg: integer, n: integer): string
         local _high = fieldwriter.append(output, high)
     end
 
-    return bytes(output)
+    return storage.pack(output)
 end

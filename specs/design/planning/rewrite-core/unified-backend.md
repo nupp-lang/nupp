@@ -1858,9 +1858,25 @@ before the shared-result wrappers were added.
 
 The [field encoders](../../../../src/compiler/edit/packedfields.nupp)
 emit the low 32 bits, all 64 bits, or a sequence of 32-bit fields in
-little-endian order. The encoder starts with an empty local byte array.
-At the final conversion to bytes it transfers the allocation. A borrowed
-byte array still needs a copy because its owner can mutate it later.
+little-endian order. The encoders, [padding](#padding-binary-output)
+and [immediate encoders](#emitting-a-load-for-the-next-image) all
+end with `return storage.pack(output)`. Capture preserves that call and
+its import. Only [storage](../../../../src/compiler/edit/storage.nupp)
+binds the seed byte packer.
+
+The binder checks that the callee takes one `Array<u8>` and does
+nothing except convert that input to `bytes`. It can then replace
+the call with the conversion. The encoder transfers its initially
+empty local buffer at the return. A borrowed array still needs a copy
+because its owner can mutate it later.
+
+The conversion is part of the module's public contract. A body edit
+can revoke it even when the signature stays the same. The [edit
+test](../../../../tests/compiler/ir/paddingcases.nupp) changes the
+callee to return a different buffer. The new definition compiles
+alone. Rebinding the caller rejects the edit and leaves the previous
+revision available.
+
 The [driver](../../../../bench/first-edit/packedfields.nupp) checks the
 first byte and later offsets in signed executables. The evaluator
 compares every byte, including zeros and values above 127.
@@ -2365,11 +2381,11 @@ emits the same load. The seed still selects the other functions, links
 both images and signs them. An independent bootstrap must do all of
 those jobs itself.
 
-The two encoders and their three dependencies total 2,108 bytes on
-ARM64 and 2,374 bytes on x64. Adding the executable leaf brings the
-totals to 2,128 and 2,385 bytes. With one worker, refreshing the five
-functions in a fresh workspace took a median 30.9 ms for ARM64 and
-24.3 ms for x64 over five runs after warmup.
+The two encoders and their four dependencies total 2,344 bytes on
+ARM64 and 2,618 bytes on x64. These totals include the standalone
+`storage.pack` body, 236 and 244 bytes respectively. Each encoder
+transfers its local buffer without calling that body. Adding the
+executable leaf brings the totals to 2,364 and 2,629 bytes.
 
 | Time to encode a load | ARM64 | x64 under Rosetta |
 | --- | ---: | ---: |
@@ -2383,11 +2399,12 @@ byte buffer, reports the length and first byte, and releases storage.
 The timing measures the encoder. Executing the load itself is a
 different operation.
 
-The editor and linker census now
-accepts 50 of 110 module roots after capture, including seven roots
-with no machine code. It counts 117 distinct function variants. Only
-the keyword root compiles unchanged. The 680 named functions in the
-original source are a different count from the compiled variants.
+With the shared byte constructor, the editor and linker census accepts
+51 of 113 module roots after capture, including seven roots with no
+machine code. Only the keyword root compiles unchanged. Three roots
+now include `storage.pack` in their dependencies. The census counts
+121 distinct function variants across the accepted roots. The original
+source contains 710 named functions.
 
 ## Evidence from the loop
 
