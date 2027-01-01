@@ -597,7 +597,7 @@ local function buffers(text: string, packed: boolean, exception: string?, binary
             and (tokenText(items, i - 1) == "(" or tokenText(items, i - 3) == "local")
         then
             replace(i, "bytes")
-        elseif name == "string" and tokenText(items, i - 1) == ":" then
+        elseif name == "string" and tokenText(items, i - 1) == ":" and tokenText(items, i - 2) ~= ")" then
             replace(i, "Span<u8>")
         elseif name == "{" and matches({"{", "integer", "}"}) then
             local bytes = byteArray(tokenText(items, i - 2))
@@ -721,6 +721,10 @@ export function read(path: string): string
         local result, signatures = unbound:gsub("%): string", "): bytes")
         assert(signatures == 1)
         return buffers(result, true, nil)
+    elseif path == "compiler.edit.fileruntime" then
+        local encoded, signatures = text:gsub("(function entry%b()): string", "%1: bytes")
+        assert(signatures == 1)
+        return buffers(encoded, true, nil)
     elseif BYTE_RESULTS[path] then
         -- Only the constructor bridges the seed's unvalidated string type.
         -- Its clients retain their imports and calls.

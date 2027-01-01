@@ -6,6 +6,7 @@ import compiler.edit.arrayruntime
 import compiler.edit.resumecode
 import compiler.edit.digestruntime
 import compiler.edit.fileruntime
+import compiler.edit.sourcefileruntime
 import compiler.edit.machinput
 import compiler.edit.padding
 import compiler.edit.packedfields
@@ -991,12 +992,14 @@ export function object(
         end
     end
     if fileRead then
-        local stub, relocations, names = fileruntime.prefix(target)
+        local arch: integer = arm and 1 or 0
+        local stub = arm and sourcefileruntime.arm(frame.ARRAY_RESULT) or sourcefileruntime.x64(frame.ARRAY_RESULT)
         if not digest then
             stub = fill(stub, arrayabi.PUSH - arrayabi.FILE_READ)
         end
         local symbols: {integer} = {}
-        for i, name in ipairs(names) do
+        for i = 1, fileruntime.PREFIX_CALLS do
+            local name = fileruntime.name(i)
             local symbol = #imports + 1
             for j, prior in ipairs(imports) do
                 if prior == name then
@@ -1009,8 +1012,9 @@ export function object(
         for _, call in ipairs(calls) do
             call.at += #stub
         end
-        for _, call in ipairs(relocations) do
-            calls[#calls + 1] = {at = call.at, symbol = symbols[call.symbol]}
+        for row = 0, fileruntime.PREFIX_CALLS - 1 do
+            local at, symbol = fileruntime.prefixCall(arch, row)
+            calls[#calls + 1] = {at = at, symbol = symbols[symbol]}
         end
         prefix = stub .. prefix
     end

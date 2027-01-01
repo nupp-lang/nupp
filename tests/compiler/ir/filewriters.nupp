@@ -17,17 +17,21 @@ export const MODE: integer = 438
 -- Pin every byte of the original unlinked providers, including the
 -- external call fields and the read prefix's trailing zero padding.
 export function reader(target: native.Target): string
-    local code, calls = fileruntime.prefix(target)
-    local raw, entries = fileruntime.entry(target)
     local arm = target == "arm64"
+    local arch: integer = arm and 1 or 0
+    local code = arm and sourcefileruntime.arm(frame.ARRAY_RESULT) or sourcefileruntime.x64(frame.ARRAY_RESULT)
+    local raw = fileruntime.entry(arch)
     local start = arm and 216 or 218
     assert(#code == 768 and code:sub(start + 1, start + #raw) == raw)
-    assert(#calls == 6)
-    for i, call in ipairs(entries) do
-        assert(calls[i].symbol == call.symbol and calls[i].at == start + call.at)
+    for row = 0, fileruntime.ENTRY_CALLS - 1 do
+        local at, id = fileruntime.entryCall(arch, row)
+        local offset, symbol = fileruntime.prefixCall(arch, row)
+        assert(id == symbol and offset == at + start)
     end
-    assert(calls[5].symbol == 6 and calls[5].at == (arm and 160 or 166))
-    assert(calls[6].symbol == 5 and calls[6].at == (arm and 88 or 85))
+    local free, released = fileruntime.prefixCall(arch, 4)
+    local alloc, allocated = fileruntime.prefixCall(arch, 5)
+    assert(released == 6 and free == (arm and 160 or 166))
+    assert(allocated == 5 and alloc == (arm and 88 or 85))
     local expected = arm and "9bd8113728ca711e11b29e6a82b4cd1d23d2324e404f06b986ea86d76b144d27"
         or "8c1ad234f8006ca0008f0cd2bf2a0839ae97d976278bcba24eff66d4338b9e76"
     assert(binary.digest(code) == instructiongraphs.decode(expected))

@@ -159,6 +159,12 @@ executable from the emitted jump. It also compares each 64-byte
 window of the native array, digest, file reader and publisher
 routines with the original instruction fixtures. The encoder and [digest](digestcases.nupp)
 drivers check both external relocations in each installed stub.
+The [file reader driver](fileread.nupp) captures the standalone reader
+in overlapping 64-byte windows. It links those bytes with the relocation
+pairs and UTF-8 names returned by the native writer, then runs the file
+fixtures through the result. It also checks the span adapter's six
+relocations.
+
 The encoder driver checks the 312-byte Mach-O header and relocation
 and symbol rows separately, then all 473 bytes of the complete object.
 It lends the writer the unmodified text span and a separate word
