@@ -34,6 +34,7 @@ import nupp.tools.test.report
 import nupp.tools.test
 import nupp.tools.test.options.{Options}
 import nupp.tools.test.suites.{Suite}
+import nupp.internal.loading
 
 -- The exit statuses: every case passed, one did not, and a refused command line.
 const PASSED = 0
@@ -150,7 +151,7 @@ end
 -- them.
 local function begin(root: string, chosen: Options): Run
     local role = readRole(chosen)
-    require("nupp.runtime.standardos")
+    loading.image("nupp.runtime.standardos")
     shell.install()
     tempnames.install()
     json.preload()

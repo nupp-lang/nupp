@@ -13,13 +13,14 @@ import nupp.compiler.vm.graphcalls
 import nupp.compiler.coverage
 import nupp.core.projectbundlecache
 import nupp.core.lowering.{Output}
+import nupp.internal.loading
 
-require("nupp.compiler.hostservices")
-require("nupp.compiler.syntax.parser")
-require("nupp.compiler.check")
-require("nupp.compiler.project.env")
-require("nupp.compiler.vm.programgraph")
-require("nupp.compiler.vm.taggedprofile")
+loading.image("nupp.compiler.hostservices")
+loading.image("nupp.compiler.syntax.parser")
+loading.image("nupp.compiler.check")
+loading.image("nupp.compiler.project.env")
+loading.image("nupp.compiler.vm.programgraph")
+loading.image("nupp.compiler.vm.taggedprofile")
 
 local backend = assert(list.find("aarch64"), "this build has no arm64 backend")
 local guest = assert(backend.guest)

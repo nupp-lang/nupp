@@ -27,8 +27,8 @@ import nupp.runtime.luaload
 import nupp.internal.loading
 
 -- Loaded for what they install.
-local _os = require("nupp.runtime.luaos")
-local _coroutine = require("nupp.runtime.luacoroutine")
+loading.image("nupp.runtime.luaos")
+loading.image("nupp.runtime.luacoroutine")
 
 -- Loaded with this module. A game that reached one first would load it inside
 -- its own coroutine, and a checkpoint could then find it half made; and a

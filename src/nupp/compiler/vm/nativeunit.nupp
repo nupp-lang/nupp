@@ -11,6 +11,7 @@ import nupp.compiler.project.checkinputs
 import nupp.compiler.syntax.lexer
 import nupp.compiler.types.generics
 import nupp.compiler.types
+import nupp.internal.loading
 
 const assert2 = require("assert")
 
@@ -370,8 +371,8 @@ export function session(
     -- Lazy imports avoid native profile -> unit -> checker -> profile loading.
     local trivia = triviaarena
     trivia.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
-    require("nupp.compiler.project.projectconfig")
-    require("nupp.compiler.hash")
+    loading.image("nupp.compiler.project.projectconfig")
+    loading.image("nupp.compiler.hash")
     need(type(requested) == "table" and #requested > 0, "nonempty module batch required")
     local roots = {}
     for index, path in ipairs(include or {"src"}) do

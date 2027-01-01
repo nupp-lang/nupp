@@ -55,10 +55,11 @@ import nupp.compiler.project.incremental
 import nupp.runtime.chunkfiles
 import nupp.compiler.vm.corechunk
 import nupp.compiler.project.libraries
+import nupp.internal.loading
 
 local checker: any = check
 local environment: any = env
-require("nupp.compiler.hostservices")
+loading.image("nupp.compiler.hostservices")
 
 -- The provider a task scope's worker calls reach (nupp.runtime.scheduler).
 const WORKER_PROVIDER = "nupp.runtime.provider.workers"
@@ -1531,8 +1532,8 @@ local single = false
 export function checkedProject(root: string, libraryOnly: boolean?): any
     local directory = libraryOnly and root .. "/src" or root
     if sharedProjects[directory] == nil then
-        require("nupp.compiler.project.projectconfig")
-        require("nupp.compiler.hash")
+        loading.image("nupp.compiler.project.projectconfig")
+        loading.image("nupp.compiler.hash")
         local markdownSearch = {libraryOnly and root .. "/build/core-guests/lib" or "build/core-guests/lib"}
         local runtime = os.getenv("NUPP_CORE_RUNTIME")
         if runtime ~= nil then
