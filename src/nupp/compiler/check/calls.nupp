@@ -13,6 +13,7 @@ import nupp.compiler.syntax.lexer
 import nupp.compiler.types.relations
 import nupp.compiler.check.protocolmethods
 import nupp.compiler.check.protocolrewrite
+import nupp.compiler.check.privatenames
 import nupp.compiler.types.generics
 import nupp.compiler.syntax.cst
 import nupp.compiler.check.state
@@ -1847,15 +1848,15 @@ export function install(c: state.Checker): Ops
             local order = calleeT.fieldOrder or {}
             local declaration = (calleeT.origin or calleeT) as compiler.types.Nominal
             local privateFields = declaration.privateFields or {}
-            local outsidePrivate = declaration.moduleName ~= c.result.moduleName
+            local outsidePrivate = privatenames.outside(c, declaration)
             local sealedConstruction = outsidePrivate and next(privateFields) ~= nil
             if sealedConstruction then
                 c.diag(
                     "NUPP2209",
                     node,
-                    ("record %s has fields private to module %q"):format(calleeT.name, declaration.moduleName or "?"),
+                    ("record %s has fields private to the folder of module %q"):format(calleeT.name, declaration.moduleName or "?"),
                     nil,
-                    {help = "use a public constructor declared by that module"}
+                    {help = "use a public constructor declared in that folder"}
                 )
             end
             -- The owners this construction is rooted in: every borrow or rooted value

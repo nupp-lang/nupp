@@ -70,6 +70,20 @@ export function hidden(c: any, t: any, name: string, definition: any, node: any)
     return not sameModuleFolder(declaration.moduleName, c.result.moduleName), declaration
 end
 
+--- Whether the file being checked sits outside the folder of the module that
+--- declares `declaration`. Constructing a record sets every field, so a record
+--- with private fields is constructed only inside that folder.
+export function outside(c: any, declaration: any): boolean
+    local owner, here = declaration.moduleName, c.result.moduleName
+    if not sameModuleFolder(owner, here) then
+        return true
+    end
+    -- The file being checked is known, so a module that only sits beside the
+    -- folder, rather than being its `init`, is told apart here.
+    local beside = owner ~= nil and here ~= nil and owner ~= here and above(owner as string) == here
+    return beside and c.filename ~= nil and c.filename:gsub("\\", "/"):match("([^/]*)%.[^./]*$") ~= "init"
+end
+
 --- Reports a read, write or call of a private member from outside its folder, and
 --- answers whether it did.
 export function refuse(c: any, t: any, name: string, definition: any, at: any, node: any): boolean

@@ -95,4 +95,15 @@ function M.aModuleBesideAFolderOfItsNameIsAnotherFolder(): nil
     assert.contains(errors, "NUPP2209")
 end
 
+function M.aRecordWithPrivateFieldsIsBuiltOnlyInItsFolder(): nil
+    local errors = codesOf(
+        {
+            ["src/shapes/box.nupp"] = BOX,
+            ["src/shapes.nupp"] = "import shapes.box\n\nexport function build(): box.Box\n    return box.Box(_value = 1, label = \"made\")\nend\n",
+        },
+        "src/shapes.nupp"
+    )
+    assert.contains(errors, "NUPP2209: record Box has fields private to the folder of module")
+end
+
 return M
