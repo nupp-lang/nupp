@@ -68,6 +68,7 @@ export type Statement = {
     arguments: {Token}
 }
 export type Cursor = {
+    textSlice: boolean?,
     booleans: {[string]: boolean}?,
     pairResult: boolean?,
     structReturn: boolean?,

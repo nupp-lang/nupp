@@ -1,0 +1,155 @@
+import bench.realmodules
+import compiler.edit.callabi
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.nametext
+import compiler.edit.rows
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "compiler.edit.nametext"
+export const HEAD = ROOT .. ".head"
+export const PREFIX = ROOT .. ".prefix"
+export const NAME = ROOT .. ".root"
+export const ENTRY = ROOT .. ".slice"
+const SLICE = [[export function slice(text: string, first: i64, last: i64): string
+    return text:sub(first, last)
+end]]
+
+export type Case = {
+    name: string,
+    text: string,
+    first: integer?,
+    last: integer?,
+    expected: string?,
+    split: boolean?
+}
+
+export function sources(): modules.Sources
+    local files = realmodules.capture(ROOT)
+    files[ROOT] = assert(files[ROOT]) .. "\n" .. SLICE
+
+    return files
+end
+
+export function splitSite(): integer
+    local at = assert(SLICE:find("text:sub", 1, true))
+    return at
+end
+
+export function cases(): {Case}
+    return {
+        {name = NAME, text = "#_name7.value", expected = "_name7"},
+        {name = NAME, text = "#"},
+        {name = PREFIX, text = "a_2\0tail", expected = "a_2"},
+        {name = PREFIX, text = "é"},
+        {name = HEAD, text = ".leading", expected = ""},
+        {name = HEAD, text = "é\0🌍.field", expected = "é\0🌍"},
+        {name = ENTRY, text = "abc", first = 0, last = 0, expected = "a"},
+        {name = ENTRY, text = "abc", first = 2, last = 1, expected = ""},
+        {name = ENTRY, text = "a\0bz", first = 1, last = 2, expected = "\0b"},
+        {name = ENTRY, text = "aé🌍z", first = -5, last = -2, expected = "🌍"},
+        {name = ENTRY, text = "aé🌍z", first = 2, last = 6, split = true},
+        {name = ENTRY, text = "aé🌍z", first = 0, last = 4, split = true},
+        {name = ENTRY, text = "é!", first = math.mininteger, last = math.maxinteger, expected = "é!"},
+        {name = ENTRY, text = "abc", first = math.maxinteger, last = math.maxinteger, expected = ""},
+        {name = ENTRY, text = "abc", first = 0, last = math.mininteger, expected = ""}
+    }
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local files = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local graphs: {[string]: control.Graph} = {}
+    local leaves: {[string]: rows.Body} = {}
+    local signatures: ir.Signatures = {}
+    local declarations = modules.resolve(ROOT, files)
+    for _, d in ipairs(declarations) do
+        signatures[d.name] = callabi.classify(d)
+    end
+    for i, d in ipairs(declarations) do
+        if d.structured then
+            local graph = sourcegraph.lower(d, signatures)
+            control.verify(graph, signatures)
+            graphs[d.name] = graph
+        else
+            leaves[d.name] = ir.check(d.source, d, {})
+        end
+        if d.name == ENTRY or d.name == HEAD or d.name == PREFIX or d.name == NAME then
+            local entry = revision.entries[i]
+            assert(entry.name == d.name and entry.textSlice and entry.arrayResult == "bytes")
+            assert((entry.optionalResult == true) == (d.name == PREFIX or d.name == NAME))
+        end
+    end
+
+    local function leaf(name: string, value: integer): integer
+        local graph = graphs[name]
+        if graph then
+            local result, site = evaluator.evaluate(graph, value, 0, unexpected)
+            assert(site == 0)
+            return result
+        end
+
+        return ir.evaluate(leaves, name, value, 0)
+    end
+
+    local function check(sample: Case): nil
+        local graph = assert(graphs[sample.name])
+        local label = ("%s %q"):format(sample.name, sample.text)
+        local value, site = evaluator.evaluateSlice(
+            graph,
+            sample.text,
+            sample.first or 0,
+            sample.last or 0,
+            graphs,
+            leaf
+        )
+        assert(site == (sample.split and splitSite() or 0) and value == sample.expected, label)
+        if sample.name == NAME then
+            assert(nametext.root(sample.text) == value, label)
+        elseif sample.name == HEAD then
+            assert(nametext.head(sample.text) == value, label)
+        elseif sample.name == PREFIX then
+            assert(nametext.prefix(sample.text) == value, label)
+        end
+    end
+
+    for _, sample in ipairs(cases()) do
+        check(sample)
+    end
+    check({name = NAME, text = "plain", expected = "plain"})
+    check({name = NAME, text = "##x"})
+    check({name = PREFIX, text = "#x"})
+    check({name = PREFIX, text = ""})
+    check({name = HEAD, text = "", expected = ""})
+    check({name = HEAD, text = "noDot", expected = "noDot"})
+    check({name = ENTRY, text = "", first = 0, last = -1, expected = ""})
+    check({name = ENTRY, text = "abc", first = -1, last = -1, expected = "c"})
+    check({name = ENTRY, text = "abc", first = -8, last = 1, expected = "ab"})
+    check({name = ENTRY, text = "abc", first = 1, last = 99, expected = "bc"})
+    check({name = ENTRY, text = "abc", first = 0, last = -4, expected = ""})
+    for i = 1, 3 do
+        check({name = ENTRY, text = "🌍", first = i, last = 3, split = true})
+        check({name = ENTRY, text = "🌍", first = 0, last = i - 1, split = true})
+    end
+    assert(not pcall(evaluator.evaluateSlice, assert(graphs[ENTRY]), string.char(255), 0, 0, graphs, leaf))
+    for _, bad in ipairs({
+        "local n = 0 if n == 0 then return 1 end return t:sub(0)",
+        "local n = 0 if n == 0 then return nil end return t:sub(0)",
+        "return other:sub(0)",
+        "return t:sub(t, 0)",
+        "return t:sub(0, 1, 2)"
+    }) do
+        local invalid = "export function bad(t: string): string " .. bad .. " end"
+        assert(not pcall(workspace.edit, work, ROOT, invalid), invalid)
+        assert(work.current == revision)
+    end
+    workspace.close(work)
+end

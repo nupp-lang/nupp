@@ -253,7 +253,8 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
         else
             trailing = extraKey(p, logical + 1)
         end
-        return "byte span" .. packedfields.word(logical) .. packedfields.word(#span) .. span .. trailing
+        local tag = entry.textSlice and "text slice" or "byte span"
+        return tag .. packedfields.word(logical) .. packedfields.word(#span) .. span .. trailing
     end
     assert(span == nil, "unexpected byte span argument for " .. p.name)
     if entry.textInput then
@@ -492,6 +493,20 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         assert((p.countFrees == true) == count and (not count or growth and p.report and p.mode == "finish"))
         local mask = ((p.wordMap or p.xs or p.byteSpan) and 1 or 0) | ((p.ys or (p.alias and not p.recordX)) and 2 or 0)
         local entry = r.entries[assert(byName[p.name], "unknown entry point")]
+        assert(p.textSlice == nil or type(p.textSlice) == "boolean", "expected a boolean text slice flag")
+        assert((p.textSlice == true) == (entry.textSlice == true), "wrong dynamic text ABI for " .. p.name)
+        if entry.textSlice then
+            assert(
+                entry.byteSpan
+                and entry.arrayMask == 1
+                and entry.arrayResult == "bytes"
+                and not entry.pairResult
+                and not entry.textResult
+                and not entry.textInput,
+                "invalid dynamic text entry for " .. p.name
+            )
+        end
+        assert(not p.reportSize or entry.arrayResult == "bytes", "expected a bytes result")
         assert(not p.reportBytes or entry.digest, "expected digest entry for " .. p.name)
         if entry.digest then
             assert(digest and entry.byteSpan and entry.arity == 1 and p.arrayResult == "bytes" and not p.pairResult)
@@ -551,11 +566,14 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         elseif p.arrayResult then
             macho.requireArrayResult(p, growth)
             if entry.byteSpan then
-                assert(entry.digest or entry.arity == 2, "expected a byte span and integer for " .. p.name)
+                assert(
+                    entry.digest or entry.textSlice or entry.arity == 2,
+                    "expected a byte span and integer for " .. p.name
+                )
             elseif p.arrayResult == "bytes" then
                 assert(
-                    entry.arity == 1 and (entry.boolMask or 0) == 0,
-                    "expected a unary bytes constructor for " .. p.name
+                    (entry.arity == 1 and p.y == 0 or entry.arity == 2 and mask == 0) and (entry.boolMask or 0) == 0,
+                    "expected a matching bytes constructor for " .. p.name
                 )
             end
             extra = "array result:" .. p.arrayResult .. ":" .. extra
@@ -614,7 +632,10 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         ) .. (
             p.alias and "a" or "b"
         ) .. (
-            p.reportBytes and "reportBytes" or p.report and "report" or ""
+            p.reportSize and "payload:" .. tostring(p.reportSize) .. ":"
+            or p.reportBytes and "reportBytes"
+            or p.report and "report"
+            or ""
         ) .. (
             p.mode or ""
         ) .. "\0" .. packedfields.word(

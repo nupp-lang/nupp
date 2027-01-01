@@ -658,7 +658,10 @@ now unpacks that pair and appends the bytes to a
   returns a two-field struct. [Owned arrays](unified-backend.md#owned-array-results)
   can cross synchronous calls. The field encoder, three set constructors,
   three set predicates and the budgeted bucket update compile with the
-  adopted array syntax. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
+  adopted array syntax. Both [immediate encoders](unified-backend.md#emitting-a-load-for-the-next-image)
+  now publish a register load from two integer inputs. A second signed
+  image executes that instruction sequence. The seed still links both
+  images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
   reuse a borrowed input or transfer a new array. Keep the distinction
   when adding internal callers that retain a possibly borrowed result.
   [Byte publication](unified-backend.md#publishing-immutable-bytes)
@@ -677,6 +680,10 @@ now unpacks that pair and appends the bytes to a
   replace pattern searches and substitutions under `src/compiler/edit`.
   The [name and path checks](unified-backend.md#boolean-results-from-byte-spans)
   return booleans from a single borrowed byte span.
+  The [name extractors](unified-backend.md#checked-string-slices)
+  borrow UTF-8 input and return owned text. Empty text and a missing
+  name remain distinct. Add support for consuming those results inside
+  the compiler and for returning token records that include strings.
   Move remaining one-based storage and substring operations to the
   adopted collection and text APIs. Finish file access, hash calls on
   byte ranges and signing in the replacement runtime.

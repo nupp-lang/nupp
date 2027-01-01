@@ -7,6 +7,7 @@ import compiler.edit.resumecode
 import compiler.edit.x64fields
 
 const word = packedfields.word
+const words = packedfields.words
 const byte = string.char
 const stack = resumecode.stack
 const modrm = x64fields.modrm
@@ -237,4 +238,47 @@ export function cell(
     end
 
     return code .. byte(prefix, op, 0x80 | field, sib) .. word(offset)
+end
+
+-- Return element zero in x0/rax. A failed or empty result has length
+-- zero, so skip the data pointer entirely and retain that zero instead.
+export function firstElement(arm: boolean, slot: integer, packed: boolean): string
+    local read = stack(arm, slot + arrayabi.DATA, 0, true)
+    local size = length(arm, slot, false, 0)
+    if arm then
+        read ..= word(packed and 0x39400000 or 0xf9400000)
+        return size .. word(0xb4000000 | ((1 + #read // 4) << 5)) .. read
+    end
+    read ..= packed and byte(0x0f, 0xb6, 0x00) or byte(0x48, 0x8b, 0x00)
+
+    return size .. byte(0x48, 0x85, 0xc0, 0x74, #read) .. read
+end
+
+-- Compare the descriptor length before reading. Zero the entire report
+-- first, including padding and stale bytes from a previous invocation.
+export function captureBytes(arm: boolean, slot: integer, at: integer, size: integer): string
+    assert(at % 8 == 0 and size > 0 and size <= 32)
+    local zero = arm and "" or byte(0x31, 0xc0)
+    local copy = stack(arm, slot + arrayabi.DATA, 1, true)
+    for i = 0, size - 1, 8 do
+        zero ..= stack(arm, (at + i) // 8, arm and 31 or 0, false)
+    end
+    for i = 0, size // 8 - 1 do
+        copy ..= arm and word(0xf9400020 | (i << 10)) or byte(0x48, 0x8b, 0x41, i * 8)
+        copy ..= stack(arm, at // 8 + i, 0, false)
+    end
+    for i = size - size % 8, size - 1 do
+        copy ..= arm and words({
+            0x39400020 | (i << 10),
+            0x390003e0 | ((at + i) << 10)
+        }) or byte(0x8a, 0x41, i, 0x88, 0x84, 0x24) .. word(at + i)
+    end
+    assert(arm or #copy <= 127)
+    local check = length(arm, slot, false, 0)
+    check ..= arm and words({
+        0xf100001f | (size << 10),
+        0x54000001 | ((1 + #copy // 4) << 5)
+    }) or byte(0x48, 0x83, 0xf8, size, 0x75, #copy)
+
+    return zero .. check .. copy
 end

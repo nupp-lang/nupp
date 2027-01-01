@@ -1,0 +1,111 @@
+import bench.realmodules
+import compiler.edit.callabi
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.immediates
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.sourcegraph
+import compiler.edit.storage
+import compiler.edit.workspace
+
+export const ROOT = "compiler.edit.immediates"
+export const ARM = ROOT .. ".arm"
+export const X64 = ROOT .. ".x64"
+
+export type Case = {
+    name: string,
+    reg: integer,
+    n: integer,
+    hex: string
+}
+
+-- Pinned byte sequences from the original native.load encoders.
+export function cases(): {Case}
+    return {
+        {name = ARM, reg = 0, n = 0, hex = "0000e0d2"},
+        {name = ARM, reg = 31, n = 0, hex = "1f00e0d2"},
+        {name = ARM, reg = 7, n = -1, hex = "0700e092"},
+        {name = ARM, reg = 30, n = 65535, hex = "feff9fd2"},
+        {name = ARM, reg = 8, n = 65536, hex = "2800a0d2"},
+        {name = ARM, reg = 9, n = -65536, hex = "e9ff9f92"},
+        {name = ARM, reg = 10, n = -65537, hex = "2a00a092"},
+        {name = ARM, reg = 16, n = 0x100000001, hex = "300080d23000c0f2"},
+        {name = ARM, reg = 17, n = 0x123456789abcdef0, hex = "11de9bd29157b3f211cfcaf29146e2f2"},
+        {name = ARM, reg = 29, n = math.mininteger, hex = "fdff9f921d00a0f21d00c0f21d00f0f2"},
+        {name = ARM, reg = 0, n = math.maxinteger, hex = "e0ff9fd2e0ffbff2e0ffdff2e0ffeff2"},
+        {name = X64, reg = 0, n = 0, hex = "b800000000"},
+        {name = X64, reg = 7, n = 0xffffffff, hex = "bfffffffff"},
+        {name = X64, reg = 8, n = 0xffffffff, hex = "41b8ffffffff"},
+        {name = X64, reg = 9, n = 0x100000000, hex = "49b90000000001000000"},
+        {name = X64, reg = 15, n = -1, hex = "49c7c7ffffffff"},
+        {name = X64, reg = 7, n = -2147483648, hex = "48c7c700000080"},
+        {name = X64, reg = 8, n = -2147483649, hex = "49b8ffffff7fffffffff"},
+        {name = X64, reg = 0, n = math.mininteger, hex = "48b80000000000000080"},
+        {name = X64, reg = 15, n = math.maxinteger, hex = "49bfffffffffffffff7f"}
+    }
+end
+
+export function expected(case: Case): string
+    local result: {string} = {}
+    for i = 1, #case.hex, 2 do
+        local value = assert(math.tointeger(assert(tonumber(case.hex:sub(i, i + 1), 16))))
+        result[#result + 1] = string.char(value)
+    end
+
+    return table.concat(result)
+end
+
+export function sources(): modules.Sources
+    return realmodules.capture(ROOT)
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local original = assert(workspace.refresh(work, edition))
+    local declarations = modules.resolve(ROOT, edition)
+    local leaves: ir.Signatures = {}
+    local masks: {[string]: integer} = {}
+    local graphs: {[string]: control.Graph} = {}
+    for _, d in ipairs(declarations) do
+        local mask = callabi.parameterMask(d)
+        masks[d.name] = mask
+        leaves[d.name] = mask == callabi.FIRST_BYTE_ARRAY and #d.parameters == 2 and control.BYTE_CALL
+            or callabi.classify(d)
+    end
+    for slot, d in ipairs(declarations) do
+        local graph = sourcegraph.lower(d, leaves, nil, masks)
+        assert(graph.slot == slot)
+        control.verify(graph, leaves)
+        graphs[d.name] = graph
+    end
+
+    for _, case in ipairs(cases()) do
+        local target: native.Target = case.name == ARM and "arm64" or "x86_64"
+        local graph = assert(graphs[case.name])
+        assert(graph.body.arity == 2 and graph.arrayResult == "bytes" and not graph.byteSpan)
+        local label = ("%s register %d immediate %d"):format(case.name, case.reg, case.n)
+        local exact = expected(case)
+        local direct = case.name == ARM and immediates.arm(case.reg, case.n) or immediates.x64(case.reg, case.n)
+        assert(direct == exact and native.load(target, case.reg, case.n) == exact, label)
+        local output, site = evaluator.evaluateArray(graph, case.reg, case.n, unreachable, nil, graphs)
+        assert(site == 0 and storage.pack(output) == exact, label)
+    end
+
+    for _, wrong in ipairs({
+        "export function arm(reg: boolean, n: i64): bytes local out: Array<u8> = {} return bytes(out) end",
+        "export function arm(reg: i64, n: i64, third: i64): bytes local out: Array<u8> = {} return bytes(out) end",
+        "export function arm(reg: i64, n: i64): Array<u8> local out: Array<u8> = {} return bytes(out) end",
+        "export function arm(reg: i64, n: i64): bytes local out: Array<i64> = {} return bytes(out) end"
+    }) do
+        assert(not pcall(workspace.edit, work, ROOT, wrong), wrong)
+        assert(work.current == original)
+    end
+    workspace.close(work)
+end

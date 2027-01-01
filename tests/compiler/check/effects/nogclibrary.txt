@@ -90,6 +90,8 @@ compiler.edit.valueset isEmpty
 compiler.edit.wordmap entry
 compiler.edit.wordmap find
 compiler.edit.wordmap put grows 1
+compiler.edit.wordspan headEnd
+compiler.edit.wordspan rootStart
 compiler.edit.workbudget consume grows 1
 compiler.edit.x64fields indexedRex
 compiler.edit.x64fields modrm
