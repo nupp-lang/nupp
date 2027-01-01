@@ -68,7 +68,7 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
         and p.report
         and not p.transfer
         and not p.optionalResult
-        and not p.pairResult
+        and (not p.pairResult or p.arrayResult == "bytes")
         and not p.textResult
         and not p.text
         and not p.recordX
@@ -358,8 +358,9 @@ local function entry(
         end
         if probe.pairResult and probe.xs then
             assert(
-                wideArray(probe) and (not probe.countFrees or growth and probe.report),
-                "invalid wide array result pair probe"
+                (probe.arrayResult == "bytes" or wideArray(probe))
+                and (not probe.countFrees or growth and probe.report),
+                "invalid array result pair probe"
             )
         elseif probe.pairResult then
             assert(

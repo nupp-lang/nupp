@@ -354,7 +354,7 @@ export function parseModule(text: string): Module
             expect(c, ")")
         end
         expect(c, ":")
-        local optionalPair = tokens.resultPair(c)
+        local optionalPair, bytesPair = tokens.resultPair(c)
         local pairResult = optionalPair ~= nil
         local booleanResult = not pairResult and take(c, "boolean")
         local namedPredicate = booleanResult and parameterTypes ~= nil and arrayMask == 0
@@ -364,7 +364,7 @@ export function parseModule(text: string): Module
         end
         local textResult = not pairResult and not booleanResult and take(c, "string")
         local resultType: tokens.Token? = nil
-        local arrayResult: string? = nil
+        local arrayResult: string? = bytesPair and "bytes" or nil
         if not pairResult and not booleanResult and not textResult and not take(c, "i64") then
             if c.token.text == "Array" then
                 arrayResult = tokens.arrayType(c) and "u8" or "i64"
@@ -465,10 +465,21 @@ export function parseModule(text: string): Module
             checkSpan(text, params[1], actions, body)
             structured = true
         end
-        if arrayResult == "bytes" then
+        if arrayResult == "bytes" and (#params ~= 1 or byteSpan or not parameterTypes and byteMask ~= 1) then
+            reject(text, fn.at, "expected one Array<u8> parameter for a bytes result")
+        end
+        if bytesPair then
+            if #body ~= 1 or not body[1].second then
+                reject(text, fn.at, "expected a single final return of bytes and i64")
+            end
+            for _, a in ipairs(actions) do
+                if a.kind == "return" then
+                    reject(text, a.key.at, "expected a single final return of bytes and i64")
+                end
+            end
+        elseif arrayResult == "bytes" then
             local call = body[1]
-            if #params ~= 1
-                or #actions ~= 0
+            if #actions ~= 0
                 or #body ~= 1
                 or call.op ~= "call"
                 or call.left.text ~= "bytes"
@@ -476,8 +487,6 @@ export function parseModule(text: string): Module
                 or call.arguments[1].text ~= params[1]
                 or params[1] == "bytes"
                 or known.bytes
-                or byteSpan
-                or not parameterTypes and byteMask ~= 1
             then
                 reject(text, fn.at, "expected a direct bytes conversion of one Array<u8> parameter")
             end
@@ -539,7 +548,7 @@ export function parseModule(text: string): Module
         local d = result[#result]
         -- Named types can select a structured ABI after binding.
         if not parameterTypes and not resultType then
-            if booleanGuards or pairResult and not byteSpan or wide and d.structured then
+            if booleanGuards or pairResult and not byteSpan and not bytesPair or wide and d.structured then
                 requireScalarGraph(d)
             elseif wide or booleanResult and not arrayPredicate or textInput or optionalResult and not byteSpan then
                 requireDecision(d)

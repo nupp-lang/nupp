@@ -673,7 +673,7 @@ local function compileBodies(
             inputBytes = mask == FIRST_BYTE_ARRAY
         end
         local signature = d.boolResult and d.structured and d.arrayMask and control.ARRAY_PREDICATE
-            or d.arrayResult == "bytes" and control.BYTES_RESULT
+            or d.arrayResult == "bytes" and (d.pairResult and control.BYTES_PAIR or control.BYTES_RESULT)
             or d.arrayResult and #d.parameters == 0 and control.nullaryProducerSignature(d.arrayResult == "u8")
             or arrayHelper and control.producerSignature(d.arrayResult == "u8", inputBytes)
             or d.span and control.SPAN

@@ -3,7 +3,7 @@ import compiler.edit.literaloffset
 import compiler.edit.literals
 import compiler.edit.quoted
 import compiler.edit.utf8scan
-import compiler.edit.storage
+import compiler.edit.literalbytes
 
 -- The lexer uses one-based source positions.
 export function scan(source: string, at: integer): (string?, integer)
@@ -28,8 +28,7 @@ export function scan(source: string, at: integer): (string?, integer)
 
     local output: {integer} = {}
     local size, cursor = quoted.scan(source, output, at - 1)
-    local text = storage.pack(output)
-    local invalid = utf8scan.invalidOffset(text)
+    local text, invalid = literalbytes.checked(output)
     if invalid < #text then
         local fault = literaloffset.invalidSource(source, at, invalid)
         assert(fault >= 0)

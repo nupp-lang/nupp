@@ -113,17 +113,20 @@ export function expect(c: Cursor, text: string): nil
 end
 
 -- A nil return means that no result pair begins at the cursor.
-export function resultPair(c: Cursor): boolean?
+export function resultPair(c: Cursor): (boolean?, boolean?)
     if not take(c, "(") then
-        return nil
+        return nil, nil
     end
-    expect(c, "i64")
-    local optional = take(c, "?")
+    local bytes = take(c, "bytes")
+    if not bytes then
+        expect(c, "i64")
+    end
+    local optional = not bytes and take(c, "?")
     expect(c, ",")
     expect(c, "i64")
     expect(c, ")")
 
-    return optional
+    return optional, bytes or nil
 end
 
 const RESERVED = " and break do else elseif end false for function goto if in local nil not or repeat return then true until while export const global continue "

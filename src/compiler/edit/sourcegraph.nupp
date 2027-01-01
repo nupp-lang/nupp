@@ -34,7 +34,7 @@ end
 
 export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Graph
     assert(d.structured)
-    if not d.byteSpan and (#d.parameters > 2 or d.pairResult or d.boolMask) then
+    if not d.byteSpan and (#d.parameters > 2 or d.pairResult and d.arrayResult ~= "bytes" or d.boolMask) then
         source.requireScalarGraph(d)
     end
     if #d.actions > 256 then
@@ -599,6 +599,17 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         if result then
             local name = e and not e.left.index and not e.left.widenByte and statements.arrayName(e)
             local owner = name and s.arrays[name]
+            if result == "bytes" then
+                if not owner or not immutable[owner] or borrowed[owner] or not second then
+                    tokens.reject(d.source, at, "expected an owned immutable bytes value and an i64")
+                end
+                local extra = read(s, second)
+                g.resultOwner = owner
+                local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
+                emit(flow.SECOND, extra, 0, "", second.at, -1)
+                emit(ir.RETURN, length, 0, "", at)
+                return
+            end
             if not owner or borrowed[owner] or immutable[owner] or arrays[owner] ~= 0 or second then
                 tokens.reject(d.source, at, "expected an initially empty local array by name")
             end

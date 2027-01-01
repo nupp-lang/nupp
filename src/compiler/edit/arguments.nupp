@@ -262,7 +262,7 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
     bindPredicate(d)
     if named and not d.byteSpan then
         local wide = #d.parameters > 2
-        if d.boolMask and not d.boolResult or d.pairResult or wide and d.structured then
+        if d.boolMask and not d.boolResult or d.pairResult and d.arrayResult ~= "bytes" or wide and d.structured then
             source.requireScalarGraph(d)
         elseif wide or d.textInput or d.optionalResult then
             source.requireDecision(d)

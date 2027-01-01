@@ -180,7 +180,15 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 assert(register(p, s.right) and state[s.right] == ins.y, "wrong right operand")
             end
             if ins.kind == flow.SECOND then
-                assert(g.pairResult and (g.byteSpan and not g.waits or control.scalarPair(g) or control.arrayPair(g)))
+                assert(
+                    g.pairResult
+                    and (
+                        g.byteSpan and not g.waits
+                        or control.scalarPair(g)
+                        or control.arrayPair(g)
+                        or control.bytesPair(g)
+                    )
+                )
                 assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64 and ins.y == -1 and ins.result == -1)
                 assert(j < #block and block[j + 1].kind == ir.RETURN)
                 assert(valuepredicates.has(ins.after, block[j + 1].x), "first result must stay live")

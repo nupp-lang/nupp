@@ -11,6 +11,7 @@ import compiler.edit.ir
 import compiler.edit.modules
 import compiler.edit.sourcegraph
 import compiler.edit.storage
+import compiler.edit.utf8scan
 import compiler.edit.workspace
 
 export const ROOT = "arrayproducers"
@@ -228,6 +229,87 @@ end]]
     workspace.close(client)
 end
 
+local function checkedPublication(): nil
+    local root = "compiler.edit.literalbytes"
+    local edition = realmodules.capture(root)
+    local work = workspace.open(root, "arm64", 1)
+    local revision = assert(workspace.refresh(work, edition))
+
+    local leaves: ir.Signatures = {
+        ["compiler.edit.storage.pack"] = control.BYTES_RESULT,
+        ["compiler.edit.utf8scan.invalidOffset"] = control.VIEW
+    }
+    local graphs: {[string]: control.Graph} = {}
+    for slot, d in ipairs(modules.resolve(root, edition)) do
+        local graph = sourcegraph.lower(d)
+        assert(graph.slot == slot)
+        control.verify(graph, leaves)
+        graphs[d.name] = graph
+    end
+    local checked = assert(graphs[root .. ".checked"])
+    assert(control.bytesPair(checked))
+    assert(checked.arrayResult == "bytes" and checked.pairResult and checked.byteMask == 1)
+
+    local samples: {
+        {integer}
+    } = {{}, {0}, {0, 195, 169, 240, 159, 140, 141}, {255}, {65, 0, 255}, {65, 226, 130}, {65, 237, 160, 128}}
+    local large: {integer} = {}
+    for i = 1, 513 do
+        large[i] = (i - 1) & 127
+    end
+    large[514] = 255
+    samples[#samples + 1] = large
+    for _, data in ipairs(samples) do
+        local original = storage.pack(data)
+        local snapshot, invalid, site = evaluator.evaluateBytesPair(checked, data, unreachable, graphs)
+        assert(site == 0 and invalid == utf8scan.invalidOffset(original))
+        assert(storage.pack(snapshot) == original and storage.pack(data) == original)
+        data[1] = 33
+        assert(storage.pack(snapshot) == original)
+    end
+    assert(not pcall(evaluator.evaluateBytesPair, checked, {256}, unreachable, graphs))
+    assert(not pcall(evaluator.evaluateArray, checked, 0, 0, unreachable, {{}}, graphs))
+
+    local checkedSecond = false
+    for _, op in ipairs(checked.body.operations) do
+        if op.kind == flow.SECOND then
+            local old = op.x
+            op.x = -1
+            assert(not pcall(control.verify, checked, leaves))
+            op.x = old
+            checkedSecond = true
+        end
+    end
+    assert(checkedSecond)
+    control.verify(checked, leaves)
+
+    local imports = "import compiler.edit.storage\n"
+    for _, bad in ipairs({
+        "export function checked(output: Array<u8>): (bytes, i64) return output, 0 end",
+        "export function checked(output: Span<u8>): (bytes, i64) return output, 0 end",
+        [[export function checked(output: Array<u8>): (bytes, i64)
+    local data: bytes = storage.pack(output)
+    return data, output
+end]],
+        [[export function checked(output: Array<u8>): (Array<u8>, i64)
+    local data: bytes = storage.pack(output)
+    return data, 0
+end]],
+        [[export function checked(output: Array<u8>): (i64, bytes)
+    local data: bytes = storage.pack(output)
+    return 0, data
+end]],
+        [[export function checked(output: Array<u8>): (bytes, i64)
+    local data: bytes = storage.pack(output)
+    return data
+end]]
+    }) do
+        assert(not pcall(workspace.edit, work, root, imports .. bad), bad)
+        assert(work.current == revision)
+    end
+    workspace.close(work)
+end
+
 export function adoption(): nil
     local edition = sources()
     local work = workspace.open(ROOT, "arm64", 1)
@@ -290,4 +372,5 @@ export function adoption(): nil
     end
     workspace.close(work)
     publication()
+    checkedPublication()
 end

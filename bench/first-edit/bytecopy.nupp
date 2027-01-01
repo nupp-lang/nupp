@@ -9,7 +9,8 @@ import compiler.edit.workspace
 
 const ROOT = "compiler.edit.storage"
 
-const CLIENT = [[import compiler.edit.storage
+const CLIENT = [[import compiler.edit.literalbytes
+import compiler.edit.storage
 import compiler.edit.utf8scan
 
 export function scan(output: Array<u8>): i64
@@ -44,10 +45,7 @@ local function report(value: integer, status: integer, frees: integer, site: int
 end
 
 local function run(target: native.Target): nil
-    local sources = realmodules.capture(ROOT)
-    for path, text in pairs(realmodules.capture("compiler.edit.utf8scan")) do
-        sources[path] = text
-    end
+    local sources = realmodules.capture("compiler.edit.literalbytes")
     sources.byteclient = CLIENT
     local work = workspace.open("byteclient", target, 1)
     local revision = assert(workspace.refresh(work, sources))
@@ -59,9 +57,16 @@ local function run(target: native.Target): nil
         arrayprobes.launch(image.path, expected)
     end
 
-    local function pack(group: string, data: {integer}): nil
+    local function pack(group: string, data: {integer}, invalid: integer?): nil
+        local input = probe(data)
         local frees = #data > 0 and 1 or 0
-        check(group, {probe(data)}, report(#data, task.DONE, frees, 0) .. binary.wide(data[1] or 0))
+        local expected = report(#data, task.DONE, frees, 0) .. binary.wide(data[1] or 0)
+        if invalid ~= nil then
+            input.name = "compiler.edit.literalbytes.checked"
+            input.pairResult = true
+            expected ..= binary.wide(invalid)
+        end
+        check(group, {input}, expected)
     end
 
     pack("_empty", {})
@@ -73,6 +78,10 @@ local function run(target: native.Target): nil
         large[i] = i % 8 == 1 and 253 or 0
     end
     pack("_growth", large)
+    pack("_checked_empty", {}, 0)
+    pack("_checked_valid", {195, 169, 0, 240, 159, 140, 141}, 7)
+    pack("_checked_invalid", {65, 0, 237, 160, 128}, 2)
+    pack("_checked_growth", large, 0)
 
     check(
         "_scan",
@@ -98,6 +107,16 @@ local function run(target: native.Target): nil
         wrong.arrayResult = result
         assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
     end
+    wrong.arrayResult = "bytes"
+    wrong.pairResult = true
+    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    wrong.name = "compiler.edit.literalbytes.checked"
+    wrong.pairResult = false
+    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    wrong.pairResult = true
+    wrong.arrayResult = "u8"
+    assert(not pcall(link.update, path .. "_invalid", revision, {wrong}, nil))
+    assert(not pcall(macho.requireArrayResult, wrong, true))
     workspace.close(work)
 end
 

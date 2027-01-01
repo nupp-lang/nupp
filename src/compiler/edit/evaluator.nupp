@@ -213,7 +213,7 @@ local function interpret(
                 end
                 local bytes = g.byteArrays and g.byteArrays[owner]
                 local frozen = g.immutable and g.immutable[owner]
-                assert(child.arrayResult == (frozen and "bytes" or bytes and "u8" or "i64"))
+                assert(not child.pairResult and child.arrayResult == (frozen and "bytes" or bytes and "u8" or "i64"))
                 local result: {{integer}} = {}
                 local length, site = interpret(child, input, 0, leaf, data, helpers, nil, nil, nil, result)
                 if site ~= 0 then
@@ -307,6 +307,26 @@ export function evaluate(
     return value, site
 end
 
+local function ownedResult(
+    g: Graph,
+    x: integer,
+    y: integer,
+    leaf: function(string, integer): integer,
+    arguments: {{integer}}?,
+    helpers: {[string]: Graph}?
+): ({integer}, integer, integer)
+    assert(g.arrayResult and g.resultOwner)
+    local published: {{integer}} = {}
+    local length, site, _, second = interpret(g, x, y, leaf, arguments, helpers, nil, nil, nil, published)
+    if site ~= 0 then
+        assert(#published == 0)
+        return {}, 0, site
+    end
+    assert(#published == 1 and #published[1] == length)
+
+    return published[1], second, 0
+end
+
 export function evaluateArray(
     g: Graph,
     x: integer,
@@ -315,16 +335,20 @@ export function evaluateArray(
     arguments: {{integer}}?,
     helpers: {[string]: Graph}?
 ): ({integer}, integer)
-    assert(g.arrayResult and g.resultOwner)
-    local published: {{integer}} = {}
-    local length, site = interpret(g, x, y, leaf, arguments, helpers, nil, nil, nil, published)
-    if site ~= 0 then
-        assert(#published == 0)
-        return {}, site
-    end
-    assert(#published == 1 and #published[1] == length)
+    assert(not g.pairResult)
+    local result, _, site = ownedResult(g, x, y, leaf, arguments, helpers)
 
-    return published[1], 0
+    return result, site
+end
+
+export function evaluateBytesPair(
+    g: Graph,
+    data: {integer},
+    leaf: function(string, integer): integer,
+    helpers: {[string]: Graph}?
+): ({integer}, integer, integer)
+    assert(control.bytesPair(g))
+    return ownedResult(g, 0, 0, leaf, {data}, helpers)
 end
 
 export function evaluateOptional(
