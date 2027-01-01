@@ -35,6 +35,7 @@ import nupp.compiler.hash
 import nupp.compiler.builtinextensions
 import nupp.compiler.check
 import nupp.internal.loading
+import nupp.compiler.ir.program
 
 const _LOADS_ENV = "@requires-dynamically nupp.compiler.project.env"
 
@@ -42,10 +43,10 @@ const {lineAndColumn} = diagnosticsource
 local types = require("nupp.compiler.types")
 local checker: any = check
 local environment: any = loading.image("nupp.compiler.project.env")
-local program = programgraph
+local programValue = programgraph
 local executable = coregraphexecutable
 local writer = coreartifact
-const programs = require("nupp.compiler.ir.program")
+const programs = program
 const seals = seal
 local watchmanifest = corewatchmanifest
 local recordruntime = corerecord
@@ -560,7 +561,7 @@ export function describe(
     local diagnostics = checked(tree, path, MODULE, nil, nil, closed, sourceIdentity(CHUNK_SOURCE, text))
     tree.moduleName = tree.moduleName or MODULE
     eachArguments(tree.root, untyped)
-    local catalog = program.describe(
+    local catalog = programValue.describe(
         {
             {
                 name = MODULE,
@@ -813,7 +814,7 @@ export function describeModule(
     -- untyped; the call still passes it as a value.
     eachArguments(tree.root, untyped)
     requiresThroughEnvironment(tree.root, path)
-    local catalog = program.describe(
+    local catalog = programValue.describe(
         {{name = name, path = path, chunkname = source or "@" .. display, parsed = tree, diagnostics = diagnostics}},
         name,
         {
@@ -878,7 +879,7 @@ local function compiled(
         return described(describer, text, display, source, function(catalog: any): any
             catalog.runtimeTarget = snapshot
             catalog.replaceable = watched == true
-            local compiled = program.compile(catalog, profile(watched))
+            local compiled = programValue.compile(catalog, profile(watched))
             if isTyped then
                 return seals.seal(programs.of(compiled).unit)
             end
@@ -1087,7 +1088,7 @@ export function compileUnit(unit: CheckedUnit): (string?, string?)
             eachArguments(root, untyped)
             requiresThroughEnvironment(root, unit.path)
 
-            return program.describe(
+            return programValue.describe(
                 {
                     {
                         name = unit.module,
@@ -1118,7 +1119,7 @@ end
 --- all of it (program.inventory), or nil and a message where it does not parse.
 export function inventory(text: string, display: string): (any, string?)
     return described(describe, text, display, nil, function(catalog: any): any
-        return program.inventory(catalog, profile())
+        return programValue.inventory(catalog, profile())
     end)
 end
 

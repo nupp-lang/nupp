@@ -30,14 +30,15 @@ import nupp.compiler.comptime.materialize.ir
 import nupp.compiler.check.state
 import nupp.compiler.check.mutation
 import nupp.compiler.check.index
+import nupp.compiler.check.callexpr
 
 -- Named by its whole path: the folder's own module is not loaded for it.
 const checkState = state
 const checkMutation = mutation
 const checkIndex = index
-const checkCallexpr = require("nupp.compiler.check.callexpr")
+const checkCallexpr = callexpr
 
-local callexpr = checkCallexpr as {install: function(checkState.Checker): checkState.ExprHandlers}
+local callexprValue = checkCallexpr as {install: function(checkState.Checker): checkState.ExprHandlers}
 local comptime = compiler.comptime as {
     evaluate: function(any, any, any, any, any, any?, any?): (string?, any, any, any)
 }
@@ -508,7 +509,7 @@ export function install(c: checkState.Checker): nil
     -- table. What is left in this file is the syntax whose type is the syntax itself:
     -- the literals, a name, and the forms built directly out of other expressions.
     local handlers = {}
-    for _, installed in ipairs({operators.install(c), checkIndex.install(c), callexpr.install(c),}) do
+    for _, installed in ipairs({operators.install(c), checkIndex.install(c), callexprValue.install(c),}) do
         for kind, handle in pairs(installed) do
             handlers[kind] = handle
         end

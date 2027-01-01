@@ -8,6 +8,7 @@ import math.internal.random
 import nupp.tools.version
 import nupp.bench.internal.statistics
 import nupp.tools.cli.report
+import nupp.compiler.process
 
 const _LOADS_BENCH = "@requires-dynamically debug.bench"
 
@@ -32,8 +33,8 @@ const terminal = cli
 
 local json = require("serde.json")
 
-local buildProcess = require("nupp.compiler.process")
-local process = standardio
+local buildProcess = process
+local processValue = standardio
 local system = os.info()
 
 local type Bench = {
@@ -370,7 +371,7 @@ local function nuppRun(
         end
         childArgs = wrapped
     end
-    local child, spawnProblem = process.popen(childArgs, {
+    local child, spawnProblem = processValue.popen(childArgs, {
         env = env,
         stdin = "inherit",
         stdout = "pipe",

@@ -26,6 +26,7 @@ import nupp.tools.doc.html
 import nupp.tools.doc.api
 import nupp.tools.doc.page
 import nupp.tools.doc.home
+import nupp.tools.cli.report
 
 local diagnosticMod = diagnostic
 const {type LexError} = lexer
@@ -2142,7 +2143,7 @@ end
 -- Writing the output
 ----------------------------------------------------------------------------
 
-local function report(errors)
+local function reportValue(errors)
     for _, err in ipairs(errors) do
         io.stderr:write(diagnostics.where(err) .. ": error: " .. err.message .. "\n")
     end
@@ -2261,7 +2262,7 @@ export function build(root: string?, config: Config2, settings: Target?, opts: t
                 collected[#collected + 1] = err
             end
         else
-            report(errors)
+            reportValue(errors)
         end
         return 1
     end
@@ -2325,7 +2326,7 @@ export function build(root: string?, config: Config2, settings: Target?, opts: t
     end
     if message and request.diagnostics then
         local collected = request.diagnostics as {any}
-        collected[#collected + 1] = require("nupp.tools.cli.report").runDiagnostic("NUPP0001", message, nil, output)
+        collected[#collected + 1] = report.runDiagnostic("NUPP0001", message, nil, output)
     elseif message then
         io.stderr:write("nupp: " .. message .. "\n")
     end
