@@ -1,6 +1,7 @@
 -- Leaf arguments use x0 through x3 or rdi, rsi, rdx, rcx. Results use
 -- x0 or rax. Literals use x9/x10 or rax/r8 to preserve incoming arguments.
 import compiler.edit.seedpad
+import compiler.edit.immediates
 import compiler.edit.packedfields
 import compiler.edit.branches
 import compiler.edit.decisions
@@ -27,30 +28,9 @@ end
 
 export function load(target: Target, reg: integer, n: integer): string
     if target == "x86_64" then
-        local high = reg >= 8
-        reg = reg & 7
-        if n >= 0 and n <= 0xffffffff then
-            return (high and byte(0x41) or "") .. byte(0xb8 + reg) .. word(n)
-        elseif n >= -2147483648 and n < 0 then
-            return byte(high and 0x49 or 0x48, 0xc7, 0xc0 + reg) .. word(n)
-        end
-        return byte(high and 0x49 or 0x48, 0xb8 + reg) .. packedfields.wide(n)
+        return immediates.x64(reg, n)
     else
-        local invert = n < 0
-        local rest = invert and ~n or n
-        local code = ""
-        for i = 0, 3 do
-            local part = (rest >> (16 * i)) & 65535
-            if part ~= 0 or i == 3 and #code == 0 then
-                local op = invert and 0x92800000 or 0xd2800000
-                if #code > 0 then
-                    op = 0xf2800000
-                    part = invert and 65535 - part or part
-                end
-                code ..= word(op | (i << 21) | (part << 5) | reg)
-            end
-        end
-        return code
+        return immediates.arm(reg, n)
     end
 end
 

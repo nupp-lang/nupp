@@ -7,7 +7,8 @@ import compiler.edit.locations
 import compiler.edit.keywords
 import compiler.edit.lexeme
 import compiler.edit.literals
-import compiler.edit.textliteral
+import compiler.edit.tokenarena
+import compiler.edit.postorder
 
 export type IndexOperand = {
     text: string,
@@ -27,9 +28,20 @@ export type Term = {
     bracket: integer?,
     index: Index?
 }
+export type Syntax = {
+    arena: tokenarena.Arena,
+    nodes: postorder.Nodes,
+    operands: {[integer]: Term}
+}
+export type Range = {
+    syntax: Syntax,
+    first: integer,
+    last: integer,
+    overrides: {[integer]: Term}?
+}
 export type Token = {
     internal: boolean?,
-    infix: {Term}?,
+    infix: Range?,
     widenByte: boolean?,
     literal: string?,
     text: string,
@@ -37,8 +49,31 @@ export type Token = {
     bracket: integer?,
     index: Index?
 }
-export function fromTerm(term: Term): Token
-    return {text = term.text, at = term.at, bracket = term.bracket, index = term.index, widenByte = term.widenByte}
+-- Operators and ordinary operands use the original token. Only compound
+-- or normalized operands and changed bindings need additional storage.
+export function term(range: Range, id: integer): Token
+    assert(id >= range.first and id <= range.last)
+    local syntax, bound = range.syntax, range.overrides
+    local value = bound and bound[id] or syntax.operands[id]
+    if value then
+        return {
+            text = value.text,
+            at = value.at,
+            bracket = value.bracket,
+            index = value.index,
+            widenByte = value.widenByte
+        }
+    end
+    local raw, at = tokenarena.read(syntax.arena, syntax.nodes.tokens[id])
+
+    return {text = raw, at = at}
+end
+
+export function rewind(syntax: Syntax, count: integer): nil
+    for i = #syntax.nodes.tokens, count + 1, -1 do
+        syntax.operands[i] = nil
+    end
+    postorder.truncate(syntax.nodes, count)
 end
 
 export type Import = {
@@ -68,6 +103,7 @@ export type Statement = {
     arguments: {Token}
 }
 export type Cursor = {
+    textSlice: boolean?,
     booleans: {[string]: boolean}?,
     pairResult: boolean?,
     structReturn: boolean?,
@@ -76,7 +112,9 @@ export type Cursor = {
     localMaps: boolean?,
     byteSpan: string?,
     source: string,
-    next: integer,
+    arena: tokenarena.Arena,
+    syntax: Syntax,
+    ordinal: integer,
     token: Token
 }
 
@@ -89,26 +127,35 @@ export function reject(source: string, at: integer, message: string): never
     error(diagnostic(source, at, message), 0)
 end
 
+export function cursor(text: string): Cursor
+    local arena = tokenarena.new(text)
+    local syntax: Syntax = {arena = arena, nodes = postorder.new(), operands = {}}
+    return {source = text, arena = arena, syntax = syntax, ordinal = 0, token = {text = "", at = 1}}
+end
+
+-- Speculative reads extend the same immutable token prefix. Commit only
+-- the position, leaving the parser's context on the original cursor.
+export function lookahead(c: Cursor): Cursor
+    return {source = c.source, arena = c.arena, syntax = c.syntax, ordinal = c.ordinal, token = c.token}
+end
+
+export function accept(c: Cursor, look: Cursor): nil
+    assert(c.arena == look.arena)
+    c.ordinal, c.token = look.ordinal, look.token
+end
+
 export function advance(c: Cursor): Token
     local old = c.token
-    local text = c.source
-    local start, stop = lexeme.nextBounds(text, c.next - 1)
-    if start == nil then
-        reject(text, stop + 1, "unterminated block comment")
-    end
-    local at = start + 1
-    if text:byte(at) == 34 then
-        local value, cursor = textliteral.scan(text, start)
-        local nextAt = cursor + 1
-        if value == nil then
-            reject(text, nextAt, "invalid string literal")
-        end
-        c.token = {text = text:sub(at, nextAt - 1), at = at, literal = value}
-        c.next = nextAt
+    if c.ordinal > 0 and old.text == "" then
         return old
     end
-    c.token = {text = text:sub(at, stop), at = at}
-    c.next = stop + 1
+    local ordinal = c.ordinal + 1
+    local text, at, literal, _, message = tokenarena.read(c.arena, ordinal)
+    if message then
+        reject(c.source, at, message)
+    end
+    c.token = {text = text, at = at, literal = literal}
+    c.ordinal = ordinal
 
     return old
 end
@@ -294,12 +341,12 @@ export function takeNarrowing(c: Cursor): Token?
     if c.token.text ~= "u8" then
         return nil
     end
-    local peek: Cursor = {source = c.source, next = c.next, token = c.token}
+    local peek = lookahead(c)
     local keyword = advance(peek)
     if not take(peek, "(") then
         return nil
     end
-    c.next, c.token = peek.next, peek.token
+    accept(c, peek)
 
     return keyword
 end
@@ -346,9 +393,9 @@ end
 -- A comparison on a plain offset starts the next statement. Consume
 -- only a nil guard here. The session checks the resolved result type.
 export function scanGuard(c: Cursor, key: string): integer?
-    local first, after = c.token, c.next
+    local first, ordinal = c.token, c.ordinal
     if not (take(c, "if") and take(c, key) and take(c, "==") and take(c, "nil")) then
-        c.token, c.next = first, after
+        c.token, c.ordinal = first, ordinal
         return nil
     end
     expect(c, "then")
@@ -361,8 +408,8 @@ end
 export function references(t: Token, key: string): boolean
     local infix = t.infix
     if infix then
-        for _, part in ipairs(infix) do
-            if references(fromTerm(part), key) then
+        for i = infix.first, infix.last do
+            if infix.syntax.nodes.children[i] == 0 and references(term(infix, i), key) then
                 return true
             end
         end

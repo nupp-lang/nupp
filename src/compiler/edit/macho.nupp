@@ -33,6 +33,7 @@ export type Probe = {
     text: string?,
     byteSpan: string?,
     textResult: boolean?,
+    textSlice: boolean?,
     recordResult: string?,
     recordSize: integer?,
     arrayResult: string?,
@@ -52,6 +53,7 @@ export type Probe = {
     transfer: string?,
     report: boolean?,
     reportBytes: boolean?,
+    reportSize: integer?,
     countFrees: boolean?,
     iterations: integer?,
     mode: ("pause" | "resume" | "cancel" | "finish")?
@@ -124,12 +126,17 @@ export function requireWordMap(p: Probe, growth: boolean): nil
 end
 
 export function requireArrayResult(p: Probe, growth: boolean): nil
+    if p.reportSize then
+        assert(p.arrayResult == "bytes" and not p.reportBytes and not p.pairResult and not p.recordResult)
+        assert(math.type(p.reportSize) == "integer" and p.reportSize >= 1 and p.reportSize <= 32)
+    end
     local key = p.recordResult
     if key then
         local width = assert(p.recordSize)
         assert(#key > 0 and math.type(width) == "integer" and width > 0 and width <= flow.MAX_FIELDS)
         assert(
             not p.arrayResult
+            and not p.textSlice
             and not p.pairResult
             and not p.optionalResult
             and not p.byteSpan
@@ -144,6 +151,29 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and p.fifth == nil,
             "expected a unary record constructor for " .. p.name
         )
+    elseif p.textSlice then
+        local span = assert(p.byteSpan, "missing dynamic text argument for " .. p.name)
+        assert(
+            p.textSlice == true
+            and p.arrayResult == "bytes"
+            and type(span) == "string"
+            and not p.pairResult
+            and not p.reportBytes
+            and not p.wordMap
+            and not p.xs
+            and not p.ys
+            and not p.alias
+            and (p.byteMask or 0) == 0
+            and p.x == 0
+            and p.y == 0
+            and math.type(p.x) == "integer"
+            and math.type(p.y) == "integer"
+            and (p.z == nil or math.type(p.z) == "integer")
+            and (p.w == nil or (p.z ~= nil and math.type(p.w) == "integer"))
+            and p.fifth == nil,
+            "invalid dynamic text probe for " .. p.name
+        )
+        assert(utf8scan.invalidOffset(span) == #span, "invalid UTF-8 argument for " .. p.name)
     elseif p.optionalResult or p.byteSpan ~= nil then
         assert(
             p.arrayResult == "bytes"
@@ -166,11 +196,10 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and (not p.pairResult or mask == 1)
             and (not p.xs or p.x == 0)
             and not p.ys
-            and not p.alias
-            and p.y == 0
+            and (not p.xs or p.y == 0)
             and p.z == nil
             and p.w == nil,
-            "expected one integer or array for " .. p.name
+            "expected one or two integers or one array for " .. p.name
         )
     end
     assert(
@@ -446,39 +475,6 @@ local function captureText(
     return native.resolve(target, parts, labels, patches, pc, {})
 end
 
--- Return element zero in x0/rax. A failed or empty result has length
--- zero, so skip the data pointer entirely and retain that zero instead.
-local function firstElement(arm: boolean, slot: integer, packed: boolean): string
-    local read = resumecode.stack(arm, slot + arrayabi.DATA, 0, true)
-    local length = arraycode.length(arm, slot, false, 0)
-    if arm then
-        read ..= word(packed and 0x39400000 or 0xf9400000)
-        return length .. word(0xb4000000 | ((1 + #read // 4) << 5)) .. read
-    end
-    read ..= packed and byte(0x0f, 0xb6, 0x00) or byte(0x48, 0x8b, 0x00)
-
-    return length .. byte(0x48, 0x85, 0xc0, 0x74, #read) .. read
-end
-
--- Fixed-width digest report. Never dereference an empty descriptor or
--- expose a previous iteration's bytes on failure.
-local function captureDigest(arm: boolean, slot: integer, at: integer): string
-    local zero = arm and "" or byte(0x31, 0xc0)
-    local copy = resumecode.stack(arm, slot + arrayabi.DATA, 1, true)
-    for i = 0, digestruntime.SIZE // 8 - 1 do
-        zero ..= stackStore(arm, at + i * 8, arm and 31 or 0)
-        copy ..= arm and word(0xf9400020 | (i << 10)) or byte(0x48, 0x8b, 0x41, i * 8)
-        copy ..= stackStore(arm, at + i * 8, 0)
-    end
-    local check = arraycode.length(arm, slot, false, 0)
-    check ..= arm and words({
-        0xf100001f | (digestruntime.SIZE << 10),
-        0x54000001 | ((1 + #copy // 4) << 5)
-    }) or byte(0x48, 0x83, 0xf8, digestruntime.SIZE, 0x75, #copy)
-
-    return zero .. check .. copy
-end
-
 local function entry(
     target: native.Target,
     slots: native.Slots,
@@ -489,13 +485,16 @@ local function entry(
     local buffers: {string} = {}
     for _, probe in ipairs(probes) do
         if probe.reportBytes then
-            assert(probe.arrayResult == "bytes" and probe.byteSpan ~= nil and probe.z == nil, "expected digest result")
+            assert(
+                not probe.textSlice and probe.arrayResult == "bytes" and probe.byteSpan ~= nil and probe.z == nil,
+                "expected digest result"
+            )
         end
         if probe.wordMap then
             requireWordMap(probe, growth)
         end
         assert((probe.recordSize ~= nil) == (probe.recordResult ~= nil), "incomplete result layout")
-        if probe.arrayResult or probe.recordResult then
+        if probe.arrayResult or probe.recordResult or probe.textSlice or probe.reportSize then
             requireArrayResult(probe, growth)
         end
         local mask = probe.byteMask or 0
@@ -656,9 +655,7 @@ local function entry(
             if probe.arrayResult or probe.recordResult then
                 size += 8
             end
-            if probe.reportBytes then
-                size += digestruntime.SIZE
-            end
+            size += probe.reportBytes and digestruntime.SIZE or ((probe.reportSize or 0) + 7) // 8 * 8
             if probe.optionalResult then
                 size += 8
             end
@@ -795,10 +792,11 @@ local function entry(
         -- with the other releases, even for a cleared but allocated array.
         if probe.arrayResult or probe.recordResult then
             local slot = scratch // 8 + frame.ARRAY_RESULT
-            code ..= firstElement(arm, slot, not probe.recordResult and probe.arrayResult ~= "i64")
+            code ..= arraycode.firstElement(arm, slot, not probe.recordResult and probe.arrayResult ~= "i64")
             code ..= stackStore(arm, row + REPORT_BYTES, 0)
-            if probe.reportBytes then
-                code ..= captureDigest(arm, slot, row + REPORT_BYTES + 8)
+            local width = probe.reportBytes and digestruntime.SIZE or probe.reportSize
+            if width then
+                code ..= arraycode.captureBytes(arm, slot, row + REPORT_BYTES + 8, width)
             end
             code ..= arraycode.descriptor(arm, slot, false, a)
             code ..= native.jump(target, arrayabi.FREE - #code, true)
@@ -833,9 +831,7 @@ local function entry(
             if probe.arrayResult or probe.recordResult then
                 at += 8
             end
-            if probe.reportBytes then
-                at += digestruntime.SIZE
-            end
+            at += probe.reportBytes and digestruntime.SIZE or ((probe.reportSize or 0) + 7) // 8 * 8
             if probe.optionalResult then
                 code ..= arm and word(0xf9400040 | (frame.PRESENCE << 10)) or byte(0x48, 0x8b, 0x42, frame.PRESENCE * 8)
                 save()
@@ -896,7 +892,7 @@ export function object(
 ): string
     assert(not digest or growth)
     for _, probe in ipairs(probes) do
-        if probe.arrayResult and probe.byteSpan and probe.z == nil then
+        if probe.arrayResult and probe.byteSpan and probe.z == nil and not probe.textSlice then
             assert(digest, "missing digest runtime")
         end
     end

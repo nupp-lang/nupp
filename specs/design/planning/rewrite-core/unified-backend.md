@@ -2264,6 +2264,91 @@ reachable from the editor and linker. A variant can specialize one
 definition several ways. These counts cannot establish a percentage
 of the compiler that is complete.
 
+### Checked string slices
+
+The [name extractors](../../../../src/compiler/edit/nametext.nupp)
+use the same scanner for the name after an optional length marker,
+the prefix before punctuation and the first path segment. The scanner
+returns a half-open byte range. The capture harness adjusts the seed's
+one-based start and inclusive end to the adopted zero-based endpoints.
+For example, the prefix of `item.field` uses `text:sub(0, stop - 1)`
+with `stop == 4`. An empty prefix returns nil before subtraction. An
+empty path segment returns a present empty string.
+
+[Slice lowering](../../../../src/compiler/edit/textslice.nupp) evaluates
+both arguments once, resolves negative offsets and clamps before adding
+one to the inclusive end. Either endpoint inside a UTF-8 code point
+traps at the call. The copy uses ordinary checked byte reads and pushes.
+A widened byte can go directly back into byte storage. The verifier
+derives its range from the typed load. The index still needs a bounds
+check or a verified proof.
+
+The synchronous entry borrows the validated input pointer and length.
+A scanner can borrow them again. The returned buffer has its own owner
+and an optional result has a separate presence word. The current entry
+does not support calling another function that returns dynamic text.
+
+| Native code before linking | ARM64 bytes | x64 bytes |
+| --- | ---: | ---: |
+| Scan to the first dot (`headEnd`) | 92 | 88 |
+| Return the segment (`head`, excluding its scanner) | 632 | 642 |
+| All 14 functions including shared dependencies | 4,476 | 4,515 |
+
+On the MBP, refreshing the 14 functions in a new single-worker workspace
+took a median 75.7 ms for ARM64 and 73.2 ms for x64 over five runs after
+warmup. Source strings were ready before timing. Linking and signing
+were separate. Across seven paired trials, returning `budget` from
+`budget.left` took about 57 ns per call on ARM64 and 60 ns under Rosetta
+after subtracting a one-call launch from a 20,000-call launch. The scan
+alone was below the resolution of this launch comparison. These probes
+include frame setup, copying and releasing the result. They measure a
+small input under concurrent build activity.
+
+### Emitting a load for the next image
+
+The production [ARM64 and x64 encoders](../../../../src/compiler/edit/immediates.nupp)
+take a register number and an integer and return instruction bytes.
+Both use the existing little-endian field writer. The entry takes two
+integer arguments. A caller expecting a unary producer cannot use it.
+
+The [signed probe](../../../../bench/first-edit/immediatecases.nupp)
+checks all bytes of 20 fixed encodings on each target. They include zero,
+negative one, both signed limits, nonadjacent ARM64 halfwords and
+the x64 transition from a sign-extended 32-bit immediate to a 64-bit
+load. The probe copies the payload before freeing the result and only
+after its descriptor length matches the requested width.
+
+The first image emits a load of `0x123456789abcdef0` into the return
+register. The host adds a return instruction and uses that code for a
+leaf in the second image. The second image returns the constant and
+emits the same load. The seed still selects the other functions, links
+both images and signs them. An independent bootstrap must do all of
+those jobs itself.
+
+The two encoders and their three dependencies total 2,108 bytes on
+ARM64 and 2,374 bytes on x64. Adding the executable leaf brings the
+totals to 2,128 and 2,385 bytes. With one worker, refreshing the five
+functions in a fresh workspace took a median 30.9 ms for ARM64 and
+24.3 ms for x64 over five runs after warmup.
+
+| Time to encode a load | ARM64 | x64 under Rosetta |
+| --- | ---: | ---: |
+| Integer 7 | 35 ns | 49 ns |
+| Integer `0x123456789abcdef0` | 85 ns | 88 ns |
+
+These are medians of seven paired measurements on the MBP during
+other compiler work. Subtract the one-call launch from a 50,000-call
+launch and divide by 49,999. Each call sets up a frame, builds the
+byte buffer, reports the length and first byte, and releases storage.
+The timing measures the encoder. Executing the load itself is a
+different operation.
+
+The editor and linker census now
+accepts 50 of 110 module roots after capture, including seven roots
+with no machine code. It counts 117 distinct function variants. Only
+the keyword root compiles unchanged. The 680 named functions in the
+original source are a different count from the compiled variants.
+
 ## Evidence from the loop
 
 ### What the original listings establish

@@ -1,0 +1,144 @@
+-- Lower inclusive UTF-8 string slices to the ordinary checked array path.
+import compiler.edit.infix
+import compiler.edit.statements
+import compiler.edit.tokens
+
+local type Token = tokens.Token
+local type Action = statements.Action
+
+export function starts(c: tokens.Cursor): boolean
+    if c.token.text == "local" then
+        return true
+    end
+    local look = tokens.lookahead(c)
+    if not tokens.take(look, "return") or look.token.literal then
+        return false
+    end
+    tokens.advance(look)
+
+    return look.token.text == ":"
+end
+
+export function result(c: tokens.Cursor, parameter: string): tokens.Statement
+    tokens.expect(c, "return")
+    local input = tokens.name(c)
+    if input.text ~= parameter then
+        tokens.reject(c.source, input.at, "expected the string parameter")
+    end
+    tokens.expect(c, ":")
+    tokens.expect(c, "sub")
+    tokens.expect(c, "(")
+    local first = infix.parse(c)
+    local last: Token = {text = "-1", at = input.at}
+    if tokens.take(c, ",") then
+        last = infix.parse(c)
+    end
+    tokens.expect(c, ")")
+
+    return {left = input, right = input, arguments = {first, last}, op = "slice", yes = 0, no = 0}
+end
+
+export function output(at: integer): Action
+    local key: Token = {text = "$output", at = at, internal = true}
+    return {kind = "list", key = key, fields = {}, args = {}, byteArray = true}
+end
+
+export function expand(source: string, original: {Action}, ret: tokens.Statement): {Action}
+    local actions: {Action} = {}
+    for i, a in ipairs(original) do
+        local k = a.kind
+        if k ~= "bind" and k ~= "if" and k ~= "assert" and k ~= "return" and k ~= "emptyText" then
+            tokens.reject(source, a.key.at, "expected a scalar binding or guard before the slice")
+        end
+        actions[i] = a
+    end
+    local at = ret.left.at
+
+    local function token(text: string): Token
+        return {text = text, at = at, internal = true}
+    end
+
+    local function readByte(index: Token): Token
+        local item = token(ret.left.text)
+        item.bracket, item.widenByte = at, true
+        item.index = {left = {text = index.text, at = at}}
+        return item
+    end
+
+    local function add(kind: string, key: Token, x: Token, op: string?, y: Token?): nil
+        local e: infix.Expression = {left = x, op = op or "", right = y or x, operatorAt = at}
+        local a: Action = {kind = kind, key = key, args = {e}, fields = {}}
+        if kind == "push" then
+            a.methodAt, e.narrowAt = at, at
+        elseif kind == "bind" then
+            a.scalar = true
+        end
+        actions[#actions + 1] = a
+    end
+
+    local function branch(x: Token, op: string, y: Token, loop: boolean?): statements.Region
+        local test: infix.Expression = {left = x, op = op, right = y, operatorAt = at}
+        local r: statements.Region = {test = test, alternate = 0, finish = 0}
+        actions[#actions + 1] = {kind = loop and "while" or "if", key = x, region = r, args = {}, fields = {}}
+        return r
+    end
+
+    local function close(r: statements.Region): nil
+        if r.alternate == 0 then
+            r.alternate = #actions + 1
+        end
+        r.finish = #actions + 1
+    end
+
+    local lo, hi, n = token("$start"), token("$stop"), token("$length")
+    local zero, one = token("0"), token("1")
+    add("bind", lo, ret.arguments[1])
+    add("bind", hi, ret.arguments[2])
+    add("bind", n, token("#" .. ret.left.text))
+
+    -- Adding a nonnegative length to a negative offset cannot overflow.
+    local function relative(index: Token): nil
+        local negative = branch(index, "<", zero)
+        add("write", index, index, "+", n)
+        close(negative)
+    end
+
+    local function floorZero(index: Token): nil
+        local before = branch(index, "<", zero)
+        add("write", index, zero)
+        close(before)
+    end
+
+    relative(lo)
+    floorZero(lo)
+    local after = branch(lo, ">", n)
+    add("write", lo, n)
+    close(after)
+    relative(hi)
+    -- Clamp before converting the inclusive end so MAX_I64 is safe.
+    local past = branch(hi, ">=", n)
+    add("write", hi, n)
+    past.alternate = #actions + 1
+    add("write", hi, hi, "+", one)
+    close(past)
+    floorZero(hi)
+
+    local function boundary(index: Token): nil
+        local inside = branch(index, "<", n)
+        local byte = token("$byte")
+        add("bind", byte, readByte(index))
+        local high = branch(byte, ">=", token("128"))
+        add("assert", token("$boundary"), byte, ">=", token("192"))
+        close(high)
+        close(inside)
+    end
+
+    boundary(lo)
+    boundary(hi)
+    local copy = branch(lo, "<", hi, true)
+    add("push", token("$output"), readByte(lo))
+    add("write", lo, lo, "+", one)
+    close(copy)
+
+    return actions
+end

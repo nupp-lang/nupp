@@ -6,6 +6,7 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.task
 import compiler.edit.seedbytes
+import compiler.edit.utf8scan
 
 local type Graph = control.Graph
 local type Fields = {[integer]: {integer}}
@@ -552,7 +553,11 @@ local function interpret(
                     assert(child.byteMask == 1 and child.body.arity == 2 and params[1] == 1 and params[2] == 2)
                     assert(not child.byteSpan and not child.span and not child.optionalResult and not child.pairResult)
                 elseif k == flow.VIEW then
-                    assert(g.byteArrays and g.byteArrays[owner] and not (g.byteSpan and owner == 1))
+                    if g.byteSpan and owner == 1 then
+                        assert(op.x == 1 and values[op.x + 1] == #arrays[owner])
+                    else
+                        assert(op.x == -1 and g.byteArrays and g.byteArrays[owner])
+                    end
                     assert(
                         child.byteSpan
                         and child.body.arity == 2
@@ -698,15 +703,63 @@ export function evaluateArray(
     helpers: {[string]: Graph}?,
     z: integer?
 ): ({integer}, integer)
-    assert(not g.pairResult and not g.recordResult)
+    assert(not g.pairResult and not g.recordResult and not g.textSlice)
     if g.byteSpan then
         local data = assert(arguments)
         assert(#data == 1 and x == 0 and y == 0 and (z == nil) == (g.digest == true), "wrong byte span arguments")
         validateBytes(data[1])
+    elseif g.arrayResult == "bytes" and g.body.arity == 2 then
+        assert(
+            not g.arrayParams and not arguments and math.type(x) == "integer" and math.type(y) == "integer",
+            "expected two i64 arguments for bytes conversion"
+        )
     end
     local result, _, site = ownedResult(g, x, y, leaf, arguments, helpers, z)
 
     return result, site
+end
+
+local function unexpectedLeaf(name: string, _: integer): integer
+    error("missing scalar helper " .. name)
+end
+
+export function evaluateSlice(
+    g: Graph,
+    input: string,
+    first: integer,
+    last: integer,
+    graphs: {[string]: Graph}?,
+    leaf: (function(string, integer): integer)?
+): (string?, integer)
+    assert(g.textSlice and g.byteSpan and g.arrayResult == "bytes" and not g.pairResult)
+    assert(utf8scan.invalidOffset(input) == #input, "invalid UTF-8 input")
+    local data: {integer} = {}
+    for i = 1, #input do
+        data[i] = assert(input:byte(i))
+    end
+    local arity = g.body.arity
+    local published: {{integer}} = {}
+    local length, site, present = interpret(
+        g,
+        0,
+        0,
+        leaf or unexpectedLeaf,
+        {data},
+        graphs,
+        arity >= 3 and first or nil,
+        arity == 4 and last or nil,
+        nil,
+        published
+    )
+    if site ~= 0 or not present then
+        assert(#published == 0 and (site ~= 0 or g.optionalResult))
+        return nil, site
+    end
+    assert(#published == 1 and #published[1] == length)
+    local text = seedbytes.copy(published[1])
+    assert(utf8scan.invalidOffset(text) == #text, "invalid UTF-8 result")
+
+    return text, 0
 end
 
 export function evaluateRecord(g: Graph, units: integer, leaf: function(string, integer): integer): ({integer}, integer)
@@ -755,7 +808,7 @@ export function evaluateOptional(
     w: integer?,
     helpers: {[string]: Graph}?
 ): (integer?, integer)
-    assert(g.optionalResult and g.byteSpan and not g.pairResult)
+    assert(g.optionalResult and g.byteSpan and not g.pairResult and not g.textSlice)
     local value, site, present = interpret(g, 0, 0, leaf, {data}, helpers, z, w)
     return present and value or nil, site
 end

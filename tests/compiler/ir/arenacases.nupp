@@ -1,0 +1,149 @@
+import compiler.edit.names
+import compiler.edit.source
+import compiler.edit.tokenarena
+import compiler.edit.tokens
+import compiler.edit.workspace
+
+local function nameIds(): nil
+    local pool = names.new()
+    local strings: {string} = {"", "name", "name\0", "name\0x", "é", "e" .. string.char(204, 129)}
+    for i, text in ipairs(strings) do
+        assert(names.intern(pool, text) == i and pool.values[i] == text)
+    end
+    for i = #strings, 1, -1 do
+        local text = strings[i]
+        assert(names.intern(pool, text) == i and pool.ids[text] == i)
+    end
+    assert(#pool.values == #strings)
+    local other = names.new()
+    assert(other ~= pool and names.intern(other, "name\0x") == 1)
+    assert(pool.ids["name\0x"] == 4 and other.values[1] == "name\0x")
+end
+
+local function token(
+    arena: tokenarena.Arena,
+    ordinal: integer,
+    raw: string,
+    at: integer,
+    literal: string?,
+    nextAt: integer
+): nil
+    local text, first, decoded, after, failure = tokenarena.read(arena, ordinal)
+    assert(text == raw and first == at and decoded == literal and after == nextAt and failure == nil)
+end
+
+local function scanners(): nil
+    local quoted = [["name\0é"]]
+    local text = "name -- note\n" .. quoted .. " --[[gap]] name "
+    local arena = tokenarena.new(text)
+    local firstQuote = assert(text:find(quoted, 1, true))
+    local lastName = assert(text:find("name", firstQuote + #quoted, true))
+    token(arena, 1, "name", 1, nil, 5)
+    assert(#arena.kinds == 1)
+    token(arena, 1, "name", 1, nil, 5)
+    assert(#arena.kinds == 1)
+    token(arena, 3, "name", lastName, nil, lastName + 4)
+    token(arena, 2, quoted, firstQuote, "name\0é", firstQuote + #quoted)
+    assert(#arena.kinds == 3)
+    assert(arena.starts[2] == firstQuote - 1 and arena.stops[2] == firstQuote + #quoted - 1)
+    local id = arena.nameIds[1]
+    assert(id > 0 and arena.nameIds[3] == id and arena.pool.values[id] == "name")
+    token(arena, 4, "", #text + 1, nil, #text + 1)
+    token(arena, 40, "", #text + 1, nil, #text + 1)
+    token(arena, 2, quoted, firstQuote, "name\0é", firstQuote + #quoted)
+    assert(#arena.kinds == 4)
+
+    local empty = tokenarena.new("")
+    assert(not pcall(tokenarena.read, empty, 0))
+    token(empty, 2, "", 1, nil, 1)
+    assert(#empty.kinds == 1)
+
+    local function bad(input: string, at: integer, contains: string): nil
+        local broken = tokenarena.new(input)
+        token(broken, 1, "a", 1, nil, 2)
+        for _, ordinal in ipairs({2, 2, 20}) do
+            local raw, first, literal, after, message = tokenarena.read(broken, ordinal)
+            assert(raw == "" and first == at and after == at and literal == nil)
+            assert(message and message:find(contains, 1, true))
+            assert(#broken.kinds == 2)
+        end
+        token(broken, 1, "a", 1, nil, 2)
+    end
+
+    bad("a --[[unclosed", 3, "unterminated block comment")
+    bad([[a "\q"]], 5, "invalid string literal")
+    bad([[a "\xFF\q"]], 4, "invalid string literal")
+end
+
+local function cursors(): nil
+    local c = tokens.cursor("first --[[comment]] second")
+    tokens.advance(c)
+    local look = tokens.lookahead(c)
+    tokens.advance(look)
+    assert(c.ordinal == 1 and c.token.text == "first")
+    assert(look.ordinal == 2 and look.token.text == "second")
+    assert(look.arena == c.arena and #c.arena.kinds == 2)
+    local again = tokens.lookahead(c)
+    tokens.advance(again)
+    assert(again.token.at == look.token.at and #c.arena.kinds == 2)
+    tokens.accept(c, look)
+    assert(c.ordinal == 2 and c.token.text == "second")
+    local other = tokens.cursor(c.source)
+    assert(not pcall(tokens.accept, other, look))
+    assert(other.ordinal == 0 and #other.arena.kinds == 0)
+    tokens.advance(c)
+    tokens.advance(c)
+    assert(c.ordinal == 3 and #c.arena.kinds == 3)
+end
+
+local function revisions(): nil
+    local root = "arenaapp"
+    local program = [[import model
+export function run(x: i64): i64
+    return x + model.BIAS + 1
+end]]
+    local parsed = source.parseModule(program)
+    local own = parsed.arena
+    token(own, 1, "import", 1, nil, 7)
+    local fresh = source.parseModule(program).arena
+    assert(fresh ~= own and fresh.pool ~= own.pool)
+    token(fresh, 1, "import", 1, nil, 7)
+
+    local files = {arenaapp = program, model = "export const BIAS: i64 = 5"}
+    local work = workspace.open(root, "arm64", 1)
+    local cold = assert(workspace.refresh(work, files))
+    local first = assert(work.units[root]).syntax.arena
+    local dependency = assert(work.units.model).syntax.arena
+    assert(first ~= own and first.pool ~= own.pool)
+    token(first, 1, "import", 1, nil, 7)
+    local unchanged = assert(workspace.refresh(work, files))
+    assert(#unchanged.checked == 0 and assert(work.units[root]).syntax.arena == first)
+    assert(assert(work.units.model).syntax.arena == dependency)
+
+    local editedText = program:gsub("BIAS %+ 1", "BIAS + 2")
+    local edited = assert(workspace.edit(work, root, editedText))
+    local second = assert(work.units[root]).syntax.arena
+    assert(second ~= first and second.pool ~= first.pool)
+    assert(assert(work.units.model).syntax.arena == dependency)
+    assert(second.text == editedText and first.text == program)
+
+    local units = work.units
+    assert(not pcall(workspace.edit, work, root, program .. "\n--[[not closed"))
+    assert(work.current == edited and work.units == units)
+    assert(assert(work.units[root]).syntax.arena == second and assert(work.units.model).syntax.arena == dependency)
+    token(first, 1, "import", 1, nil, 7)
+    token(second, 1, "import", 1, nil, 7)
+
+    local restored = assert(workspace.edit(work, root, program))
+    assert(restored.entries[1].key == cold.entries[1].key)
+    local back = assert(work.units[root]).syntax.arena
+    assert(back ~= second and back.text == program and assert(work.units.model).syntax.arena == dependency)
+    workspace.close(work)
+end
+
+export function adoption(): nil
+    nameIds()
+    scanners()
+    cursors()
+    revisions()
+end

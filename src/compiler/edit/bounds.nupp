@@ -475,6 +475,7 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         span = g.span,
         digest = g.digest,
         byteSpan = g.byteSpan,
+        textSlice = g.textSlice,
         byteArrays = g.byteArrays,
         immutable = g.immutable,
         byteMask = g.byteMask,

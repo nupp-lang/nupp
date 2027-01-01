@@ -161,6 +161,57 @@ tables:
 A node costs a few 32-bit fields, where a table node costs a header, a hash
 part and a pointer per child.
 
+### Revision-owned tokens
+
+The [parser](../../../../src/compiler/edit/source.nupp) keeps a
+[token arena](../../../../src/compiler/edit/tokenarena.nupp) with each
+parsed module. The module revision and ordinal together identify a
+token. Kinds, byte starts, exclusive ends and name IDs occupy separate
+columns. A decoded string literal lives beside the original source
+range. Both remain available when a diagnostic needs the exact input.
+
+Lookahead fills the same columns as ordinary parsing. A failed guess
+leaves the cursor in place. Accepting a guess copies only the position
+and current token. A cursor from another arena cannot supply that
+position. A lexical fault or EOF ends the array, even if later reads
+ask for a larger ordinal.
+
+[Name IDs](../../../../src/compiler/edit/names.nupp) start at one in
+first-use order. Zero means the token has no name. A dictionary uses
+the entire byte string as a key. The fixed-width keys and work budget
+used for optimization graphs cannot represent arbitrary source names.
+A failed edit discards the new arena. Unchanged dependencies keep their
+own arenas. Neither an ID nor its numeric order carries across edits.
+
+For scalar infix expressions the parser also builds
+[postorder rows](../../../../src/compiler/edit/postorder.nupp).
+Each row holds a token ordinal, child count and the first row of
+that subtree. In `x + y * 2`, the five rows refer to `x y 2 * +`.
+The multiply covers rows two through four. The addition covers all
+five. The parser jumps over a complete child using its first row.
+Speculative parsing discards its suffix of expression rows while the
+scanned tokens remain available.
+
+Each expression refers to a contiguous interval in that module's
+array. Compound operands such as indexed reads and normalized literals
+keep their extra data separately. When a dependency changes the value
+of an imported constant, the binder records a replacement at that
+operand's row. The original expression, older bindings and operator
+locations stay intact. Type checking and lowering read the bound
+operands in source evaluation order.
+
+The seed still uses integer arrays. Statement and declaration storage,
+mapped 32-bit columns and compilation of these storage modules through
+the new front end remain open.
+
+On the MacBook Pro, parsing 19 module inputs from the name, immediate,
+literal and sharing fixtures averaged 61.2 ms before token storage and
+61.5 ms after it, before adding postorder rows. The inputs totaled 29,886 bytes and 48 functions,
+counting shared dependencies each time. Each run used one warmup and
+eight timed passes with source strings in memory. Adjacent pairs of
+passes ranged from 59.3 to 63.4 ms per pass across both runs. That
+variation exceeds the difference between the means.
+
 ### Memory
 
 Each phase and each function gets an arena. A function's syntax, checked form

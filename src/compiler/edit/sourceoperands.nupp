@@ -167,7 +167,7 @@ local function operand(ctx: Context, origin: integer, s: Scope, t: tokens.Token)
     if bracket ~= nil then
         local owner, index = subscript(ctx, origin, s, t)
         local bytes = ctx.byteArrays[owner] == true or ctx.byteSpan == true and owner == 1
-        if t.widenByte and (s.values.i64 ~= nil or s.arrays.i64 ~= nil) then
+        if t.widenByte and not t.internal and (s.values.i64 ~= nil or s.arrays.i64 ~= nil) then
             tokens.reject(ctx.text, t.at, "i64 conversion is shadowed by a local value")
         end
         if bytes ~= (t.widenByte == true) then
@@ -210,18 +210,19 @@ export function read(ctx: Context, origin: integer, s: Scope, t: tokens.Token): 
     -- its own site, even when an enclosing operation discards its value.
     local stack: {integer} = {}
     local depth: integer = 0
-    for i, term in ipairs(terms) do
-        local kind = arithmetic.classify(term.text) or bitwise.classify(term.text)
-        if kind then
+    local previous = t
+    for id = terms.first, terms.last do
+        local term = tokens.term(terms, id)
+        if terms.syntax.nodes.children[id] == 2 then
+            local kind = assert(arithmetic.classify(term.text) or bitwise.classify(term.text))
             assert(depth >= 2)
             depth -= 1
-            stack[
-                depth
-            ] = binary(ctx, kind, stack[depth], stack[depth + 1], term.text, term.at, tokens.fromTerm(terms[i - 1]))
+            stack[depth] = binary(ctx, kind, stack[depth], stack[depth + 1], term.text, term.at, previous)
         else
             depth += 1
-            stack[depth] = operand(ctx, origin, s, tokens.fromTerm(term))
+            stack[depth] = operand(ctx, origin, s, term)
         end
+        previous = term
     end
     assert(depth == 1)
 
@@ -243,7 +244,9 @@ end
 
 export function element(ctx: Context, origin: integer, s: Scope, owner: integer, e: infix.Expression): integer
     local conversion = e.narrowAt
-    if conversion and (s.values.u8 ~= nil or s.arrays.u8 ~= nil) then
+    local t = e.left
+    local direct = e.op == "" and not t.infix and t.widenByte and t.bracket ~= nil and t.index ~= nil
+    if conversion and not (direct and t.internal) and (s.values.u8 ~= nil or s.arrays.u8 ~= nil) then
         tokens.reject(ctx.text, conversion, "u8 conversion is shadowed by a local value")
     end
     if not ctx.byteArrays[owner] then
@@ -263,6 +266,11 @@ export function element(ctx: Context, origin: integer, s: Scope, owner: integer,
         tokens.reject(ctx.text, e.left.at, "expected u8 conversion of a byte array element")
     end
     local item = evaluate(ctx, origin, s, e)
+    -- operand has already checked that a widened index reads a packed
+    -- byte and emitted BOUNDS before LOAD. Its value is in 0..255.
+    if direct then
+        return item
+    end
     local low = readScalar(ctx, origin, s, {text = "0", at = conversion})
     local limit = readScalar(ctx, origin, s, {text = "256", at = conversion})
     emit(ctx, flow.ASSERT, item, low, "ge", conversion, -1)
