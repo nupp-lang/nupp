@@ -101,12 +101,12 @@ local function missingClock(): never
     error("nupp.time: no clock provider is available", 2)
 end
 
---- Returns a filename for a temporary file that the caller removes explicitly.
+--- Creates an empty temporary file and returns its name.
 ---
---- On POSIX systems, this also creates an empty file to reserve the name.
---- Use `io.tmpfile` for an owned handle or `os.mktemp` for an owned path.
---- @return the temporary filename
-@deprecated(reason = "temporary filenames require manual cleanup", replacement = "io.tmpfile or os.mktemp")
+--- The name is never handed out twice, because the file exists when this
+--- returns. The caller removes it with `os.remove`. Use `io.tmpfile` when only a
+--- handle is needed.
+--- @return the new file's name
 export const tmpname: function(): string = host.tmpname
 
 const _FILES_REQUIRES = "@requires-dynamically nupp.runtime.bindings.files"
