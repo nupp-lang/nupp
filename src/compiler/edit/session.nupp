@@ -3,6 +3,7 @@
 import compiler.edit.transfers
 import compiler.edit.localrecords
 import compiler.edit.batchselect
+import compiler.edit.branchslots
 import compiler.edit.callabi
 import compiler.edit.calltargets
 import compiler.edit.bounds
@@ -70,6 +71,7 @@ local type Index = {
     byName: {[string]: integer},
     known: ir.Signatures,
     slots: native.Slots,
+    addresses: {integer},
     masks: {[string]: integer},
     nonIntegerResults: {[string]: boolean},
     arrayResults: {[string]: string},
@@ -289,7 +291,7 @@ end
 -- Keep the start stub in slot zero. Larger bodies occupy consecutive
 -- whole slots so a patch can never overwrite the following declaration.
 export function extent(code: string): integer
-    return (#code == 0 and 1 or (#code + capacity.SLOT - 1) // capacity.SLOT) * capacity.SLOT
+    return branchslots.extent(#code, capacity.SLOT)
 end
 
 local function accept(r: Revision, cache: store.Cache, index: integer, result: selection.Result): transfers.List?
@@ -454,6 +456,7 @@ end
 local function newIndex(): Index
     return {
         byName = {},
+        addresses = {},
         known = {},
         slots = {},
         masks = {},
@@ -850,21 +853,25 @@ local function compileBodies(
         fixups[item.index] = accept(revision, cache, item.index, results[i])
     end
 
-    -- Callees precede callers. External transfers have fixed width, so
-    -- the prefix of final extents places each fragment exactly once.
+    -- Only a full build allocates the ordinal table. A sparse edit
+    -- borrows the published addresses until a changed extent forces
+    -- a new layout. Never write candidate lengths into a prior revision.
+    local addresses = index.addresses
+    if not reuse then
+        for i, entry in ipairs(revision.entries) do
+            addresses[i] = #entry.code
+        end
+        branchslots.layout(addresses)
+    end
     local relocations: integer = 0
-    local base = capacity.SLOT
     for position, d in ipairs(bodies) do
         local i = reuse and assert(index.byName[d.name]) or position
         local entry = revision.entries[i]
         local old = previous and previous.entries[i]
-        local width = extent(entry.code)
-        if reuse then
-            base = assert(slots[d.name])
-        else
-            slots[d.name] = base
+        if not reuse then
+            slots[d.name] = addresses[i]
         end
-        if old and width ~= extent(old.code) then
+        if old and extent(entry.code) ~= extent(old.code) then
             if reuse then
                 return nil
             end
@@ -873,12 +880,11 @@ local function compileBodies(
         local list = fixups[i]
         if list then
             relocations += #list.items
-            entry.code = native.relocate(target, entry.code, list, base, slots)
+            entry.code = native.relocate(target, entry.code, list, i, index.byName, addresses)
         end
         if not old or old.name ~= entry.name or old.code ~= entry.code then
             revision.changed[#revision.changed + 1] = i
         end
-        base += width
     end
     revision.relocations = relocations
 
