@@ -2,6 +2,7 @@
 -- (specs/design/planning/rewrite-core/incremental-compiler.md), a case or more
 -- for each of its sections, read from the programs the compiler accepts and
 -- from the query sources incremental core adds.
+import compiler.edit.tokenarena
 import tests.helpers.conformance
 import assert
 
@@ -64,6 +65,23 @@ conformance.case(
         conformance.absent("src/nupp/compiler/syntax/cst.nupp")
     end,
     INCREMENTAL
+)
+
+conformance.case(
+    "incremental-compiler#revision-owned-tokens",
+    "repeated names share a revision-local ID across lookahead",
+    function(): nil
+        local old = tokenarena.new("key = key")
+        local edited = tokenarena.new("item = key")
+        tokenarena.read(old, 3)
+        tokenarena.read(edited, 3)
+        tokenarena.read(old, 1)
+        assert(#old.kinds == 3 and old.starts[3] == 6 and old.stops[3] == 9)
+        assert(old.nameIds[1] == old.nameIds[3] and old.nameIds[1] ~= 0)
+        assert(edited.nameIds[1] ~= edited.nameIds[3])
+        assert(old.pool.values[old.nameIds[1]] == "key")
+        assert(edited.pool.values[edited.nameIds[1]] == "item")
+    end
 )
 
 conformance.case(
