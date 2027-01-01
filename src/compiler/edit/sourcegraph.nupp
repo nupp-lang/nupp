@@ -779,7 +779,8 @@ export function lower(
                 local ranges = assert(regions)
                 local alternate, after = ranges.alternates[region.id], ranges.finishes[region.id]
                 local yes, no = graphbuilder.guard(g, d.source, at, s, region, a, branch)
-                local left, right = fork(s), fork(s)
+                local left = graphbuilder.arm(s, actions, i + 1, alternate)
+                local right = graphbuilder.arm(s, actions, alternate, after)
                 graphbuilder.target(b, yes)
                 open({})
                 local leftDone = sequence(left, i + 1, alternate, false)
@@ -798,9 +799,7 @@ export function lower(
                         b.edges[aEdge] = #b.blocks
                         open({})
                     end
-                    for _, key in ipairs(s.order) do
-                        s.values[key] = assert(live.values[key])
-                    end
+                    graphbuilder.inherit(s, live)
                 else
                     graphbuilder.join(g, d.source, at, s, left, right, aEdge, jump())
                 end
