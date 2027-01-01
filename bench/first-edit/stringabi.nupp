@@ -154,7 +154,9 @@ local function borrowedPair(target: native.Target): nil
         pair = [[export function same(a: string, b: string): boolean return a == b end
 export function different(a: string, b: string): boolean return b ~= a end
 export function either(a: string, b: string): boolean return a == b or a == "" end
-export function literal(a: string): boolean return a == "" end]]
+export function literal(a: string): boolean return a == "" end
+export function match(a: string, b: string): boolean return "ab\0é" == b and a ~= b end
+export function blank(a: string, b: string): boolean return a == b or a == "" or b == "" end]]
     }
     local work = workspace.open("pair", target, 1)
     local revision = assert(workspace.refresh(work, files))
@@ -183,6 +185,18 @@ export function literal(a: string): boolean return a == "" end]]
     local updated = link.update(path, revision, probes, exe)
     assert(updated.probes ~= exe.probes)
     launch(updated, packedfields.wide(0) .. expected:sub(9))
+
+    -- Keep both probe drivers within one development slot on x64.
+    probes, expected = {}, ""
+    add("match", "", "ab\0é", true)
+    add("match", "ab\0é", "ab\0é", false)
+    add("match", "ab\0é", "ab\0è", false)
+    add("match", "", "xb\0é", false)
+    add("match", "ab\0é", "", false)
+    add("blank", "a", "", true)
+    add("blank", "", "a", true)
+    add("blank", "a", "b", false)
+    launch(link.update(path .. "_literals", revision, probes, nil), expected)
     rejects(path .. "_reject", revision, {name = "pair.same", x = 0, y = 0, text = ""})
     rejects(path .. "_reject", revision, {name = "pair.literal", x = 0, y = 0, text = "", secondText = ""})
     rejects(path .. "_reject", revision, {name = "pair.same", x = 0, y = 0, text = "", secondText = string.char(255)})

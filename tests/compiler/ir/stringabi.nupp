@@ -24,7 +24,9 @@ local function pairsOfStrings(): nil
     local text = [[export function same(a: string, b: string): boolean return a == b end
 export function different(a: string, b: string): boolean return b ~= a end
 export function either(a: string, b: string): boolean return a == b or a == "" end
-export function repeated(a: string, b: string): boolean return a == b and b == a end]]
+export function repeated(a: string, b: string): boolean return a == b and b == a end
+export function blank(a: string, b: string): boolean return a == b or a == "" or "" == b end
+export function match(a: string, b: string): boolean return b == "a\0b" and a ~= b end]]
     local declarations = modules.resolve("pair", {pair = text})
     local values = {"", "a", "a\0b", "a\0c", "é", "é", "🦊", "a longer name"}
     for i, d in ipairs(declarations) do
@@ -38,6 +40,10 @@ export function repeated(a: string, b: string): boolean return a == b and b == a
                     expected = a ~= b
                 elseif i == 3 then
                     expected = a == b or a == ""
+                elseif i == 5 then
+                    expected = a == b or a == "" or b == ""
+                elseif i == 6 then
+                    expected = b == "a\0b" and a ~= b
                 end
                 assert(ir.evaluateText(body, a, b) == (expected and 1 or 0))
             end
@@ -51,7 +57,16 @@ export function repeated(a: string, b: string): boolean return a == b and b == a
                 literal += 1
             end
         end
-        assert(pair == 1 and literal == (i == 3 and 1 or 0))
+        assert(pair == 1 and literal == (i == 5 and 2 or (i == 3 or i == 6) and 1 or 0))
+        if i == 6 then
+            local op = body.operations[1]
+            assert(op.x == 1 and op.y == 0)
+            op.x = 2
+            assert.raises(function()
+                ir.verify(body, {})
+            end)
+            op.x = 1
+        end
         assert.raises(function()
             ir.evaluateText(body, "a")
         end)
@@ -131,6 +146,9 @@ export function rejections(): nil
         [[export function f(x: string): i64 if x < "y" then return 1 end return 0 end]],
         [[export function f(x: i64): i64 if x == "y" then return 1 end return 0 end]],
         [[export function f(a: string, b: string): boolean return a < b end]],
+        [[export function f(a: string, b: string): boolean return b == unknown end]],
+        [[export function f(a: string, b: string): boolean return b[0] == "" end]],
+        [[export function f(a: string, b: string): boolean return b == b end]],
         [[export function f(a: string, b: string): boolean return a == unknown end]],
         [[export function f(a: string, b: string, c: string): boolean return a == b end]],
         [[export function f(a: string, b: string): i64 return b end]],
