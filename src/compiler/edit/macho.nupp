@@ -119,10 +119,10 @@ export function requireWordMap(p: Probe, growth: boolean): nil
 end
 
 export function requireArrayResult(p: Probe, growth: boolean): nil
-    if p.optionalResult then
+    if p.optionalResult or p.byteSpan ~= nil then
         assert(
             p.arrayResult == "bytes"
-            and p.pairResult
+            and (p.pairResult == true) == (p.optionalResult == true)
             and p.byteSpan ~= nil
             and (p.byteMask or 0) == 0
             and not p.xs
@@ -132,7 +132,7 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and p.y == 0
             and p.z ~= nil
             and p.w == nil,
-            "expected a byte span and start offset for " .. p.name
+            "expected a byte span and integer for " .. p.name
         )
     elseif p.arrayResult == "bytes" then
         local mask = p.byteMask or 0
@@ -142,7 +142,6 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and (not p.xs or p.x == 0)
             and not p.ys
             and not p.alias
-            and not p.byteSpan
             and p.y == 0
             and p.z == nil
             and p.w == nil,

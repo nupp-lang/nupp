@@ -77,6 +77,7 @@ export function classify(d: source.Declaration): (integer, boolean)
         and (
             d.optionalResult and control.OPTIONAL_BYTES
             or d.pairResult and control.BYTES_PAIR
+            or d.byteSpan and control.SPAN_BYTES
             or control.bytesSignature(inputBytes)
         )
         or d.arrayResult and #d.parameters == 0 and control.nullaryProducerSignature(d.arrayResult == "u8")

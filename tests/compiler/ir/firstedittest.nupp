@@ -53,6 +53,7 @@ import tests.compiler.ir.byteviews
 import tests.compiler.ir.decoderbuffers
 import tests.compiler.ir.decoderclients
 import tests.compiler.ir.escapedcases
+import tests.compiler.ir.paddingcases
 import tests.compiler.ir.boundstestcases
 import tests.compiler.ir.growthcases
 import tests.compiler.ir.growthproofs
@@ -1174,6 +1175,7 @@ M.byteViewTypes = byteviews.viewTypes
 M.decoderBuffers = decoderbuffers.adoption
 M.decoderClients = decoderclients.adoption
 M.escapedLiteralResults = escapedcases.adoption
+M.spanPadding = paddingcases.adoption
 M.byteWidthEdits = bytearrays.widthEdits
 M.byteLengthAcrossCall = bytearrays.lengthAcrossCall
 M.hexadecimalSource = literalcases.moduleResolution

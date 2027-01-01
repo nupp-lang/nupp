@@ -535,11 +535,12 @@ local function ownedResult(
     y: integer,
     leaf: function(string, integer): integer,
     arguments: {{integer}}?,
-    helpers: {[string]: Graph}?
+    helpers: {[string]: Graph}?,
+    z: integer?
 ): ({integer}, integer, integer)
     assert(g.arrayResult and (g.resultOwner or g.arrayResult == "i64"))
     local published: {{integer}} = {}
-    local length, site, _, second = interpret(g, x, y, leaf, arguments, helpers, nil, nil, nil, published)
+    local length, site, _, second = interpret(g, x, y, leaf, arguments, helpers, z, nil, nil, published)
     if site ~= 0 then
         assert(#published == 0)
         return {}, 0, site
@@ -555,10 +556,16 @@ export function evaluateArray(
     y: integer,
     leaf: function(string, integer): integer,
     arguments: {{integer}}?,
-    helpers: {[string]: Graph}?
+    helpers: {[string]: Graph}?,
+    z: integer?
 ): ({integer}, integer)
     assert(not g.pairResult)
-    local result, _, site = ownedResult(g, x, y, leaf, arguments, helpers)
+    if g.byteSpan then
+        local data = assert(arguments)
+        assert(#data == 1 and x == 0 and y == 0 and z ~= nil, "expected a byte span and integer")
+        validateBytes(data[1])
+    end
+    local result, _, site = ownedResult(g, x, y, leaf, arguments, helpers, z)
 
     return result, site
 end
