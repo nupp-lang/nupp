@@ -273,7 +273,7 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
     if entry.textInput then
         assert(text ~= nil, "expected text argument for " .. p.name)
         assert(
-            arity == 1
+            (arity == 1 or arity == 2)
             and bools == 0
             and p.x == 0
             and p.y == 0
@@ -287,6 +287,11 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
             "wrong text arguments for " .. p.name
         )
         assert(utf8scan.invalidOffset(text) == #text, "invalid UTF-8 argument for " .. p.name)
+        local other = p.secondText
+        if other ~= nil then
+            assert(utf8scan.invalidOffset(other) == #other, "invalid second UTF-8 argument for " .. p.name)
+            return "two texts" .. packedfields.word(#text) .. text .. packedfields.word(#other) .. other
+        end
         return "text" .. packedfields.word(#text) .. text
     end
     assert(text == nil, "unexpected text argument for " .. p.name)
@@ -524,6 +529,10 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         assert((p.countFrees == true) == count and (not count or growth and p.report and p.mode == "finish"))
         local mask = ((p.wordMap or p.xs or p.byteSpan) and 1 or 0) | ((p.ys or (p.alias and not p.recordX)) and 2 or 0)
         local entry = r.entries[assert(byName[p.name], "unknown entry point")]
+        assert(
+            (p.secondText ~= nil) == (entry.textInput == true and entry.arity == 2),
+            "wrong second text argument for " .. p.name
+        )
         assert(p.textSlice == nil or type(p.textSlice) == "boolean", "expected a boolean text slice flag")
         assert((p.textSlice == true) == (entry.textSlice == true), "wrong dynamic text ABI for " .. p.name)
         if entry.textSlice then
