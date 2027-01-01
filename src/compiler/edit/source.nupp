@@ -60,6 +60,7 @@ export type Declaration = {
     nilResult: boolean?,
     arrayResult: string?,
     digest: boolean?,
+    fileRead: boolean?,
     aliasResult: boolean?,
     localMaps: boolean?,
     wordMapMask: integer?,
@@ -593,7 +594,7 @@ export function parseModule(text: string, previous: tokenarena.Arena?): Module
             c.booleans = booleans
         end
         local arrayPredicateLiteral: tokens.Token? = nil
-        local digest = false
+        local digest, fileRead = false, false
         local complete = false
         if booleanResult and not arrayPredicate then
             if namedPredicate and c.token.text == "return" then
@@ -634,7 +635,18 @@ export function parseModule(text: string, previous: tokenarena.Arena?): Module
                     and arrayResult == "bytes"
                     and not pairResult
                     and infix.digest(c, byteSpan)
-                if hash then
+                local read = not hash
+                    and byteSpan
+                    and #params == 1
+                    and arrayResult == "bytes"
+                    and not pairResult
+                    and infix.readSource(c, byteSpan)
+                if read then
+                    if #actions ~= 0 or known.sourcefile or params[1] == "sourcefile" then
+                        reject(text, read.left.at, "expected the compiler source reader as the sole return")
+                    end
+                    body[1], fileRead = read, true
+                elseif hash then
                     if #actions ~= 0 or known.bytes or params[1] == "bytes" then
                         reject(text, hash.left.at, "expected the standard bytes digest as the sole return")
                     end
@@ -697,7 +709,7 @@ export function parseModule(text: string, previous: tokenarena.Arena?): Module
             if not byteSpan or #params ~= 2 or arrayMask ~= 1 or parameterTypes then
                 reject(text, fn.at, "expected (Span<u8>, i64) for an optional bytes result")
             end
-        elseif arrayResult == "bytes" and not digest then
+        elseif arrayResult == "bytes" and not digest and not fileRead then
             if byteSpan then
                 if bytesPair or #params ~= 2 or arrayMask ~= 1 or parameterTypes then
                     reject(text, fn.at, "expected (Span<u8>, i64) for a bytes result from span input")
@@ -717,7 +729,7 @@ export function parseModule(text: string, previous: tokenarena.Arena?): Module
                     reject(text, a.key.at, "expected a single final return of bytes and i64")
                 end
             end
-        elseif arrayResult == "bytes" and not digest then
+        elseif arrayResult == "bytes" and not digest and not fileRead then
             local call = body[1]
             if #body ~= 1
                 or call.op ~= "call"
@@ -769,6 +781,7 @@ export function parseModule(text: string, previous: tokenarena.Arena?): Module
             textReader = reader or nil,
             signatureEnd = signatureEnd,
             digest = digest or nil,
+            fileRead = fileRead or nil,
             localMaps = maps or nil,
             wordMapMask = borrowedMap and 1 or nil,
             pairResult = pairResult or nil,

@@ -358,7 +358,7 @@ end
 
 export function minimum(f: machine.Function, p: allocation.Plan): integer
     assert(not p.homes)
-    if f.graph.digest then
+    if f.graph.digest or f.graph.fileRead then
         return f.target == "arm64" and 4 or 5
     end
     local arm = f.target == "arm64"
@@ -487,11 +487,12 @@ export function encode(
     distancesByName: native.Slots?
 ): native.Fragment
     local arm = f.target == "arm64"
-    if f.graph.digest then
+    if f.graph.digest or f.graph.fileRead then
         -- The verifier proves a single tail transfer with the incoming
         -- span and task frame unchanged. No frame or spills survive it.
-        assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.DIGEST)
-        local jump = native.jump(f.target, arrayabi.DIGEST - base, false)
+        assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.SPAN_PROVIDER)
+        local entry = f.graph.digest and arrayabi.DIGEST or arrayabi.FILE_READ
+        local jump = native.jump(f.target, entry - base, false)
         return {code = jump, nodes = 1, tests = 0, comparisons = 0, branches = 1, exhausted = false}
     end
     local enter, leave = stackFrame(arm, p.bytes, f.facts.calls, f.graph.body.arity > 0)

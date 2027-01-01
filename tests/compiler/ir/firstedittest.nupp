@@ -11,6 +11,7 @@ import compiler.edit.nameguards
 import compiler.edit.nametext
 import tests.compiler.ir.guardcases
 import tests.compiler.ir.filecases
+import tests.compiler.ir.sourcefilecases
 import tests.compiler.ir.scannercases
 import tests.compiler.ir.slicecases
 import tests.compiler.ir.lexemes
@@ -1327,6 +1328,7 @@ M.spanWordArrays = spanwords.adoption
 M.packedTextKeys = textkeys.adoption
 M.nameConsumers = textkeys.calls
 M.fileRelocations = filecases.relocationRows
+M.editionFileReader = sourcefilecases.adoption
 M.typedScanners = scannercases.adoption
 M.spanGuards = guardcases.adoption
 M.textSlices = slicecases.adoption

@@ -94,7 +94,7 @@ export function arrayCall(kind: integer): boolean
         or kind == flow.SCAN
         or kind == flow.SCAN_RANGE
         or kind == flow.DECODE
-        or kind == flow.DIGEST
+        or kind == flow.SPAN_PROVIDER
         or kind == flow.FORWARD_BYTES
         or kind == flow.STRUCT_CALL
 end
@@ -395,8 +395,8 @@ export function listing(f: Function): string
                 s ..= "range " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.STRUCT_CALL then
                 s ..= "call.struct " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
-            elseif ins.kind == flow.DIGEST then
-                s = "return.digest " .. ins.name .. "(span1, " .. y .. ")"
+            elseif ins.kind == flow.SPAN_PROVIDER then
+                s = "return.provider " .. ins.name .. "(span1, " .. y .. ")"
             elseif ins.kind == flow.FORWARD_BYTES then
                 s = "return.bytes " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN then

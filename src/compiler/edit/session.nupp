@@ -37,6 +37,7 @@ export type Entry = {
     optionalResult: boolean?,
     nilResult: boolean?,
     digest: boolean?,
+    fileRead: boolean?,
     managedRecord: boolean?,
     recordResult: string?,
     recordSize: integer?,
@@ -52,6 +53,7 @@ export type Entry = {
 local type Origin = {
     messages: {[integer]: string}?,
     digestAt: integer?,
+    fileReadAt: integer?,
     sliceSite: integer?,
     forward: string?,
     name: string,
@@ -74,6 +76,7 @@ local type Index = {
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
     digestCount: integer,
+    fileReadCount: integer,
     growthCount: integer
 }
 
@@ -116,6 +119,10 @@ export function failure(r: Revision, entry: string, site: integer): string
         assert(origin >= 1 and origin < slot)
         d = assert(r.origins[r.entries[origin].name])
         site = site & 0xffffffff
+    end
+    if d.fileReadAt then
+        assert(site == 1)
+        return tokens.diagnostic(d.source, d.fileReadAt, "source file read failed in " .. d.name)
     end
     if d.digestAt then
         assert(site == 1)
@@ -198,6 +205,8 @@ local function identity(
     end
     if d.digest then
         parts[#parts + 1] = "sha256-span-v1"
+    elseif d.fileRead then
+        parts[#parts + 1] = "read-source-v1"
     end
     if d.recordResult then
         local version = d.managedResult and d.managedResult.child == 0 and "empty-columns-v1:" or "owned-record-v1:"
@@ -455,6 +464,7 @@ local function newIndex(): Index
         aggregates = {},
         safeCalls = {},
         digestCount = 0,
+        fileReadCount = 0,
         growthCount = 0
     }
 end
@@ -562,6 +572,7 @@ local function compileBodies(
                 or revision.entries[i].nilResult ~= d.nilResult
                 or revision.entries[i].optionalResult ~= d.optionalResult
                 or revision.entries[i].digest ~= d.digest
+                or revision.entries[i].fileRead ~= d.fileRead
                 or revision.entries[i].arrayResult ~= d.arrayResult
                 or revision.entries[i].recordResult ~= d.recordResult
                 or revision.entries[i].recordSize ~= d.recordSize
@@ -672,6 +683,8 @@ local function compileBodies(
             end
             if d.digest then
                 index.digestCount += 1
+            elseif d.fileRead then
+                index.fileReadCount += 1
             end
             if growth then
                 index.growthCount += 1
@@ -690,6 +703,7 @@ local function compileBodies(
                 source = d.source,
                 first = d.first,
                 digestAt = d.digest and first.left.at or nil,
+                fileReadAt = d.fileRead and first.left.at or nil,
                 sliceSite = d.textSlice and first.left.at - d.first + 1 or nil,
                 messages = assertionMessages(d),
                 forward = first and first.op == "call" and first.left.text or nil
@@ -740,6 +754,7 @@ local function compileBodies(
             nilResult = d.nilResult,
             arrayResult = d.arrayResult,
             digest = d.digest,
+            fileRead = d.fileRead,
             managedRecord = d.managedResult ~= nil or nil,
             recordResult = d.recordResult,
             recordSize = d.recordSize,

@@ -184,6 +184,7 @@ local function sameOutline(old: Unit, text: string, syntax: source.Module): bool
             or before.generic
             or d.generic
             or before.digest ~= d.digest
+            or before.fileRead ~= d.fileRead
             or before.textSlice ~= d.textSlice
             or before.textReader ~= d.textReader
         then

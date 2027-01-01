@@ -207,7 +207,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
             assert(#block == 4 and block[2].kind == machine.EMPTY_COLUMNS)
         end
         local terminator = g.body.operations[last]
-        if terminator.kind == flow.DIGEST
+        if terminator.kind == flow.SPAN_PROVIDER
             or terminator.kind == flow.FORWARD_BYTES
             or machine.forwardWords(terminator.kind)
         then
@@ -484,7 +484,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 if ins.kind == flow.SCAN
                     or ins.kind == flow.SCAN_RANGE
                     or ins.kind == flow.DECODE
-                    or ins.kind == flow.DIGEST
+                    or ins.kind == flow.SPAN_PROVIDER
                     or ins.kind == flow.FORWARD_BYTES
                     or ins.kind == flow.STRUCT_CALL
                 then
@@ -493,9 +493,20 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     if ins.kind == flow.SCAN_RANGE or ins.kind == flow.DECODE then
                         assert(s.left ~= B, "fourth argument overlaps span length register")
                     end
-                    if ins.kind == flow.DIGEST then
-                        assert(g.digest and i == 1 and j == 2 and j == #block and terminator.kind == flow.DIGEST)
-                        assert(ins.x == -1 and ins.name == "sha256" and ins.edge == 0 and ins.result == -1)
+                    if ins.kind == flow.SPAN_PROVIDER then
+                        assert(
+                            (g.digest or g.fileRead)
+                            and i == 1
+                            and j == 2
+                            and j == #block
+                            and terminator.kind == flow.SPAN_PROVIDER
+                        )
+                        assert(
+                            ins.x == -1
+                            and ins.name == (g.digest and "sha256" or "readSource")
+                            and ins.edge == 0
+                            and ins.result == -1
+                        )
                         assert(valueset.isEmpty(ins.after) and #p.owned == 0)
                     elseif ins.kind == flow.FORWARD_BYTES then
                         assert(j == #block and terminator.kind == flow.FORWARD_BYTES)
@@ -549,7 +560,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 elseif not flow.spanProducer(ins.kind) and not machine.stagedCall(ins.kind) then
                     assert(ins.y == -1 and s.right == 0)
                 end
-                if ins.kind == flow.DIGEST
+                if ins.kind == flow.SPAN_PROVIDER
                     or ins.kind == flow.FORWARD_BYTES
                     or machine.forwardWords(ins.kind)
                     or ins.kind == flow.DECODE and ins.result == -1
@@ -660,8 +671,8 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         local packed = g.byteArrays and g.byteArrays[ins.owner]
                         assert((packed == true) == (ins.kind == flow.VIEW) and ins.x == -1 and s.left == 0)
                     end
-                elseif ins.kind == flow.DIGEST then
-                    assert(s.left == 0, "digest has no scalar offset")
+                elseif ins.kind == flow.SPAN_PROVIDER then
+                    assert(s.left == 0, "whole-span provider has no scalar offset")
                 elseif ins.kind ~= flow.OWNED_RECORD_CALL then
                     if ins.kind == flow.BYTE_CALL then
                         assert(assert(g.byteArrays)[ins.owner] and (params[ins.owner] or growing[ins.owner]))

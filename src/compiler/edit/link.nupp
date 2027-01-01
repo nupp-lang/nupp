@@ -57,22 +57,23 @@ export function verify(exe: Executable): nil
     assert(read(exe.path) == exe.contents, "executable changed since linking")
 end
 
-local function probeIndex(r: session.Revision): ({[string]: integer}, boolean, boolean)
+local function probeIndex(r: session.Revision): ({[string]: integer}, boolean, boolean, boolean)
     local index = r.index
     if index then
-        return index.byName, index.growthCount > 0, index.digestCount > 0
+        return index.byName, index.growthCount > 0, index.digestCount > 0, index.fileReadCount > 0
     end
 
     -- Synthetic revisions can supply just the entries.
     local byName: {[string]: integer} = {}
-    local growth, digest = false, false
+    local growth, digest, fileRead = false, false, false
     for i, entry in ipairs(r.entries) do
         byName[entry.name] = i
         digest = digest or entry.digest == true
+        fileRead = fileRead or entry.fileRead == true
         growth = growth or entry.growth == true or entry.arrayResult ~= nil
     end
 
-    return byName, growth, digest
+    return byName, growth, digest, fileRead
 end
 
 local function revisionSlots(r: session.Revision): native.Slots
@@ -96,7 +97,8 @@ local function cold(
     probes: {macho.Probe},
     path: string,
     growth: boolean,
-    digest: boolean
+    digest: boolean,
+    fileRead: boolean
 ): (integer, integer, integer)
     local slots = revisionSlots(r)
     local fragments: {string} = {}
@@ -107,7 +109,7 @@ local function cold(
         fragments[i] = seedpad.pad(entry.code, extent)
         written += extent
     end
-    local object = macho.object(r.target, slots, probes, fragments, growth, digest)
+    local object = macho.object(r.target, slots, probes, fragments, growth, digest, fileRead)
     publish(path .. ".o", object)
     shell(
         "/usr/bin/ld -arch "
@@ -483,13 +485,17 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
     return table.concat(parts) .. extraKey(p, arity)
 end
 
-local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, boolean, boolean)
-    local byName, growth, digest = probeIndex(r)
+local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, boolean, boolean, boolean)
+    local byName, growth, digest, fileRead = probeIndex(r)
     local count = probes[1] and probes[1].countFrees == true
     local parts: {string} = {count and "count" or growth and "grow" or "fixed"}
     if digest then
         assert(growth)
         parts[1] = "digest " .. parts[1]
+    end
+    if fileRead then
+        assert(growth)
+        parts[1] = "read-source " .. parts[1]
     end
     local extended = false
     for i, p in ipairs(probes) do
@@ -570,7 +576,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             macho.requireArrayResult(p, growth)
             if entry.byteSpan then
                 assert(
-                    entry.digest or entry.textSlice or entry.arity == 2,
+                    entry.digest or entry.fileRead or entry.textSlice or entry.arity == 2,
                     "expected a byte span and integer for " .. p.name
                 )
             elseif p.arrayResult == "bytes" then
@@ -655,7 +661,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         end
     end
 
-    return binary.digest(table.concat(parts)), growth, digest
+    return binary.digest(table.concat(parts)), growth, digest, fileRead
 end
 
 export function update(path: string, r: session.Revision, probes: {macho.Probe}, base: Executable?): Executable
@@ -663,12 +669,12 @@ export function update(path: string, r: session.Revision, probes: {macho.Probe},
     local costs: Costs = {cloneMs = 0, checkMs = 0, writeMs = 0, sealMs = 0, hashBytes = 0}
     local contents: string? = nil
     local began = os.monotonic()
-    local key, growth, digest = probeKey(probes, r)
+    local key, growth, digest, fileRead = probeKey(probes, r)
     local start: integer, written: integer, bytesRead: integer = 0, 0, 0
     local pending = path .. ".next"
     assert(not base or r.layoutChanged or base.revision.entries == r.parent, "stale link base")
     if base == nil or r.layoutChanged or key ~= base.probes or path ~= base.path then
-        start, written, bytesRead = cold(r, probes, pending, growth, digest)
+        start, written, bytesRead = cold(r, probes, pending, growth, digest, fileRead)
     else
         start, bytesRead = base.start, #base.contents
         if #r.changed == 0 then

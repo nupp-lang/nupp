@@ -1,0 +1,17 @@
+-- Seed implementation of the compiler's bounded source-file service.
+const PATH_LIMIT = 1023
+const SOURCE_LIMIT = 1048576
+
+local function read(path: string): string
+    assert(#path <= PATH_LIMIT and not path:find("\0", 1, true), "invalid source path")
+    local file = assert(io.open(path, "rb"))
+    local text, problem = file:read(SOURCE_LIMIT + 1)
+    local closed = file:close()
+    assert(problem == nil and closed, "cannot read source file")
+    local contents = (text or "") as string
+    assert(#contents <= SOURCE_LIMIT, "source file is too large")
+
+    return contents
+end
+
+export const provider: {read: function(string): string} = {read = read}

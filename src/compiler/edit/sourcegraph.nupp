@@ -908,9 +908,9 @@ export function lower(
         at = ret.left.at
         if ret.op == "slice" then
             finishOwned(2)
-        elseif ret.op == "digest" then
-            assert(d.digest and ret.right.text == d.parameters[1])
-            emit(flow.DIGEST, -1, 1, "sha256", ret.left.at, -1)
+        elseif ret.op == "digest" or ret.op == "readSource" then
+            assert((d.digest or d.fileRead) and ret.right.text == d.parameters[1])
+            emit(flow.SPAN_PROVIDER, -1, 1, d.digest and "sha256" or "readSource", ret.left.at, -1)
             b.numbers[#b.operations] = 1
             hasForward = true
         elseif ret.op == "forwardBytes" then

@@ -58,9 +58,9 @@ export function classify(d: source.Declaration): (integer, boolean)
         assert(#d.parameters == 1 and d.arrayMask == 1 and not d.byteMask and not d.suspended)
         return control.SPAN_PREDICATE, true
     end
-    if d.digest then
+    if d.digest or d.fileRead then
         assert(d.byteSpan and d.arrayResult == "bytes" and #d.parameters == 1)
-        return control.DIGEST_RESULT, true
+        return control.WHOLE_SPAN_BYTES, true
     end
     -- Entry-only. Unary bytes producers receive a single argument at calls.
     if d.arrayResult == "bytes" and not d.byteSpan and #d.parameters == 2 then

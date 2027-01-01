@@ -67,7 +67,8 @@ export const OWNED_RECORD_CALL: integer = 110
 export const OWNED_GET: integer = 111
 export const OWNED_SET: integer = 112
 export const MANAGED_CALL: integer = 113
-export const DIGEST: integer = 114
+-- A checked runtime provider consumes the full borrowed span.
+export const SPAN_PROVIDER: integer = 114
 export const POP: integer = 115
 -- x is the borrowed byte span owner. y is the optional scalar input.
 export const SPAN_PRODUCER: integer = 116
