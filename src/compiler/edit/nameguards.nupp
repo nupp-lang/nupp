@@ -1,0 +1,88 @@
+-- Classify token and path bytes without allocating substrings.
+import compiler.edit.lexeme
+import compiler.edit.wordspan
+
+export function start(text: string): boolean
+    if #text == 0 then
+        return false
+    end
+    local at: integer = 0
+    local lead = assert(text:byte(at + 1))
+    local kind = lexeme.wordClass(lead)
+    if kind == 1 then
+        return true
+    end
+
+    return false
+end
+
+export function identifier(text: string): boolean
+    if #text == 0 then
+        return false
+    end
+    local stop = wordspan.nameEnd(text, 0)
+    if stop == #text then
+        return true
+    end
+
+    return false
+end
+
+-- Count identifier segments. The nested-field guard also accepts the
+-- start of an index suffix after the final identifier.
+local function parts(text: string, at: integer, indexed: integer): integer
+    local count: integer = 0
+    local size = #text
+    while at < size do
+        local stop = wordspan.nameEnd(text, at)
+        if stop == at then
+            return 0
+        end
+        count += 1
+        if stop == size then
+            return count
+        end
+        local separator = assert(text:byte(stop + 1))
+        if separator == 91 then
+            if indexed == 1 then
+                return count
+            end
+        end
+        if separator ~= 46 then
+            return 0
+        end
+        at = stop + 1
+    end
+
+    return 0
+end
+
+export function qualified(text: string): boolean
+    local count = parts(text, 0, 0)
+    if count > 0 then
+        return true
+    end
+
+    return false
+end
+
+export function nested(text: string): boolean
+    local count = parts(text, 0, 1)
+    if count >= 3 then
+        return true
+    end
+
+    return false
+end
+
+export function path(text: string): boolean
+    if #text == 0 then
+        return false
+    end
+    local stop = wordspan.pathEnd(text, 0)
+    if stop == #text then
+        return true
+    end
+
+    return false
+end

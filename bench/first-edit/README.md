@@ -193,6 +193,7 @@ substituting the driver name for `NAME`.
 | --- | --- |
 | [recordresults](recordresults.nupp) | Record construction, nominal type and field order |
 | [commandcases](commandcases.nupp) | Mach-O load commands, absolute signature ranges and malformed input |
+| [guardcases](guardcases.nupp) | Boolean byte-span readers, identifier segments and linker paths |
 | [scannercases](scannercases.nupp) | Name ranges, allowed path bytes and exact decimal and hexadecimal scans |
 | [keywordcases](keywordcases.nupp) | String predicates, keyword boundaries, edits and undo |
 | [digestcases](digestcases.nupp) | Full SHA-256 result, release, cache reuse and report changes |

@@ -1,4 +1,5 @@
 -- Adopted precedence, lowest first. All supported binary operators associate left.
+import compiler.edit.nameguards
 import compiler.edit.nametext
 import compiler.edit.tokens
 import compiler.edit.predicates
@@ -68,7 +69,7 @@ export function structuredOperand(t: tokens.Token): boolean
     return t.infix ~= nil
         or t.widenByte == true
         or t.text:sub(1, 1) == "#"
-        or index ~= nil and (index.op ~= nil or nametext.start(index.left.text))
+        or index ~= nil and (index.op ~= nil or nameguards.start(index.left.text))
 end
 
 export function binaryOperator(op: string): boolean
@@ -141,7 +142,7 @@ export function returnValues(
         and not target.index
         and not target.infix
         and not target.literal
-        and nametext.qualified(target.text)
+        and nameguards.qualified(target.text)
         and take(c, "(")
     then
         local input: tokens.Token? = nil
@@ -200,7 +201,7 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
     end
 
     local left = c.token
-    if nametext.identifier(left.text) then
+    if nameguards.identifier(left.text) then
         local look: Cursor = {source = c.source, next = c.next, token = left}
         advance(look)
         local op = look.token
@@ -257,7 +258,7 @@ end
 -- Only a whole return from a string leaf may index a constant map.
 -- Keep qualified map names out of the scalar array operand grammar.
 local function lookup(c: Cursor, parameter: string): tokens.Statement?
-    if not nametext.start(c.token.text) then
+    if not nameguards.start(c.token.text) then
         return nil
     end
     local peek: Cursor = {source = c.source, next = c.next, token = c.token}

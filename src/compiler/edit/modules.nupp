@@ -8,6 +8,7 @@ import compiler.edit.digitspan
 import compiler.edit.layouts
 import compiler.edit.localmaps
 import compiler.edit.mapruntime
+import compiler.edit.nameguards
 import compiler.edit.nametext
 import compiler.edit.source
 import compiler.edit.statements
@@ -155,7 +156,7 @@ local function bind(
 
     local function resolveScalar(t: tokens.IndexOperand): string
         local length = t.text:sub(1, 1) == "#" and t.text:sub(2) or nil
-        if length and nametext.qualified(length) then
+        if length and nameguards.qualified(length) then
             local prefix = nametext.head(length)
             local literal = names.strings[length]
             if literal ~= nil and not locals[prefix] and not parameters[prefix] then
@@ -184,7 +185,7 @@ local function bind(
             end
             return t.text
         end
-        if locals[root] and nametext.nested(t.text) then
+        if locals[root] and nameguards.nested(t.text) then
             tokens.reject(d.source, t.at, "expected a borrowed record field, got " .. t.text)
         end
         if locals[root] or parameters[t.text] or digitspan.decimal(t.text, 0) >= 0 then
@@ -487,7 +488,7 @@ local function bind(
                 then
                     action.key = resolve(action.key)
                 elseif action.kind == "write" and action.key.text ~= target then
-                    if not locals[target] or nametext.nested(action.key.text) then
+                    if not locals[target] or nameguards.nested(action.key.text) then
                         tokens.reject(d.source, action.key.at, "expected a writable field, got " .. action.key.text)
                     end
                 end

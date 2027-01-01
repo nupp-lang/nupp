@@ -1,0 +1,181 @@
+import bench.realmodules
+import compiler.edit.callabi
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.nameguards
+import compiler.edit.rows
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+
+export const ROOT = "compiler.edit.nameguards"
+export const ENTRY = ROOT .. ".identifier"
+const START = ROOT .. ".start"
+const QUALIFIED = ROOT .. ".qualified"
+const NESTED = ROOT .. ".nested"
+const PATH = ROOT .. ".path"
+
+export type Case = {
+    name: string,
+    text: string,
+    expected: boolean
+}
+
+export function sources(): modules.Sources
+    return realmodules.capture(ROOT)
+end
+
+export function cases(): {Case}
+    return {
+        {name = START, text = "_!", expected = true},
+        {name = START, text = "", expected = false},
+        {name = START, text = string.char(255), expected = false},
+        {name = ENTRY, text = "_Name9", expected = true},
+        {name = ENTRY, text = "9name", expected = false},
+        {name = ENTRY, text = "a\0b", expected = false},
+        {name = QUALIFIED, text = "A._b2", expected = true},
+        {name = QUALIFIED, text = "a.1", expected = false},
+        {name = QUALIFIED, text = ".a", expected = false},
+        {name = NESTED, text = "A.b._c.d9", expected = true},
+        {name = NESTED, text = "a.b", expected = false},
+        {name = NESTED, text = "a.b.", expected = false},
+        {name = PATH, text = "./a_9/B", expected = true},
+        {name = PATH, text = "bad file", expected = false},
+        {name = PATH, text = "", expected = false}
+    }
+end
+
+local function rejectMismatches(): nil
+    local work = workspace.open("client", "arm64", 1)
+    for _, tail in ipairs({
+        "): boolean return 0 end",
+        "): boolean return 2 end",
+        "): boolean return #s end",
+        "): boolean return i64(s[0]) end",
+        "): i64 return true end",
+        ", index: i64): boolean return true end",
+        ", dst: Array<u8>): boolean return false end",
+        ", flag: boolean): boolean return true end",
+        "): boolean? return nil end"
+    }) do
+        local text = "export function test(s: Span<u8>" .. tail
+        assert(not pcall(workspace.refresh, work, {client = text}), text)
+    end
+
+    -- The byte view call accepts an integer reader. Changing only the
+    -- provider's result type must invalidate that call, even for false.
+    local client = [[import provider
+export function read(xs: Array<u8>): i64
+    local n = provider.inspect(xs)
+    return n
+end]]
+    local reader = "export function inspect(s: Span<u8>): i64 return #s end"
+    local predicate = "export function inspect(s: Span<u8>): boolean return false end"
+    local original = assert(workspace.refresh(work, {client = client, provider = reader}))
+    assert(not pcall(workspace.edit, work, "provider", predicate))
+    assert(work.current == original)
+    workspace.close(work)
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local files = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    assert(workspace.refresh(work, files))
+    workspace.close(work)
+    local graphs: {[string]: control.Graph} = {}
+    local leaves: {[string]: rows.Body} = {}
+    local signatures: ir.Signatures = {}
+    local declarations = modules.resolve(ROOT, files)
+    for _, d in ipairs(declarations) do
+        signatures[d.name] = callabi.classify(d)
+    end
+    for _, d in ipairs(declarations) do
+        if d.structured then
+            local g = sourcegraph.lower(d, signatures)
+            control.verify(g, signatures)
+            graphs[d.name] = g
+        else
+            leaves[d.name] = ir.check(d.source, d, {})
+        end
+    end
+
+    local function leaf(name: string, value: integer): integer
+        local graph = graphs[name]
+        if graph then
+            local result, site = evaluator.evaluate(graph, value, 0, unreachable)
+            assert(site == 0)
+            return result
+        end
+
+        return ir.evaluate(leaves, name, value, 0)
+    end
+
+    local direct: {
+        [string]: function(string): boolean
+    } = {
+        [START] = nameguards.start,
+        [ENTRY] = nameguards.identifier,
+        [QUALIFIED] = nameguards.qualified,
+        [NESTED] = nameguards.nested,
+        [PATH] = nameguards.path
+    }
+    assert(control.SPAN_PREDICATE ~= control.VIEW and control.SPAN_PREDICATE ~= control.ARRAY_PREDICATE)
+    for name in pairs(direct) do
+        local g = assert(graphs[name])
+        assert(g.byteSpan and g.body.arity == 2 and g.boolResult and signatures[name] == control.SPAN_PREDICATE)
+    end
+
+    local entry = assert(graphs[ENTRY])
+    local b = entry.body
+    local constants: {[integer]: integer} = {}
+    local checked = false
+    for i, op in ipairs(b.operations) do
+        if op.kind == ir.CONSTANT then
+            constants[op.result] = i
+        elseif op.kind == ir.RETURN then
+            local at = assert(constants[op.x])
+            local saved = b.numbers[at]
+            b.numbers[at] = 2
+            assert(not pcall(control.verify, entry, signatures))
+            b.numbers[at] = saved
+            checked = true
+            break
+        end
+    end
+    assert(checked)
+    control.verify(entry, signatures)
+
+    local function check(name: string, text: string, expected: boolean): nil
+        local input: {integer} = {}
+        for i = 1, #text do
+            input[i] = assert(text:byte(i))
+        end
+        local label = ("%s %q"):format(name, text)
+        assert(assert(direct[name])(text) == expected, label)
+        local result, site = evaluator.evaluate(assert(graphs[name]), 0, 0, leaf, {input}, graphs)
+        assert(site == 0 and result == (expected and 1 or 0), label)
+    end
+
+    for _, case in ipairs(cases()) do
+        check(case.name, case.text, case.expected)
+    end
+    for _, bad in ipairs({"", "a..b", "a.b.2", "a.b.c.", "a.b.c!", "a.b.é", "a.b.\0"}) do
+        check(QUALIFIED, bad, false)
+        check(NESTED, bad, false)
+    end
+    check(QUALIFIED, "single", true)
+    check(NESTED, "a.b.c", true)
+    check(QUALIFIED, "a.b.c[0]", false)
+    check(NESTED, "a.b.c[0]", true)
+    check(NESTED, "a.b[0]", false)
+    check(ENTRY, "a.b", false)
+    check(ENTRY, "", false)
+    check(PATH, "x\0y", false)
+    check(PATH, "a-é", false)
+    rejectMismatches()
+end

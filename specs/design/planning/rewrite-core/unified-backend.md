@@ -2179,6 +2179,35 @@ The [native probes](../../../../bench/first-edit/scannercases.nupp)
 check the offsets and digits before that conversion. The census harness
 itself still uses host patterns to migrate seed source.
 
+### Boolean results from byte spans
+
+The [name guards](../../../../src/compiler/edit/nameguards.nupp)
+take one borrowed byte span. The parser uses them to recognize
+identifier starts, whole identifiers, qualified names and nested
+record fields. The linker uses the fifth guard for development paths.
+The native signature passes an address and a length. Only the checked
+boolean constants zero and one can reach a return. The signature stays
+distinct from an integer reader even when both use the same registers.
+
+The [tests](../../../../tests/compiler/ir/guardcases.nupp) include an
+edit that changes an integer reader into a predicate. An integer caller
+cannot use the new result, so the prior revision stays live. Signed
+inputs exercise embedded zeros, high bytes and malformed name segments.
+An index suffix on a nested field is legal for the field check.
+
+| Code before linking | ARM64 bytes | x64 bytes |
+| --- | ---: | ---: |
+| Nine functions in the word scanner and lexer | 2,372 | 2,358 |
+| Five guards and their shared segment counter | 1,104 | 1,058 |
+| Complete dependency closure | 3,476 | 3,416 |
+
+The updated census finds 110 distinct function variants across 48
+migrated roots. It counts the shared lexer and word scanner once.
+The original sources contain 662 named definitions across 107 modules
+reachable from the editor and linker. A variant can specialize one
+definition several ways. These counts cannot establish a percentage
+of the compiler that is complete.
+
 ## Evidence from the loop
 
 ### What the original listings establish

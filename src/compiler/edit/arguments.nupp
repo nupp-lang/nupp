@@ -458,7 +458,8 @@ local function bindPredicate(d: source.Declaration): nil
         source.requireDecision(d)
         return
     end
-    if d.suspended or d.boolMask or d.generic or d.byteSpan or d.optionalResult then
+    local invalidSpan = d.byteSpan and (#d.parameters ~= 1 or d.byteMask or d.arrayMask ~= 1)
+    if d.suspended or d.boolMask or d.generic or invalidSpan or d.optionalResult then
         tokens.reject(d.source, d.first, "expected a synchronous array predicate returning boolean")
     end
     if not d.arrayPredicateBody then

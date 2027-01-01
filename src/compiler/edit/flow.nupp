@@ -1,6 +1,7 @@
 -- Straight-line ownership and failure edges in the same typed IR. Struct
 -- fields are scalar SSA values. Records and lists own frame storage.
 import compiler.edit.digitspan
+import compiler.edit.nameguards
 import compiler.edit.nametext
 import compiler.edit.arithmetic
 import compiler.edit.refinement
@@ -168,7 +169,7 @@ export function lower(d: source.Declaration): rows.Body
         end
         if t.bracket and binding.kind == "list" then
             local array = part:sub(1, 2) == "[#" and part:sub(-1) == "]" and part:sub(3, -2)
-            if array and nametext.identifier(array) then
+            if array and nameguards.identifier(array) then
                 local other = names[array]
                 if not other or other.dead or other.kind ~= "list" then
                     tokens.reject(d.source, t.at, "expected a live array for length")

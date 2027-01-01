@@ -591,6 +591,7 @@ export function read(path: string): string
         or path == "compiler.edit.literaloffset"
         or path == "compiler.edit.lexeme"
         or path == "compiler.edit.wordspan"
+        or path == "compiler.edit.nameguards"
         or path == "compiler.edit.digitspan"
         or path == "compiler.edit.fieldreader"
         or path == "compiler.edit.signaturecommand"

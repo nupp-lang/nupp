@@ -1,4 +1,5 @@
 -- Local names carried across structured source regions.
+import compiler.edit.nameguards
 import compiler.edit.nametext
 import compiler.edit.tokens
 
@@ -38,7 +39,7 @@ export function projection(s: Scope, text: string, t: tokens.Token): integer?
         return nil
     end
     local member = t.text:sub(#root + 2)
-    if not nametext.identifier(member) then
+    if not nameguards.identifier(member) then
         return nil
     end
     local value = fields[member]

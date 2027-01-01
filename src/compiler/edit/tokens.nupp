@@ -1,6 +1,7 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
 import compiler.edit.digitspan
+import compiler.edit.nameguards
 import compiler.edit.nametext
 import compiler.edit.locations
 import compiler.edit.keywords
@@ -146,7 +147,7 @@ end
 
 export function name(c: Cursor): Token
     local t = c.token
-    if not nametext.start(t.text) or keywords.reserved(t.text) then
+    if not nameguards.start(t.text) or keywords.reserved(t.text) then
         reject(c.source, t.at, "expected an identifier")
     end
 
@@ -250,7 +251,7 @@ end
 
 local function indexOperand(c: Cursor): IndexOperand
     local index = scalarOperand(c)
-    if nametext.start(index.text) and take(c, ".") then
+    if nameguards.start(index.text) and take(c, ".") then
         index = member(c, index)
     end
     local significant = digitspan.decimal(index.text, 0)
@@ -264,7 +265,7 @@ local function indexOperand(c: Cursor): IndexOperand
 end
 
 local function access(c: Cursor, first: Token): Token
-    if not nametext.start(first.text) then
+    if not nameguards.start(first.text) then
         return first
     end
     if take(c, ".") then
@@ -336,7 +337,7 @@ export function textComparison(c: Cursor, item: Statement, parameter: string): n
     end
     local other = item.right
     if other.literal == nil
-        and (other.index or not nametext.start(other.text) or nametext.head(other.text) == parameter)
+        and (other.index or not nameguards.start(other.text) or nametext.head(other.text) == parameter)
     then
         reject(c.source, other.at, "expected a string literal or constant")
     end

@@ -267,7 +267,10 @@ export function verify(
         else
             assert(g.arrayParams and next(g.arrayParams))
         end
-        assert(not suspended and not g.byteSpan and not g.span)
+        if g.byteSpan then
+            assert(arity == 2 and not widths and not g.byteMask and assert(g.arrayParams)[1] == 1)
+        end
+        assert(not suspended and not g.span)
         assert(not g.arrayResult and not g.optionalResult and not g.pairResult and boolMask == 0)
     end
     if widths and g.optionalResult then
