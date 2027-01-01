@@ -26,6 +26,7 @@ export function start(name: string, parameters: {lane.Parameter}, gather: boolea
         numbers = {},
         names = {},
         proved = {},
+        reads = {},
         operands = {},
         edges = {},
         arguments = {},
@@ -77,6 +78,18 @@ end
 export function access(k: lane.Lane, kind: integer, position: integer, t: integer, x: integer, y: integer): integer
     local result = emit(k, kind, t, x, y)
     k.numbers[#k.operations] = position
+
+    return result
+end
+
+-- A read at a computed index, with the proof that it is inside the
+-- span. The caller says beside the call why the proof holds, and the CPU
+-- evaluator fails on a read that shows it does not.
+export function read(k: lane.Lane, position: integer, t: integer, index: integer): integer
+    local result = access(k, lane.LOAD, position, t, index, 0)
+    k.reads[
+        #k.operations
+    ] = {operation = #k.operations, owner = position, version = lane.ENTRY_VERSION, width = lane.INDEX_WIDTH}
 
     return result
 end

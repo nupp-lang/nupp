@@ -1,0 +1,311 @@
+-- GPU lanes built by hand, for the suites that print them, run them on
+-- the CPU evaluator, or run them on a device. Each says in a comment what
+-- it computes.
+import compiler.gpu.build
+import compiler.gpu.lane
+
+-- out[i] = pixels[i] + amount, with the addition the caller names
+export function brighten(add: integer): lane.Lane
+    local k = build.start(
+        "brighten",
+        {build.span("out", lane.U32, true), build.span("pixels", lane.U32, false), build.scalar("amount", lane.U32)},
+        false
+    )
+    build.open(k, {})
+    local pixel = build.access(k, lane.LOAD, 2, lane.U32, 0, 0)
+    local sum = build.emit(k, add, lane.U32, pixel, 1)
+    build.access(k, lane.STORE, 1, lane.U32, 0, sum)
+    build.leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+-- out[i] = input[i] < limit and input[i] or limit
+export function clamp(): lane.Lane
+    local k = build.start(
+        "clamp",
+        {build.span("out", lane.I32, true), build.span("input", lane.I32, false), build.scalar("limit", lane.I32)},
+        false
+    )
+    build.open(k, {})
+    local item = build.access(k, lane.LOAD, 2, lane.I32, 0, 0)
+    local below = build.compare(k, "lt", item, 1)
+    local fork = build.leave(k, lane.BRANCH, below)
+    local yes = build.open(k, {})
+    local toJoin = build.leave(k, lane.JUMP, 0)
+    local no = build.open(k, {})
+    local fromElse = build.leave(k, lane.JUMP, 0)
+    local chosen = build.value(k, lane.I32)
+    local join = build.open(k, {chosen})
+    build.access(k, lane.STORE, 1, lane.I32, 0, chosen)
+    build.leave(k, lane.RETURN, 0)
+    build.connect(k, fork + 1, yes, {})
+    build.connect(k, fork + 2, no, {})
+    build.connect(k, toJoin + 1, join, {item})
+    build.connect(k, fromElse + 1, join, {1})
+    k.regions[1] = {kind = lane.IF, header = 1, alternate = 3, finish = 4}
+
+    return k
+end
+
+-- local a, b = 0, 1; for _ = 1, input[i] do a, b = b, a + b end; out[i] = a
+export function fibonacci(): lane.Lane
+    local k = build.start("fibonacci", {build.span("out", lane.U32, true), build.span("input", lane.U32, false)}, false)
+    build.open(k, {})
+    local turns = build.access(k, lane.LOAD, 2, lane.U32, 0, 0)
+    local zero = build.constant(k, lane.U32, 0)
+    local one = build.constant(k, lane.U32, 1)
+    local enter = build.leave(k, lane.JUMP, 0)
+    local step, a, b = build.value(k, lane.U32), build.value(k, lane.U32), build.value(k, lane.U32)
+    local header = build.open(k, {step, a, b})
+    local more = build.compare(k, "lt", step, turns)
+    local test = build.leave(k, lane.BRANCH, more)
+    local body = build.open(k, {})
+    local sum = build.emit(k, lane.WRAPADD, lane.U32, a, b)
+    local nextStep = build.emit(k, lane.ADD, lane.U32, step, one)
+    -- The step stays below the turn count, which is a u32.
+    k.proved[#k.operations] = true
+    local back = build.leave(k, lane.JUMP, 0)
+    local after = build.open(k, {})
+    build.access(k, lane.STORE, 1, lane.U32, 0, a)
+    build.leave(k, lane.RETURN, 0)
+    build.connect(k, enter + 1, header, {zero, zero, one})
+    build.connect(k, test + 1, body, {})
+    build.connect(k, test + 2, after, {})
+    build.connect(k, back + 1, header, {nextStep, b, sum})
+    k.regions[1] = {kind = lane.LOOP, header = 2, alternate = 4, finish = 4}
+
+    return k
+end
+
+-- kinds[i] = classes[text[i] & 255]
+export function classify(gather: boolean): lane.Lane
+    local k = build.start(
+        "classify",
+        {
+            build.span("kinds", lane.U32, true),
+            build.span("text", lane.U32, false),
+            build.span("classes", lane.U32, false)
+        },
+        gather
+    )
+    build.open(k, {})
+    local byte = build.access(k, lane.LOAD, 2, lane.U32, 0, 0)
+    local mask = build.constant(k, lane.U32, 255)
+    local low = build.emit(k, lane.BAND, lane.U32, byte, mask)
+    local class = build.access(k, lane.LOAD, 3, lane.U32, low, 0)
+    -- A byte is below the 256 classes.
+    k.reads[
+        #k.operations
+    ] = {operation = #k.operations, owner = 3, version = lane.ENTRY_VERSION, width = lane.INDEX_WIDTH}
+    build.access(k, lane.STORE, 1, lane.U32, 0, class)
+    build.leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+-- out[i] = input[i] // by, or % by, or shifted by
+export function divide(kind: integer, t: integer): lane.Lane
+    local count = lane.shift(kind) and lane.U32 or t
+    local k = build.start(
+        "divide",
+        {build.span("out", t, true), build.span("input", t, false), build.scalar("by", count)},
+        false
+    )
+    build.open(k, {})
+    local item = build.access(k, lane.LOAD, 2, t, 0, 0)
+    local result = build.emit(k, kind, t, item, 1)
+    k.proved[#k.operations] = true
+    build.access(k, lane.STORE, 1, t, 0, result)
+    build.leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+-- out[i] = a * x[i] + y[i]
+export function saxpy(): lane.Lane
+    local k = build.start(
+        "saxpy",
+        {
+            build.span("out", lane.F32, true),
+            build.span("x", lane.F32, false),
+            build.span("y", lane.F32, false),
+            build.scalar("a", lane.F32)
+        },
+        false
+    )
+    build.open(k, {})
+    local x = build.access(k, lane.LOAD, 2, lane.F32, 0, 0)
+    local y = build.access(k, lane.LOAD, 3, lane.F32, 0, 0)
+    local scaled = build.emit(k, lane.MUL, lane.F32, 1, x)
+    local sum = build.emit(k, lane.ADD, lane.F32, scaled, y)
+    build.access(k, lane.STORE, 1, lane.F32, 0, sum)
+    build.leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+-- out[i] = f32x3(p.x * s, p.y, -p.z) + splat(s)
+export function stretch(): lane.Lane
+    local k = build.start(
+        "stretch",
+        {build.span("out", lane.F32X3, true), build.span("points", lane.F32X3, false), build.scalar("s", lane.F32)},
+        false
+    )
+    build.open(k, {})
+    local point = build.access(k, lane.LOAD, 2, lane.F32X3, 0, 0)
+    local x = build.emit(k, lane.EXTRACT, lane.F32, point, 0)
+    local y = build.emit(k, lane.EXTRACT, lane.F32, point, 1)
+    local z = build.emit(k, lane.EXTRACT, lane.F32, point, 2)
+    local wide = build.emit(k, lane.MUL, lane.F32, x, 1)
+    local down = build.emit(k, lane.NEG, lane.F32, z, 0)
+    local built = build.emit(k, lane.VECTOR, lane.F32X3, 0, 0)
+    k.operands[#k.operations] = {wide, y, down}
+    local all = build.emit(k, lane.SPLAT, lane.F32X3, 1, 0)
+    local moved = build.emit(k, lane.ADD, lane.F32X3, built, all)
+    build.access(k, lane.STORE, 1, lane.F32X3, 0, moved)
+    build.leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+-- out[i] = a[i] == b[i] and 1 or 0
+export function same(): lane.Lane
+    local k = build.start(
+        "same",
+        {build.span("out", lane.U32, true), build.span("a", lane.F32X2, false), build.span("b", lane.F32X2, false)},
+        false
+    )
+    build.open(k, {})
+    local a = build.access(k, lane.LOAD, 2, lane.F32X2, 0, 0)
+    local b = build.access(k, lane.LOAD, 3, lane.F32X2, 0, 0)
+    local equal = build.compare(k, "eq", a, b)
+    local one = build.constant(k, lane.U32, 1)
+    local zero = build.constant(k, lane.U32, 0)
+    local fork = build.leave(k, lane.BRANCH, equal)
+    local yes = build.open(k, {})
+    local toJoin = build.leave(k, lane.JUMP, 0)
+    local chosen = build.value(k, lane.U32)
+    local join = build.open(k, {chosen})
+    build.access(k, lane.STORE, 1, lane.U32, 0, chosen)
+    build.leave(k, lane.RETURN, 0)
+    build.connect(k, fork + 1, yes, {})
+    build.connect(k, fork + 2, join, {zero})
+    build.connect(k, toJoin + 1, join, {one})
+    k.regions[1] = {kind = lane.IF, header = 1, alternate = 3, finish = 3}
+
+    return k
+end
+
+-- out[i] = the conversion of input[i] to i32 that the caller names
+export function toInteger(kind: integer): lane.Lane
+    local k = build.start("toInteger", {build.span("out", lane.I32, true), build.span("input", lane.F32, false)}, false)
+    build.open(k, {})
+    local item = build.access(k, lane.LOAD, 2, lane.F32, 0, 0)
+    local whole = build.emit(k, kind, lane.I32, item, 0)
+    build.access(k, lane.STORE, 1, lane.I32, 0, whole)
+    build.leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+export function field(name: string, t: integer, builtin: string): lane.Field
+    return {name = name, type = t, builtin = builtin}
+end
+
+export function stage(
+    name: string,
+    kind: integer,
+    inputs: {lane.Field},
+    parameters: {lane.Parameter},
+    outputs: {lane.Field}
+): lane.Lane
+    local k = build.start(name, parameters, false)
+    k.stage = kind
+    k.inputs = inputs
+    k.outputs = outputs
+    k.types = {}
+    for _, f in ipairs(inputs) do
+        k.types[#k.types + 1] = f.type
+    end
+    for _, p in ipairs(parameters) do
+        if lane.scalar(p) then
+            k.types[#k.types + 1] = p.type
+        end
+    end
+
+    return k
+end
+
+-- An operation over a list of values: a vector, a call or a return.
+export function over(k: lane.Lane, kind: integer, t: integer, name: string, operands: {integer}): integer
+    local result = kind == lane.RETURN and build.leave(k, kind, 0) or build.emit(k, kind, t, 0, 0)
+    k.operands[#k.operations] = operands
+    k.names[#k.operations] = name
+
+    return result
+end
+
+-- position = transform * f32x4(position, 1), and uv passes through
+export function project(): lane.Lane
+    local k = stage(
+        "project",
+        lane.VERTEX,
+        {field("position", lane.F32X3, ""), field("uv", lane.F32X2, "")},
+        {build.scalar("transform", lane.F32X4X4)},
+        {field("position", lane.F32X4, "position"), field("uv", lane.F32X2, "")}
+    )
+    build.open(k, {})
+    local x = build.emit(k, lane.EXTRACT, lane.F32, 0, 0)
+    local y = build.emit(k, lane.EXTRACT, lane.F32, 0, 1)
+    local z = build.emit(k, lane.EXTRACT, lane.F32, 0, 2)
+    local one = build.constant(k, lane.F32, 1)
+    local point = over(k, lane.VECTOR, lane.F32X4, "", {x, y, z, one})
+    local placed = build.emit(k, lane.MUL, lane.F32X4, 2, point)
+    over(k, lane.RETURN, 0, "", {placed, 1})
+
+    return k
+end
+
+-- color = mix(image at uv * tint, tint, uv.x)
+export function paint(): lane.Lane
+    local k = stage(
+        "paint",
+        lane.FRAGMENT,
+        {field("uv", lane.F32X2, "")},
+        {build.scalar("tint", lane.F32X4), build.scalar("image", lane.TEXTURE), build.scalar("filter", lane.SAMPLER)},
+        {field("color", lane.F32X4, "")}
+    )
+    build.open(k, {})
+    local texel = build.access(k, lane.SAMPLE, 2, lane.F32X4, 0, 3)
+    local tinted = build.emit(k, lane.MUL, lane.F32X4, texel, 1)
+    local across = build.emit(k, lane.EXTRACT, lane.F32, 0, 0)
+    local weight = build.emit(k, lane.SPLAT, lane.F32X4, across, 0)
+    local color = over(k, lane.CALL, lane.F32X4, "mix", {tinted, 1, weight})
+    over(k, lane.RETURN, 0, "", {color})
+
+    return k
+end
+
+-- out[i] = dot(points[i], axis) * f32(scale)
+export function along(): lane.Lane
+    local k = build.start(
+        "along",
+        {
+            build.span("out", lane.F32, true),
+            build.span("points", lane.F32X3, false),
+            build.scalar("scale", lane.U32),
+            build.scalar("axis", lane.F32X3)
+        },
+        false
+    )
+    build.open(k, {})
+    local point = build.access(k, lane.LOAD, 2, lane.F32X3, 0, 0)
+    local length = over(k, lane.CALL, lane.F32, "dot", {point, 2})
+    local scale = build.emit(k, lane.CONVERT, lane.F32, 1, 0)
+    local scaled = build.emit(k, lane.MUL, lane.F32, length, scale)
+    build.access(k, lane.STORE, 1, lane.F32, 0, scaled)
+    build.leave(k, lane.RETURN, 0)
+
+    return k
+end

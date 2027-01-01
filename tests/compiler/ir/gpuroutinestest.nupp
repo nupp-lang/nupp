@@ -67,6 +67,25 @@ function M.scanTakesTheLogarithmOfItsLengthInSteps(): nil
     assert.eq(table.concat(routines.words(plan, plan.steps[9]), " "), "257 257 257 0 0 256")
 end
 
+function M.aDeviceIsHandedEachStepInBindingOrder(): nil
+    local plan = routines.new(5)
+    local values, flags = routines.buffer(plan), routines.buffer(plan)
+    local out = routines.compact(plan, values, flags)
+    local seen: {string} = {}
+    routines.dispatch(plan, function(
+        kernel: lane.Lane,
+        readonly: {integer},
+        writable: integer,
+        uniforms: {integer}
+    ): nil
+        seen[#seen + 1] = ("%s %s>%d %d"):format(kernel.name, table.concat(readonly, ","), writable, #uniforms)
+    end)
+    assert.eq(#seen, #plan.steps)
+    -- The last step fetches from the values by the index it was given.
+    local index = plan.steps[#plan.steps].buffers[3]
+    assert.eq(seen[#seen], ("take %d,%d>%d 7"):format(values, index, out))
+end
+
 function M.compactKeepsFlaggedElementsInOrder(): nil
     for _, count in ipairs(LENGTHS) do
         for _, modulus in ipairs({1, 2, 3}) do

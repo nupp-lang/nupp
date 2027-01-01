@@ -533,6 +533,13 @@ local function primary(st: State, s: Scope): Term
         end
         local v = emit(st, lane.LOAD, p.type, index, 0, bracket)
         st.k.numbers[#st.k.operations] = position
+        if index ~= 0 then
+            -- `inside` proved the index below this span's length, which
+            -- cannot change in a kernel, over u32 values.
+            st.k.reads[
+                #st.k.operations
+            ] = {operation = #st.k.operations, owner = position, version = lane.ENTRY_VERSION, width = lane.INDEX_WIDTH}
+        end
         return plain(v, at)
     end
     local v = s.values[name.text] or st.fixed[name.text]
@@ -942,6 +949,7 @@ export function parse(c: Cursor): Kernel
         numbers = {},
         names = {},
         proved = {},
+        reads = {},
         operands = {},
         edges = {},
         arguments = {},
