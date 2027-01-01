@@ -161,6 +161,84 @@ export function formats(kind: FormatKind): {string}
     error("unknown bytes format kind " .. tostring(kind), 2)
 end
 
+--- Reads the unsigned 16-bit value whose 2 bytes start at a zero-based offset
+--- of `text`, low byte first.
+---
+--- The result is never nil: a read that runs past the end is an error.
+---
+--- @param text the bytes to read from
+--- @param at the zero-based offset of the first byte
+--- @return the value
+--- @raises string when `at` is negative or fewer than 2 bytes follow it
+export function u16le(text: string, at: integer): integer
+    return bytes.u16le(text, at)
+end
+
+--- Reads the unsigned 16-bit value whose 2 bytes start at a zero-based offset
+--- of `text`, high byte first.
+---
+--- The result is never nil: a read that runs past the end is an error.
+---
+--- @param text the bytes to read from
+--- @param at the zero-based offset of the first byte
+--- @return the value
+--- @raises string when `at` is negative or fewer than 2 bytes follow it
+export function u16be(text: string, at: integer): integer
+    return bytes.u16be(text, at)
+end
+
+--- Reads the unsigned 32-bit value whose 4 bytes start at a zero-based offset
+--- of `text`, low byte first.
+---
+--- The result is never nil: a read that runs past the end is an error.
+---
+--- @param text the bytes to read from
+--- @param at the zero-based offset of the first byte
+--- @return the value
+--- @raises string when `at` is negative or fewer than 4 bytes follow it
+export function u32le(text: string, at: integer): uint32
+    return bytes.u32le(text, at)
+end
+
+--- Reads the unsigned 32-bit value whose 4 bytes start at a zero-based offset
+--- of `text`, high byte first.
+---
+--- The result is never nil: a read that runs past the end is an error.
+---
+--- @param text the bytes to read from
+--- @param at the zero-based offset of the first byte
+--- @return the value
+--- @raises string when `at` is negative or fewer than 4 bytes follow it
+export function u32be(text: string, at: integer): uint32
+    return bytes.u32be(text, at)
+end
+
+--- Reads the unsigned 64-bit value whose 8 bytes start at a zero-based offset
+--- of `text`, low byte first.
+---
+--- The result is never nil: a read that runs past the end is an error.
+---
+--- @param text the bytes to read from
+--- @param at the zero-based offset of the first byte
+--- @return the value
+--- @raises string when `at` is negative or fewer than 8 bytes follow it
+export function u64le(text: string, at: integer): uint64
+    return bytes.u64le(text, at)
+end
+
+--- Reads the unsigned 64-bit value whose 8 bytes start at a zero-based offset
+--- of `text`, high byte first.
+---
+--- The result is never nil: a read that runs past the end is an error.
+---
+--- @param text the bytes to read from
+--- @param at the zero-based offset of the first byte
+--- @return the value
+--- @raises string when `at` is negative or fewer than 8 bytes follow it
+export function u64be(text: string, at: integer): uint64
+    return bytes.u64be(text, at)
+end
+
 --- Decodes either case of hexadecimal without whitespace or a prefix.
 ---
 --- ```nupp

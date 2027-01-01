@@ -112,6 +112,16 @@ export function rindex(s: string, x: string, init: integer?): integer?
     return nil
 end
 
+-- The byte of `s` at the zero-based offset `at`, which is never nil. It counts
+-- from zero in every edition, so the checker moves nothing for it.
+export function byteat(s: string, at: integer): integer
+    if at < 0 or at >= #s then
+        error(("byte offset %d is outside a string of %d bytes"):format(at, #s), 2)
+    end
+
+    return string.byte(s, at + 1) as integer
+end
+
 export function has(s: string, x: string): boolean
     return index(s, x) ~= nil
 end

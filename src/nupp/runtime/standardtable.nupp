@@ -32,6 +32,9 @@ import nupp.runtime.hashset
 import nupp.array
 import nupp.runtime
 import nupp.array.internal.api
+import nupp.runtime.protocol
+import nupp.runtime.map
+import nupp.runtime.set
 
 --- Mutable typed elements in packed or columnar storage.
 ---
@@ -54,6 +57,151 @@ export const Pool = pool.Pool
 --- @return a live view of the keys
 export function keyset<K, V>(source: {@readonly [K]: V}): Set<K>
     return runtime.keyset.view(source)
+end
+
+--- Returns the value `into` holds for `key`, making and storing one first when it
+--- holds none.
+---
+--- `make` is called with the key, once, and only when the map doesn't hold it. A
+--- `make` that raises stores nothing.
+---
+--- @typearg K the key type
+--- @typearg V the value type
+--- @param into the table to read and, for a key it doesn't hold, to store in
+--- @param key the key to look up
+--- @param make the function that makes the value of a key the map doesn't hold
+--- @return the stored value
+export function getorinsert<K, V>(into: {[K]: V}, borrows key: K, make: function(borrows key: K): V): V
+    local held = into[key]
+    if held ~= nil then
+        return held
+    end
+    local made = make(key)
+    into[key] = made
+
+    return made
+end
+
+-- The keys a loop over the collection `source` gives, in its order.
+local function stepped(source: any): {any}
+    local out: {any} = {}
+    local steps: any = source:__iter()
+    while true do
+        local key: any = steps:__next()
+        if key == nil then
+            return out
+        end
+        out[#out + 1] = key
+    end
+end
+
+-- Whether `source` is one of edition 2's collections, which a loop steps, and not
+-- a table read by its keys.
+local function steps(source: any): boolean
+    return protocol.methodOf(source, "__iter") ~= nil
+end
+
+-- The keys of the table `source`, in the order `pairs` gives them.
+local function listed(source: any): {any}
+    local out: {any} = {}
+    for key in pairs(source) do
+        out[#out + 1] = key
+    end
+
+    return out
+end
+
+local function everyKey(source: any): {any}
+    if steps(source) then
+        return stepped(source)
+    end
+
+    return listed(source)
+end
+
+-- Puts `list` in ascending order. The core orders numbers and strings itself, and
+-- a key of any other kind is asked through its own `__cmp`.
+local function ascending(list: {any}): nil
+    local kind = type(list[1])
+    if kind == "number" or kind == "string" then
+        table.sort(list)
+    else
+        table.sort(list, protocol.before)
+    end
+end
+
+local function everyKeySorted(source: any): {any}
+    if not steps(source) then
+        local out = listed(source)
+        ascending(out)
+
+        return out
+    end
+    local out = stepped(source)
+    -- A collection that promises sorted order was just read in it.
+    local order: any = protocol.methodOf(source, "order")
+    if order == nil or order(source) ~= "sorted" then
+        ascending(out)
+    end
+
+    return out
+end
+
+local type Keys = (function<K, V>(source: {@readonly [K]: V}): {K})
+    & (function<K, V>(source: map.Map<K, V>): {K})
+    & (function<T>(source: set.Set<T>): {T})
+
+--- Returns the keys of a table or a map, or the elements of a set, as a new list.
+---
+--- The list is in the collection's own loop order: unspecified for a table, and
+--- the order a `for` loop gives for a `Map` or a `Set`. It is a copy, so changing
+--- it leaves the collection alone, unlike the live view `keyset` gives.
+---
+--- @param source the table, map or set to read
+--- @return its keys or elements, in a new list
+export const keys: Keys = everyKey as any
+
+--- Returns the keys of a table or a map, or the elements of a set, as a new list
+--- in ascending order.
+---
+--- A collection whose `order()` is `"sorted"`, such as a `SortedMap` or a
+--- `SortedSet`, is read in one pass with no comparison. Anything else is collected
+--- and sorted: numbers and strings as `<` orders them, and any other key by its
+--- own `__cmp`.
+---
+--- @param source the table, map or set to read
+--- @return its keys or elements in ascending order, in a new list
+--- @raises string when two keys have no order between them
+export const sortedkeys: Keys = everyKeySorted as any
+
+--- Appends every element of `other` to `list`, in order.
+---
+--- The elements to add are counted before any is added, so appending a list to
+--- itself doubles it.
+---
+--- @typearg T the element type
+--- @param list the list that grows
+--- @param other the elements to add
+export function extend<T>(list: {T}, other: {T}): nil
+    local count = #other
+    if count > 0 then
+        table.move(other, 1, count, #list + 1, list)
+    end
+end
+
+--- Builds a set of the elements of `list`, in the order each first appears.
+---
+--- @typearg T the element type
+--- @param list the elements to add
+--- @return a new set that holds each of them once
+--- @raises string when an element is NaN
+export function toset<T>(list: {T}): set.HashSet<T>
+    local out = set.HashSet.__literal<T>(#list)
+    for index = 1, #list do
+        out:add(list[index])
+    end
+
+    return out
 end
 
 local function index(value: any, position: integer): integer
@@ -140,6 +288,11 @@ export function install(host: table): table
         rawset(host, "move", move)
     end
     rawset(host, "newhashset", newhashset)
+    rawset(host, "getorinsert", getorinsert)
+    rawset(host, "keys", keys)
+    rawset(host, "sortedkeys", sortedkeys)
+    rawset(host, "extend", extend)
+    rawset(host, "toset", toset)
 
     return host
 end
