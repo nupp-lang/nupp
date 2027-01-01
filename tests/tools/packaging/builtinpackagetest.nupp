@@ -11,7 +11,7 @@ import assert
 import nupp.tools.test.byname
 
 local loader: any = byname.load
-local legacy: any = byname.load("tests.helpers.legacymetatables")
+local legacy: any = byname.load("nupp.tools.test.legacymetatables")
 local json: any = loader("testjson")
 local closure: any = loader("tests.tools.packaging.builtinclosure")
 

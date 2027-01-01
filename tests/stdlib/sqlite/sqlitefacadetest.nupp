@@ -4,7 +4,7 @@
 -- native core by the guest cases (tests/core/catalog-sqlite-*.nupp).
 import nupp.tools.test.byname
 local loader: any = byname.load
-local legacy: any = byname.load("tests.helpers.legacymetatables")
+local legacy: any = byname.load("nupp.tools.test.legacymetatables")
 local json: any = loader("testjson")
 
 local HERE: string = loader("tests.helpers.paths").absoluteTests

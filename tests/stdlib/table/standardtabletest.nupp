@@ -4,7 +4,7 @@ import assert
 import nupp.tools.test.byname
 
 local loader: any = byname.load
-local legacy: any = byname.load("tests.helpers.legacymetatables")
+local legacy: any = byname.load("nupp.tools.test.legacymetatables")
 local host: any = legacy.rawget(_G as any, "table")
 local originalMove: any = legacy.rawget(host, "move")
 local standard: any = loader("nupp.runtime.standardtable")

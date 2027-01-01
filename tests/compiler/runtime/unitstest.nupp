@@ -381,7 +381,7 @@ function M.aRecordOfASourceThatNamesAProgramsModuleIsItsOwn(): nil
         .. "export function box(size: integer): any\n    return Box(size = size)\nend\n"
     local unit = assert(compiler.compile<{@readonly box: function(integer): any}>(source, "app.world"))
     local value: any = unit:run({}).box(3)
-    local key: string = reflection.declarationKey(loader("tests.helpers.legacymetatables").get(value))
+    local key: string = reflection.declarationKey(loader("nupp.tools.test.legacymetatables").get(value))
     assert(key:find("^nupp%.unit:") ~= nil, key)
     testAssert.eq((snapshot.load(snapshot.save({box = value})) as any).box.size, 3)
 end
@@ -389,7 +389,7 @@ end
 -- Each run declares the record again. Only the last type is held.
 function M.runningOneSourceAgainKeepsOneType(): nil
     local unit = assert(compiler.compile<function(integer): any>(sized("depth"), "deep"))
-    local legacy: any = loader("tests.helpers.legacymetatables")
+    local legacy: any = loader("nupp.tools.test.legacymetatables")
     local types: {[any]: boolean} = legacy.set({}, {__mode = "k"})
     for size = 1, 50 do
         types[legacy.get(unit:run({})(size))] = true

@@ -155,7 +155,6 @@ local LUA_INPUTS: {
     ["tests/core/catalog-load-source.lua"] = true,
     ["tests/core/runner-chunk-calls.lua"] = true,
     ["tests/fixtures/allocator-contract/src/contract/luastorage.lua"] = true,
-    ["tests/helpers/legacymetatables.lua"] = true,
 }
 
 --- Lua is left in the suites waiting on a deletion, the harness the partial

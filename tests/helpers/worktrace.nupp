@@ -11,7 +11,7 @@ key are the same work done twice. Nothing reads these during the run.
 import nupp.tools.test.byname
 
 local loader: any = byname.load
-local legacy: any = loader("tests.helpers.legacymetatables")
+local legacy: any = loader("nupp.tools.test.legacymetatables")
 -- Files as Lua handles them, which this module opens and swaps freely.
 local io: any = io
 local unpack: any = table.unpack or unpack

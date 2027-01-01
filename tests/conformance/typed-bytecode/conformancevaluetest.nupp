@@ -8,7 +8,7 @@ import tests.helpers.conformance
 import assert
 import nupp.tools.test.byname
 
-local legacy: any = byname.load("tests.helpers.legacymetatables")
+local legacy: any = byname.load("nupp.tools.test.legacymetatables")
 
 local type Code = {{any}}
 

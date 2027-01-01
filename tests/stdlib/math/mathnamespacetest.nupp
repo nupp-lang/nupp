@@ -2,7 +2,7 @@ import assert
 import nupp.tools.test.byname
 
 local loader: any = byname.load
-local legacy: any = byname.load("tests.helpers.legacymetatables")
+local legacy: any = byname.load("nupp.tools.test.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")

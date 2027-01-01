@@ -3,7 +3,7 @@ import tests.stdlib.snapshot.channelpolicy
 import nupp.tools.test.byname
 
 -- Metatables exist only for `.lua` input, whose graphs the codec still saves.
-local legacy: any = byname.load("tests.helpers.legacymetatables")
+local legacy: any = byname.load("nupp.tools.test.legacymetatables")
 local M = {}
 
 cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"

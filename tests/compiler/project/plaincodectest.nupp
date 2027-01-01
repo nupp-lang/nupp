@@ -2,7 +2,7 @@ import assert
 import nupp.tools.test.byname
 
 local loader: any = byname.load
-local legacy: any = byname.load("tests.helpers.legacymetatables")
+local legacy: any = byname.load("nupp.tools.test.legacymetatables")
 local codec: any = loader("nupp.compiler.project.plaincodec")
 -- The VM cross-checks its native codec; the core exercises the Nupp codec.
 local native = legacy.rawget(_G, "__nupp_plain_codec") or codec

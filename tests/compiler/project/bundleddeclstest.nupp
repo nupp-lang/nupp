@@ -3,7 +3,7 @@ import nupp.tools.test.byname
 
 local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
-local legacy: any = byname.load("tests.helpers.legacymetatables")
+local legacy: any = byname.load("nupp.tools.test.legacymetatables")
 -- The declarations shipped with the compiler have to survive the consumer's
 -- opinions about its own source.
 --

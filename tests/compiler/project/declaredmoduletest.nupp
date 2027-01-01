@@ -3,7 +3,7 @@ import nupp.tools.test.byname
 
 local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
-local legacy: any = byname.load("tests.helpers.legacymetatables")
+local legacy: any = byname.load("nupp.tools.test.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local cst: any = loader("nupp.compiler.syntax.cst")
 local check: any = loader("tests.helpers.fragment")

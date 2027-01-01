@@ -11,7 +11,7 @@ import nupp.tools.test.byname
 
 local loader: any = byname.load
 
-local legacy: any = byname.load("tests.helpers.legacymetatables")
+local legacy: any = byname.load("nupp.tools.test.legacymetatables")
 local data: any = loader("types")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local fragment: any = loader("tests.helpers.fragment")

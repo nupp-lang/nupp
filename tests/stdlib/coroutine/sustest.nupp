@@ -7,7 +7,7 @@ import assert
 import nupp.tools.test.byname
 
 local loader: any = byname.load
-local legacy: any = byname.load("tests.helpers.legacymetatables")
+local legacy: any = byname.load("nupp.tools.test.legacymetatables")
 loader("nupp.runtime.standardcoroutine")
 -- The checker's view of `coroutine` names only what is declared; the cases
 -- also read members that must be absent.

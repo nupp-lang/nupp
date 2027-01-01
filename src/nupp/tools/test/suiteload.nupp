@@ -10,6 +10,7 @@ import nupp.tools.test.options
 import nupp.tools.test.suites.{Suite}
 import nupp.internal.loading
 import nupp.tools.test.byname
+import nupp.tools.test.legacymetatables
 
 const _LOADS_LUALOAD = "@requires-dynamically nupp.runtime.luaload"
 
@@ -41,6 +42,7 @@ loading.image("nupp.runtime.luaload")
 
 -- Carried for the suites, which load modules by name through it.
 local _ = byname
+local _ = legacymetatables
 
 const HOOKS: {[string]: boolean} = {beforeAll = true, afterAll = true, beforeEach = true, afterEach = true}
 

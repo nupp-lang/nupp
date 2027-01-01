@@ -2,7 +2,7 @@ import assert
 import nupp.tools.test.byname
 
 local loader: any = byname.load
-local legacy: any = byname.load("tests.helpers.legacymetatables")
+local legacy: any = byname.load("nupp.tools.test.legacymetatables")
 -- Files open through an untyped call: the suites hand them to dynamic
 -- callers, as Lua code does.
 local open: any = io.open

@@ -2,7 +2,7 @@ import assert
 import nupp.tools.test.byname
 
 local loader: any = byname.load
-local legacy: any = byname.load("tests.helpers.legacymetatables")
+local legacy: any = byname.load("nupp.tools.test.legacymetatables")
 -- The nupp.bench surface: the harness conventions and the comparison rules, which
 -- baselines compare and what a comparison only reports. The two that matter are that
 -- the record's schema keys a baseline -- an older record is an inconclusive one -- and

@@ -10,7 +10,7 @@ instance chunk (nupp.runtime.luaload.instance), whose requires call that
 import nupp.tools.test.byname
 
 local loader: any = byname.load
-local legacy: any = loader("tests.helpers.legacymetatables")
+local legacy: any = loader("nupp.tools.test.legacymetatables")
 local instanceLoader: any = loader("nupp.runtime.luaload").instanceLoader
 
 -- The checkout this helper lives in, whose src/ holds the modules' sources.

@@ -7,7 +7,7 @@ import nupp.tools.test.byname
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.
 local loader: any = byname.load
-local legacy: any = byname.load("tests.helpers.legacymetatables")
+local legacy: any = byname.load("nupp.tools.test.legacymetatables")
 local layout: any = loader("nupp.core.bytecode.layout")
 local unwind: any = loader("nupp.core.bytecode.unwind")
 
