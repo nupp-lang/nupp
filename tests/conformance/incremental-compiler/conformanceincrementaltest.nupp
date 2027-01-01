@@ -2,6 +2,8 @@
 -- (specs/design/planning/rewrite-core/incremental-compiler.md), a case or more
 -- for each of its sections, read from the programs the compiler accepts and
 -- from the query sources incremental core adds.
+import compiler.edit.modules
+import compiler.edit.selectionorder
 import compiler.edit.source
 import compiler.edit.tokenarena
 import tests.helpers.conformance
@@ -129,6 +131,24 @@ conformance.case(
         conformance.holds("src/nupp/compiler/queries/engine.nupp", "timing")
     end,
     INCREMENTAL
+)
+
+conformance.case("incremental-compiler#measuring-a-cold-build", "reused modules charge no parse time", function(): nil
+    local files: modules.Sources = {main = "export function run(x: i64): i64 return x end"}
+    local first = modules.stage("main", files, {})
+    assert(#first.parsed == 1 and first.parseMs >= 0)
+    local warm = modules.stage("main", files, first.units)
+    assert(#warm.parsed == 0 and warm.parseMs == 0)
+end)
+
+conformance.case(
+    "incremental-compiler#cold-build-work-order",
+    "large bodies take priority and ties follow source order",
+    function(): nil
+        local lanes = selectionorder.distribute({1, 1, 9, 1, 1}, 2)
+        assert.eq(table.concat(lanes, ","), "1,1,0,1,1")
+        assert.eq(table.concat(selectionorder.distribute({1, 1, 1}, 2), ","), "0,1,0")
+    end
 )
 
 conformance.case(

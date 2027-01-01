@@ -96,6 +96,10 @@ export type Revision = {
     checked: {string},
     selected: {string},
     layoutChanged: boolean,
+    parseMs: number,
+    keyMs: number,
+    lowerMs: number,
+    proofMs: number,
     optimizeMs: number,
     encodeMs: number
 }
@@ -361,6 +365,7 @@ end
 -- Facts are keyed by the declaration text, referenced constants, callee
 -- contracts and target, exactly like the fragment that consumes them.
 local function prepare(
+    revision: Revision,
     d: source.Declaration,
     index: Index,
     cache: store.Cache,
@@ -368,15 +373,19 @@ local function prepare(
     hit: boolean,
     optimize: boolean,
     safeCalls: {[string]: boolean}
-): (control.Graph?, store.Checked)
+): (control.Graph?, store.Checked, control.Facts?)
     local prior = cache.prior
     local saved = cache.proofs[key] or (prior and prior[key])
     if hit and saved then
-        return nil, saved
+        return nil, saved, nil
     end
+    local start = os.monotonic()
     local leaves = callees(d, index)
     local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
-    control.verify(g, leaves)
+    local lowered = os.monotonic()
+    revision.lowerMs += lowered - start
+    local original = g
+    local verified = control.verify(g, leaves)
     if optimize then
         localrecords.mark(g, index.localConstructors)
     end
@@ -392,10 +401,14 @@ local function prepare(
     }
     store.rememberProof(cache, key, checked)
     if optimize or d.noraise then
-        return bounds.reduce(g, facts), checked
+        g = bounds.reduce(g, facts)
     end
+    revision.proofMs += os.monotonic() - lowered
 
-    return g, checked
+    -- Bounds removal renumbers operations. Local records change the
+    -- ownership contract. Recheck either transformation in selection.
+
+    return g, checked, g == original and not g.localRecords and verified or nil
 end
 
 local function selectionJob(
@@ -528,6 +541,10 @@ local function compileBodies(
         proofs = {},
         checked = {},
         selected = {},
+        parseMs = 0,
+        keyMs = 0,
+        lowerMs = 0,
+        proofMs = 0,
         optimizeMs = 0,
         encodeMs = 0,
         layoutChanged = previous == nil or previous.target ~= target or #previous.entries ~= #declarations
@@ -654,14 +671,17 @@ local function compileBodies(
                 index.nonIntegerResults[d.name] = true
             end
         end
+        local keyStart = os.monotonic()
         local key = identity(cache, d, known, index, i, base, target, share, flags, effects, masks)
+        revision.keyMs += os.monotonic() - keyStart
         local code = cache.entries[key] or cache.lookup(key)
         local directRecord: boolean? = nil
         local prepared: control.Graph? = nil
+        local verified: control.Facts? = nil
         local old = previous and previous.entries[i]
         if d.structured and needsProofs(d) then
-            local graph, checked = prepare(d, index, cache, key, code ~= nil, share, index.safeCalls)
-            prepared, directRecord = graph, checked.directRecord
+            local graph, checked, facts = prepare(revision, d, index, cache, key, code ~= nil, share, index.safeCalls)
+            prepared, directRecord, verified = graph, checked.directRecord, facts
             if previous and revision.proofs == previous.proofs then
                 revision.proofs = table.clone(previous.proofs)
             end
@@ -718,7 +738,10 @@ local function compileBodies(
         end
         local job: selection.Job? = nil
         if code == nil then
+            local start = os.monotonic()
             job = selectionJob(d, prepared, index, i, target, base, share)
+            job.verified = verified
+            revision.lowerMs += os.monotonic() - start
             revision.checked[#revision.checked + 1] = d.name
             revision.selected[#revision.selected + 1] = d.name
         else
@@ -846,6 +869,9 @@ export function compileEdit(
             for j, placed in ipairs(final.entries) do
                 assert(#placed.code == #initial.entries[j].code, "relocation changed fragment length")
             end
+            final.keyMs += initial.keyMs
+            final.lowerMs += initial.lowerMs
+            final.proofMs += initial.proofMs
             final.optimizeMs += initial.optimizeMs
             final.encodeMs += initial.encodeMs
             final.keyCount = #declarations * 2
@@ -912,5 +938,11 @@ export function compile(
     share: boolean,
     workers: integer?
 ): Revision
-    return compileDeclarations(source.parse(text), target, cache, previous, share, workers)
+    local start = os.monotonic()
+    local declarations = source.parse(text)
+    local parsed = os.monotonic()
+    local revision = compileDeclarations(declarations, target, cache, previous, share, workers)
+    revision.parseMs = parsed - start
+
+    return revision
 end

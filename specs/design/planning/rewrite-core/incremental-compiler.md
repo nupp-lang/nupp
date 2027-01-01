@@ -376,6 +376,82 @@ These are eventual [targets](../../../todo/performance/performance-gates.md#targ
 The rebuild gate reports the distance to them, and no run or phase fails on one.
 Incremental core builds this record.
 
+### Measuring a cold build
+
+Run `SCALE_PHASES=1 ./bin/nupp run bench/first-edit/scaling.nupp` on the
+MacBook Pro. Compare one and four workers on both targets. Each build
+starts with a fresh workspace and fragment cache. Both inputs have 263
+functions. The leaf case measures the cost of visiting many small bodies.
+The mixed case clusters longer functions and requires three worker tasks
+alongside the caller. Compare every key and byte with the serial build.
+
+The columns after the target, input and worker limit are elapsed
+milliseconds, parsing, keys, lowering, proofs, optimization, encoding,
+keys built, bodies selected, worker tasks and unpadded bytes. Parsing
+includes scanning. Lowering includes job construction and scalar checking.
+Proof time includes graph verification, ownership marking, bounds analysis
+and reduction during preparation. Optimization includes selection,
+allocation and location checking. The last two timers sum time across
+jobs, so adding the columns does not give elapsed time. Binding, cache
+access and dispatch also cost time. Measure linking, signing and launch
+separately.
+
+The [batch planner](../../../../src/compiler/edit/selectionorder.nupp)
+uses one link per job and one head per estimated cost. Inserting jobs
+in reverse order preserves source order at equal cost. The highest
+bucket also holds larger estimates. Each worker accepts up to 128 jobs.
+A result replaces its link once assigned, and the dispatcher writes
+back to the original index.
+
+On the mixed input the four-worker build took 732 ms for ARM64 and
+751 ms for x64, against 587 and 566 ms with one worker. Parsing alone
+took 251 and 257 ms with four workers. The keys took under 5 ms.
+Output was identical at both limits, 26,928 and 24,624 bytes respectively.
+These are medians of six cold workspaces per cell on an M5 Pro MacBook
+Pro with 48 GiB running macOS 26.6, using the bootstrap interpreter
+at `96defbe64` with the timers and planner added. They include interpreter
+startup for worker tasks. Prioritize parser work and measure again on
+native threads before expanding dispatch.
+
+### Cold build work order
+
+Use the CPU techniques in the gpucc study (revision `15c7fcf`) as
+experiments. Compare each change on the same sources, including an edit,
+undo, reopen and clean build. Preserve diagnostics and machine code quality.
+
+1. Give independent functions to workers in bounded windows. Use operation
+   and block counts once lowered, token spans before lowering. Assign longer
+   jobs first to the least busy worker, breaking ties by declaration and
+   worker index. Commit results in source order. Move lowering and proofs
+   into workers only when every consumed callee summary is ready. Publish
+   failure, growth and constructor facts at the dependency boundary.
+   Recheck transformed graphs. Never restore verifier output from a job
+   belonging to another revision.
+2. Keep byte addresses out of native fragment identities. Record typed
+   external targets and fixed-width call or jump sites after local branch
+   relaxation. Retain only the winning encoding. Compute offsets from final
+   extents, patch private copies, then compare placed bytes. Logical failure
+   distances still affect instruction width and must remain in the key
+   until encoded independently. Exercise cross-slot growth and shrinkage,
+   runtime helpers and restored fragments. Count selections separately
+   from relocations and bytes written.
+3. Use integer token kinds and interned names in the parser. Preserve
+   first-use name numbering and source spans. Measure allocation and parse
+   time before converting more columns or adding a byte classification
+   table. Compare a contiguous encoder buffer against exact emitted bytes,
+   including relaxed branches and both allocation candidates.
+4. On reopen, look up a body's dependency list by source content and
+   parsing context, then validate the consumed contracts. An outline must
+   handle every nested block form and malformed input before it can skip
+   parsing. Keep diagnostics for unused code. Limit native selection to
+   reachable bodies only when the driver knows all roots, including
+   exports, callbacks, address-taken functions and runtime entries.
+5. With a session-owned mapping, validate each row on first use. Bind
+   summaries, fixups and bytes to the same versioned digest. Check bounds
+   and target kinds even on a digest match. A missing or invalid row is
+   a miss. Measure bodies parsed and proved, bytes copied and time to first
+   output before keeping a CLI workspace resident.
+
 ### First workload
 
 The compiler is the first program that needs the language's data features:

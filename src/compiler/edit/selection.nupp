@@ -15,6 +15,8 @@ import compiler.edit.frame
 import compiler.edit.expressions
 
 export type Job = {
+    -- Ephemeral verifier output for the exact, unreduced graph in this job.
+    verified: control.Facts?,
     localConstructors: {[string]: boolean}?,
     graph: control.Graph?,
     leaves: ir.Signatures?,
@@ -59,10 +61,10 @@ export type GraphJob = {
     slots: native.Slots
 }
 
-export function selectGraph(job: GraphJob): Timings
+local function emitGraph(job: GraphJob, prior: control.Facts?): Timings
     local g, target, leaves, base, slots = job.graph, job.target, job.leaves, job.base, job.slots
     local start = os.monotonic()
-    local facts = control.verify(g, leaves)
+    local facts = prior or control.verify(g, leaves)
     local verified = os.monotonic()
     local f = machine.select(g, target, facts)
     local selected = os.monotonic()
@@ -117,19 +119,26 @@ export function selectGraph(job: GraphJob): Timings
     }
 end
 
+export function selectGraph(job: GraphJob): Timings
+    return emitGraph(job, nil)
+end
+
 export function selectBody(job: Job): Result
     local started = os.monotonic()
     local graph = job.graph
     if graph then
-        local t = selectGraph({
-            localConstructors = job.localConstructors,
-            graph = graph,
-            target = job.target,
-            base = job.base,
-            slots = job.slots,
-            distances = job.distances,
-            leaves = assert(job.leaves)
-        })
+        local t = emitGraph(
+            {
+                localConstructors = job.localConstructors,
+                graph = graph,
+                target = job.target,
+                base = job.base,
+                slots = job.slots,
+                distances = job.distances,
+                leaves = assert(job.leaves)
+            },
+            job.verified
+        )
         return {fragment = t.fragment, optimizeMs = os.monotonic() - started - t.encodeMs, encodeMs = t.encodeMs}
     end
     local input = assert(job.body)

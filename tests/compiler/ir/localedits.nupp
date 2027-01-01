@@ -1,4 +1,8 @@
 import assert
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.selectionorder
 import compiler.edit.modules
 import compiler.edit.native
 import compiler.edit.session
@@ -40,6 +44,7 @@ function M.singleBuffer(): nil
     local same = assert(workspace.edit(w, "lib", edited))
     assert(same.index == change.index and same.keyCount == 0 and w.visited == 0)
     assert(#w.parsed == 0 and #w.bound == 0)
+    assert(same.parseMs == 0 and same.keyMs == 0 and same.lowerMs == 0 and same.proofMs == 0)
     local undo = assert(workspace.edit(w, "lib", ORIGINAL))
     assert(undo.keyCount == 1 and #undo.selected == 0 and w.visited == 1)
     assert(undo.entries[1].code == first.entries[1].code and undo.entries[1].code ~= change.entries[1].code)
@@ -118,9 +123,39 @@ end]]
     assert(w.current == fresh and cold.proofs["app.run"] == proof)
     local undo = assert(workspace.edit(w, "app", body))
     assert(#undo.checked == 0 and undo.proofs["app.run"] == proof)
+    assert(undo.lowerMs == 0 and undo.proofMs == 0)
+end
+
+local function checkBalance(): nil
+    local weights: {integer} = {}
+    for i = 1, 512 do
+        weights[i] = i <= 64 and 17 or 1
+    end
+    local result = selectionorder.distribute(weights, 4)
+    assert(#result == #weights)
+    for i, lane in ipairs(result) do
+        assert(lane == (i - 1) % 4)
+    end
+
+    -- Check the same production function through the replacement compiler.
+    local root = "compiler.edit.selectionorder"
+    local files = realmodules.capture(root)
+    local declaration = modules.resolve(root, files)[1]
+    local g = sourcegraph.lower(declaration)
+    control.verify(g, {})
+
+    local function unexpected(name: string, _: integer): integer
+        error(name)
+    end
+
+    local sample: {integer} = {1, 4, 8, 4, 1, 1}
+    local lanes, site = evaluator.evaluateArray(g, 0, 2, unexpected, {sample})
+    assert(site == 0 and table.concat(lanes, ",") == "0,1,0,1,1,0")
+    assert(table.concat(selectionorder.distribute(sample, 2), ",") == table.concat(lanes, ","))
 end
 
 function M.selectionBatches(): nil
+    checkBalance()
     local functions: {string} = {}
     for i = 1, 259 do
         local body = i == 1 and "1" or i <= 3 and "f1(x)" or "x + " .. tostring(i)

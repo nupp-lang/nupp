@@ -57,6 +57,10 @@ local function unchanged(r: session.Revision): session.Revision
         selected = {},
         changed = {},
         layoutChanged = false,
+        parseMs = 0,
+        keyMs = 0,
+        lowerMs = 0,
+        proofMs = 0,
         optimizeMs = 0,
         encodeMs = 0
     }
@@ -124,6 +128,7 @@ local function update(
                 return nil
             end
             if revision then
+                revision.parseMs = attempt.parseMs
                 session.relocate(revision, previous, unit.declarations)
                 if stopped() then
                     return nil
@@ -162,6 +167,7 @@ local function update(
     if not nextRevision or stopped() then
         return nil
     end
+    nextRevision.parseMs = resolved.parseMs
     publish(w.cache, staged)
     w.visited = resolved.visited
     w.files, w.current = files, nextRevision
