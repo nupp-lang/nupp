@@ -128,18 +128,7 @@ local groups = {
 
     -- The Nupp-authored interpreter core: the lowering, the glue and the object
     -- it links. Both build Rust; the second runs the runtime crate's tests.
-    [
-        "native-runtime"
-    ] = {
-        "nativegraphcontracttest",
-        "nativerefusaltest",
-        "nativefloatingcontracttest",
-        "nativenumbermodeltest",
-        "vmfornumtest",
-        "nativeobjecthashtest",
-        "nativetablestest",
-        "nativerecordstest",
-    },
+    ["native-runtime"] = {"nativeobjecthashtest",},
 
     -- The partial evaluator under `src/nupp/compiler/pe/`. Nothing the compiler
     -- runs reaches it yet, so a change confined to it and its tests runs only
@@ -171,7 +160,7 @@ aotverifytest aotvisittest allowtest apishortnamestest argumentplucktest
 associatedcompletetest associatedcomposetest associatedconformancetest associatedcycletest associateddecltest
 associatedgradualtest associatedlookuptest associatedmetadatatest associatedprojectiontest associatedsyntaxtest
 bindingpatterntest callableconstructiontest checktest declarationwitnessestest diagnosticrecordtest discardtest editionarraytest editioncolumnstest editionmaptest editiontest
-editionmigratetest editionstructstest
+editionstructstest
 doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest heapfactstest nogctest nogclibrarytest storeeffectstest ownershipcyclestest ownershipeffectstest weakfieldstest
 sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest methodsoutsidetest typederrorstest
 methodtest methodprotocoltest operatormethodstest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest regiontest
@@ -289,29 +278,25 @@ scopes.snapshotrecordingtest = "integration"
 scopes.unsignedtexttest = "integration"
 scopes.bigbackingstest = "integration"
 scopes.testcachetest = "integration"
-scopes.modulecachetest = "unit"
-scopes.sharedcachetest = "integration"
 
 -- The surviving core runner uses the same policy after integration.
 for name in (
     [[
-callargumenttest compilerbackendtest coregraphbudgettest
-corebuildoutputtest coregraphcontractstest coregraphexecutabletest coreopcodeidstest corepiecetest coreinspecttest
-coretaskownershiptest ownedcallablestest corewarnlogtest declaredborrowtest densecstwalktest corelibrarycallstest
-functioncleanuptest graphcallfronttest graphclosuretest graphguestbranchtest graphinvoketest
-guestartifactcallstest guestshardtest imagebytestest iofilepositionstest
-librarytextstest
-nativecatalogbudgettest nativefloatingcontracttest nativegraphcontracttest
-nativegraphswitchtest
-nativenumbermodeltest nativeobjecthashtest nativeospagetest nativeownerviewtest kernelidentitytest
-nativephysicalgraphtest nativephysicaltest nativepointercalltest nativepointertransporttest
-nativerecordstest nativerefusaltest nativetablestest nativeunittest
-nativevoidleaftest nominaleffectpublicationtest processargumenttest
-programgraphtest recordcallabletest scalaraliastest scalartypeoftest
-shellsyntaxtest taggedtransporttest targetmanifesttest vmalternativeresulttest
+compilerbackendtest 
+corebuildoutputtest 
+declaredborrowtest corelibrarycallstest
+functioncleanuptest 
+guestartifactcallstest guestshardtest iofilepositionstest
+
+nativeobjecthashtest kernelidentitytest
+nativephysicalgraphtest 
+
+nominaleffectpublicationtest processargumenttest
+scalaraliastest 
+shellsyntaxtest targetmanifesttest vmalternativeresulttest
 vmasserttest vmcolumnarsimdtest vmdefaultmethodtest
-vmfornumtest vmindexkeytest vmopcodetabletest
-vmqualifiedcleanuptest vmspanaccesstest
+
+vmqualifiedcleanuptest 
 workerreporttest
 ]]
 ):gmatch("%S+") do
@@ -337,7 +322,6 @@ scopes.sqliteheadertest = "integration"
 scopes.sqlitefacadetest = "integration"
 scopes.sqliteclosuretest = "delivery"
 scopes.compressionnativeprovidertest = "integration"
-scopes.nativeforeignmodetest = "integration"
 scopes.nativecodecabittest = "integration"
 
 -- The owned native backend's own cases (nupp.compiler.backend).
@@ -1026,7 +1010,6 @@ local processes = {
         foreigncallstest = "stdout and stderr",
         importctest = "stdout and stderr",
         libcurlpintest = "stdout and stderr",
-        pedifferentialtest = "stdout and stderr",
         pehandlertest = "stdout and stderr",
         -- Its calls are only checked, never run.
         processcompat_test = "stdout and stderr",

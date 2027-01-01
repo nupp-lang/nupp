@@ -102,7 +102,6 @@ bytecodeverifytest            | keep        | -                     | the typed 
 cabitest                      | keep        | -                     | C interop: canonical identity is nominal and module qualified; description carries target layout and semantic fingerprints
 cachestamptest                | keep        | -                     | the project model: What a stored answer is stamped with, and where it is stored
 callableconstructiontest      | keep        | -                     | the checker: legacy keyword is an unbound identifier; default construction and aliases
-callargumenttest              | retire-with | native-code           | checks call arguments in the old route's graph, which native-code deletes
 carraytest                    | keep        | -                     | C interop: elements are reachable and typed; index must be numeric and element type is a struct
 cdecltest                     | keep        | -                     | C interop: declaration functions extend the model table in place; inspection returns neutral declarations
 cdeftest                      | keep        | -                     | C interop: cdef function typing; counted pointer calls check against spans; keeps the process starts that build its C fixture
@@ -145,16 +144,8 @@ conformancevectortest         | keep        | -                     | the typed 
 conststrtest                  | keep        | -                     | comptime and derive: a constant type string is read; field types come from the declaration
 contractprojecttest           | keep        | -                     | the tools: absolute and relative checks keep diagnostic ranges; captured execution restores print after success and failure
 corebuildoutputtest           | keep        | -                     | the tools: accepts the complete report with expected progress and marks; accepts the actual build reporter without running a build
-coregraphbudgettest           | retire-with | native-code           | budgets the current core's graph image, which native-code deletes
-coregraphcontractstest        | retire-with | native-code           | checks the current core's graph contracts, which native-code deletes
-coregraphexecutabletest       | retire-with | native-code           | checks the current core's executable graph, which native-code deletes
-coreinspecttest               | retire-with | native-code           | holds `nupp bc`'s listing of the untyped bytecode, which native-code deletes
 corelibrarycallstest          | keep        | -                     | the compiler: Checked calls into the core's grouped host libraries (`nupp.runtime.filesystemcalls`, `processcalls` and `storagecalls`) lower to their canonical library call with the operation as its selector; a changed arity, an unknown name, an untrusted module or a same-named ordinary value acquires no such authority
-coreopcodeidstest             | retire-with | native-code           | holds the untyped bytecode's opcode ids as a shipped format, which native-code deletes
-corepiecetest                 | retire-with | native-code           | builds the current core's module pieces of untyped bytecode, which native-code deletes
 coreruntimestoretest          | keep        | -                     | the tools: a kept runtime is named by what built it, a damaged one is not used, and the self-build builds a runtime only when there is none to take; keeps the process starts, because the scripts are what it tests
-coretaskownershiptest         | retire-with | native-code           | checks task-owned cleanups through the old route's graph and tagged profile, which native-code deletes
-corewarnlogtest               | retire-with | collector-and-barrier | routes the current core's `__gc` finalizer warnings, which collector-and-barrier deletes
 coveragereporttest            | keep        | -                     | the tools: What the coverage report says about a run, from the two files a run leaves
 coveragetest                  | keep        | -                     | the tools: The report is deliberately static: exercise it as a user does, through the public command, and inspect the artifacts rather than reaching into its implementation; keeps the process starts that test exit codes
 debugchangestest              | keep        | -                     | the search for what last changed a value, against random programs checked after every store, with planted missing marks
@@ -167,7 +158,6 @@ declarationstest              | keep        | -                     | the typed 
 declarationwitnessestest      | keep        | -                     | the checker: interface witnesses preserve nominal capabilities; annotation sources normalize equivalent paths
 declaredborrowtest            | keep        | -                     | the checker: a definition keeps its declared self borrow; a definition borrows its renamed explicit argument
 declaredmoduletest            | keep        | -                     | the project model: parses checks and runs declared exports; a value carrying export is refused beside an export assignment
-densecstwalktest              | retire-with | incremental-core      | checks the record-tree syntax children, which incremental-core deletes (incr-delete-record-syntax)
 deriveacceptancetest          | keep        | -                     | comptime and derive: replaces compiler configuration boilerplate
 derivediagnostictest          | keep        | -                     | comptime and derive: reports provider and schema failures at the declaration; requires resolved provider symbols
 deriveemissiontest            | keep        | -                     | comptime and derive: records the exact runtime feature manifest; delimits the runtime from an emitted first line
@@ -196,7 +186,6 @@ duplicateclitest              | keep        | -                     | the tools:
 duplicatestest                | keep        | -                     | the tools: matches whole functions across files and ignores trivia; renames locals consistently but exact mode keeps names
 durabletypestest              | keep        | -                     | the checker: a registered saved type matches its nupp.schemas line, and a change needs a new version, a migration and a line
 edgestest                     | keep        | -                     | the project model: What a check read (nupp.compiler.project.edges): a record holds in a later session exactly while the module and everything it read are unchanged
-editionmigratetest            | retire-with | editions-and-migration | the tools: nupp migrate --edition 2 rewrites each site the design lists and flags the rest; a package migrated twice changes nothing the second time
 editionarraytest              | keep        | -                     | the checker and library: edition 2's Array<T> as a program uses it, its bounds, loops, literals and methods, plain and typed
 editioncolumnstest            | keep        | -                     | the checker and library: edition 2's Columns<T>, its elements, fields, loops and views, plain and typed, and the refusal of table.Array
 editionmaptest                | keep        | -                     | the checker and library: edition 2's maps and sets, hashed and sorted, their literals, order, loops and operators, plain and typed
@@ -253,10 +242,6 @@ gpudevicetest                 | keep        | -                     | the standa
 gpusnapshottest               | keep        | -                     | the standard library: a restored GPU context, buffer, kernel and binding compute on a new device, and a buffer comes back copied, recomputed or lost
 gpuspirvtest                  | keep        | -                     | the standard library: the native GPU device bounds SPIR-V ingestion and refuses, before naga sees them, the types and structures it would panic on
 gputest                       | keep        | -                     | portable limits have canonical public keys; workgroup phases have deterministic cpu meaning
-graphcallfronttest            | retire-with | native-code           | checks call fronts in the old route's graph, which native-code deletes
-graphclosuretest              | retire-with | native-code           | checks closures in the old route's graph, which native-code deletes
-graphguestbranchtest          | retire-with | native-code           | checks guest branches in the old route's graph, which native-code deletes
-graphinvoketest               | retire-with | native-code           | checks invocation in the old route's graph, which native-code deletes
 guestartifactcallstest        | retire-with | native-code           | holds the current core's generated library call ids, which native-code deletes
 guestshardtest                | keep        | -                     | the tools: its cases
 handlerordertest              | keep        | -                     | An xpcall's message handler runs where the error was raised, before the frames on its way destroy the affine values they own, as Lua calls it before the stack unwinds; the frames then destroy them, and the protected call answers what the handler made of the error
@@ -269,7 +254,6 @@ hotreloadsessiontest          | keep        | -                     | integratio
 hotreloadtest                 | keep        | -                     | integration: the watch command in a child compiler commits compatible edits, keeps the last good generation and restarts for replaced native libraries; keeps the process starts that test exit codes
 hotreloadwatchtest            | keep        | -                     | integration: a watched program in this process keeps function identity and captured cells across commits and refuses what it cannot take
 httpnativetest                | keep        | -                     | the standard library: The public HTTP state machine joined to the real native provider and a loopback HTTP/1.1 peer
-imagebytestest                | retire-with | native-code           | checks the current core's image byte encodings, which native-code deletes
 importctest                   | keep        | -                     | C interop: windows source directory stays absolute; import emits typed declarations; keeps the process starts that compile the C it generates
 importtest                    | keep        | -                     | the project model: what imports and publishing exports bind, load, refuse and print; a function bound to a local name is refused
 incrementaltest               | keep        | -                     | the project model: scanned syntax is reusable only for the same source; cached standard members retain each modules effects and dependencies
@@ -293,7 +277,6 @@ kernelidentitytest            | keep        | -                     | the compil
 layouttest                    | keep        | -                     | C interop: descriptor types use their owning namespaces; assertion helpers are available through the prelude
 lexertest                     | keep        | -                     | the parser: trivia arena providers share one contract; packed fields and plain copies
 libcurlpintest                | keep        | -                     | the C library provisioning contracts (tests/tools/toolchain/clibraries.test.mjs), a Node test the suite starts as its subject
-librarytextstest              | retire-with | native-code           | holds the current core's generated library texts, which native-code deletes
 libraryimagestest             | keep        | -                     | the project model: a saved library module reads back as its check left it, and one from another compiler or a changed source is not used
 loadingtest                   | keep        | -                     | the standard library: a module loaded by a name known only as the program runs comes from the image, and never from a file
 logtest                       | keep        | -                     | the standard library: severity contains only emitted levels; writer sink carries the writer ownership
@@ -308,31 +291,14 @@ memberstest                   | keep        | -                     | the checke
 methodprotocoltest            | keep        | -                     | the checker and runtime: equality, hashing, order, indexing, iteration, literals and cleanup by method, on a map and an array built only from the protocol
 methodsoutsidetest            | keep        | -                     | the checker and runtime: functions written outside a record, struct or interface block, their constructors, overloads, defaults and refusals
 methodtest                    | keep        | -                     | the checker: record methods type at call sites; self is bound inside methods
-modulecachetest               | retire-with | native-code           | keeps the current core's module chunks across processes, which native-code deletes
 moduleexportstest             | keep        | -                     | the tools: module name and explicit constants convert; functions types and constants keep their names and comments
 namedmodulestest              | keep        | -                     | the parser: the modules a source names in its imports, exports and literal requires, read from its text alone
 narrowingtest                 | keep        | -                     | the type system: a whole single type survives subtraction; the else of an exhaustive is chain keeps the last member
 narrowtest                    | keep        | -                     | the type system: narrowing retains explicit opaque ownership; nil check narrowing
-nativecatalogbudgettest       | retire-with | native-code           | budgets the old route's native catalog, which native-code deletes
 nativecodecabittest           | keep        | -                     | the compiler: checked declarations match the measured darwin c layouts
-nativefloatingcontracttest    | retire-with | native-code           | checks the old route's native floating-point contract, which native-code deletes
-nativeforeignmodetest         | retire-with | native-code           | checks the old route's native foreign parameter modes, which native-code deletes
 nativefoundationstest         | keep        | -                     | integration: Whole-plan acceptance with native compilation absent: one ordinary system-shaped source exercises every independent foundation and answers what it computed
-nativegraphcontracttest       | retire-with | native-code           | lowers the old route's graph to native code, which native-code deletes
-nativegraphswitchtest         | retire-with | native-code           | lowers the old route's switches to native code, which native-code deletes
-nativenumbermodeltest         | retire-with | native-code           | checks the old route's native number model, which native-code deletes
 nativeobjecthashtest          | retire-with | native-code           | checks the old route's native object hashing, which native-code deletes
-nativeospagetest              | retire-with | native-code           | checks the old route's native OS page layer, which native-code deletes
-nativeownerviewtest           | retire-with | native-code           | checks the old route's native owner views, which native-code deletes
 nativephysicalgraphtest       | retire-with | native-code           | lowers the old route's physical graphs to native code, which native-code deletes
-nativephysicaltest            | retire-with | native-code           | checks the old route's physical lowering, which native-code deletes
-nativepointercalltest         | retire-with | native-code           | checks the old route's native pointer calls, which native-code deletes
-nativepointertransporttest    | retire-with | native-code           | checks the old route's native pointer transport, which native-code deletes
-nativerecordstest             | retire-with | native-code           | checks the old route's native record handlers, which native-code deletes
-nativerefusaltest             | retire-with | native-code           | checks what the old route's native lowering refuses, which native-code deletes
-nativetablestest              | retire-with | collector-and-barrier | holds the current core's tables, metatables included, to the runtime contracts, which collector-and-barrier deletes
-nativeunittest                | retire-with | native-code           | builds the old route's native units, which native-code deletes
-nativevoidleaftest            | retire-with | native-code           | checks the old route's native leaf calls, which native-code deletes
 netnativetest                 | keep        | -                     | the standard library: the module example connects its own peer; a half close is the end in one direction only
 nettest                       | keep        | -                     | the standard library: public network import does not initialize tls; a quiet connection is not the end
 nogclibrarytest               | keep        | -                     | the standard library functions that stay off the collected heap, against a list
@@ -346,7 +312,6 @@ operatormethodstest           | keep        | -                     | the checke
 operatortest                  | keep        | -                     | the type system: bare literal bit operations use lua integers; integral remainder and floor quotient stay integral
 orexittest                    | keep        | -                     | the checker: `or return`, `or break` and `or continue`: the contextual exit suffixes
 overloaddoctest               | keep        | -                     | the tools: every overload guide example checks as documented
-ownedcallablestest            | retire-with | native-code           | checks owned callables in the old route's graph, which native-code deletes
 ownershipcyclestest           | keep        | -                     | the compiler: which stores link existing objects in a cycle, and which of those no bounded owner fits
 ownershipeffectstest          | keep        | -                     | the compiler: which results are new, fields or arguments, and which fields a call replaces, through its callees
 ownershipflowtest             | keep        | -                     | the checker: Table-driven capability laundering matrix
@@ -362,34 +327,9 @@ parentimporttest              | keep        | -                     | the checke
 parsertest                    | keep        | -                     | the parser: protocol clauses before results keep the existing packs; protocol clauses after results have machine applicable fixes
 partitionworkloadtest         | port        | -                     | integration: serial and worker-copied game storage kernels produce the same rows
 pathtest                      | keep        | -                     | the standard library: `io.Path` through the real provider
-pebuildertest                 | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: The partial evaluator's graph builder: on-demand SSA, closed blocks, known values across joins, structured region identities and linear build time
-pecaststest                   | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: casts, conditional expressions, parameter modes and generic functions through the evaluator
-pechunktest                   | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: Runtime `load` chunks through the partial evaluator: a chunk is plain Lua, the body of a function of `...` whose free names are fields of its environment, or a checked Nupp module compiled as a module instance (`nupp.compiler.vm.corechunk`)
-pecleanupregistrationstest    | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: Cleanup registrations through the partial evaluator: a function a type names as its cleanup is set in the core's registry, under its checked key, by the statement that declares it, and a drop anywhere in the program finds it there
-pecleanupstest                | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: Owners released by the partial evaluator: a function whose locals bind affine values, or whose statements make owning temporaries, is built by the evaluator with the tagged profile's cleanup variant, which releases each owner as the function returns, ends or fails, as its scope ends or a break or continue leaves it, and each temporary as its statement ends; an owner dropped releases at the drop, a
-peclosurestest                | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: closures, captures and errors through the evaluator
-pecoreformtest                | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: what the core form is made of
-pedifferentialtest            | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: random programs folded, compiled and run answer alike
 pegraphemittest               | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: The graph stage's route to machine code (nupp.compiler.pe.graphstage): `emit` lowers a handler-ABI graph through the owned backend straight to ARM64 words, and `place` binds the calls of that code where it is put
-pegraphpassestest             | retire-with | native-code           | runs graph-stage passes over the untyped bytecode's graphs, which native-code deletes
 pehandlertest                 | retire-with | native-code           | derives handlers from `gueststep`, which native-code deletes
-peloopstest                   | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: numeric and generic loops through the evaluator
-pemodulestatetest             | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: module state through its cells
-peorexitstest                 | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: or-exits through the evaluator
-peownercallstest              | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: An owner handed to a call closes exactly once: where the function called returns, where it raises before or after it takes the owner into its own hands, and where it closes the owner itself
-peownerstest                  | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: Every function owner of a module the core form reads has a core function: the evaluator finds one for anonymous closures, for closures a module's initializer makes, for a record's static functions and for functions inside a loop, not only for declared functions: an owner without one fails the compile
-pepartitiontest               | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: `own.partition` through the partial evaluator: the call's type does not say it gives two values, so a `local` that binds two names from it asks the profile for both parts
-pepolicytest                  | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: the evaluator's budgets and specialization cache
-perecordstest                 | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: records through the evaluator, and the ones it removes
 perfbudgettest                | keep        | -                     | lowering: Performance and capacity budgets, held by quantities that do not move with load; keeps the process starts that read a cold cache
-peroutetest                   | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: The profile a program is lowered through (`nupp.compiler.pe.route`): the partial evaluator builds every function and module initializer, each graph passes the gates before it is answered, and an owner the evaluator does not build is a compile error that names it, says why and says where
-pescalartest                  | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: scalar functions through the evaluator answer as the program does
-pesuspensiontest              | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: coroutines through the evaluator
-pesyntaxsweeptest             | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: Every kind of operand where every construct takes one, and every kind of statement in every kind of block (`syntaxsweep.lua`): each pair the checker takes compiles, and an operand that is its class's plain value answers as a name of that value does there
-pesyntaxtest                  | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: the constructs the core form desugars
-petaggedhookstest             | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: library functions the tagged profile lowers
-peunitstest                   | retire-with | native-code           | builds the runtime's `gueststep` service units, which native-code deletes
-pevarargstest                 | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: variadic functions through the evaluator
 placementtest                 | keep        | -                     | the storage class each allocation site takes, one site per class against the proof that admitted it
 plaincodectest                | keep        | -                     | the project model: scalar values cross both codecs without changing their subtype; ordered frames preserve mixed keys and shared binary string maps
 pointerindexingtest           | keep        | -                     | pointers: an index reads and writes every scalar width, pointers, structs and nested fields through an address or storage, in typed and ordinary code
@@ -407,7 +347,6 @@ processlifecycletest          | keep        | -                     | the standa
 processnativetest             | keep        | -                     | the standard library: The public process state machine joined to the real native provider; keeps the process starts that test signals
 processteardowntest           | keep        | -                     | the standard library: the process state machine's teardown survives malformed provider results, failed and repeated closes, and second closers
 processtest                   | keep        | -                     | the standard library: popen keeps one implementation and failure pack, explicit close returns exit status, and exit values are plain data
-programgraphtest              | retire-with | native-code           | builds the old route's program graph, which native-code deletes
 projectchecktest              | keep        | -                     | the project model: store keeps what it was given and forgets nothing live; check reuses unchanged modules and still reports them
 projectclinktest              | keep        | -                     | the project model: c dependency links a static closure into its shared library; c dependency names its library relative to the module that loads it
 projectcrossaggregatetest     | keep        | -                     | the project model: an aggregate build reports every platform refused
@@ -444,7 +383,6 @@ randomprogramstest            | keep        | -                     | the compil
 randomtest                    | keep        | -                     | reproduces the tecs sequence and state; reproduces the tecs integer sequence
 rangeloopchecktest            | port        | -                     | the checker: `for i in range(n)` is the numeric loop; a misused count is reported
 rangelooptest                 | port        | -                     | the compiler: `for i in range(n)` counts from zero, reads its count once and gives way to a `range` in scope
-recordcallabletest            | retire-with | native-code           | checks record callables in the old route's graph, which native-code deletes
 redeclaretest                 | port        | -                     | the checker: one scope declares a name once; inner blocks still shadow
 referencestructtest           | keep        | -                     | a struct that holds references: copied field by field, its objects shared, off for programs
 typechurntest                 | keep        | -                     | the type system: 300 edits of one module keep no more types than ten do
@@ -475,7 +413,6 @@ safepointstest                | keep        | -                     | the frame 
 scalaradapterstest            | keep        | -                     | the standard library: readers and duplexes share pending and failure behavior; failed partial reads retain their pending bytes
 scalaraliastest               | keep        | -                     | the compiler: reassigned scalar aliases use their current function; nested writes invalidate captured scalar identities
 scalarpassestest              | keep        | -                     | the release backend's scalar passes: equal values and loads merge, a store keeps both, and what a loop does not change is computed ahead of it
-scalartypeoftest              | retire-with | native-code           | checks scalar type tests in the old route's graph, which native-code deletes
 sdlbindingstest               | keep        | -                     | the standard library: The SDL3 bindings: their layouts held to the pinned headers, the 3.4.0 floor, and that loading them opens no SDL3 library
 sdlgamepadtest                | keep        | -                     | the standard library: io.gamepad on the SDL3 provider, against a live SDL3 library: the gamepad subsystem starts with no video subsystem, and SDL3's gamepad events, pushed into its queue, become slots and typed events
 sdlpumptest                   | keep        | -                     | the standard library: The windowless pump of the SDL runtime module, against a live SDL3 library: the events subsystem with no video, a user event pushed into the queue, and the tasks that share the main thread's scheduler
@@ -488,7 +425,6 @@ selfhosttest                  | keep        | -                     | integratio
 sendabletest                  | keep        | -                     | the checker: accepts a member of a module; refuses a private function
 serdecontracttest             | keep        | -                     | the standard library: the serde contract package's programs run and its negative fixtures are refused; keeps the process starts a fresh runtime needs
 serdetest                     | keep        | -                     | the standard library: read plans preserve recursive descriptions and reject duplicate names; public namespaces keep one json identity and respect local shadowing
-sharedcachetest               | retire-with | native-code           | keys the shared cache by the current core's bytecode target, which native-code deletes
 sharedservertest              | keep        | -                     | the tools: The sharing pilot's disposable server, with CLI, LSP and MCP clients at once
 sharedstatetest               | keep        | -                     | the tools: The sharing pilot's correctness gate: every answer the shared server gives after an edit, a change on disk, a cancellation or a restart is the answer a fresh one-shot run gives for the same bytes
 shellsyntaxtest               | keep        | -                     | the compiler: shell words preserve quoting and empty arguments; depfiles preserve escaped paths and continuations
@@ -560,7 +496,6 @@ sustest                       | keep        | -                     | the standa
 switchtest                    | keep        | -                     | the parser: an any selector needs its else; static cases are exhaustive and run
 syntaxtreetest                | keep        | -                     | the parser: postorder syntax arrays read back through the generated accessors; an accessor refuses another kind
 tableintrinsictest            | keep        | -                     | lowering: table move preserves overlap and destination identity; table move keeps empty missing and nonpositive key ranges
-taggedtransporttest           | retire-with | native-code           | checks tagged transport in the old route's graph, which native-code deletes
 targetmanifesttest            | keep        | -                     | the tools: capability descriptors reject unknown and duplicate entries; named manifest targets carry the selected host and vm
 targetvectorlayouttest        | keep        | -                     | C interop: The storage contract for a `Fixed<N>` vector field, per target: payload, alignment, padding and size, as `nupp.compiler.targetlayout` states them, and the layout of a struct holding such fields, which the generated C declaration, the native emitter and the load-time check are all held to
 taskfailuretest               | keep        | -                     | the standard library: close retains every sibling cleanup failure; run retains failures collected after the body learns of failure
@@ -612,11 +547,7 @@ vmalternativeresulttest       | keep        | -                     | the compil
 vmasserttest                  | keep        | -                     | the compiler: statement assertions keep truthiness effects and failure message; shadowed assertions still call their function
 vmcolumnarsimdtest            | keep        | -                     | the compiler: column fields use packed descriptors and evaluate arguments once; checked dynamic and packed fields read the named field
 vmdefaultmethodtest           | keep        | -                     | the compiler: environment aware interface defaults reclaim closure temporaries; environment aware record methods reclaim closure temporaries
-vmfornumtest                  | retire-with | native-code           | checks numeric for loops in the old route's native lowering, which native-code deletes
-vmindexkeytest                | retire-with | native-code           | checks index keys in the current core's graphs, which native-code deletes
-vmopcodetabletest             | retire-with | native-code           | checks the opcode table the untyped bytecode and its graphs share, which native-code deletes
 vmqualifiedcleanuptest        | keep        | -                     | the compiler: generic method rearms a qualified export terminal; loaded checked module does not need its source
-vmspanaccesstest              | retire-with | native-code           | checks span access in the current core's graphs, which native-code deletes
 weakfieldstest                | keep        | -                     | the checker: a `weak` field is an optional shared reference of a record or struct
 weakmetatabletest             | keep        | -                     | the standard library: a weak table drops entries nothing else holds and keeps the rest
 widereadtest                  | keep        | -                     | the standard library: the fixed-width reads of a string match the shifts at every offset and refuse a read past the end
