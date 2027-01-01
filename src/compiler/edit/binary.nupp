@@ -1,31 +1,8 @@
--- Padding and digests for object and portable image writers.
-export function pad(s: string, size: integer): string
-    assert(#s <= size, "fragment outgrew its development slot")
-    return s .. string.rep("\0", size - #s)
-end
+-- Digests for object and portable image writers.
+import compiler.edit.seeddigest
 
--- Keep the portable cache format identical when using the Darwin host's
--- one-shot digest. CC_LONG counts bytes, including embedded zeros.
-cdef function malloc(size: uint64): voidptr?
-cdef function free(takes block: voidptr)
-cdef function CC_SHA256(input: string, size: uint32, borrows block: voidptr): voidptr
-
-local darwin = os.info().platform == "macos"
+const bytes = seeddigest.provider
 
 export function digest(text: string): string
-    if not darwin or #text > 0xffffffff then
-        return bytes.digest("sha256"):compute(text)
-    end
-    local parts: {string} = {}
-    local block = assert(malloc(32))
-    CC_SHA256(text, #text as uint32, block)
-    @unsafe do
-        local raw = block as uint8*
-        for i = 1, 32 do
-            parts[i] = string.char(raw[i - 1] as integer)
-        end
-    end
-    free(block)
-
-    return table.concat(parts)
+    return bytes.digest("sha256"):compute(text)
 end

@@ -32,6 +32,7 @@ export type Entry = {
     recordFlags: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
+    digest: boolean?,
     managedRecord: boolean?,
     recordResult: string?,
     recordSize: integer?,
@@ -45,6 +46,7 @@ export type Entry = {
     code: string
 }
 local type Origin = {
+    digestAt: integer?,
     forward: string?,
     name: string,
     source: string,
@@ -64,6 +66,7 @@ local type Index = {
     structures: {[string]: {string}},
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
+    digestCount: integer,
     growthCount: integer
 }
 
@@ -106,6 +109,10 @@ export function failure(r: Revision, entry: string, site: integer): string
         assert(origin >= 1 and origin < slot)
         d = assert(r.origins[r.entries[origin].name])
         site = site & 0xffffffff
+    end
+    if d.digestAt then
+        assert(site == 1)
+        return tokens.diagnostic(d.source, d.digestAt, "digest failed in " .. d.name)
     end
     local at = d.first + site - 1
     local op = d.source:sub(at, at)
@@ -156,6 +163,9 @@ local function identity(
     end
     if d.boolResult and d.structured then
         parts[#parts + 1] = d.recordWidths and "record-predicate-v1" or "array-predicate-v1"
+    end
+    if d.digest then
+        parts[#parts + 1] = "sha256-span-v1"
     end
     if d.recordResult then
         parts[#parts + 1] = "owned-record-v1:" .. d.recordResult .. ":" .. tostring(d.recordSize)
@@ -374,6 +384,7 @@ local function newIndex(): Index
         structures = {},
         aggregates = {},
         safeCalls = {},
+        digestCount = 0,
         growthCount = 0
     }
 end
@@ -473,6 +484,7 @@ local function compileBodies(
             and (
                 index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult or d.textResult or d.pairResult)
                 or revision.entries[i].optionalResult ~= d.optionalResult
+                or revision.entries[i].digest ~= d.digest
                 or revision.entries[i].arrayResult ~= d.arrayResult
                 or revision.entries[i].recordResult ~= d.recordResult
                 or revision.entries[i].recordSize ~= d.recordSize
@@ -566,6 +578,9 @@ local function compileBodies(
             if trackFailure or signature >= 2 and assert(masks[d.name]) & 255 == 0 then
                 index.safeCalls[d.name] = flags & FAILS == 0
             end
+            if d.digest then
+                index.digestCount += 1
+            end
             if growth then
                 index.growthCount += 1
             end
@@ -582,6 +597,7 @@ local function compileBodies(
                 name = d.name,
                 source = d.source,
                 first = d.first,
+                digestAt = d.digest and first.left.at or nil,
                 forward = first and first.op == "call" and first.left.text or nil
             }
         end
@@ -626,6 +642,7 @@ local function compileBodies(
             recordKeys = d.recordKeys,
             optionalResult = d.optionalResult,
             arrayResult = d.arrayResult,
+            digest = d.digest,
             managedRecord = d.managedResult ~= nil or nil,
             recordResult = d.recordResult,
             recordSize = d.recordSize,

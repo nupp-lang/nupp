@@ -1999,8 +1999,8 @@ span into a fresh buffer, appends zeros to the requested size and
 publishes immutable bytes. The [array runtime](../../../../src/compiler/edit/arrayruntime.nupp)
 uses it to place its allocation and release stubs at fixed offsets.
 Tests cover empty output, exact fits, embedded zeros, invalid UTF-8
-as raw bytes and rejection of sizes below the input length. The digest
-boundary and the remaining seed string operations are still open.
+as raw bytes and rejection of sizes below the input length. The seed
+still uses a raw string operation to pad large fragments.
 
 ### Owned record results
 
@@ -2079,6 +2079,75 @@ a node. Zero is a valid ID. A missing result discards the partial
 optimization. The decision pass uses the original decisions, the
 e-graph preserves the input expression, and bounds analysis retains
 the runtime checks. Unrelated invariant failures still propagate.
+
+### Keyword decisions and token ranges
+
+The [keyword predicate](../../../../src/compiler/edit/keywords.nupp)
+is the first root that builds from its original source on both targets.
+The compiler accepts a single string parameter with a boolean result.
+It checks each equality against a literal or a bound string constant,
+then connects the short-circuit edges to the shared true and false
+returns. The 30 comparisons occupy 2,064 ARM64 bytes and 1,144 x64
+bytes. This is the whole predicate, including its literal data.
+
+The lexer checks the identifier lead before testing membership.
+It follows the [Nupp keyword list](../../../../docs/grammar.abnf)
+for `cdef`, `interface`, `sealed`, `struct` and `switch`.
+It permits `const` in name position. Tests distinguish a keyword
+from a longer name with that prefix. A signed program changes one
+literal, runs the changed decision and restores the original bytes.
+
+The [range reader](../../../../src/compiler/edit/lexeme.nupp)
+returns two zero-based offsets. A quote or end of input has an empty
+range. A missing start reports the opening offset of an unterminated
+block comment. The cursor converts it to a one-based diagnostic.
+Token allocation and cursor mutation still run on the seed.
+
+### Hashing binary input
+
+The [digest entry](../../../../src/compiler/edit/binary.nupp) takes a
+borrowed byte span and returns 32 owned bytes. Capture removes the seed
+provider binding and translates the signature. The expression itself
+calls the standard SHA-256 provider. The current lowering requires the
+whole span and a single return. The verifier checks the operation,
+its input and its result before the encoder emits a tail jump.
+
+| Bytes | ARM64 | x64 |
+| --- | ---: | ---: |
+| Entry jump | 4 | 5 |
+| Shared Darwin code through its return | 168 | 185 |
+| Space reserved for that code | 256 | 256 |
+
+The [runtime](../../../../src/compiler/edit/digestruntime.nupp)
+checks the 32-bit length limit before allocating. It releases the
+allocation on provider failure. Failure site 1 maps to the original
+expression. The table excludes the existing array stubs, the system
+library and linker metadata. The reserved space includes the routine.
+
+The [signed probes](../../../../bench/first-edit/digestcases.nupp)
+compare all 32 bytes with the standard API for 12 inputs per target,
+including an empty span, embedded zeros, non-UTF-8 data and inputs
+on either side of a block boundary. Each successful call releases one
+result. Moving the declaration by a comment leaves the executable
+unchanged. Switching between full and compact reports changes the
+probe key.
+
+### Locating the signing directory
+
+The [load command reader](../../../../src/compiler/edit/signaturecommand.nupp)
+uses the production little-endian reader. It accepts a byte span and the
+zero-based image offset. It returns the absolute offset and size of the
+code signature or `nil, 0`. The parser checks the header and all command
+extents before reporting success. An invalid command following the
+signature still invalidates the result.
+
+[Tests](../../../../tests/compiler/ir/commandcases.nupp) compare direct
+execution with the evaluator before and after bounds reduction. They
+exercise every truncated prefix of a complete small image, malformed
+tables, duplicate signatures and offsets at the integer limits. Signed
+programs exercise nine of these cases on both targets. The host still
+validates the directory, patches its page hashes and verifies the
+resulting signed image.
 
 ## Evidence from the loop
 

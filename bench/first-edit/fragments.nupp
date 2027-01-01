@@ -1,6 +1,6 @@
 -- Sign and execute cold layouts and a retained multi-slot patch.
 import bench.arrayprobes
-import compiler.edit.binary
+import compiler.edit.seedpad
 import compiler.edit.packedfields
 import compiler.edit.link
 import compiler.edit.macho
@@ -23,7 +23,7 @@ local function run(target: native.Target): nil
     for i, revision in ipairs(revisions) do
         local image = link.update(path, revision, probes, base)
         local payload = payloads[i]
-        local text = packedfields.wide(1) .. packedfields.wide(#payload) .. binary.pad(payload:sub(1, 8), 8)
+        local text = packedfields.wide(1) .. packedfields.wide(#payload) .. seedpad.pad(payload:sub(1, 8), 8)
         local expected = text .. arrayprobes.record(
             3,
             task.DONE,

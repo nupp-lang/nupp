@@ -1,0 +1,139 @@
+import bench.realmodules
+import compiler.edit.bounds
+import compiler.edit.callabi
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.fieldreader
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.packedfields
+import compiler.edit.signaturecommand
+import compiler.edit.sourcegraph
+import tests.compiler.ir.boundscheck
+
+export const ROOT = "compiler.edit.signaturecommand"
+export const ENTRY = ROOT .. ".locate"
+const LITTLE = "compiler.edit.fieldreader.little"
+export type Case = {
+    data: string,
+    offset: integer,
+    start: integer?,
+    size: integer
+}
+
+export function sources(): modules.Sources
+    return realmodules.capture(ROOT)
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected scalar call " .. name)
+end
+
+local type Graphs = {[string]: control.Graph}
+
+local function check(graphs: Graphs, sample: Case): nil
+    local data: {integer} = {}
+    for i = 1, #sample.data do
+        data[i] = assert(sample.data:byte(i))
+    end
+    local first, size, site = evaluator.evaluatePair(
+        assert(graphs[ENTRY]),
+        data,
+        unexpected,
+        sample.offset,
+        nil,
+        graphs
+    )
+    assert(site == 0 and first == sample.start and size == sample.size)
+end
+
+local function header(count: integer, size: integer): string
+    return packedfields.words({0xfeedfacf, 0x100000c, 0, 2, count, size, 0, 0})
+end
+
+local function signature(at: integer, size: integer): string
+    return packedfields.words({0x1d, 16, at, size})
+end
+
+local PAYLOAD = string.char(0, 255, 128, 33)
+local OTHER = packedfields.words({0x1b, 24, 0, 0, 0, 0})
+
+export function cases(): {Case}
+    local command = signature(48, 4)
+    local image = header(1, 16) .. command .. PAYLOAD
+    local skipped = header(2, 40) .. OTHER .. signature(72, 4) .. PAYLOAD
+    return {
+        {data = image, offset = 0, start = 48, size = 4},
+        {data = skipped, offset = 0, start = 72, size = 4},
+        {data = "abc" .. image, offset = 3, start = 51, size = 4},
+        {data = image:sub(1, 31), offset = 0, size = 0},
+        {data = header(2, 40) .. signature(73, 2) .. OTHER .. PAYLOAD, offset = 0, start = 73, size = 2},
+        {data = image, offset = math.maxinteger, size = 0},
+        {data = image, offset = -1, size = 0},
+        {data = header(2, 32) .. signature(64, 4) .. signature(64, 4) .. PAYLOAD, offset = 0, size = 0},
+        {data = header(1, 16) .. signature(48, 0xffffffff) .. PAYLOAD, offset = 0, size = 0}
+    }
+end
+
+local function malformed(samples: {Case}): nil
+    local image = samples[1].data
+    local command = signature(48, 4)
+
+    local function missing(data: string, offset: integer): nil
+        samples[#samples + 1] = {data = data, offset = offset, size = 0}
+    end
+
+    for _, offset in ipairs({math.mininteger, 1, #image}) do
+        missing(image, offset)
+    end
+    missing("abc" .. image:sub(1, #image - 1), 3)
+    missing(packedfields.word(0xcffaedfe) .. image:sub(5), 0)
+    missing(header(0, 0), 0)
+    missing(header(1, #OTHER) .. OTHER, 0)
+    missing(header(0, 16) .. command .. PAYLOAD, 0)
+    missing(header(2, 16) .. command .. PAYLOAD, 0)
+    missing(header(1, 0xffffffff) .. command .. PAYLOAD, 0)
+    missing(header(1, 4) .. packedfields.word(0x1d), 0)
+    missing(header(1, 8) .. packedfields.words({0x1d, 8}), 0)
+    -- A valid first command cannot hide malformed trailing commands.
+    for _, size in ipairs({0, 7, 12, 24, 0xffffffff}) do
+        missing(header(2, 32) .. signature(64, 4) .. packedfields.words({1, size, 0, 0}) .. PAYLOAD, 0)
+    end
+    for _, invalid in ipairs({signature(47, 4), signature(48, 0), signature(48, 5), signature(0xffffffff, 4)}) do
+        missing(header(1, 16) .. invalid .. PAYLOAD, 0)
+    end
+
+    -- Every strict prefix is incomplete, including a missing final byte.
+    for n = 0, #image - 1 do
+        missing(image:sub(1, n), 0)
+    end
+end
+
+export function adoption(): nil
+    local declarations = modules.resolve(ROOT, sources())
+    local signatures: ir.Signatures = {}
+    for _, d in ipairs(declarations) do
+        signatures[d.name] = callabi.classify(d)
+    end
+    assert(signatures[LITTLE] == control.OFFSET and signatures[ENTRY] == control.SCAN_PAIR)
+    local original: Graphs, reduced: Graphs = {}, {}
+    for _, d in ipairs(declarations) do
+        local g = sourcegraph.lower(d, signatures)
+        control.verify(g, signatures)
+        local facts = bounds.analyze(g, 8192)
+        boundscheck.check(g, facts, signatures)
+        local smaller = bounds.reduce(g, facts)
+        control.verify(smaller, signatures)
+        original[d.name], reduced[d.name] = g, smaller
+    end
+    local samples = cases()
+    local image = samples[1].data
+    assert(fieldreader.little(image, 32) == 0x1d and fieldreader.little(image, 40) == 48)
+    malformed(samples)
+    for _, sample in ipairs(samples) do
+        local first, size = signaturecommand.locate(sample.data, sample.offset)
+        assert(first == sample.start and size == sample.size)
+        check(original, sample)
+        check(reduced, sample)
+    end
+end

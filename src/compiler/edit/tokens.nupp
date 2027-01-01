@@ -1,6 +1,7 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
 import compiler.edit.locations
+import compiler.edit.keywords
 import compiler.edit.lexeme
 import compiler.edit.literals
 import compiler.edit.textliteral
@@ -88,9 +89,9 @@ end
 export function advance(c: Cursor): Token
     local old = c.token
     local text = c.source
-    local start = lexeme.triviaEnd(text, c.next - 1)
-    if start < 0 then
-        reject(text, -start, "unterminated block comment")
+    local start, stop = lexeme.nextBounds(text, c.next - 1)
+    if start == nil then
+        reject(text, stop + 1, "unterminated block comment")
     end
     local at = start + 1
     if text:byte(at) == 34 then
@@ -103,7 +104,6 @@ export function advance(c: Cursor): Token
         c.next = nextAt
         return old
     end
-    local stop = lexeme.tokenEnd(text, start)
     c.token = {text = text:sub(at, stop), at = at}
     c.next = stop + 1
 
@@ -142,11 +142,10 @@ export function resultPair(c: Cursor): (boolean?, boolean?)
     return optional, bytes or nil
 end
 
-const RESERVED = " and break do else elseif end false for function goto if in local nil not or repeat return then true until while export const global continue "
-
 export function name(c: Cursor): Token
     local t = c.token
-    if not t.text:match("^[%a_]") or RESERVED:find(" " .. t.text .. " ", 1, true) then
+    local lead = t.text:byte(1)
+    if lead == nil or lexeme.wordClass(lead) ~= 1 or keywords.reserved(t.text) then
         reject(c.source, t.at, "expected an identifier")
     end
 

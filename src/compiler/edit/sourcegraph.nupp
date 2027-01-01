@@ -925,7 +925,12 @@ export function lower(
     local function finishBody(id: integer): nil
         local ret = d.body[id]
         at = ret.left.at
-        if ret.op == "forwardBytes" then
+        if ret.op == "digest" then
+            assert(d.digest and ret.right.text == d.parameters[1])
+            emit(flow.DIGEST, -1, 1, "sha256", ret.left.at, -1)
+            b.numbers[#b.operations] = 1
+            hasForward = true
+        elseif ret.op == "forwardBytes" then
             forwardBytes(scope, ret.left, ret.right)
         elseif ret.op == "forwardWords" then
             local input, other = ret.arguments[1], ret.right

@@ -33,9 +33,12 @@ compiler.edit.graphinputs checkRecordCall
 compiler.edit.infix binaryOperator
 compiler.edit.ir comparison
 compiler.edit.ir evaluate
+compiler.edit.keywords reserved
 compiler.edit.layouts equal
+compiler.edit.lexeme nextBounds
 compiler.edit.lexeme tokenEnd
 compiler.edit.lexeme triviaEnd
+compiler.edit.lexeme wordClass
 compiler.edit.lexicalscope contains
 compiler.edit.limits budget
 compiler.edit.limits workers

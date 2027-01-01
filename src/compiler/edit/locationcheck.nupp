@@ -183,7 +183,10 @@ export function check(f: machine.Function, p: allocation.Plan): nil
         local sourceBlock = g.body.blocks[i]
         local last = sourceBlock.first + sourceBlock.count
         local terminator = g.body.operations[last]
-        if terminator.kind == flow.FORWARD_BYTES or machine.forwardWords(terminator.kind) then
+        if terminator.kind == flow.DIGEST
+            or terminator.kind == flow.FORWARD_BYTES
+            or machine.forwardWords(terminator.kind)
+        then
             assert(block[#block].kind == terminator.kind)
         end
         local staged = 0
@@ -444,6 +447,7 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 if ins.kind == flow.SCAN
                     or ins.kind == flow.SCAN_RANGE
                     or ins.kind == flow.DECODE
+                    or ins.kind == flow.DIGEST
                     or ins.kind == flow.FORWARD_BYTES
                     or ins.kind == flow.STRUCT_CALL
                 then
@@ -452,7 +456,11 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     if ins.kind == flow.SCAN_RANGE or ins.kind == flow.DECODE then
                         assert(s.left ~= B, "fourth argument overlaps span length register")
                     end
-                    if ins.kind == flow.FORWARD_BYTES then
+                    if ins.kind == flow.DIGEST then
+                        assert(g.digest and i == 1 and j == 2 and j == #block and terminator.kind == flow.DIGEST)
+                        assert(ins.x == -1 and ins.name == "sha256" and ins.edge == 0 and ins.result == -1)
+                        assert(valueset.isEmpty(ins.after) and #p.owned == 0)
+                    elseif ins.kind == flow.FORWARD_BYTES then
                         assert(j == #block and terminator.kind == flow.FORWARD_BYTES)
                         assert(g.arrayResult == "bytes" and g.optionalResult and g.pairResult and g.body.arity == 3)
                         assert(terminator.x == ins.x and ins.name == g.body.names[last] and ins.edge == 0)
@@ -502,7 +510,8 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                 elseif not machine.stagedCall(ins.kind) then
                     assert(ins.y == -1 and s.right == 0)
                 end
-                if ins.kind == flow.FORWARD_BYTES
+                if ins.kind == flow.DIGEST
+                    or ins.kind == flow.FORWARD_BYTES
                     or machine.forwardWords(ins.kind)
                     or ins.kind == flow.DECODE and ins.result == -1
                 then
@@ -582,6 +591,8 @@ export function check(f: machine.Function, p: allocation.Plan): nil
                     local packed = g.byteArrays and g.byteArrays[ins.owner]
                     assert((packed == true) == (ins.kind == flow.VIEW))
                     assert(not g.waits and not (g.byteSpan and ins.owner == 1))
+                elseif ins.kind == flow.DIGEST then
+                    assert(s.left == 0, "digest has no scalar offset")
                 elseif ins.kind ~= flow.OWNED_RECORD_CALL then
                     if ins.kind == flow.BYTE_CALL then
                         assert(assert(g.byteArrays)[ins.owner] and (params[ins.owner] or growing[ins.owner]))

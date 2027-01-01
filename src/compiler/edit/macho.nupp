@@ -4,7 +4,8 @@ import compiler.edit.arrayabi
 import compiler.edit.arraycode
 import compiler.edit.arrayruntime
 import compiler.edit.resumecode
-import compiler.edit.binary
+import compiler.edit.digestruntime
+import compiler.edit.seedpad
 import compiler.edit.packedfields
 import compiler.edit.capacity
 import compiler.edit.native
@@ -17,7 +18,7 @@ import compiler.edit.wordmap
 
 const words = packedfields.words
 const word = packedfields.word
-const pad = binary.pad
+const pad = seedpad.pad
 const byte = string.char
 export const SLOT: integer = capacity.SLOT
 const REPORT_BYTES = 40
@@ -50,6 +51,7 @@ export type Probe = {
     alias: boolean?,
     transfer: string?,
     report: boolean?,
+    reportBytes: boolean?,
     countFrees: boolean?,
     iterations: integer?,
     mode: ("pause" | "resume" | "cancel" | "finish")?
@@ -153,9 +155,9 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and not p.alias
             and p.x == 0
             and p.y == 0
-            and p.z ~= nil
+            and (p.z ~= nil or not p.pairResult)
             and p.w == nil,
-            "expected a byte span and integer for " .. p.name
+            "invalid byte span result for " .. p.name
         )
     elseif p.arrayResult == "bytes" then
         local mask = p.byteMask or 0
@@ -458,6 +460,25 @@ local function firstElement(arm: boolean, slot: integer, packed: boolean): strin
     return length .. byte(0x48, 0x85, 0xc0, 0x74, #read) .. read
 end
 
+-- Fixed-width digest report. Never dereference an empty descriptor or
+-- expose a previous iteration's bytes on failure.
+local function captureDigest(arm: boolean, slot: integer, at: integer): string
+    local zero = arm and "" or byte(0x31, 0xc0)
+    local copy = resumecode.stack(arm, slot + arrayabi.DATA, 1, true)
+    for i = 0, digestruntime.SIZE // 8 - 1 do
+        zero ..= stackStore(arm, at + i * 8, arm and 31 or 0)
+        copy ..= arm and word(0xf9400020 | (i << 10)) or byte(0x48, 0x8b, 0x41, i * 8)
+        copy ..= stackStore(arm, at + i * 8, 0)
+    end
+    local check = arraycode.length(arm, slot, false, 0)
+    check ..= arm and words({
+        0xf100001f | (digestruntime.SIZE << 10),
+        0x54000001 | ((1 + #copy // 4) << 5)
+    }) or byte(0x48, 0x83, 0xf8, digestruntime.SIZE, 0x75, #copy)
+
+    return zero .. check .. copy
+end
+
 local function entry(
     target: native.Target,
     slots: native.Slots,
@@ -467,6 +488,9 @@ local function entry(
 ): (string, integer)
     local buffers: {string} = {}
     for _, probe in ipairs(probes) do
+        if probe.reportBytes then
+            assert(probe.arrayResult == "bytes" and probe.byteSpan ~= nil and probe.z == nil, "expected digest result")
+        end
         if probe.wordMap then
             requireWordMap(probe, growth)
         end
@@ -632,6 +656,9 @@ local function entry(
             if probe.arrayResult or probe.recordResult then
                 size += 8
             end
+            if probe.reportBytes then
+                size += digestruntime.SIZE
+            end
             if probe.optionalResult then
                 size += 8
             end
@@ -770,6 +797,9 @@ local function entry(
             local slot = scratch // 8 + frame.ARRAY_RESULT
             code ..= firstElement(arm, slot, not probe.recordResult and probe.arrayResult ~= "i64")
             code ..= stackStore(arm, row + REPORT_BYTES, 0)
+            if probe.reportBytes then
+                code ..= captureDigest(arm, slot, row + REPORT_BYTES + 8)
+            end
             code ..= arraycode.descriptor(arm, slot, false, a)
             code ..= native.jump(target, arrayabi.FREE - #code, true)
         end
@@ -802,6 +832,9 @@ local function entry(
             -- the cursor follow it, distinguishing empty bytes from nil.
             if probe.arrayResult or probe.recordResult then
                 at += 8
+            end
+            if probe.reportBytes then
+                at += digestruntime.SIZE
             end
             if probe.optionalResult then
                 code ..= arm and word(0xf9400040 | (frame.PRESENCE << 10)) or byte(0x48, 0x8b, 0x42, frame.PRESENCE * 8)
@@ -858,8 +891,15 @@ export function object(
     slots: native.Slots,
     probes: {Probe},
     fragments: {string},
-    growth: boolean?
+    growth: boolean?,
+    digest: boolean?
 ): string
+    assert(not digest or growth)
+    for _, probe in ipairs(probes) do
+        if probe.arrayResult and probe.byteSpan and probe.z == nil then
+            assert(digest, "missing digest runtime")
+        end
+    end
     local arm = target == "arm64"
     local extents: {[integer]: integer} = {}
     local address: integer = SLOT
@@ -875,12 +915,23 @@ export function object(
     if growth then
         local alloc: integer, free: integer = 0, 0
         prefix, alloc, free = arrayruntime.prefix(target, probes[1].countFrees)
-        -- Mach-O branch relocations are ordered by descending address.
-        calls = words({free, 0x2d000003, alloc, 0x2d000002})
         imports = words({#names, 1, 0, 0, #names + 9, 1, 0, 0})
         names ..= "_realloc\0_free\0"
+        if digest then
+            local stub, reserve, sha = digestruntime.prefix(target)
+            prefix = stub .. prefix
+            alloc += #stub
+            free += #stub
+            -- The second realloc branch reuses the same undefined symbol.
+            calls = words({sha, 0x2d000004, reserve, 0x2d000002})
+            imports ..= words({#names, 1, 0, 0})
+            names ..= "_CC_SHA256\0"
+        end
+        -- Mach-O branch relocations are ordered by descending address.
+        calls = words({free, 0x2d000003, alloc, 0x2d000002}) .. calls
     end
-    local count = growth and 3 or 1
+    local count = digest and 4 or growth and 3 or 1
+    local relocations = 1 + #calls // 8
     local text = prefix .. start .. table.concat(fragments)
     local commands = 152 + 24 + 24 + 80
     local offset = 32 + commands
@@ -910,14 +961,14 @@ export function object(
         offset,
         3,
         reloc,
-        count,
+        relocations,
         0x80000400,
         0,
         0,
         0
     })
     local build = words({0x32, 24, 1, 0x0d0000, 0x0d0000, 0})
-    local symoff = reloc + 8 * count
+    local symoff = reloc + 8 * relocations
     local symbols = words({
         2,
         24,

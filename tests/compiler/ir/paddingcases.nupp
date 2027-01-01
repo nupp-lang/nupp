@@ -1,5 +1,5 @@
 import bench.realmodules
-import compiler.edit.binary
+import compiler.edit.seedpad
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.modules
@@ -61,7 +61,7 @@ export function adoption(): nil
         local data = bytes(case.data)
         local output, failed = evaluator.evaluateArray(graph, 0, 0, unreachable, {data}, nil, case.size)
         local expected = case.data .. string.rep("\0", case.size - #case.data)
-        assert(binary.pad(case.data, case.size) == expected)
+        assert(seedpad.pad(case.data, case.size) == expected)
         assert(failed == 0 and #output == case.size and storage.pack(output) == expected)
         assert(storage.pack(data) == case.data)
         if #data > 0 then
@@ -70,7 +70,7 @@ export function adoption(): nil
         end
     end
     for _, case in ipairs(failures()) do
-        assert(not pcall(binary.pad, case.data, case.size))
+        assert(not pcall(seedpad.pad, case.data, case.size))
         local data = bytes(case.data)
         local output, failed = evaluator.evaluateArray(graph, 0, 0, unreachable, {data}, nil, case.size)
         assert(failed == site(assert(sources[ROOT])) and #output == 0)

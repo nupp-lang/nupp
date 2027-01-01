@@ -40,6 +40,7 @@ export function start(d: source.Declaration): (control.Graph, integer)
         recordFlags = d.recordFlags,
         recordWidths = d.recordWidths,
         recordKeys = d.recordKeys,
+        digest = d.digest,
         byteSpan = d.byteSpan,
         byteMask = d.byteMask,
         boolMask = d.boolMask,

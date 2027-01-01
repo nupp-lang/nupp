@@ -2,7 +2,9 @@
 -- compiler.edit module loads it or asks it to compile a rejected program.
 import tests.compiler.ir.predicatecases
 import tests.compiler.ir.fragments
+import tests.compiler.ir.keywordcases
 import tests.compiler.ir.lexemes
+import tests.compiler.ir.commandcases
 import tests.compiler.ir.locationcases
 import tests.compiler.ir.fieldio
 import tests.compiler.ir.packedcases
@@ -15,6 +17,7 @@ import tests.compiler.ir.recordclients
 import tests.compiler.ir.recordarrays
 import tests.compiler.ir.recordmaps
 import tests.compiler.ir.fiveinputs
+import tests.compiler.ir.digestcases
 import tests.compiler.ir.indexclients
 import tests.compiler.ir.sharingresults
 import tests.compiler.ir.interncases
@@ -1254,6 +1257,7 @@ M.borrowedRecordArrays = recordarrays.adoption
 M.borrowedRecordMaps = recordmaps.adoption
 M.fiveInputs = fiveinputs.adoption
 M.managedIndex = indexclients.adoption
+M.binaryDigest = digestcases.adoption
 M.sharingResults = sharingresults.adoption
 M.packedInterning = interncases.adoption
 M.arrayResults = arrayresults.adoption
@@ -1273,7 +1277,9 @@ M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run
 M.wideCalls = widecalls.adoption
 M.wideSpills = widespills.spills
+M.keywordDecisions = keywordcases.adoption
 M.lexemeBoundaries = lexemes.boundaries
+M.signatureCommand = commandcases.adoption
 M.sourceLocations = locationcases.adoption
 M.spanRangeCalls = rangecalls.run
 M.fragmentLayout = fragments.layout

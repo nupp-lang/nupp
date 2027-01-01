@@ -1,0 +1,125 @@
+import bench.realmodules
+import compiler.edit.ir
+import compiler.edit.keywords
+import compiler.edit.modules
+import compiler.edit.rows
+import compiler.edit.tokens
+
+export const ROOT = "compiler.edit.keywords"
+export const ENTRY = ROOT .. ".reserved"
+
+export function sources(): modules.Sources
+    return realmodules.capture(ROOT)
+end
+
+local function decision(module: string, files: modules.Sources): rows.Body
+    local declarations = modules.resolve(module, files)
+    assert(#declarations == 1)
+    local d = declarations[1]
+    assert(d.boolResult and d.textInput and not d.structured)
+    local body = ir.check(d.source, d, {})
+    ir.verify(body, {})
+
+    return body
+end
+
+local function name(text: string): tokens.Token
+    local cursor: tokens.Cursor = {source = text, next = 1, token = {text = "", at = 1}}
+    tokens.advance(cursor)
+    return tokens.name(cursor)
+end
+
+export function adoption(): nil
+    local body = decision(ROOT, sources())
+    for _, word in ipairs({
+        "and",
+        "break",
+        "do",
+        "else",
+        "elseif",
+        "end",
+        "false",
+        "for",
+        "function",
+        "goto",
+        "if",
+        "in",
+        "local",
+        "nil",
+        "not",
+        "or",
+        "repeat",
+        "return",
+        "then",
+        "true",
+        "until",
+        "while",
+        "export",
+        "cdef",
+        "interface",
+        "sealed",
+        "struct",
+        "switch",
+        "global",
+        "continue"
+    }) do
+        assert(keywords.reserved(word) and ir.evaluateText(body, word) == 1, word)
+        assert(not pcall(name, word), word)
+        local longer = word .. "_"
+        assert(not keywords.reserved(longer) and ir.evaluateText(body, longer) == 0, longer)
+        assert(name(longer).text == longer)
+    end
+
+    for _, word in ipairs({"", "If", "elif", "type", "import", "record", "_", "while1", "if\0", "é", "1if", "0xif"}) do
+        assert(not keywords.reserved(word) and ir.evaluateText(body, word) == 0, word)
+    end
+    for _, word in ipairs({"", "1if", "0xif", [["if"]]}) do
+        assert(not pcall(name, word), word)
+    end
+    assert(name("const").text == "const")
+    assert(name("record").text == "record")
+    assert(name("while1").text == "while1")
+
+    local conditions = decision("conditions", {
+        conditions = [[
+        const MARK: string = "if"
+        export function accept(word: string): boolean
+            return word == MARK or ("while" == word and word ~= "while") or word == "é\0"
+        end
+    ]]
+    })
+    for _, word in ipairs({"if", "while", "é\0", "é", ""}) do
+        local expected = word == "if" or word == "é\0"
+        assert(ir.evaluateText(conditions, word) == (expected and 1 or 0))
+    end
+
+    local explicit = decision("explicit", {
+        explicit = [[
+        export function accept(word: string): boolean
+            if word == "a" then return true elseif word ~= "b" then return false else return true end
+        end
+    ]]
+    })
+    for _, word in ipairs({"a", "b", ""}) do
+        assert(ir.evaluateText(explicit, word) == (word == "" and 0 or 1))
+    end
+    for _, bad in ipairs({
+        [[word == 0]],
+        [[word ~= false]],
+        [[word < "a"]],
+        [[word == word]],
+        [[word == "a" or 1]],
+        [[word == "a" and word]],
+        [[word == "a" or word == 1]],
+        [[1 == "a"]],
+        [[word == "]] .. string.char(255) .. [["]]
+    }) do
+        local text = "export function accept(word: string): boolean return " .. bad .. " end"
+        assert(not pcall(modules.resolve, "bad", {bad = text}), bad)
+    end
+
+    local always = decision("always", {always = [[export function accept(word: string): boolean return true end]]})
+    local never = decision("never", {never = [[export function accept(word: string): boolean return false end]]})
+    assert(ir.evaluateText(always, "") == 1)
+    assert(ir.evaluateText(never, "if") == 0)
+end

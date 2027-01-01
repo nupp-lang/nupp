@@ -1,0 +1,115 @@
+import bench.realmodules
+import compiler.edit.binary
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.locations
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.sourcegraph
+import compiler.edit.storage
+import compiler.edit.workspace
+
+export const ROOT = "compiler.edit.binary"
+export const ENTRY = ROOT .. ".digest"
+
+export function sources(): modules.Sources
+    return realmodules.capture(ROOT)
+end
+
+export function inputs(): {string}
+    local cases = {"", "abc", "\0", string.char(255, 0, 128, 127), "é\0"}
+    for _, length in ipairs({55, 56, 63, 64, 65, 128, 257}) do
+        local parts: {string} = {}
+        for i = 1, length do
+            parts[i] = string.char((i * 83) & 255)
+        end
+        cases[#cases + 1] = table.concat(parts)
+    end
+
+    return cases
+end
+
+local function octets(text: string): {integer}
+    local data: {integer} = {}
+    for i = 1, #text do
+        data[i] = assert(text:byte(i))
+    end
+
+    return data
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local edition = sources()
+    local program = assert(edition[ROOT])
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, edition))
+    local declaration = modules.resolve(ROOT, edition)[1]
+    assert(declaration.name == ENTRY and revision.entries[1].name == ENTRY)
+    assert(declaration.digest and declaration.byteSpan and declaration.arrayResult == "bytes")
+
+    local graph = sourcegraph.lower(declaration)
+    local body = graph.body
+    assert(graph.digest and graph.byteSpan and graph.arrayResult == "bytes" and body.arity == 2)
+    assert(#body.operations == 2 and body.operations[1].kind == flow.ARGARRAY)
+    local digest = body.operations[2]
+    assert(digest.kind == flow.DIGEST and digest.x == -1 and digest.y == 1 and digest.result == -1)
+    assert(body.numbers[2] == 1 and body.names[2] == "sha256")
+    control.verify(graph, {})
+
+    local sha256 = bytes.digest("sha256")
+    for _, input in ipairs(inputs()) do
+        local expected = sha256:compute(input)
+        assert(binary.digest(input) == expected)
+        local data = octets(input)
+        local output, site = evaluator.evaluateArray(graph, 0, 0, unreachable, {data})
+        assert(site == 0 and #output == 32 and storage.pack(output) == expected)
+        assert(storage.pack(data) == input)
+    end
+    assert(not pcall(evaluator.evaluateArray, graph, 0, 0, unreachable, {{256}}))
+    assert(not pcall(evaluator.evaluateArray, graph, 0, 0, unreachable, {{0}}, nil, 1))
+
+    local at = assert(program:find("bytes.digest", 1, true))
+    assert(body.positions[2] == at)
+    local position = locations.locate(program, at - 1)
+    local message = ("%d:%d: digest failed in %s"):format(position.line, position.column, ENTRY)
+    assert(session.failure(revision, ENTRY, 1) == message)
+
+    local wrong = sourcegraph.lower(declaration)
+    wrong.digest = nil
+    assert(not pcall(control.verify, wrong, {}))
+    wrong = sourcegraph.lower(declaration)
+    wrong.body.operations[2].y = 0
+    assert(not pcall(control.verify, wrong, {}))
+    wrong = sourcegraph.lower(declaration)
+    wrong.body.numbers[2] = 2
+    assert(not pcall(control.verify, wrong, {}))
+    wrong = sourcegraph.lower(declaration)
+    wrong.body.names[2] = "sha512"
+    assert(not pcall(control.verify, wrong, {}))
+
+    for _, rejected in ipairs({
+        [[local function bytes(i: i64): i64 return i end
+        export function digest(text: Span<u8>): bytes return bytes.digest("sha256"):compute(text) end]],
+        [[export function digest(bytes: Span<u8>): bytes return bytes.digest("sha256"):compute(bytes) end]],
+        [[export function digest(text: Span<u8>): bytes return other.digest("sha256"):compute(text) end]],
+        [[export function digest(text: Span<u8>): bytes return bytes.digest("sha512"):compute(text) end]],
+        [[export function digest(text: Span<u8>): bytes return bytes.digest("sha256"):compute(other) end]],
+        [[export function digest(text: Span<u8>): bytes return bytes.digest("sha256"):compute(text, 4) end]],
+        [[export function digest(text: Span<u8>, extra: i64): bytes return bytes.digest("sha256"):compute(text) end]],
+        [[@noraise export function digest(text: Span<u8>): bytes return bytes.digest("sha256"):compute(text) end]]
+    }) do
+        assert(not pcall(workspace.edit, work, ROOT, rejected), rejected)
+        assert(work.current == revision)
+    end
+    local moved = assert(workspace.edit(work, ROOT, "-- moved\n" .. program))
+    assert(#moved.changed == 0)
+    local shifted = ("%d:%d: digest failed in %s"):format(position.line + 1, position.column, ENTRY)
+    assert(session.failure(moved, ENTRY, 1) == shifted)
+    assert(not pcall(session.failure, moved, ENTRY, 2))
+    workspace.close(work)
+end

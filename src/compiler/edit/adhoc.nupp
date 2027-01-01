@@ -3,6 +3,7 @@
 -- checks every candidate before publication. All offsets are zero-based.
 import compiler.edit.binary
 import compiler.edit.fieldreader
+import compiler.edit.signaturecommand
 
 export type Range = {
     at: integer,
@@ -67,23 +68,12 @@ local function directory(data: string, start: integer, size: integer): Directory
 end
 
 local function layout(data: string): Directory?
-    if #data < 32 or fieldreader.little(data, 0) ~= 0xfeedfacf then
+    local start, size = signaturecommand.locate(data, 0)
+    if start == nil then
         return nil
     end
-    local finish = 32 + fieldreader.little(data, 20)
-    local at: integer = 32
-    while at + 8 <= finish and finish <= #data do
-        local size = fieldreader.little(data, at + 4)
-        if size < 8 or at + size > finish then
-            return nil
-        end
-        if fieldreader.little(data, at) == 0x1d and size == 16 then
-            return directory(data, fieldreader.little(data, at + 8), fieldreader.little(data, at + 12))
-        end
-        at += size
-    end
 
-    return nil
+    return directory(data, start, size)
 end
 
 -- Build the next immutable snapshot from slices. Page hashes have to
