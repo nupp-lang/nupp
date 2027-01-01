@@ -74,9 +74,6 @@ The `deflateraw` options key configures the `deflate-raw` format.
 import nupp.internal.metatable
 import nupp.io.internal.bytes
 import nupp.compression
-import nupp.digest.checksum
-import nupp.digest.digest
-import nupp.digest.mac
 
 export bytes.internal.bytestypes.{SharedBytes}
 export nupp.compression.{
@@ -90,9 +87,9 @@ export nupp.compression.{
     ZlibWriterOptions,
     compress,
 }
-export nupp.digest.checksum.{Checksum, ChecksumFormat, checksumValue}
-export nupp.digest.digest.{Digest, DigestFormat, digestValue}
-export nupp.digest.mac.{Mac, MacFormat, macValue}
+export nupp.digest.checksum.{Checksum, ChecksumFormat, checksum}
+export nupp.digest.digest.{Digest, DigestFormat, digest}
+export nupp.digest.mac.{Mac, MacFormat, mac}
 export nupp.util.internal.bitset.{Bitset}
 export nupp.util.internal.encoding.{base64decode, base64encode, hexencode}
 export nupp.util.internal.hash.{fnv1a64}
@@ -138,11 +135,11 @@ export const Buffer = metatable.set({}, {
     end,
 }) as metatable<bytes.Buffer>
 
-local checksumapi = checksum
+local checksumapi = require("nupp.digest.checksum")
 
-local digestapi = digest
+local digestapi = require("nupp.digest.digest")
 
-local macapi = mac
+local macapi = require("nupp.digest.mac")
 
 --- Algorithm families accepted by `formats`.
 export type FormatKind = "digest" | "checksum" | "mac" | "compression"

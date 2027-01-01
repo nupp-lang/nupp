@@ -34,10 +34,9 @@ allocator configuration. `bus:count()` returns the number of live registrations.
 import nupp.derive
 import nupp.util.internal.pool
 import nupp.internal.metatable
-import types
 
 const derive2 = require("types.derive")
-const types2 = types
+const types2 = require("types")
 
 ----------------------------------------------------------------------------
 -- Declarations
@@ -849,7 +848,7 @@ export const id = eventIdFor
 --- @param info the declaration being derived
 --- @return the recipe claiming `events.Emittable`
 @comptime
-export function event(info: typesValue.derive.Info): typesValue.derive.Result<Emittable>
+export function event(info: types.derive.Info): types.derive.Result<Emittable>
     if info.kind ~= "record" and info.kind ~= "struct" then
         return derive2.error("events.event admits a record or a fixed-layout struct", info.reference)
     end
