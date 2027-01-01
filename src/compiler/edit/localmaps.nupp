@@ -272,6 +272,12 @@ export function lower(
             local region = a.region
             if region then
                 checkExpression(text, maps, region.test)
+                local tail = region.tail
+                if tail then
+                    for _, term in ipairs(tail) do
+                        checkExpression(text, maps, term.test)
+                    end
+                end
             end
             local miss = a.scanMiss
             if miss then

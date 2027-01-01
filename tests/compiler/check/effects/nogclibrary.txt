@@ -33,6 +33,7 @@ compiler.edit.fieldwriter words grows 1
 compiler.edit.flow wordProducer
 compiler.edit.graphinputs checkRecordCall
 compiler.edit.infix binaryOperator
+compiler.edit.infix guardJoin
 compiler.edit.ir comparison
 compiler.edit.ir evaluate
 compiler.edit.keywords reserved

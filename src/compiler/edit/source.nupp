@@ -566,6 +566,7 @@ export function parseModule(text: string): Module
         end
         local arrayPredicateLiteral: tokens.Token? = nil
         local digest = false
+        local complete = false
         if booleanResult and not arrayPredicate then
             if namedPredicate and c.token.text == "return" then
                 local look = tokens.lookahead(c)
@@ -584,12 +585,12 @@ export function parseModule(text: string): Module
             end
         else
             if not textInput then
-                structured = statements.sequence(c, layouts, inputs, actions, 0, arrayPredicate)
+                structured, complete = statements.sequence(c, layouts, inputs, actions, 0, arrayPredicate)
             end
             if slice then
                 body[1] = textslice.result(c, params[1])
                 c.textSlice = nil
-            elseif not (c.forwardBytes or c.forwardWords) or c.token.text ~= "end" then
+            elseif not complete and (not (c.forwardBytes or c.forwardWords) or c.token.text ~= "end") then
                 local hash = byteSpan
                     and #params == 1
                     and arrayResult == "bytes"
@@ -704,7 +705,7 @@ export function parseModule(text: string): Module
                 end
             end
         end
-        if #actions > 0 and #body ~= 1 and not ((optionalBytes or wordBody) and #body == 0) then
+        if #actions > 0 and #body ~= 1 and not ((complete or optionalBytes or wordBody) and #body == 0) then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
         end
         local last = c.token.at + 2

@@ -455,6 +455,8 @@ Use the typed graph for source loops and variable indexing. Follow
 | Acceptance case | Required result |
 | --- | --- |
 | Iterate from zero while `i < #xs` with stable length | No bounds check in the loop body |
+| Test `i >= 0 and i < #xs and xs[i] > 0` | Use the first two branch edges to discharge the check on the third term |
+| Change the second `and` to `or` | Keep the check on the path that reaches the read without both bounds |
 | Read or write at an unknown index | Keep the runtime check |
 | Shrink the array between the guard and access, directly or through a possible call | Keep the check against the new length |
 | Access outside the valid range | Trap at the original access after the same prior effects, with the same cleanup |
@@ -614,6 +616,13 @@ now unpacks that pair and appends the bytes to a
   caller's packed byte array. The escape decoder consumes paired
   optional codes and offsets from both hex and Unicode readers.
   Nested integer expressions preserve checked evaluation order.
+  The [guard tests](../../../../tests/compiler/ir/logicalguards.nupp)
+  exercise short-circuit `and` and `or` in `if`, `elseif` and `while`.
+  Each comparison runs on its own branch. A false term skips the rest
+  of its `and` group. A successful group skips all later alternatives.
+  The ordinary bounds pass reads those edges. The current limit is 32
+  terms. Grouped logical expressions, calls and optional narrowing in
+  compound guards remain open.
   The UTF-8 validator can read a packed array as a borrowed span.
   A [decoder](unified-backend.md#decoding-into-a-byte-array) can
   grow a separate destination without invalidating input bounds.
