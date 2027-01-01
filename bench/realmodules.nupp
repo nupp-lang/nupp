@@ -643,7 +643,10 @@ export function read(path: string): string
         or path == "compiler.edit.signaturecommand"
     then
         return buffers(text, true, nil)
-    elseif path == "compiler.edit.postorder" or path == "compiler.edit.tokenrows" then
+    elseif path == "compiler.edit.postorder"
+        or path == "compiler.edit.tokenrows"
+        or path == "compiler.edit.declarationrows"
+    then
         -- Row IDs stay one-based. Translate only the storage operations.
         local rows = migrate(text)
         local postorder = path == "compiler.edit.postorder"
@@ -654,6 +657,8 @@ export function read(path: string): string
         local result, pops = writes:gsub("table%.remove%(" .. columns .. "%.(%a+)%)", columns .. ".%1:pop()")
         if postorder then
             assert(count == 1 and pushes == 3 and pops == 3)
+        elseif path == "compiler.edit.declarationrows" then
+            assert(count == 2 and pushes == 3 and pops == 0)
         else
             assert(count == 3 and pushes == 4 and pops == 0)
         end

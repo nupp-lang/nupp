@@ -6,7 +6,6 @@ import compiler.edit.modules
 import compiler.edit.postorder
 import compiler.edit.source
 import compiler.edit.sourcegraph
-import compiler.edit.tokenarena
 import compiler.edit.tokens
 import compiler.edit.workspace
 
@@ -113,9 +112,8 @@ local function parsedTree(): nil
     return (x + y * 2) - 1
 end]]
     local module = source.parseModule(text)
-    local syntax = module.expressions
     local range = assert(module.functions[1].body[1].left.infix)
-    assert(range.syntax == syntax)
+    local syntax = range.syntax
     assert(range.last - range.first + 1 == 7)
     local words: {string} = {"x", "y", "2", "*", "+", "1", "-"}
     local children: {integer} = {0, 0, 0, 2, 2, 0, 2}
@@ -123,8 +121,8 @@ end]]
     for i, word in ipairs(words) do
         local row = range.first + i - 1
         local term = tokens.term(range, row)
-        local raw, at = tokenarena.read(syntax.arena, syntax.nodes.tokens[row])
-        assert(term.text == word and raw == word and term.at == at)
+        local at = syntax.nodes.tokens[row]
+        assert(term.text == word and text:sub(at, at + #word - 1) == word and term.at == at)
         assert(syntax.nodes.children[row] == children[i])
         assert(syntax.nodes.first[row] == range.first + starts[i] - 1)
     end
@@ -142,7 +140,7 @@ local function lookahead(): nil
     assert(not infix.startsDecision(cursor))
     assert(cursor.ordinal == ordinal and cursor.token == token)
     assert(#cursor.syntax.nodes.tokens == 0 and #cursor.syntax.nodes.children == 0 and #cursor.syntax.nodes.first == 0)
-    assert(next(cursor.syntax.operands) == nil)
+    assert(next(cursor.syntax.operands) == nil and #cursor.syntax.words == 0)
 
     local text = [[export function compute(x: i64, y: i64): i64
     if x + y * 2 < 10 then
@@ -153,15 +151,15 @@ local function lookahead(): nil
 end]]
     local module = source.parseModule(text)
     local range = assert(module.functions[1].body[1].left.infix)
-    local nodes = module.expressions.nodes
+    local nodes = range.syntax.nodes
     assert(range.last - range.first + 1 == 5)
-    local ordinals: {[integer]: boolean} = {}
+    local positions: {[integer]: boolean} = {}
     for row = range.first, range.last do
-        ordinals[nodes.tokens[row]] = true
+        positions[nodes.tokens[row]] = true
     end
     local retained: integer = 0
-    for _, ordinal in ipairs(nodes.tokens) do
-        if ordinals[ordinal] then
+    for _, position in ipairs(nodes.tokens) do
+        if positions[position] then
             retained += 1
         end
     end
@@ -175,8 +173,8 @@ local function rebind(): nil
     local work = workspace.open(ROOT, "arm64", 1)
     local original = assert(workspace.refresh(work, {[ROOT] = PROGRAM, model = MODEL}))
     local before = assert(work.units[ROOT])
-    local syntax = before.syntax.expressions
     local parsed = assert(before.syntax.functions[1].body[1].left.infix)
+    local syntax = parsed.syntax
     local rawNode = parsed.first + 2
     assert(tokens.term(parsed, rawNode).text == "model.BIAS")
 
@@ -190,19 +188,19 @@ local function rebind(): nil
     local edited = assert(workspace.edit(work, "model", UPDATED))
     local after = assert(work.units[ROOT])
     local second = assert(after.declarations[1].body[1].left.infix)
-    assert(after.syntax.expressions == syntax and second.syntax == syntax and after ~= before)
+    assert(after.syntax == before.syntax and second.syntax == syntax and after ~= before)
     assert(tokens.term(second, rawNode).text == "4" and tokens.term(first, rawNode).text == "3")
     assert(assert(second.overrides) ~= firstOverride and tokens.term(parsed, rawNode).text == "model.BIAS")
     check(after.declarations[1], 4, 5, 23)
 
     local units = work.units
     assert(not pcall(workspace.edit, work, "model", "export const BIAS: string = \"wrong\""))
-    assert(work.current == edited and work.units == units and assert(work.units[ROOT]).syntax.expressions == syntax)
+    assert(work.current == edited and work.units == units and assert(work.units[ROOT]).syntax == before.syntax)
     assert(tokens.term(second, rawNode).text == "4" and tokens.term(first, rawNode).text == "3")
 
     local undo = assert(workspace.edit(work, "model", MODEL))
     local restored = assert(work.units[ROOT])
-    assert(undo.entries[1].key == original.entries[1].key and restored.syntax.expressions == syntax)
+    assert(undo.entries[1].key == original.entries[1].key and restored.syntax == before.syntax)
     check(restored.declarations[1], 4, 5, 18)
     assert(tokens.term(second, rawNode).text == "4" and tokens.term(parsed, rawNode).text == "model.BIAS")
     workspace.close(work)
@@ -226,7 +224,86 @@ local function limits(): nil
     assert(not ok and tostring(reason):find("scalar expression exceeds 127", 1, true))
 end
 
+local function declarationEdits(): nil
+    local text = [[export function a(x: i64): i64
+    return x + 2
+end
+export function b(x: i64): i64
+    return x + 4
+end
+export function c(x: i64): i64
+    return (x + 1) * 3
+end]]
+    local original = source.parseModule(text)
+    -- Equal byte count but a different number of tokens.
+    local changed = text:gsub("x %+ 4", "12345")
+    local nextUnit = source.parseModule(changed, original)
+    local clean = source.parseModule(changed)
+    assert(nextUnit.functions[1].body == original.functions[1].body)
+    assert(nextUnit.functions[2].body ~= original.functions[2].body)
+    assert(nextUnit.functions[3].body == original.functions[3].body)
+    assert(nextUnit.rows.starts[3] == original.rows.starts[3] - 2)
+    for i, d in ipairs(nextUnit.functions) do
+        assert(d.source == changed and original.functions[i].source == text)
+        assert(d.text == clean.functions[i].text and d.first == clean.functions[i].first)
+        assert(nextUnit.rows.starts[i] == clean.rows.starts[i] and nextUnit.rows.stops[i] == clean.rows.stops[i])
+        assert(nextUnit.rows.signatures[i] == clean.rows.signatures[i])
+    end
+    local third = assert(nextUnit.functions[3].body[1].left.infix)
+    assert(tokens.term(third, third.last).at == assert(changed:find("*", 1, true)))
+    local longer = text:gsub("x %+ 4", "x + 44")
+    local shifted = source.parseModule(longer, nextUnit)
+    assert(shifted.functions[1].body == original.functions[1].body)
+    assert(shifted.functions[3].body ~= original.functions[3].body)
+    local moved = assert(shifted.functions[3].body[1].left.infix)
+    assert(tokens.term(moved, moved.last).at == assert(longer:find("*", 1, true)))
+    local renamed = text:gsub("function a", "function z")
+    assert(source.parseModule(renamed, original).functions[2].body ~= original.functions[2].body)
+    local prefix = "export const K: i64 = 1\n"
+    local before = source.parseModule(prefix .. text)
+    local after = source.parseModule("export const K: i64 = 2\n" .. text, before)
+    assert(after.functions[1].body ~= before.functions[1].body)
+    for _, invalid in ipairs({text .. "x", text .. " --[[", (text:gsub("function b", "function a"))}) do
+        local ok, reason = pcall(source.parseModule, invalid, original)
+        local accepted, expected = pcall(source.parseModule, invalid)
+        assert(not ok and not accepted and tostring(reason) == tostring(expected))
+    end
+    local prior = modules.stage(ROOT, {[ROOT] = text}, {})
+    local saved = assert(prior.units[ROOT])
+    local edit = modules.prepareEdit(ROOT, changed, prior.units)
+    local bound = assert(edit.unit).declarations
+    assert(#assert(edit.changes) == 1)
+    assert(bound[1].body == saved.declarations[1].body and bound[3].body == saved.declarations[3].body)
+    assert(bound[2].body ~= saved.declarations[2].body)
+    assert(bound[3].source == changed and saved.declarations[3].source == text)
+    check(bound[3], 6, 0, 21)
+    local undo = source.parseModule(text, nextUnit)
+    assert(undo.functions[3].body == original.functions[3].body)
+end
+
+local function compiledDeclarations(): nil
+    local root = "compiler.edit.declarationrows"
+    local declarations = modules.resolve(root, realmodules.capture(root))
+    local graph = sourcegraph.lower(declarations[2])
+    control.verify(graph, {})
+    local starts: {integer}, stops: {integer}, signatures: {integer} = {}, {}, {}
+    local columns = {[1] = {[1] = starts, [2] = stops, [3] = signatures}}
+
+    local function append(first: integer, last: integer, signature: integer): (integer, integer)
+        return evaluator.evaluate(graph, 0, first, unavailable, {{0, 0, 0}}, nil, last, signature, nil, nil, columns)
+    end
+
+    assert(append(1, 10, 14) == 1)
+    assert(append(11, 30, 67) == 2)
+    local _, site = append(30, 40, 100)
+    assert(site == assert(declarations[2].text:find("assert(rows.stops", 1, true)))
+    assert(#starts == 2 and #stops == 2 and #signatures == 2)
+    assert(starts[2] == 11 and stops[2] == 30 and signatures[2] == 67)
+end
+
 export function adoption(): nil
+    declarationEdits()
+    compiledDeclarations()
     denseNodes()
     compiledNodes()
     limits()

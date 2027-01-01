@@ -2008,7 +2008,7 @@ array is never accessible as a word array.
 ### Postorder syntax storage
 
 The [parser](../../../../src/compiler/edit/postorder.nupp) stores a token
-ordinal, child count and first subtree row in three parallel arrays.
+byte position, child count and first subtree row in three parallel arrays.
 Its constructor takes no arguments. It returns one allocation holding
 the record and its empty descriptors. Each array can grow independently.
 The [native probe](../../../../bench/first-edit/arrayrecords.nupp)

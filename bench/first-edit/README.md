@@ -71,7 +71,7 @@ Each timed launch makes one million calls. See the
 
 Run `./bin/nupp run bench/first-edit/lexedits.nupp` to edit a comparison
 in the real scanner. The `parse` row gives source bytes, token count,
-reused rows and median milliseconds for a clean parse and an edit over
+reused rows, reused function bodies and median milliseconds for a clean parse and an edit over
 nine alternating pairs. The `compile` rows give the target, function
 count, emitted bytes and elapsed milliseconds for a fresh build, an edit
 and undo. The driver checks the token columns and native fragments
