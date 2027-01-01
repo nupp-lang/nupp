@@ -1,5 +1,6 @@
 -- Only a callee's signature, frame requirements and relative slot enter
 -- the caller key. A body change can change suspension without a type edit.
+import compiler.edit.batchselect
 import compiler.edit.callabi
 import compiler.edit.bounds
 import compiler.edit.capacity
@@ -25,7 +26,9 @@ export type Entry = {
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
+    recordArrays: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
+    recordFlags: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
     arrayResult: string?,
@@ -51,6 +54,7 @@ local type Index = {
     nonIntegerResults: {[string]: boolean},
     arrayResults: {[string]: string},
     structResults: {[string]: string},
+    recordInputs: {[string]: string},
     structures: {[string]: {string}},
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
@@ -186,6 +190,22 @@ local function summary(
             end
             flags = flags | called
             growth = true
+        elseif callee and (a.recordCall or known[callee.text] == control.RECORD_CALL) then
+            local called = effects[callee.text] or 0
+            if not a.recordCall
+                or known[callee.text] ~= control.RECORD_CALL
+                or not d.recordKeys
+                or a.kind ~= "bind"
+                or a.unpack
+                or #a.args ~= 1
+                or a.span
+                or a.byteView
+                or a.scan
+                or called & (FRAMED | SUSPENDS) ~= FRAMED
+            then
+                tokens.reject(d.source, callee.at, "expected a synchronous call with a borrowed record")
+            end
+            flags = flags | called
         elseif callee and (a.kind == "forwardBytes" or a.kind == "forwardWords") then
             flags = flags | forwardEffects(d, callee, known, effects)
         elseif callee and (a.span or a.byteView or a.unpack or a.byteCall or a.scan or a.kind == "arrayCall") then
@@ -258,17 +278,28 @@ local function summary(
                 if wide and not d.byteSpan or d.suspended or not synchronous or known[name] ~= control.VIEW then
                     tokens.reject(d.source, callee.at, "expected a synchronous (Span<u8>) helper returning i64")
                 end
-            elseif a.byteCall then
-                local scalar = known[name] == 2 and masks[name] == callabi.FIRST_BYTE_ARRAY
-                local buffers = known[name] == control.BUFFER_CALL and masks[name] == callabi.BUFFER_ARRAYS
-                if d.suspended or not synchronous or not (scalar or buffers) then
+            elseif a.wordPair then
+                local arity = callabi.wordPairArity(known[name])
+                if d.suspended or not synchronous or arity ~= #a.args or masks[name] ~= 1 then
                     tokens.reject(
                         d.source,
                         callee.at,
-                        "expected a synchronous byte writer taking i64 or Array<i64> in " .. name
+                        "expected a synchronous Array<i64> pair helper matching the arguments"
                     )
                 end
                 growth = true
+            elseif a.byteCall then
+                local scalar = known[name] == 2 and masks[name] == callabi.FIRST_BYTE_ARRAY
+                local buffers = known[name] == control.BUFFER_CALL and masks[name] == callabi.BUFFER_ARRAYS
+                local values = known[name] == #a.args and (masks[name] or 0) & 255 == 0
+                if d.suspended or not synchronous or not (values or #a.args == 2 and (scalar or buffers)) then
+                    tokens.reject(
+                        d.source,
+                        callee.at,
+                        "expected a synchronous scalar helper or byte writer in " .. name
+                    )
+                end
+                growth = growth or scalar or buffers
             elseif a.unpack then
                 if d.suspended or not synchronous or known[name] ~= control.PAIR or masks[name] ~= 0 then
                     tokens.reject(d.source, callee.at, "expected a synchronous unary i64 pair helper " .. name)
@@ -383,7 +414,7 @@ local function identity(
         parts[#parts + 1] = "optional-i64-v1"
     end
     if d.recordWidths then
-        parts[#parts + 1] = "borrowed-record-v1"
+        parts[#parts + 1] = "borrowed-record-v2"
     end
     if d.byteMask then
         parts[#parts + 1] = "byte-array-v1:" .. tostring(d.byteMask)
@@ -403,7 +434,7 @@ local function identity(
         parts[#parts + 1] = tostring(position - (index.byName[name] or 0))
         parts[#parts + 1] = name
         parts[#parts + 1] = tostring(known[name])
-        local layout = index.structResults[name]
+        local layout = index.structResults[name] or index.recordInputs[name]
         if layout then
             parts[#parts + 1] = layout
         end
@@ -418,6 +449,7 @@ local function identity(
             if action.kind == "push"
                 or action.kind == "arrayCall"
                 or action.byteCall
+                or action.wordPair
                 or action.region and action.callee
                 or callsBytesPair(action, known)
             then
@@ -438,11 +470,6 @@ local function identity(
     return store.identity(cache, table.concat(parts, "\0"))
 end
 
-local type Work = {
-    index: integer,
-    job: selection.Job
-}
-
 -- Keep the start stub in slot zero. Larger bodies occupy consecutive
 -- whole slots so a patch can never overwrite the following declaration.
 export function extent(code: string): integer
@@ -455,86 +482,6 @@ local function accept(r: Revision, cache: store.Cache, index: integer, result: s
     r.optimizeMs += result.optimizeMs
     r.encodeMs += result.encodeMs
     store.remember(cache, entry.key, entry.code)
-end
-
--- The bootstrap host starts a separate interpreter for each task.
--- Bound the time between cancellation checks and avoid starting a new
--- set of workers for a short remainder.
-const MIN_PARALLEL = 256
-const MAX_BATCH = 128
-
--- Handles borrow their scope. Keep at most three on the call stack and
--- let the caller handle the last range. Await order cannot affect slots.
-local function dispatch(work: {Work}, results: {selection.Result}, first: integer, last: integer, workers: integer): nil
-    if workers == 1 then
-        for i = first, last do
-            results[i] = selection.selectBody(work[i].job)
-        end
-        return
-    end
-    local count = (last - first + 1) // workers
-    local batch: {selection.Job} = {}
-    for i = 1, count do
-        batch[i] = work[first + i - 1].job
-    end
-    local scope = coroutine.scope()
-    local task = scope:work(batch, selection.selectBatch)
-    dispatch(work, results, first + count, last, workers - 1)
-    local selected = task:await()
-    assert(#selected == count)
-    for i, result in ipairs(selected) do
-        results[first + i - 1] = result
-    end
-end
-
--- A single unframed block can only return a value or tail-call.
--- Even hundreds of those cost less than one round of worker startup.
-local function worthDispatch(work: {Work}, first: integer, last: integer): boolean
-    local count: integer = 0
-    for i = first, last do
-        local body = work[i].job.body
-        if not body or body.framed or #body.blocks > 1 then
-            count += 1
-            if count == MIN_PARALLEL then
-                return true
-            end
-        end
-    end
-
-    return false
-end
-
-local function selectAll(
-    r: Revision,
-    cache: store.Cache,
-    work: {Work},
-    workers: integer,
-    checkpoint: (function(): nil)?
-): nil
-    local results: {selection.Result} = {}
-    local tasks: integer = 0
-    local window = workers * MAX_BATCH
-    for first = 1, #work, window do
-        local last = math.min(#work, first + window - 1)
-        if workers > 1 and last - first + 1 >= MIN_PARALLEL and worthDispatch(work, first, last) then
-            dispatch(work, results, first, last, workers)
-            tasks += workers - 1
-            if checkpoint then
-                checkpoint()
-            end
-        else
-            for i = first, last do
-                results[i] = selection.selectBody(work[i].job)
-                if checkpoint then
-                    checkpoint()
-                end
-            end
-        end
-    end
-    r.tasks = tasks
-    for i, item in ipairs(work) do
-        accept(r, cache, item.index, results[i])
-    end
 end
 
 local function needsProofs(d: source.Declaration): boolean
@@ -550,13 +497,18 @@ local function needsProofs(d: source.Declaration): boolean
     return false
 end
 
-local function callees(d: source.Declaration, known: ir.Signatures): ir.Signatures
+local function callees(d: source.Declaration, index: Index): ir.Signatures
+    local known = index.known
     local leaves: ir.Signatures = {}
     for _, action in ipairs(d.actions) do
         local callee = action.callee
         if callee then
             local signature = assert(known[callee.text])
-            leaves[callee.text] = action.byteCall and signature == 2 and control.BYTE_CALL or signature
+            leaves[callee.text] = action.byteCall
+                and signature == 2
+                and index.masks[callee.text] == callabi.FIRST_BYTE_ARRAY
+                and control.BYTE_CALL
+                or signature
         end
     end
 
@@ -586,8 +538,8 @@ local function prepare(
     if hit and saved then
         return nil, saved
     end
-    local leaves = callees(d, index.known)
-    local g = sourcegraph.lower(d, leaves, index.structures)
+    local leaves = callees(d, index)
+    local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
     control.verify(g, leaves)
     local facts = bounds.analyze(g, capacity.WORK)
     local failedAt = bounds.failure(g, facts, safeCalls)
@@ -616,8 +568,8 @@ local function selectionJob(
     local calls: native.Slots = {}
     local job: selection.Job
     if d.structured then
-        local leaves = callees(d, known)
-        local graph = prepared or sourcegraph.lower(d, leaves, index.structures)
+        local leaves = callees(d, index)
+        local graph = prepared or sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
         local distances: native.Slots = {}
         for name in pairs(leaves) do
             calls[name] = assert(slots[name])
@@ -655,6 +607,7 @@ local function newIndex(): Index
         nonIntegerResults = {},
         arrayResults = {},
         structResults = {},
+        recordInputs = {},
         structures = {},
         aggregates = {},
         safeCalls = {},
@@ -696,7 +649,7 @@ local function compileBodies(
     assert(limit > 0, "invalid worker count")
     local index = reuse or newIndex()
     local known, slots, masks = index.known, index.slots, index.masks
-    local work: {Work} = {}
+    local work: {batchselect.Work} = {}
     local effects: {[string]: integer} = {}
     local revision: Revision = {
         index = index,
@@ -732,6 +685,10 @@ local function compileBodies(
             checkpoint()
         end
         local signature, trackFailure = callabi.classify(d)
+        local recordInput: string? = nil
+        if signature == control.RECORD_CALL then
+            recordInput = assert(assert(d.recordKeys)[1])
+        end
         local i = position
         if reuse then
             local slot = index.byName[d.name]
@@ -749,6 +706,7 @@ local function compileBodies(
                 or revision.entries[i].optionalResult ~= d.optionalResult
                 or revision.entries[i].arrayResult ~= d.arrayResult
                 or index.structResults[d.name] ~= d.structResult
+                or index.recordInputs[d.name] ~= recordInput
                 or index.aggregates[d.name] ~= (d.structInputs or d.textInput or d.byteSpan or d.recordWidths and true)
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
@@ -771,7 +729,12 @@ local function compileBodies(
                 and action.kind ~= "forwardWords"
                 and not callsBytesPair(action, known)
             then
-                if action.region or action.unpack or action.scan or action.byteView then
+                if known[called.text] == control.RECORD_CALL
+                    or action.region
+                    or action.unpack
+                    or action.scan
+                    or action.byteView
+                then
                     checkArrayCall(index, d.source, called)
                 else
                     scalarCall(index, d.source, called)
@@ -781,6 +744,9 @@ local function compileBodies(
         local flags, growth = summary(d, effects, known, masks)
         if not reuse then
             masks[d.name] = callabi.parameterMask(d)
+            if recordInput then
+                index.recordInputs[d.name] = recordInput
+            end
             local structKey = d.structResult
             if structKey then
                 index.structResults[d.name] = structKey
@@ -819,7 +785,7 @@ local function compileBodies(
             end
         else
             effects[d.name] = flags
-            if trackFailure then
+            if trackFailure or signature >= 2 and assert(masks[d.name]) & 255 == 0 then
                 index.safeCalls[d.name] = flags & FAILS == 0
             end
             if growth then
@@ -874,14 +840,20 @@ local function compileBodies(
             byteSpan = d.byteSpan,
             recordWidths = d.recordWidths,
             recordLinks = d.recordLinks,
+            recordArrays = d.recordArrays,
             recordScalars = d.recordScalars,
+            recordFlags = d.recordFlags,
             recordKeys = d.recordKeys,
             optionalResult = d.optionalResult,
             arrayResult = d.arrayResult,
             boolMask = d.boolMask
         }
     end
-    selectAll(revision, cache, work, limit, checkpoint)
+    local results, tasks = batchselect.schedule(work, limit, checkpoint)
+    revision.tasks = tasks
+    for i, item in ipairs(work) do
+        accept(revision, cache, item.index, results[i])
+    end
     if previous ~= nil and not revision.layoutChanged then
         for _, i in ipairs(revision.changed) do
             if extent(revision.entries[i].code) ~= extent(previous.entries[i].code) then

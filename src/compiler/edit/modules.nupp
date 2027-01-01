@@ -159,6 +159,15 @@ local function bind(
         return locals[name] == "array" or arrayParameter(name)
     end
 
+    local function checkReturn(t: tokens.Token): nil
+        local field = recordFields and recordFields[t.text]
+        if field and field.flag and not d.boolResult then
+            tokens.reject(d.source, t.at, "cannot use a boolean field as an integer")
+        elseif field and field.array then
+            tokens.reject(d.source, t.at, "expected a local borrow of the array field")
+        end
+    end
+
     local function resolveScalar(t: tokens.IndexOperand): string
         local length = t.text:match("^#([%a_][%w_.]*)$")
         if length then
@@ -283,13 +292,22 @@ local function bind(
                 tokens.reject(d.source, target.at, "expected an Array<u8> decoder destination")
             end
         end
-        if action and action.byteCall then
-            if not bytes[action.args[1].left.text] then
-                tokens.reject(d.source, action.args[1].left.at, "expected an Array<u8> argument")
+        if action and action.wordPair then
+            local first = action.args[1]
+            local input = not first.left.index and not first.left.widenByte and statements.arrayName(first)
+            if not input or not array(input) or bytes[input] or d.byteSpan and input == d.parameters[1] then
+                tokens.reject(d.source, first.left.at, "expected an Array<i64> argument for a word pair call")
             end
-            local second = statements.arrayName(action.args[2])
-            if second and (bytes[second] or d.byteSpan and second == d.parameters[1]) then
-                tokens.reject(d.source, action.args[2].left.at, "expected an i64 or Array<i64> argument")
+        end
+        if action and action.byteCall then
+            local first = action.args[1]
+            local input = not first.left.index and not first.left.widenByte and statements.arrayName(first)
+            if input and bytes[input] then
+                local second = action.args[2]
+                local buffer = not second.left.index and not second.left.widenByte and statements.arrayName(second)
+                if buffer and (bytes[buffer] or d.byteSpan and buffer == d.parameters[1]) then
+                    tokens.reject(d.source, second.left.at, "expected an i64 or Array<i64> argument")
+                end
             end
         end
         local generic = names.generics[t.text]
@@ -432,10 +450,28 @@ local function bind(
                 for j, original in ipairs(raw.actions[i].args) do
                     local arg: infix.Expression = table.clone(original)
                     action.args[j] = arg
+                    if action.kind == "return" then
+                        checkReturn(arg.left)
+                    end
                     if arg.narrowAt then
                         checkConversion("u8", arg.narrowAt)
                     end
-                    arg.left = resolve(arg.left)
+                    local borrowed = d.recordArguments
+                    if borrowed
+                        and action.kind == "bind"
+                        and callee
+                        and not action.unpack
+                        and #raw.actions[i].args == 1
+                        and arg.op == ""
+                        and not arg.left.index
+                        and not arg.left.infix
+                        and not arg.left.widenByte
+                        and borrowed[arg.left.text]
+                    then
+                        action.recordCall = true
+                    else
+                        arg.left = resolve(arg.left)
+                    end
                     if arg.op ~= "" then
                         arg.right = resolve(arg.right)
                     end
@@ -475,7 +511,7 @@ local function bind(
                         and not callee
                         and not action.scalar
                         and action.args[1].op == ""
-                        and array(action.args[1].left.text)
+                        and (array(action.args[1].left.text) or source.recordArrayField(d, action.args[1].left) ~= nil)
                     locals[action.key.text] = (ownedArray or alias) and "array"
                         or action.decode and not miss and "presence"
                         or "value"
@@ -535,6 +571,9 @@ local function bind(
         elseif d.textInput and s.op ~= "return" then
             s.right = bindText(s.right)
         else
+            if s.op == "return" then
+                checkReturn(s.left)
+            end
             s.left = resolve(s.left)
             if s.op ~= "return" then
                 s.right = resolve(s.right)

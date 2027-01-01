@@ -253,7 +253,14 @@ local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instr
     local growing = f.graph.growing
     local owns = growing ~= nil and growing[ins.owner] == true
     if ins.kind == flow.ARGARRAY then
-        return stack(arm, slot, register(arm, step.left), false)
+        local base = register(arm, step.left)
+        local field = ins.field
+        if field then
+            -- Keep the parent register intact for other fields and aliases.
+            local scratch = arm and 9 or 1
+            return recordWord(arm, true, base, scratch, field - 1) .. stack(arm, slot, scratch, false)
+        end
+        return stack(arm, slot, base, false)
     elseif f.graph.byteSpan and ins.owner == 1 then
         local input, dst = register(arm, step.left), register(arm, step.dst)
         if ins.kind == flow.LENGTH then
@@ -334,9 +341,9 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 size += ins.site > 0 and (arm and 12 or 10) or (arm and 4 or 3)
             elseif ins.kind == flow.BOUNDS or ins.kind == flow.ASSERT then
                 size += arm and 8 or 5
-            elseif ins.kind == machine.RANGE_OFFSET then
+            elseif ins.kind == machine.RANGE_OFFSET or ins.kind == flow.CALL_INPUT then
                 size += arm and 4 or 3
-            elseif machine.arrayCall(ins.kind) or ins.kind == flow.PAIR_CALL or ins.kind == flow.RESULT_CALL then
+            elseif machine.arrayCall(ins.kind) or machine.scalarCall(ins.kind) and ins.kind ~= ir.CALL then
                 -- Argument setup, call, frame reload, status test and branch.
                 size += arm and (machine.scalarCall(ins.kind) and 20 or 24)
                     or (ins.kind == flow.RESULT_CALL and ins.x < 0 and 19 or 22)
@@ -411,10 +418,16 @@ export function encode(
             saved += 1
         end
     end
-    -- x2/rdx holds the frame. Consume the fourth argument first because
-    -- r9 can also be a home for any of the other three arguments.
+    -- x2/rdx holds the frame. Extra inputs arrive in x3/x4/x5 or
+    -- rcx/r9/r8. The fifth input's home could be r9, so first save
+    -- the fourth in rdi, freed when stackFrame moved input one to rax.
+    local fourthInput: integer = 9
+    if not arm and f.graph.body.arity == 5 then
+        enter ..= moveRegister(false, 9, 7)
+        fourthInput = 7
+    end
     for k = f.graph.body.arity, 3, -1 do
-        local src = arm and k or (k == 4 and 9 or 1)
+        local src = arm and k or (k == 5 and 8 or k == 4 and fourthInput or 1)
         local dst = allocation.home(p, k - 1)
         enter ..= dst < coloring.FIRST and stack(arm, dst, src, false) or moveRegister(arm, src, register(arm, dst))
     end
@@ -561,8 +574,12 @@ export function encode(
                 guard(ins, bounds and task.BOUNDS or task.ASSERTION, ins.name, not bounds)
             elseif ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
                 put(recordField(arm, ins, step))
-            elseif ins.kind == machine.RANGE_OFFSET then
-                put(moveRegister(arm, register(arm, step.left), arm and 3 or 1))
+            elseif ins.kind == machine.RANGE_OFFSET or ins.kind == flow.CALL_INPUT then
+                -- x3/x4 and rcx/rdi are outside both allocators. On x64
+                -- the final fourth register r9 can still hold a live input.
+                local fourth = ins.argument == 4
+                local reg = arm and (fourth and 4 or 3) or (fourth and 7 or 1)
+                put(moveRegister(arm, register(arm, step.left), reg))
             elseif ins.kind == flow.PUSH then
                 runtime = true
                 tests += 1
@@ -571,10 +588,19 @@ export function encode(
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
                 guard(ins, task.ALLOCATION, "eq", false)
             elseif machine.arrayCall(ins.kind) or machine.scalarCall(ins.kind) then
+                -- The second argument is already in B. Consume staged rdi
+                -- before it becomes the first scalar or descriptor pointer.
+                if not arm and machine.stagedCall(ins.kind) and ins.arity == 4 then
+                    put(moveRegister(false, 7, 9))
+                end
                 if machine.arrayCall(ins.kind) then
                     arrayArguments(ins, step)
+                elseif ins.kind == flow.RECORD_CALL and assert(ins.field) > 0 then
+                    -- The parent is in x0/rax. Pass its borrowed child directly in
+                    -- x0/rdi.
+                    put(recordWord(arm, true, 0, arm and 0 or 7, assert(ins.field) - 1))
                 elseif not arm and ins.x >= 0 then
-                    put(byte(0x48, 0x89, 0xc7))
+                    put(moveRegister(false, 0, 7))
                 end
                 patch(0, "", false, ins.name)
                 put(stack(arm, p.words, 2, true))

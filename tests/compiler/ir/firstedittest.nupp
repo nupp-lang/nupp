@@ -8,14 +8,20 @@ import tests.compiler.ir.fieldio
 import tests.compiler.ir.packedcases
 import tests.compiler.ir.mixedrecords
 import tests.compiler.ir.recordlinks
+import tests.compiler.ir.recordflags
+import tests.compiler.ir.recordcalls
+import tests.compiler.ir.recordarrays
+import tests.compiler.ir.fiveinputs
 import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
 import tests.compiler.ir.arrayproducers
 import tests.compiler.ir.wordclients
+import tests.compiler.ir.bucketcalls
 import tests.compiler.ir.wordpredicates
 import tests.compiler.ir.wordguards
 import tests.compiler.ir.setsharing
 import tests.compiler.ir.widegraph
+import tests.compiler.ir.widecalls
 import tests.compiler.ir.widespills
 import compiler.edit.valuewords
 import compiler.edit.valuepredicates
@@ -1212,10 +1218,15 @@ end
 
 M.mixedRecordArguments = mixedrecords.adoption
 M.recordReferences = recordlinks.adoption
+M.recordFlags = recordflags.adoption
+M.borrowedRecordCalls = recordcalls.adoption
+M.borrowedRecordArrays = recordarrays.adoption
+M.fiveInputs = fiveinputs.adoption
 M.arrayResults = arrayresults.adoption
 M.arrayCalls = arraycallers.adoption
 M.arrayProducers = arrayproducers.adoption
 M.wordClients = wordclients.adoption
+M.bucketCalls = bucketcalls.adoption
 M.wordPredicates = wordpredicates.adoption
 M.wordGuards = wordguards.adoption
 M.setSharing = setsharing.adoption
@@ -1223,6 +1234,7 @@ M.fieldInputOutput = fieldio.adoption
 M.packedFields = packedcases.adoption
 M.changedBufferLengths = growthproofs.changedBufferLengths
 M.wideGraph = widegraph.run
+M.wideCalls = widecalls.adoption
 M.wideSpills = widespills.spills
 M.lexemeBoundaries = lexemes.boundaries
 M.sourceLocations = locationcases.adoption

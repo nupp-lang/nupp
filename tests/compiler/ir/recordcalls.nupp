@@ -1,0 +1,158 @@
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+import tests.compiler.ir.recordflags
+
+export const ROOT = "recordcalls"
+export const PROVIDER = "compiler.edit.workbudget"
+export const CONSUME = PROVIDER .. ".consume"
+export const DIRECT = ROOT .. ".direct"
+export const ALIASED = ROOT .. ".aliased"
+export const CHILD = recordflags.INDEX_CHILD
+const IMPORTS = [[import compiler.edit.cons
+import compiler.edit.workbudget
+]]
+const CLIENT = IMPORTS
+    .. [[
+export function direct(budget: workbudget.Budget, bias: i64): i64
+    local left = workbudget.consume(budget)
+    return left + budget.left + bias
+end
+
+export function aliased(first: cons.Index, second: cons.Index): i64
+    local left = workbudget.consume(first.budget)
+    return left + second.budget.left
+end]]
+
+export function sources(): modules.Sources
+    local edition = recordflags.sources()
+    edition[ROOT] = CLIENT
+
+    return edition
+end
+
+export function edited(program: string): string
+    local changed, count = program:gsub("%-= 1", "-= 2")
+    assert(count == 1)
+    return changed
+end
+
+export function failureSite(program: string): integer
+    local start = assert(program:find("export function consume", 1, true))
+    return assert(program:find("-=", start, true)) - start + 1
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function adoption(): nil
+    local files = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local original = assert(workspace.refresh(work, files))
+    local leaves: ir.Signatures = {[CONSUME] = control.RECORD_CALL}
+    local declarations = modules.resolve(ROOT, files)
+    local recordInputs: {[string]: string} = {}
+    for _, d in ipairs(declarations) do
+        if d.name == CONSUME then
+            recordInputs[d.name] = assert(assert(d.recordKeys)[1])
+        end
+    end
+    assert(recordInputs[CONSUME] ~= nil)
+    local graphs: {[string]: control.Graph} = {}
+    for slot, d in ipairs(declarations) do
+        local graph = sourcegraph.lower(d, leaves, nil, nil, recordInputs)
+        assert(graph.slot == slot)
+        control.verify(graph, leaves)
+        graphs[d.name] = graph
+    end
+
+    local direct, aliased = assert(graphs[DIRECT]), assert(graphs[ALIASED])
+    local consume = assert(graphs[CONSUME])
+    local budget: {integer} = {7}
+    local value, site = evaluator.evaluate(direct, 0, 10, unreachable, {budget}, graphs)
+    assert(value == 22 and site == 0 and budget[1] == 6)
+    local first, second = {0, 12, 0, 0}, {0, 14, 1, 0}
+    local firstBudget, secondBudget = {7}, {90}
+    value, site = evaluator.evaluate(aliased, 0, 0, unreachable, {first, second}, graphs, nil, nil, {
+        [1] = {[CHILD] = firstBudget},
+        [2] = {[CHILD] = secondBudget}
+    })
+    assert(value == 96 and site == 0 and firstBudget[1] == 6 and secondBudget[1] == 90)
+    value, site = evaluator.evaluate(aliased, 0, 0, unreachable, {first, first}, graphs, nil, nil, {
+        [1] = {[CHILD] = firstBudget}
+    })
+    assert(value == 10 and site == 0 and firstBudget[1] == 5)
+
+    local program = assert(files[PROVIDER])
+    local directSite = failureSite(program)
+    budget[1] = math.mininteger
+    value, site = evaluator.evaluate(consume, 0, 0, unreachable, {budget}, graphs)
+    assert(value == 0 and site == directSite)
+    value, site = evaluator.evaluate(direct, 0, 10, unreachable, {budget}, graphs)
+    assert(value == 0 and site == directSite + (assert(direct.slot) - assert(consume.slot)) * control.BORROW_SITE)
+    firstBudget[1] = math.mininteger
+    value, site = evaluator.evaluate(aliased, 0, 0, unreachable, {first, first}, graphs, nil, nil, {
+        [1] = {[CHILD] = firstBudget}
+    })
+    assert(value == 0 and site == directSite + (assert(aliased.slot) - assert(consume.slot)) * control.BORROW_SITE)
+    assert(budget[1] == math.mininteger and firstBudget[1] == math.mininteger)
+
+    local calls: integer = 0
+    for _, graph in ipairs({direct, aliased}) do
+        for i, op in ipairs(graph.body.operations) do
+            if op.kind == flow.RECORD_CALL then
+                assert(op.y == -1 and graph.body.names[i] == CONSUME)
+                local original = graph.body.numbers[i]
+                assert(original == (graph == direct and 0 or CHILD))
+                for _, bad in ipairs({1, CHILD + 1}) do
+                    graph.body.numbers[i] = bad
+                    assert(not pcall(control.verify, graph, leaves), "accepted forged child link")
+                end
+                graph.body.numbers[i] = original
+                control.verify(graph, leaves)
+                calls += 1
+            end
+        end
+    end
+    assert(calls == 2)
+    local link = assert(assert(assert(aliased.recordLinks)[1])[CHILD])
+    local key = link.key
+    link.key = "forged"
+    assert(not pcall(control.verify, aliased, leaves), "accepted a forged child layout key")
+    link.key = key
+    control.verify(aliased, leaves)
+
+    local changed = assert(workspace.edit(work, PROVIDER, edited(program)))
+    assert(#changed.selected == 1 and changed.selected[1] == CONSUME)
+    local restored = assert(workspace.edit(work, PROVIDER, program))
+    for i, entry in ipairs(restored.entries) do
+        assert(entry.key == original.entries[i].key)
+    end
+
+    for _, wrong in ipairs({
+        [[local record Other left: i64 end
+export function bad(b: Other): i64
+    local result = workbudget.consume(b)
+    return result
+end]],
+        [[local record Other left: i64 end
+local record Wrapper other: Other end
+export function bad(b: Wrapper): i64
+    local result = workbudget.consume(b.other)
+    return result
+end]],
+        [[export function bad(index: cons.Index): i64
+    local result = workbudget.consume(index.count)
+    return result
+end]]
+    }) do
+        assert(not pcall(workspace.edit, work, ROOT, IMPORTS .. wrong), wrong)
+        assert(work.current == restored)
+    end
+    workspace.close(work)
+end

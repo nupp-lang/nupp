@@ -22,10 +22,19 @@ const reject = tokens.reject
 local type Action = statements.Action
 local type Layouts = {[string]: typesyntax.Layout}
 export type RecordLink = {
+    key: string?,
+    nested: boolean?,
+    flags: integer?,
     width: integer,
     scalars: integer
 }
+export type RecordArgument = {
+    parameter: integer,
+    link: integer?
+}
 export type RecordField = {
+    array: boolean?,
+    flag: boolean?,
     parameter: integer,
     offset: integer
 }
@@ -33,9 +42,12 @@ export type Declaration = {
     slot: integer?,
     recordWidths: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
+    recordFlags: {[integer]: integer}?,
+    recordArrays: {[integer]: integer}?,
     recordLinks: {[integer]: {[integer]: RecordLink}}?,
     recordKeys: {[integer]: string}?,
     recordFields: {[string]: RecordField}?,
+    recordArguments: {[string]: RecordArgument}?,
     byteSpan: boolean?,
     optionalResult: boolean?,
     arrayResult: string?,
@@ -114,7 +126,7 @@ export function requireScalarGraph(d: Declaration): nil
     end
     if d.arrayMask and not leadingArray
         or d.byteSpan
-        or d.recordWidths
+        or d.recordWidths and #d.parameters <= 2 and not d.boolMask
         or d.structInputs
         or d.textInput
         or d.textResult
@@ -126,7 +138,7 @@ export function requireScalarGraph(d: Declaration): nil
         reject(d.source, d.first, "expected a synchronous scalar graph with i64 results")
     end
     for _, a in ipairs(d.actions) do
-        local arrayAction = arrayPair and a.kind == "push"
+        local arrayAction = arrayPair and (a.kind == "push" or a.kind == "clear")
             or d.arrayResult and (a.kind == "list" or a.kind == "push" or a.kind == "clear" or a.kind == "alias")
         if (not SCALAR_ACTIONS[a.kind] and not arrayAction) or a.span then
             reject(d.source, a.key.at, "expected a scalar statement in this graph")
@@ -193,6 +205,16 @@ end
 -- whose declarations the replacement cannot yet parse.
 export function dependencies(text: string): {tokens.Import}
     return tokens.readImports({source = text, next = 1, token = {text = "", at = 1}}, {})
+end
+
+export function recordArrayField(d: Declaration, t: tokens.Token): RecordField?
+    local fields = d.recordFields
+    local field = fields and fields[t.text]
+    if field and field.array and not t.index and not t.infix and not t.widenByte and not t.literal then
+        return field
+    end
+
+    return nil
 end
 
 export function wordWrapper(d: Declaration): boolean
@@ -344,8 +366,23 @@ export function parseModule(text: string): Module
         local seen: {[string]: boolean} = {}
         while c.token.text ~= ")" do
             local param = name(c)
-            if #params == 4 or seen[param.text] then
-                reject(text, param.at, "expected at most four distinct parameters")
+            if seen[param.text] then
+                reject(text, param.at, "expected distinct parameters")
+            end
+            if #params == 5 then
+                reject(text, param.at, "expected at most five parameters")
+            end
+            if #params == 4 then
+                local types = parameterTypes
+                if not types
+                    or not (types[1] or types[2])
+                    or byteSpan
+                    or textInput
+                    or arrayMask ~= 0
+                    or boolMask ~= 0
+                then
+                    reject(text, param.at, "a fifth parameter requires a leading borrowed record")
+                end
             end
             seen[param.text] = true
             params[#params + 1] = param.text
@@ -463,7 +500,7 @@ export function parseModule(text: string): Module
         c.forwardWords = wordBody or nil
         c.structReturn = resultType ~= nil or nil
         if booleanGuards then
-            if pairResult or optionalResult or textResult or resultType or parameterTypes then
+            if pairResult or optionalResult or textResult or resultType then
                 reject(text, fn.at, "boolean guards require i64 and boolean inputs and an i64 result")
             end
             local booleans: {[string]: boolean} = {}

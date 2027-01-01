@@ -203,7 +203,7 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
         else
             local target = left
             if take(look, ".") then
-                target = {text = left.text .. "." .. tokens.name(look).text, at = left.at}
+                target = tokens.member(look, left)
             end
             if (left.text ~= "i64" or target ~= left) and take(look, "(") then
                 local first = expression(look)
@@ -218,6 +218,10 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
                     operatorAt = target.at
                 }, target, {first, second}
             end
+            if target ~= left and (look.token.text == "then" or look.token.text == "do") then
+                c.next, c.token = look.next, look.token
+                return {left = target, right = target, op = "boolean", operatorAt = target.at}, nil, nil
+            end
         end
     end
 
@@ -229,8 +233,8 @@ end
 export function startsDecision(c: Cursor): boolean
     local peek: Cursor = {source = c.source, next = c.next, token = c.token, booleans = c.booleans}
     while take(peek, "if") do
-        local _, callee = guard(peek)
-        if callee then
+        local test, callee = guard(peek)
+        if callee or test.op == "boolean" and test.left.text:find(".", 1, true) then
             return false
         end
         expect(peek, "then")
@@ -396,6 +400,9 @@ export function statement(
         item.op = "call"
         if not tokens.take(c, ")") then
             repeat
+                if #item.arguments == 4 then
+                    tokens.reject(c.source, c.token.at, "expected at most four outgoing call arguments")
+                end
                 item.arguments[#item.arguments + 1] = tokens.name(c)
             until not tokens.take(c, ",")
             tokens.expect(c, ")")

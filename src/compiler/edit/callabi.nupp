@@ -11,6 +11,16 @@ export function parameterMask(d: source.Declaration): integer
     return (d.arrayMask or 0) | ((d.byteMask or 0) << 4) | ((d.boolMask or 0) << 8)
 end
 
+export function wordPairArity(signature: integer?): integer?
+    if signature == control.WORD_PAIR_THREE then
+        return 3
+    elseif signature == control.WORD_PAIR_FOUR then
+        return 4
+    end
+
+    return nil
+end
+
 export function classify(d: source.Declaration): (integer, boolean)
     local unaryPair = d.pairResult and not d.byteSpan and not d.arrayMask and #d.parameters == 1
     local scan = d.byteSpan and #d.parameters == 2 and not d.byteMask
@@ -22,6 +32,14 @@ export function classify(d: source.Declaration): (integer, boolean)
         and d.pairResult
     local view = d.byteSpan and not d.optionalResult and not d.pairResult and #d.parameters == 1
     local mask = parameterMask(d)
+    local arity = #d.parameters
+    local wordPair = d.pairResult
+        and not d.optionalResult
+        and not d.byteSpan
+        and not d.span
+        and not d.suspended
+        and mask == 1
+        and (arity == 3 or arity == 4)
     local arrayHelper = d.arrayResult
         and #d.parameters == 1
         and (mask == 0 or mask == 1 or mask == FIRST_BYTE_ARRAY)
@@ -45,7 +63,9 @@ export function classify(d: source.Declaration): (integer, boolean)
         inputBytes = mask == FIRST_BYTE_ARRAY
     end
     local predicate = d.boolResult and d.structured and #d.parameters == 2 and (mask == 1 or mask == 3)
-    local signature = d.structResult and control.STRUCT_PAIR
+    local record = d.recordKeys and #d.parameters == 1 and not d.arrayResult and not d.structResult
+    local signature = record and control.RECORD_CALL
+        or d.structResult and control.STRUCT_PAIR
         or predicate and (mask == 1 and control.WORD_TEST or control.SET_TEST)
         or d.boolResult and d.structured and d.arrayMask and control.ARRAY_PREDICATE
         or d.arrayResult == "bytes"
@@ -69,12 +89,15 @@ export function classify(d: source.Declaration): (integer, boolean)
         and control.SCAN_RANGE
         or #d.parameters == 2 and mask == BUFFER_ARRAYS and control.BUFFER_CALL
         or unaryPair and control.PAIR
+        or wordPair and (arity == 3 and control.WORD_PAIR_THREE or control.WORD_PAIR_FOUR)
         or scan and d.optionalResult and (d.pairResult and control.SCAN_PAIR or control.SCAN)
         or scan and not d.pairResult and control.OFFSET
         or #d.parameters
-    local track = predicate
+    local track = record
+        or predicate
         or d.span
         or unaryPair
+        or wordPair
         or d.byteMask
         or scan
         or decode

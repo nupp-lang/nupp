@@ -21,7 +21,8 @@ local type RecordCursor = {
     base: integer,
     next: integer,
     parent: integer?,
-    link: source.RecordLink?
+    link: source.RecordLink?,
+    linkRoot: boolean?
 }
 
 local function recordFields(
@@ -29,9 +30,10 @@ local function recordFields(
     parameter: integer,
     name: string,
     fields: {[string]: source.RecordField},
-    links: {[integer]: source.RecordLink}
-): integer
-    local mask: integer = 0
+    links: {[integer]: source.RecordLink},
+    arguments: {[string]: source.RecordArgument}
+): (integer, integer, integer)
+    local mask: integer, flags: integer, arrays: integer = 0, 0, 0
     local payloads = assert(layout.payloads)
     local stack: {RecordCursor} = {{layout = assert(payloads[layout.name]), base = 0, next = 1}}
     local path: {string} = {name}
@@ -40,6 +42,10 @@ local function recordFields(
         local i = cursor.next
         local member = cursor.layout.fields[i]
         if not member then
+            local parent = cursor.parent
+            if cursor.linkRoot and parent and links[parent] then
+                arguments[table.concat(path, ".")] = {parameter = parameter, link = parent}
+            end
             table.remove(stack)
             table.remove(path)
             continue
@@ -47,21 +53,33 @@ local function recordFields(
 
         cursor.next += 1
         local offset = cursor.base + cursor.layout.offsets[i]
-        local child = payloads[cursor.layout.types[i]]
+        local ty = cursor.layout.types[i]
+        local child = payloads[ty]
         local parent, link = cursor.parent, cursor.link
         if child and child.kind == "struct" and child.words > 0 then
             path[#path + 1] = member
             stack[#stack + 1] = {layout = child, base = offset, next = 1, parent = parent, link = link}
-        elseif cursor.layout.types[i] == "i64" then
+        elseif ty == "Array<i64>" and #stack == 1 then
+            fields[name .. "." .. member] = {parameter = parameter, offset = offset, array = true}
+            arrays = arrays | (1 << offset)
+        elseif ty == "i64" or ty == "boolean" then
             path[#path + 1] = member
             local address = parent and parent * LINK_STRIDE + offset or offset
-            fields[table.concat(path, ".")] = {parameter = parameter, offset = address}
+            local flag = ty == "boolean"
+            fields[table.concat(path, ".")] = {parameter = parameter, offset = address, flag = flag or nil}
             table.remove(path)
+            local bit = 1 << offset
             if parent and link then
-                link.scalars = link.scalars | (1 << offset)
+                if flag then
+                    link.flags = (link.flags or 0) | bit
+                else
+                    link.scalars = link.scalars | bit
+                end
                 links[parent] = link
+            elseif flag then
+                flags = flags | bit
             else
-                mask = mask | (1 << offset)
+                mask = mask | bit
             end
         elseif not parent and child and child.kind == "record" then
             local target = child
@@ -74,34 +92,44 @@ local function recordFields(
                     base = 0,
                     next = 1,
                     parent = offset + 1,
-                    link = {width = target.words, scalars = 0}
+                    link = {width = target.words, scalars = 0, key = target.key, nested = target.nested},
+                    linkRoot = true
                 }
             end
         end
     end
 
-    return mask
+    return mask, flags, arrays
 end
 
 local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.Layout}): nil
-    if #d.parameters > 2
+    local wide = #d.parameters > 2
+    if #d.parameters > 5
+        or wide and (d.boolMask or d.arrayResult or d.structResult)
         or d.arrayMask
         or d.byteSpan
         or d.textInput
-        or d.boolMask
         or d.suspended
         or d.boolResult
         or d.optionalResult
         or d.pairResult
-        or d.body[1].op == "call"
+        or d.body[1] and d.body[1].op == "call"
     then
-        tokens.reject(d.source, d.first, "expected at most two record or i64 parameters and a synchronous i64 result")
+        tokens.reject(
+            d.source,
+            d.first,
+            wide and "expected up to two leading records followed by i64 parameters and a synchronous i64 result"
+            or "expected at most two record, boolean, or i64 parameters and a synchronous i64 result"
+        )
     end
     local widths: {[integer]: integer} = {}
     local keys: {[integer]: string} = {}
     local scalars: {[integer]: integer} = {}
+    local flags: {[integer]: integer} = {}
+    local arrays: {[integer]: integer} = {}
     local links: {[integer]: {[integer]: source.RecordLink}} = {}
     local fields: {[string]: source.RecordField} = {}
+    local arguments: {[string]: source.RecordArgument} = {}
     for i, param in ipairs(d.parameters) do
         local layout = bound[i]
         if layout and layout.name ~= "i64" then
@@ -111,21 +139,39 @@ local function borrowRecords(d: source.Declaration, bound: {[integer]: layouts.L
             if layout.kind ~= "record" then
                 tokens.reject(d.source, at, "expected a borrowed record or i64 parameter")
             end
+            if i > 2 then
+                tokens.reject(d.source, at, "borrowed records must use one of the first two parameter slots")
+            end
             if layout.words < 1 or layout.words > flow.MAX_FIELDS then
                 tokens.reject(d.source, at, "borrowed record width must be within 1.." .. tostring(flow.MAX_FIELDS))
             end
             widths[i], keys[i] = layout.words, layout.key
             d.inputs[#d.inputs + 1] = "record:" .. tostring(i) .. ":" .. layout.key
             local fieldsByParent: {[integer]: source.RecordLink} = {}
-            scalars[i] = recordFields(layout, i, param, fields, fieldsByParent)
+            arguments[param] = {parameter = i}
+            local scalarMask, flagMask, arrayMask = recordFields(layout, i, param, fields, fieldsByParent, arguments)
+            scalars[i] = scalarMask
+            if flagMask ~= 0 then
+                flags[i] = flagMask
+            end
+            if arrayMask ~= 0 then
+                arrays[i] = arrayMask
+            end
             if next(fieldsByParent) then
                 links[i] = fieldsByParent
             end
         end
     end
     d.recordWidths, d.recordKeys, d.recordFields, d.recordScalars = widths, keys, fields, scalars
+    d.recordArguments = arguments
     if next(links) then
         d.recordLinks = links
+    end
+    if next(flags) then
+        d.recordFlags = flags
+    end
+    if next(arrays) then
+        d.recordArrays = arrays
     end
     d.structured = true
 end

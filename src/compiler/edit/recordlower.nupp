@@ -1,0 +1,112 @@
+-- Select the scalar type of a borrowed record access from its bound field.
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.graphbuilder
+import compiler.edit.ir
+import compiler.edit.rows
+import compiler.edit.source
+import compiler.edit.tokens
+
+export function access(
+    b: rows.Body,
+    text: string,
+    pending: integer,
+    kind: integer,
+    field: source.RecordField,
+    operand: integer,
+    at: integer
+): integer
+    local ty = kind == flow.GETFIELD and (field.flag and ir.BOOL or ir.I64) or -1
+    local result = graphbuilder.emit(b, text, pending, kind, field.parameter - 1, operand, "", at, ty)
+    b.numbers[#b.operations] = field.offset
+
+    return result
+end
+
+export type ArrayBorrow = {
+    path: string,
+    parameter: integer,
+    slot: integer
+}
+
+-- Multiple local names for a field use one owner. Load used fields in
+-- parameter and slot order, regardless of when aliases occur in source.
+export function arrayBorrows(d: source.Declaration): {ArrayBorrow}
+    local borrows: {ArrayBorrow} = {}
+    local seen: {[string]: boolean} = {}
+    if not d.recordArrays then
+        return borrows
+    end
+    for _, action in ipairs(d.actions) do
+        local value = action.args[1]
+        if (action.kind == "bind" or action.kind == "alias")
+            and not action.callee
+            and not action.scalar
+            and value
+            and value.op == ""
+            and not seen[value.left.text]
+        then
+            local field = source.recordArrayField(d, value.left)
+            if field then
+                local path = value.left.text
+                seen[path] = true
+                borrows[#borrows + 1] = {path = path, parameter = field.parameter, slot = field.offset + 1}
+            end
+        end
+    end
+    table.sort(borrows, function(a: ArrayBorrow, b: ArrayBorrow): boolean
+        return a.parameter < b.parameter or a.parameter == b.parameter and a.slot < b.slot
+    end)
+
+    return borrows
+end
+
+export function call(
+    g: control.Graph,
+    d: source.Declaration,
+    pending: integer,
+    callee: tokens.Token,
+    argument: tokens.Token,
+    expected: string?
+): integer
+    local binding = assert(assert(d.recordArguments)[argument.text])
+    local parameter, link = binding.parameter, binding.link
+    local actual = assert(d.recordKeys)[parameter]
+    if link then
+        local fields = assert(assert(d.recordLinks)[parameter])
+        local child = assert(fields[link])
+        if child.nested then
+            tokens.reject(d.source, argument.at, "cannot borrow a child record with nested references")
+        end
+        actual = child.key
+    end
+    if not expected or actual ~= expected then
+        tokens.reject(d.source, argument.at, "borrowed record argument has the wrong nominal type")
+    end
+
+    local keys, params = assert(d.recordKeys), g.arrayParams
+    for owner in pairs(g.arrayFields or {}) do
+        if keys[assert(assert(params)[owner])] == actual then
+            tokens.reject(d.source, argument.at, "cannot call through a record with a live borrowed array field")
+        end
+    end
+
+    local inputs: {[string]: string} = g.recordInputs or {}
+    inputs[callee.text] = expected
+    g.recordInputs = inputs
+    local b = g.body
+    local result = graphbuilder.emit(
+        b,
+        d.source,
+        pending,
+        flow.RECORD_CALL,
+        parameter - 1,
+        -1,
+        callee.text,
+        callee.at,
+        ir.I64
+    )
+    b.numbers[#b.operations] = link or 0
+
+    return result
+end

@@ -4,6 +4,7 @@
 import compiler.edit.bitwise
 import compiler.edit.arithmetic
 import compiler.edit.flow
+import compiler.edit.graphinputs
 import compiler.edit.ir
 import compiler.edit.refinement
 import compiler.edit.rows
@@ -63,6 +64,9 @@ export const SHARED_UPDATE: integer = -28
 export const SHARED_WORDS: integer = -29
 export const SCALAR_BYTES: integer = -30
 export const WORD_BYTES: integer = -31
+export const RECORD_CALL: integer = -32
+export const WORD_PAIR_THREE: integer = -33
+export const WORD_PAIR_FOUR: integer = -34
 
 export function bytesSignature(inputBytes: boolean?): integer
     if inputBytes == nil then
@@ -86,19 +90,25 @@ export type Wait = {
 export type Graph = {
     slot: integer?,
     boolMask: integer?,
+    callMasks: {[string]: integer}?,
     boolResult: boolean?,
     byteMask: integer?,
     byteArrays: {[integer]: boolean}?,
     immutable: {[integer]: boolean}?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
+    recordKeys: {[integer]: string}?,
+    recordInputs: {[string]: string}?,
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
+    recordArrays: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
+    recordFlags: {[integer]: integer}?,
     optionalResult: boolean?,
     pairResult: boolean?,
     span: boolean?,
     arrays: {integer}?,
     arrayParams: {[integer]: integer}?,
+    arrayFields: {[integer]: integer}?,
     arrayResult: string?,
     resultOwner: integer?,
     aliasResult: boolean?,
@@ -270,20 +280,13 @@ export function hasSpanDestination(g: Graph): boolean
     return g.byteSpan == true and g.byteMask == 2
 end
 
--- Low five bits select one of at most 24 payload words. Zero in
--- the upper bits means the original record, otherwise follow one
--- nonoptional reference at the indicated one-based field index.
-export function checkField(g: Graph, arg: integer, path: integer): nil
-    assert(math.type(path) == "integer" and path >= 0)
-    local width = assert(assert(g.recordWidths)[arg])
-    local mask = assert(assert(g.recordScalars)[arg])
-    local parent, offset = path >> 5, path & 31
-    if parent ~= 0 then
-        local links = assert(assert(g.recordLinks)[arg])
-        local child = assert(links[parent], "not a record reference")
-        width, mask = child.width, child.scalars
-    end
-    assert(offset < width and mask & (1 << offset) ~= 0, "not an i64 field")
+export function checkField(g: Graph, arg: integer, path: integer, flag: boolean?): nil
+    graphinputs.checkField(g, arg, path, flag)
+end
+
+export function checkRecordCall(g: Graph, arg: integer, field: integer, name: string): nil
+    assert(not g.waits and g.body.types[arg] == ir.RECORD)
+    graphinputs.checkRecordCall(g, arg, field, name)
 end
 
 -- A mask that fits in six bits leaves a count in 0..63. An SSA
@@ -301,12 +304,12 @@ end
 -- reaches entry unsatisfied witnesses a path bypassing its definition.
 export function verify(g: Graph, leaves: ir.Signatures): Facts
     local b = g.body
-    assert(b.framed and b.arity >= 0 and b.arity <= 4 and #g.parameters[1] == b.arity)
+    assert(b.framed and b.arity >= 0 and b.arity <= 5 and #g.parameters[1] == b.arity)
     assert(b.arity > 0 or g.arrayResult and not g.waits)
     local boolMask = g.boolMask or 0
     assert(boolMask >> b.arity == 0, "boolean mask exceeds parameter count")
     if boolMask ~= 0 then
-        assert(not g.span and not g.byteSpan and not g.recordWidths and not g.arrays)
+        assert(not g.span and not g.byteSpan and not g.arrays)
         assert(not g.waits and not g.optionalResult and not g.pairResult)
     end
     if g.boolResult then
@@ -321,9 +324,15 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         )
     end
     if b.arity > 2 then
-        assert(not g.waits and not g.span and not g.recordWidths)
+        assert(not g.waits and not g.span)
+        if g.recordWidths then
+            assert(next(g.recordWidths) and boolMask == 0)
+            assert(not g.arrayResult and not g.pairResult and not g.boolResult)
+        else
+            assert(b.arity <= 4)
+        end
         assert(g.byteSpan or not g.optionalResult)
-        if g.arrays and not g.byteSpan then
+        if g.arrays and not g.byteSpan and not g.recordWidths then
             assert(
                 g.arrayParams and g.arrayParams[1] == 1 and (g.byteMask or 0) == 0,
                 "expected a leading Array<i64> in a wide frame"
@@ -341,17 +350,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local arrays = g.arrays or {}
     local accesses = g.accesses or {}
     local paramsByOwner = g.arrayParams or {}
-    local mixed = hasSpanDestination(g)
     local growing = g.growing or {}
     local pushed: {[integer]: boolean} = {}
-    local borrowed: {[integer]: boolean} = {}
-    for owner, arg in pairs(paramsByOwner) do
-        assert(owner >= 1 and owner <= #arrays and arrays[owner] == 0)
-        assert(arg >= 1 and arg <= b.arity and not borrowed[arg - 1])
-        assert(not g.byteSpan or owner == 1 or (mixed and owner == 2 and arg == 3))
-        assert(b.arity <= 2 or g.byteSpan or (owner == 1 and arg == 1), "unexpected wide array parameter")
-        borrowed[arg - 1] = true
-    end
+    local borrowed = graphinputs.verify(g, b.arity, g.waits ~= nil)
+    local widths = g.recordWidths or {}
+    local arrayFields = g.arrayFields or {}
     local byteArrays = g.byteArrays or {}
     local immutable = g.immutable or {}
     for owner, frozen in pairs(immutable) do
@@ -361,47 +364,6 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             "bytes cannot escape as a mutable array"
         )
     end
-    local byteMask: integer = 0
-    for owner, packed in pairs(byteArrays) do
-        assert(packed and arrays[owner] ~= nil)
-        local arg = paramsByOwner[owner]
-        if arg then
-            assert(not g.span and (not g.byteSpan and arg <= 2 or mixed and owner == 2 and arg == 3))
-            byteMask = byteMask | (1 << (arg - (mixed and 2 or 1)))
-        end
-    end
-    assert(byteMask == (g.byteMask or 0), "byte array parameter mismatch")
-    local widths = g.recordWidths or {}
-    local scalars = g.recordScalars or {}
-    for arg, mask in pairs(scalars) do
-        assert(math.type(mask) == "integer" and mask >= 0 and mask >> assert(widths[arg]) == 0)
-    end
-    for arg, links in pairs(g.recordLinks or {}) do
-        local width = assert(widths[arg])
-        for index, child in pairs(links) do
-            assert(math.type(index) == "integer" and index >= 1 and index <= width)
-            assert(assert(scalars[arg]) & (1 << (index - 1)) == 0, "reference overlaps scalar")
-            assert(math.type(child.width) == "integer" and child.width > 0 and child.width <= flow.MAX_FIELDS)
-            assert(math.type(child.scalars) == "integer" and child.scalars > 0 and child.scalars >> child.width == 0)
-        end
-    end
-    for arg, width in pairs(widths) do
-        assert(scalars[arg] ~= nil, "missing record field types")
-        assert(arg >= 1 and arg <= b.arity and width > 0 and width <= flow.MAX_FIELDS)
-        assert(not g.waits and not g.byteSpan and not g.span and next(paramsByOwner) == nil)
-    end
-    if g.byteSpan then
-        -- The span occupies two words. A mutable byte destination uses
-        -- the third word, leaving the fourth for an optional scalar.
-        assert(b.arity >= 2 and paramsByOwner[1] == 1 and not g.span)
-        if mixed then
-            assert((b.arity == 3 or b.arity == 4) and paramsByOwner[2] == 3 and byteArrays[2] and not g.waits)
-        end
-    end
-    if g.span then
-        assert(b.arity == 1 and #arrays == 1 and paramsByOwner[1] == 1)
-    end
-    assert(#arrays <= flow.MAX_FIELDS and (#arrays == 0 or not g.waits))
     local allocated, total = 0, 0
     local filled: {integer} = {}
     local defined = valuewords.empty()
@@ -413,7 +375,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     assert((resultOwner ~= nil) == (g.arrayResult ~= nil) or snapshotPair or words)
     if words then
         assert(b.arity == 2 and paramsByOwner[1] == 1 and (#arrays == 1 or #arrays == 2 and paramsByOwner[2] == 2))
-        assert(not g.byteSpan and not g.span and not g.recordWidths and byteMask == 0 and boolMask == 0)
+        assert(not g.byteSpan and not g.span and not g.recordWidths and (g.byteMask or 0) == 0 and boolMask == 0)
         assert(not g.pairResult and not g.optionalResult and not g.boolResult and not g.waits)
     end
     if resultOwner then
@@ -429,6 +391,16 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         assert((byteArrays[resultOwner] == true) == (g.arrayResult ~= "i64"))
     end
     -- Even an empty result goes through the guarded cleanup call.
+    -- Comparisons use transient machine flags. Only normalized input
+    -- parameters and typed loads may be stored or passed as booleans.
+    local loaded: {[integer]: boolean} = {}
+    if g.recordFlags or g.recordLinks then
+        for _, op in ipairs(b.operations) do
+            if op.kind == flow.GETFIELD and b.types[op.result + 1] == ir.BOOL then
+                loaded[op.result] = true
+            end
+        end
+    end
     local calls = resultOwner ~= nil
     local waits = g.waits or {}
     local seen: {[integer]: boolean} = {}
@@ -448,6 +420,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             end
         end
 
+        local function useFlag(v: integer): nil
+            assert(loaded[v] or v >= 0 and v < b.arity and boolMask & (1 << v) ~= 0, "expected a boolean value")
+            if not valuepredicates.has(made, v) then
+                need = valueset.add(need, v)
+            end
+        end
+
         local function define(v: integer, ty: integer): nil
             assert(v >= 0 and v < #b.types and b.types[v + 1] == ty and not valuepredicates.has(defined, v))
             defined = valueset.add(defined, v)
@@ -460,6 +439,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             bound = valueset.add(bound, v)
         end
         assert(block.first == cursor and block.count > 0)
+        local staged: integer = 0
         for j = 1, block.count do
             cursor += 1
             local op = b.operations[cursor]
@@ -475,6 +455,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     or k == flow.FORWARD_WORDS
                 )
             )
+            if staged > 0 then
+                assert(k == flow.CALL_INPUT or k == flow.SCALAR_CALL or k == flow.WORD_PAIR_CALL, "interrupted call")
+            end
             local produces = not last
             if g.span then
                 -- A fixed local passed by address may expose only its length.
@@ -541,7 +524,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 if k == flow.LIST or k == flow.ARGARRAY then
                     if k == flow.ARGARRAY then
                         assert(paramsByOwner[owner] == op.x + 1 and op.y == -1)
-                        use(op.x, true)
+                        if arrayFields[owner] then
+                            assert(b.types[op.x + 1] == ir.RECORD)
+                            need = valueset.add(need, op.x)
+                        else
+                            use(op.x, true)
+                        end
                     else
                         assert(not paramsByOwner[owner])
                     end
@@ -615,12 +603,18 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 end
                 assert(produces or v == -1)
             elseif k == flow.GETFIELD or k == flow.SETFIELD then
-                checkField(g, op.x + 1, b.numbers[cursor])
+                local field = k == flow.SETFIELD and op.y or v
+                local flag = b.types[field + 1] == ir.BOOL
+                checkField(g, op.x + 1, b.numbers[cursor], flag)
                 assert(b.types[op.x + 1] == ir.RECORD)
                 need = valueset.add(need, op.x)
                 if k == flow.SETFIELD then
                     assert(v == -1)
-                    use(op.y)
+                    if flag then
+                        useFlag(op.y)
+                    else
+                        use(op.y)
+                    end
                     produces = false
                 else
                     assert(op.y == -1)
@@ -750,10 +744,50 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 local previous = b.operations[cursor - 1].kind
                 assert(
                     previous == flow.PAIR_CALL
+                    or previous == flow.WORD_PAIR_CALL
                     or previous == flow.STRUCT_CALL
                     or previous == flow.PRESENCE
                     or previous == flow.ARRAY_PRODUCER and immutable[b.numbers[cursor - 1]]
                 )
+            elseif k == flow.RECORD_CALL then
+                local name = b.names[cursor]
+                local arg, field = op.x + 1, b.numbers[cursor]
+                assert(widths[arg] and b.types[arg] == ir.RECORD and op.y == -1 and leaves[name] == RECORD_CALL)
+                checkRecordCall(g, arg, field, name)
+                need = valueset.add(need, op.x)
+                calls = true
+            elseif k == flow.CALL_INPUT then
+                assert(staged < 2 and op.y == staged + 3 and v == -1 and b.numbers[cursor] == 0)
+                staged += 1
+                produces = false
+            elseif k == flow.WORD_PAIR_CALL then
+                local owner, arity = op.x, b.numbers[cursor]
+                assert(not g.waits and staged >= 1 and arity == staged + 2)
+                assert(leaves[b.names[cursor]] == (arity == 3 and WORD_PAIR_THREE or WORD_PAIR_FOUR))
+                assert(owner > 0 and owner <= allocated and not byteArrays[owner] and not immutable[owner])
+                assert(not g.span and not (g.byteSpan and owner == 1))
+                assert((paramsByOwner[owner] or growing[owner]) and filled[owner] == arrays[owner])
+                assert(j < block.count and b.operations[cursor + 1].kind == flow.UNPACK)
+                use(op.y)
+                for input = cursor - staged, cursor - 1 do
+                    use(b.operations[input].x)
+                end
+                pushed[owner], staged, calls = true, 0, true
+            elseif k == flow.SCALAR_CALL then
+                local name = b.names[cursor]
+                local arity = b.numbers[cursor]
+                assert(not g.waits and arity == staged + 2 and leaves[name] == arity)
+                local mask = assert(assert(g.callMasks)[name])
+                assert(mask >= 0 and mask >> arity == 0)
+                for arg = 1, arity do
+                    local id = arg == 1 and op.x or arg == 2 and op.y or b.operations[cursor - arity + arg - 1].x
+                    if mask & (1 << (arg - 1)) ~= 0 then
+                        useFlag(id)
+                    else
+                        use(id)
+                    end
+                end
+                staged, calls = 0, true
             elseif k == ir.CALL then
                 use(op.x)
                 assert(op.y == 1 and leaves[b.names[cursor]] == 1, "expected a unary leaf")
@@ -779,14 +813,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(guard.kind == ir.COMPARE and guard.x == v)
                 calls = true
             elseif k == ir.COMPARE then
-                -- A boolean argument can only guard an edge. Its ABI
-                -- word is normalized at entry, never coerced to i64.
+                -- Both arguments and field reads carry normalized values.
                 local prior = j > 1 and b.operations[cursor - 1]
                 if prior and (prior.kind == flow.WORD_TEST or prior.kind == flow.SET_TEST) then
                     assert(b.names[cursor] == "eq" and literals[op.y] == 1, "invalid predicate guard")
-                elseif op.x >= 0 and op.x < b.arity and boolMask & (1 << op.x) ~= 0 then
+                elseif b.types[op.x + 1] == ir.BOOL then
                     assert(b.names[cursor] == "eq" and literals[op.y] == 1, "invalid boolean guard")
-                    need = valueset.add(need, op.x)
+                    useFlag(op.x)
                 else
                     use(op.x)
                 end
@@ -856,7 +889,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 end
             end
             if produces then
-                define(v, (k == ir.COMPARE or k == flow.WORD_TEST or k == flow.SET_TEST) and ir.BOOL or ir.I64)
+                define(
+                    v,
+                    (k == ir.COMPARE or k == flow.WORD_TEST or k == flow.SET_TEST or k == flow.GETFIELD and loaded[v])
+                    and ir.BOOL
+                    or ir.I64
+                )
                 made = valueset.add(made, v)
             end
         end

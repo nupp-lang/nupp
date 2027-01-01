@@ -228,6 +228,8 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?): nil
         -- BORROW, VIEW and SCAN preserve length. Ordinary calls may resize an alias.
     elseif k == ir.CALL
         or k == flow.PAIR_CALL
+        or k == flow.WORD_PAIR_CALL
+        or k == flow.RECORD_CALL
         or k == flow.BYTE_CALL
         or k == flow.BUFFER_CALL
         or k == flow.WORD_TEST
@@ -380,6 +382,9 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
             or (
                 k == flow.BORROW
                 or k == flow.PAIR_CALL
+                or k == flow.WORD_PAIR_CALL
+                or k == flow.SCALAR_CALL
+                or k == flow.RECORD_CALL
                 or k == flow.RESULT_CALL
                 or k == flow.ARRAY_PRODUCER
                 or k == flow.WORD_UPDATE
@@ -465,16 +470,22 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         immutable = g.immutable,
         byteMask = g.byteMask,
         boolMask = g.boolMask,
+        callMasks = g.callMasks,
         boolResult = g.boolResult,
         recordLinks = g.recordLinks,
+        recordArrays = g.recordArrays,
         recordScalars = g.recordScalars,
+        recordFlags = g.recordFlags,
         recordWidths = g.recordWidths,
+        recordKeys = g.recordKeys,
+        recordInputs = g.recordInputs,
         optionalResult = g.optionalResult,
         pairResult = g.pairResult,
         parameters = g.parameters,
         arguments = g.arguments,
         arrays = g.arrays,
         arrayParams = g.arrayParams,
+        arrayFields = g.arrayFields,
         growing = g.growing,
         resultOwner = g.resultOwner,
         aliasResult = g.aliasResult,
