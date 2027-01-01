@@ -1553,9 +1553,141 @@ local function groupFlags(planned: editiongroups.Plan): {Flag}
     return flags
 end
 
+--- Where, under a package's root, each module's plan is kept as it settles.
+const KEPT = "build/edition-migrate"
+
+--- The first line of a kept plan.
+const KEPT_HEADER = "edition-migrate 1"
+
+local function whole10(text: string?): integer
+    return math.tointeger(tonumber(text or "")) or 0
+end
+
+local function keptPath(root: string, path: string): string
+    return fs.join(fs.join(root, KEPT), (path:gsub("[/\\:]", "%%")) .. ".plan")
+end
+
+--- Keep `plan` for a later run: its counts, each rewrite and flag on a line, then
+--- the source it was planned from and the text it becomes.
+local function keep(root: string, plan: FilePlan): nil
+    local lines: {string} = {
+        KEPT_HEADER,
+        ("%d %d %d %d"):format(#plan.source, #plan.text, #plan.rewrites, #plan.flagged),
+    }
+    for _, rewrite in ipairs(plan.rewrites) do
+        lines[#lines + 1] = ("%s\t%d\t%d"):format(rewrite.rule, rewrite.line, rewrite.col)
+    end
+    for _, flag in ipairs(plan.flagged) do
+        local span: any = flag.diagnostic.span
+        local message = (tostring(flag.diagnostic.message):gsub("[\r\n]", " "))
+        lines[
+            #lines + 1
+        ] = ("%s\t%d\t%d\t%d\t%d\t%s"):format(
+            flag.rule,
+            flag.line,
+            flag.col,
+            span and span.offset or 0,
+            span and span.length or 0,
+            message
+        )
+    end
+    fs.mkdir(fs.join(root, "build"))
+    fs.mkdir(fs.join(root, KEPT))
+    fs.writeFile(keptPath(root, plan.path), table.concat(lines, "\n") .. "\n" .. plan.source .. plan.text)
+end
+
+--- The plan an earlier run kept for `path`, when it was planned from `source` as
+--- it still stands; nil otherwise. A kept plan has no edits, only the text they
+--- made.
+local function kept(root: string, path: string, source: string): FilePlan?
+    local saved = fs.readFile(keptPath(root, path))
+    if not saved then
+        return nil
+    end
+    local text = saved as string
+    local at = 1
+
+    local function line(): string
+        local stop = text:find("\n", at, true)
+        if not stop then
+            return ""
+        end
+        local found = text:sub(at, stop - 1)
+        at = stop + 1
+
+        return found
+    end
+
+    if line() ~= KEPT_HEADER then
+        return nil
+    end
+    local sourceSize, textSize, rewriteCount, flagCount = line():match("^(%d+) (%d+) (%d+) (%d+)$")
+    if not sourceSize then
+        return nil
+    end
+    local rewrites: {Rewrite} = {}
+    for _ = 1, whole10(rewriteCount) do
+        local rule, row, col = line():match("^([^\t]*)\t(%d+)\t(%d+)$")
+        if not rule then
+            return nil
+        end
+        rewrites[#rewrites + 1] = Rewrite(rule = rule as string, line = whole10(row), col = whole10(col))
+    end
+    local flags: {Flag} = {}
+    for _ = 1, whole10(flagCount) do
+        local rule, row, col, offset, length, message = line():match("^([^\t]*)\t(%d+)\t(%d+)\t(%d+)\t(%d+)\t(.*)$")
+        if not rule then
+            return nil
+        end
+        flags[
+            #flags + 1
+        ] = Flag(
+            rule = rule as string,
+            line = whole10(row),
+            col = whole10(col),
+            diagnostic = compiler.diagnostic.at(path, whole10(offset), whole10(length), FLAGGED, message as string, {
+                severity = "warning",
+                notes = {"rule: " .. (rule as string)}
+            })
+        )
+    end
+    if #text - at + 1 ~= whole10(sourceSize) + whole10(textSize) or text:sub(at, at + #source - 1) ~= source then
+        return nil
+    end
+
+    return FilePlan(
+        path = path,
+        source = source,
+        text = text:sub(at + #source),
+        edits = {},
+        rewrites = rewrites,
+        flagged = flags
+    )
+end
+
+--- The share of a package's modules this run plans, from `NUPP_MIGRATE_SHARD`
+--- as `2/7`: which of how many, or 0 and 0 for all of them.
+local function shard(): (integer, integer)
+    local which, of = (os.getenv("NUPP_MIGRATE_SHARD") or ""):match("^(%d+)/(%d+)$")
+    local count = whole10(of)
+    if not which or count < 1 then
+        return 0, 0
+    end
+
+    return whole10(which) % count, count
+end
+
 --- Plan the migration of the package rooted at `root`: every module under its
 --- include roots, its test groups, and its manifest. Only the test groups are left
 --- to move in a package that is edition 2 already.
+---
+--- Each module's plan is kept under `build/edition-migrate` as it settles and a
+--- line says so on standard error, so a run that is stopped goes on from there:
+--- a kept plan is taken again while its module's source is what it was planned
+--- from. A module the tool cannot plan is flagged under the rule `failed` and
+--- the rest go on. With `NUPP_MIGRATE_SHARD=2/7` only that share of the modules
+--- is planned and nothing is written, so several runs plan one package at once
+--- and a last run without it writes what they kept.
 export function planPackage(root: string): (PackagePlan?, string?, any)
     local manifestPath = packagemanifest.located(root) or fs.join(root, packagemanifest.FILE)
     local manifestSource = fs.readFile(manifestPath)
@@ -1584,6 +1716,9 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
         ), nil
     end
     local files: {FilePlan} = {}
+    local shardIndex, shardCount = shard()
+    local started = os.time()
+    local index = 0
     for _, path in ipairs(project.env.listSourceFiles(env)) do
         if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
             local source, readErr = fs.readFile(path)
@@ -1592,15 +1727,48 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
                     readErr
                 ), compiler.diagnostic.about(path, "NUPP0001", tostring(readErr))
             end
-            local plan, why, diagnostic = planSource(source as string, path, env)
-            if not plan then
-                return nil, why, diagnostic
+            index += 1
+            local plan: FilePlan? = kept(root, path, source as string)
+            local mine = shardCount == 0 or index % shardCount == shardIndex
+            if not plan and mine then
+                local ok: boolean, made: any, why: any = pcall(planSource, source as string, path, env)
+                if ok and made then
+                    plan = made as FilePlan
+                    keep(root, plan as FilePlan)
+                else
+                    local reason = tostring(ok and why or made)
+                    flags[
+                        #flags + 1
+                    ] = Flag(
+                        rule = "failed",
+                        line = 1,
+                        col = 1,
+                        diagnostic = compiler.diagnostic.about(
+                            path,
+                            FLAGGED,
+                            "the tool could not plan this module: " .. reason,
+                            {severity = "warning", notes = {"rule: failed"}}
+                        )
+                    )
+                end
+                io.stderr:write(
+                    ("migrate: %d %s %s (%ds)\n"):format(index, plan and "planned" or "failed", path, os.time() - started)
+                )
             end
-            files[#files + 1] = plan as FilePlan
-            for _, flag in ipairs((plan as FilePlan).flagged) do
-                flags[#flags + 1] = flag
+            if plan then
+                files[#files + 1] = plan as FilePlan
+                for _, flag in ipairs((plan as FilePlan).flagged) do
+                    flags[#flags + 1] = flag
+                end
             end
         end
+    end
+    if shardCount > 0 then
+        local message = (
+            "share %d of %d is planned and kept under %s; run again without NUPP_MIGRATE_SHARD to write the package"
+        ):format(shardIndex, shardCount, fs.join(root, KEPT))
+
+        return nil, message, compiler.diagnostic.about(manifestPath, FLAGGED, message, {severity = "warning"})
     end
     local manifestText = manifestWithEdition(manifestSource as string)
     if not manifestText then

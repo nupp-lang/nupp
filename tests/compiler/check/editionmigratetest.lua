@@ -509,6 +509,27 @@ function M.thePackageMigratedAgainChangesNothing()
     remove(dir)
 end
 
+function M.aRunGoesOnFromThePlansAnEarlierOneKept()
+    local dir = tempProject({
+        ["nupp.lua"] = "return {\n    include = {\"src\"},\n}\n",
+        ["src/main.nupp"] = "local t: {integer} = {1, 2}\nlocal function at(s: string, k: integer): string\n"
+        .. "    return s:sub(k)\nend\nreturn t[1], at\n",
+        ["src/broken.nupp"] = "local = 1\n",
+    })
+    local first = assert(migrate.planPackage(dir))
+    testAssert.eq(#first.files, 1, "the module that parses is planned")
+    testAssert.eq(rules(first.flagged), "failed@1 position@3", "and the one that does not is flagged, not the end of the run")
+    local again = assert(migrate.planPackage(dir))
+    testAssert.eq(again.files[1].text, first.files[1].text, "the kept plan is the same text")
+    testAssert.eq(rules(again.files[1].rewrites), rules(first.files[1].rewrites), "the same rewrites")
+    testAssert.eq(rules(again.flagged), rules(first.flagged), "and the same flags")
+    testAssert.eq(again.flagged[#again.flagged].diagnostic.message, first.flagged[#first.flagged].diagnostic.message, "word for word")
+    assert(fs.writeFile(dir .. "/src/main.nupp", "return 1\n"))
+    local changed = assert(migrate.planPackage(dir))
+    testAssert.eq(changed.files[1].text, "return 1\n", "a module that changed since is planned again")
+    remove(dir)
+end
+
 -- A package whose `tests/groups.lua` is `groups`, planned and written.
 local function groupsMigrated(groups, manifest)
     local dir = tempProject({
