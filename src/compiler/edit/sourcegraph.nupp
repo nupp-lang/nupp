@@ -758,8 +758,8 @@ export function lower(
                     end
                 end
                 open(params)
-                local yes, no = branch(s, region.test, a)
-                b.edges[yes] = #b.blocks
+                local yes, no = graphbuilder.guard(g, d.source, at, s, region, a, branch)
+                graphbuilder.target(b, yes)
                 open({})
                 local body = fork(s)
                 if not sequence(body, i + 1, region.finish, false) then
@@ -769,17 +769,17 @@ export function lower(
                         g.arguments[back][j] = assert(body.values[key])
                     end
                 end
-                b.edges[no] = #b.blocks
+                graphbuilder.target(b, no)
                 open({})
                 i = region.finish
             else
-                local yes, no = branch(s, region.test, a)
+                local yes, no = graphbuilder.guard(g, d.source, at, s, region, a, branch)
                 local left, right = fork(s), fork(s)
-                b.edges[yes] = #b.blocks
+                graphbuilder.target(b, yes)
                 open({})
                 local leftDone = sequence(left, i + 1, region.alternate, false)
                 local aEdge = not leftDone and jump() or 0
-                b.edges[no] = #b.blocks
+                graphbuilder.target(b, no)
                 open({})
                 local rightDone = sequence(right, region.alternate, region.finish, false)
                 if leftDone and rightDone then

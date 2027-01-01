@@ -213,6 +213,10 @@ export function takeBooleanGuard(c: Cursor): tokens.Token?
     return nil
 end
 
+export function guardJoin(text: string): boolean
+    return text == "and" or text == "or"
+end
+
 export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
     local boolean = takeBooleanGuard(c)
     if boolean then
@@ -249,7 +253,9 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
                     operatorAt = target.at
                 }, target, {first, second}
             end
-            if target ~= left and (look.token.text == "then" or look.token.text == "do") then
+            if target ~= left
+                and (look.token.text == "then" or look.token.text == "do" or guardJoin(look.token.text))
+            then
                 tokens.accept(c, look)
                 return {left = target, right = target, op = "boolean", operatorAt = target.at}, nil, nil
             end
@@ -259,20 +265,51 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
     return comparison(c), nil, nil
 end
 
+-- A chain in any arm needs the graph, including arms after the first return.
+local function hasGuardChain(c: Cursor): boolean
+    local peek = tokens.lookahead(c)
+    local depth = 0
+    local guardHeader = false
+    repeat
+        local text = advance(peek).text
+        if text == "if" or text == "while" then
+            depth += 1
+            guardHeader = true
+        elseif text == "elseif" then
+            guardHeader = true
+        elseif text == "then" or text == "do" then
+            guardHeader = false
+        elseif text == "end" then
+            depth -= 1
+        elseif text == "" then
+            return false
+        elseif guardHeader and guardJoin(text) then
+            return true
+        end
+    until depth == 0 and peek.token.text ~= "if"
+
+    return false
+end
+
 -- A leading tree of returns can keep the decision representation. If any
 -- operand needs evaluation, the same tree is lowered through the graph.
 local function decisionPrefix(c: Cursor): boolean
     local peek = tokens.lookahead(c)
     peek.booleans = c.booleans
+    peek.localMaps = c.localMaps
     while take(peek, "if") do
         local test, callee = guard(peek)
-        if callee or test.op == "boolean" and test.left.text:find(".", 1, true) then
+        if callee
+            or test.op == "nil"
+            or test.op == "boolean" and test.left.text:find(".", 1, true)
+            or guardJoin(peek.token.text)
+        then
             return false
         end
         expect(peek, "then")
     end
 
-    return peek.token.text == "return"
+    return peek.token.text == "return" and not hasGuardChain(c)
 end
 
 -- Lookahead may scan tokens that the parser will use later. Discard its

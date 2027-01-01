@@ -452,7 +452,7 @@ local function bind(
                         tokens.reject(d.source, test.left.at, "expected a pending decoder result for a nil test")
                     end
                 end
-                action.region = {test = test, alternate = region.alternate, finish = region.finish}
+                action.region = statements.bindRegion(region, test, resolve)
                 bindRange(i + 1, region.alternate)
                 bindRange(region.alternate, region.finish)
                 i = region.finish

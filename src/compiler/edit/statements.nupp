@@ -16,12 +16,37 @@ const operand = tokens.operand
 const reject = tokens.reject
 
 local type Expression = infix.Expression
+export type GuardTerm = {
+    join: string,
+    test: infix.Expression
+}
 -- Nested statements occupy half-open ranges in declaration order.
 export type Region = {
     test: Expression,
+    tail: {GuardTerm}?,
     alternate: integer,
     finish: integer
 }
+
+-- Predicate calls and optional narrowing are bound on the first test.
+-- Remaining terms can only contain scalar comparisons or booleans.
+export function bindRegion(region: Region, test: Expression, resolve: function(tokens.Token): tokens.Token): Region
+    local bound: Region = {test = test, alternate = region.alternate, finish = region.finish}
+    local tail = region.tail
+    if tail then
+        local terms: {GuardTerm} = {}
+        for i, term in ipairs(tail) do
+            local part: Expression = table.clone(term.test)
+            part.left = resolve(part.left)
+            part.right = resolve(part.right)
+            terms[i] = {join = term.join, test = part}
+        end
+        bound.tail = terms
+    end
+
+    return bound
+end
+
 export type ScanMiss = {
     first: Expression?,
     second: tokens.Token?,
@@ -65,6 +90,32 @@ const returnValues = infix.returnValues
 const element = infix.element
 const comparison = infix.comparison
 const startsDecision = infix.startsDecision
+const MAX_GUARD_TERMS = 32
+
+local function requireChainTerm(c: Cursor, test: Expression): nil
+    if test.op == "predicate" or test.op == "nil" then
+        reject(c.source, test.left.at, "expected a scalar comparison or boolean in a guard chain")
+    end
+end
+
+local function guardTail(c: Cursor, first: Expression): {GuardTerm}?
+    if not infix.guardJoin(c.token.text) then
+        return nil
+    end
+    requireChainTerm(c, first)
+    local tail: {GuardTerm} = {}
+    repeat
+        local join = advance(c)
+        if #tail == MAX_GUARD_TERMS - 1 then
+            reject(c.source, join.at, "guard chain exceeds 32 terms")
+        end
+        local test = infix.guard(c)
+        requireChainTerm(c, test)
+        tail[#tail + 1] = {join = join.text, test = test}
+    until not infix.guardJoin(c.token.text)
+
+    return tail
+end
 
 -- A qualified call with named initializers can be parsed before we
 -- know the imported layout. Binding validates its field order and types.
@@ -410,7 +461,7 @@ export function sequence(
     actions: {Action},
     depth: integer,
     booleanResult: boolean
-): boolean
+): (boolean, boolean)
     local structured = false
     while true do
         local token = c.token
@@ -469,33 +520,42 @@ export function sequence(
             if c.token.text ~= "else" and c.token.text ~= "elseif" and c.token.text ~= "end" then
                 reject(c.source, c.token.at, "unreachable statement after return")
             end
-            return true
+            return true, true
         end
         if kind == "while" or kind == "if" then
             -- An elseif opens a nested false arm but shares the final end.
             local chain: {Region} = {}
+            local complete = kind == "if"
             repeat
                 local header = advance(c)
                 if depth + #chain >= 16 then
                     reject(c.source, header.at, "control nesting exceeds 16")
                 end
                 local test, callee, args = infix.guard(c)
+                local tail = guardTail(c, test)
                 expect(c, kind == "while" and "do" or "then")
-                local region: Region = {test = test, alternate = 0, finish = 0}
+                local region: Region = {test = test, tail = tail, alternate = 0, finish = 0}
                 chain[#chain + 1] = region
                 actions[
                     #actions + 1
                 ] = {kind = kind, key = header, fields = {}, args = args or {}, region = region, callee = callee}
-                sequence(c, layouts, inputs, actions, depth + #chain, booleanResult)
+                local _, exits = sequence(c, layouts, inputs, actions, depth + #chain, booleanResult)
+                complete = complete and exits
                 region.alternate = #actions + 1
             until kind ~= "if" or c.token.text ~= "elseif"
             if kind == "if" and take(c, "else") then
-                sequence(c, layouts, inputs, actions, depth + #chain, booleanResult)
+                local _, exits = sequence(c, layouts, inputs, actions, depth + #chain, booleanResult)
+                complete = complete and exits
+            else
+                complete = false
             end
             for _, region in ipairs(chain) do
                 region.finish = #actions + 1
             end
             expect(c, "end")
+            if complete and (c.token.text == "end" or c.token.text == "else" or c.token.text == "elseif") then
+                return true, true
+            end
             structured = true
         else
             local a = action(c, layouts, inputs)
@@ -520,5 +580,5 @@ export function sequence(
         end
     end
 
-    return structured
+    return structured, false
 end
