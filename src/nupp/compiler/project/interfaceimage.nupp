@@ -18,7 +18,7 @@ import nupp.compiler.types
 import nupp.compiler.reflection
 import nupp.compiler.fs
 
-export const SCHEMA = 19
+export const SCHEMA = 18
 
 --- What `interfaceimage.encode` is told about the run it encodes for.
 export type EncodeOptions = {
@@ -386,19 +386,6 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
     end
 
     local function reference(t: any, intern: function(any): integer?): any?
-        -- Another file's declaration goes by its key before anything else. Where it
-        -- sat in that file's image says which image, and this one may be read back
-        -- after that file was checked again: the place then names the old
-        -- declaration, and the reader holds two of one type.
-        if t ~= rootTuple and t.tag == "nominal" and t.origin == nil and externalNominal(t) then
-            return {
-                kind = t.declKind,
-                name = t.name,
-                declarationKey = t.declarationKey,
-                nominal = true,
-                external = true,
-            }
-        end
         local origin = t ~= rootTuple and origins and origins[t] or nil
         if origin ~= nil then
             return {kind = "external", arena = origin.arena, node = origin.node}
