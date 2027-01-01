@@ -5,6 +5,7 @@
 local RESOURCES = {
     {source = "src/nupp/util/internal/structpool.nupp", output = "nupp/compiler/nupp/util/internal/structpool.nupp"},
     {source = "src/warn.nupp", output = "nupp/compiler/warn.nupp"},
+    {source = "src/errors.nupp", output = "nupp/compiler/errors.nupp"},
     {source = "src/region.nupp", output = "nupp/compiler/region.nupp"},
     {source = "src/types/init.nupp", output = "nupp/compiler/types/init.nupp"},
     {source = "src/types/derive.nupp", output = "nupp/compiler/types/derive.nupp"},
@@ -917,6 +918,7 @@ return {
                     "src/utf8.nupp",
                     "src/assert.nupp",
                     "src/warn.nupp",
+                    "src/errors.nupp",
                     "src/region.nupp",
                     -- The facade re-exports types defined by its internal units.
                     "src/compiler/init.nupp",

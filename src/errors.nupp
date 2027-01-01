@@ -1,0 +1,19 @@
+--[[
+Stock errors (specs/todo/language/error-handling.md#library-errors).
+
+`Text` is an error that holds a message and nothing else. It lets a function that
+reported a failure as a string return a typed error before its domain has error
+records of its own. A caller cannot tell one `Text` from another by type, so a domain
+replaces it with records that callers can match.
+]]
+
+--- An error whose text is a message.
+export record Text is Error
+    --- What went wrong.
+    text: string
+end
+
+@override
+function Text.message(self): string
+    return self.text
+end

@@ -3339,7 +3339,10 @@ export function install(
                         if inherited then
                             local localCallable = dropSelf(entry.signature)
                             local inheritedCallable = dropSelf(inherited.signature)
-                            local compatible, why = isA(localCallable, inheritedCallable)
+                            -- What the method guarantees of its effects is inferred
+                            -- from its body, which is not read yet, so that part of the
+                            -- contract is held once it is (`checkEffectConformance`).
+                            local compatible, why = isA(localCallable, withoutYieldGuarantee(inheritedCallable))
                             if not compatible then
                                 c.diag(
                                     "NUPP2118",
@@ -3348,6 +3351,16 @@ export function install(
                                         "method %q does not satisfy its inherited " .. "overload: %s"
                                     ):format(name, why or "incompatible signature")
                                 )
+                            else
+                                for _, rawSuper in ipairs(n.supertypes or {}) do
+                                    local super = rawSuper as types.Nominal
+                                    if super.byname and super.byname[name] then
+                                        c.conformanceEffects[
+                                            #c.conformanceEffects + 1
+                                        ] = {owner = n, name = name, want = inherited.signature, super = super}
+                                        break
+                                    end
+                                end
                             end
                             local priorClaim = inheritedClaims[inherited.member]
                             if priorClaim and priorClaim ~= entry then
@@ -3509,6 +3522,25 @@ export function install(
                 end
                 checkInheritedDefaults(stat, n, localMembers)
                 checkInheritedRefinements(stat, n)
+                -- A field a record inherits with a default is built with every
+                -- instance, so it is one of the record's fields in order, after the
+                -- ones it writes. By name, so the order is the same on every run.
+                if stat.declKind == "record" then
+                    local ordered: {[string]: boolean} = {}
+                    for _, name in ipairs(fieldOrder) do
+                        ordered[name] = true
+                    end
+                    local inheritedFields: {string} = {}
+                    for name in pairs(fieldDefaults) do
+                        if not ordered[name] then
+                            inheritedFields[#inheritedFields + 1] = name
+                        end
+                    end
+                    table.sort(inheritedFields)
+                    for _, name in ipairs(inheritedFields) do
+                        fieldOrder[#fieldOrder + 1] = name
+                    end
+                end
                 local globals = c.env and c.env.globalTypes
                 local set = globals and globals.Set
                 local setRecord = stat.declKind == "record"

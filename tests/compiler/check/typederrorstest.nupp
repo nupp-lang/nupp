@@ -120,7 +120,7 @@ end
 
 report(Plain(text = "x"))
 ]],
-        "NUPP2001",
+        "NUPP2006",
         "failed"
     )
 end
@@ -290,7 +290,7 @@ end
 
 report(Printable(text = "x"))
 ]],
-        "NUPP2001",
+        "NUPP2006",
         "Error"
     )
 end
@@ -838,6 +838,34 @@ return total
 ]]
         ),
         3
+    )
+end
+
+function M.aTextErrorPrintsItsMessage(): nil
+    assert.eq(
+        runs(
+            [[
+import errors
+
+local record ConfigError is Error
+end
+
+local function measure(text: string): integer, errors.Text?
+    if text == "" then
+        return nil, errors.Text(text = "empty input")
+    end
+
+    return #text
+end
+
+local size, err = measure("")
+local wrapped = ConfigError(cause = err)
+local found = wrapped:find(errors.Text)
+
+return tostring(err) .. "|" .. tostring(size) .. "|" .. tostring(wrapped) .. "|" .. tostring(found == err)
+]]
+        ),
+        "empty input|nil|ConfigError: empty input|true"
     )
 end
 

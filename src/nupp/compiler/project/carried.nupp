@@ -36,6 +36,7 @@ export const implementations: {
     ["nupp.runtime.standardcoroutine"] = "/nupp/runtime/standardcoroutine.nupp",
     ["region"] = "/region.nupp",
     ["warn"] = "/warn.nupp",
+    ["errors"] = "/errors.nupp",
     ["types"] = "/types/init.nupp",
     ["types.derive"] = "/types/derive.nupp",
     ["types.reflect"] = "/types/reflect.nupp",
