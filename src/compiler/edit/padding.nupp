@@ -1,7 +1,5 @@
 -- Native binary output is a byte sequence, including embedded zeros.
-import compiler.edit.seedbytes
-
-const bytes = seedbytes.copy
+import compiler.edit.storage
 
 export function pad(s: string, size: integer): string
     assert(#s <= size)
@@ -17,5 +15,5 @@ export function pad(s: string, size: integer): string
         i += 1
     end
 
-    return bytes(output)
+    return storage.pack(output)
 end

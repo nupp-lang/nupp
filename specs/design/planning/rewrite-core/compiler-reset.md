@@ -655,6 +655,8 @@ now unpacks that pair and appends the bytes to a
   A bucket helper can mutate a borrowed array and return two integers.
   [Integer maps](unified-backend.md#integer-map-storage) support
   insertion, updates and guarded lookups on local and borrowed maps.
+  A [map field](../../../../tests/compiler/ir/mapfields.nupp) accepts
+  a key directly. A lookup can return early on a hit, including zero.
   The [index](unified-backend.md#compiling-the-hash-consing-index)
   uses an integer map of bucket heads and a flat array of entries.
   Lookup, insertion, exact comparison and budget exhaustion compile

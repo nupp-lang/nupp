@@ -144,6 +144,9 @@ local function bind(
             return t.text
         end
         local root = nametext.prefix(t.text) or ""
+        if locals[root] == "missingMapValue" then
+            tokens.reject(d.source, t.at, "cannot use a map value on the missing edge")
+        end
         if locals[root] == "ownedRecord" then
             if locals[t.text] ~= "ownedField" then
                 tokens.reject(d.source, t.at, "expected a declared owned record field")
@@ -287,7 +290,12 @@ local function bind(
         if action and action.wordPair then
             local first = action.args[1]
             local input = not first.left.index and not first.left.widenByte and statements.arrayName(first)
-            if not input or not array(input) or bytes[input] or d.byteSpan and input == d.parameters[1] then
+            local field = action.mapHelper and input and recordFields and recordFields[input]
+            if not input
+                or not (field and field.map or array(input))
+                or bytes[input]
+                or d.byteSpan and input == d.parameters[1]
+            then
                 tokens.reject(d.source, first.left.at, "expected an Array<i64> argument for a word pair call")
             end
             if action.mapHelper then
@@ -386,7 +394,9 @@ local function bind(
             end
             action.kind, action.byteArray, action.immutable = "arrayCall", true, true
         elseif action and action.kind == "arrayCall" and #action.args == 0 then
-            if not result or action.byteArray ~= nil and action.byteArray ~= (result == "u8") then
+            if result ~= "u8" and result ~= "i64"
+                or action.byteArray ~= nil and action.byteArray ~= (result == "u8")
+            then
                 tokens.reject(d.source, t.at, "expected a nullary producer of the declared array type")
             end
             action.byteArray = result == "u8"
@@ -436,6 +446,10 @@ local function bind(
                 action.region = statements.bindRegion(region, test, resolve)
                 bindRange(i + 1, region.alternate)
                 bindRange(region.alternate, region.finish)
+                -- The present edge returned. The other edge has no i64 payload.
+                if action.mapHit then
+                    locals[action.mapHit] = "missingMapValue"
+                end
                 i = region.finish
             else
                 if recordWidths and action.kind == "yield" then
@@ -632,6 +646,14 @@ local function bind(
             s.structItems = bindStructItems(s.structItems, s.left.at)
         elseif s.op == "slice" then
             s.arguments = {resolve(s.arguments[1]), resolve(s.arguments[2])}
+        elseif s.op == "publishCall" then
+            local callee = call(s.left)
+            if names.arrayProducers[callee.text] ~= "byte-copy" then
+                tokens.reject(d.source, callee.at, "expected a direct Array<u8> to bytes constructor")
+            end
+            -- Freeze the caller's buffer in place or copy a borrowed input.
+            s.op = "publish"
+            d.inputs[#d.inputs + 1] = callee.text .. "=byte-copy"
         elseif s.op == "publish" or s.op == "digest" then
             checkConversion("bytes", s.left.at)
         elseif s.op == "return" and s.left.literal == nil and s.left.text == "nil" then
@@ -689,7 +711,18 @@ local function bindModule(path: string, text: string, syntax: source.Module, uni
         local visible = raw.generic and names.generics or names.functions
         visible[raw.name] = d.name
         local result = d.arrayResult
-        local producer = d.pairResult and not d.optionalResult and result == "bytes" and "bytes-pair"
+        -- Only a checked, effect-free conversion of the sole argument can
+        -- be substituted at a caller. This fact is part of the public API.
+        local conversion = d.body[1]
+        local copy = result == "bytes"
+            and #d.parameters == 1
+            and d.byteMask == 1
+            and #d.actions == 0
+            and #d.body == 1
+            and conversion.op == "publish"
+            and conversion.arguments[1].text == d.parameters[1]
+        local producer = copy and "byte-copy"
+            or d.pairResult and not d.optionalResult and result == "bytes" and "bytes-pair"
             or #d.parameters == 0 and not d.recordResult and result
             or nil
         if producer then
@@ -836,7 +869,7 @@ export function prepareEdit(path: string, text: string, previous: Cache): Edit
         mapruntime.check(text, helpers, assert(previous[mapruntime.PATH]).declarations)
     end
     edit.unit = unit
-    if next(old.requests) or next(unit.requests) then
+    if old.public ~= unit.public or next(old.requests) or next(unit.requests) then
         return edit
     end
     local changes: {source.Declaration} = {}
