@@ -27,20 +27,6 @@ local function append(c: tokens.Cursor, first: integer, at: integer, text: strin
     return row
 end
 
--- The scanner gives `~>>` as two adjacent tokens.
-local function operator(c: tokens.Cursor): (string, integer?)
-    local text = c.text
-    if text == "~" then
-        local look = tokens.lookahead(c)
-        tokens.skip(look)
-        if look.text == ">>" and look.at == c.at + 1 then
-            text = "~>>"
-        end
-    end
-
-    return text, operatorclass.precedence(text)
-end
-
 -- A negative literal belongs to the operand grammar, and so does the
 -- widening of one indexed byte, i64(bytes[i]).
 local function unary(c: tokens.Cursor): string?
@@ -65,6 +51,24 @@ local function unary(c: tokens.Cursor): string?
     end
 
     return look.text ~= "[" and word or nil
+end
+
+-- The scanner gives `//` and `~>>` as two adjacent tokens.
+local function operator(c: tokens.Cursor): (string, integer?)
+    local text = c.text
+    if text == "/" or text == "~" then
+        local look = tokens.lookahead(c)
+        tokens.skip(look)
+        if look.at == c.at + 1 then
+            if text == "/" and look.text == "/" then
+                text = "//"
+            elseif text == "~" and look.text == ">>" then
+                text = "~>>"
+            end
+        end
+    end
+
+    return text, operatorclass.precedence(text)
 end
 
 local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth: integer): tokens.Token
@@ -111,7 +115,7 @@ local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth
     while precedence and precedence >= minimum do
         local at, joined = c.at, op
         tokens.skip(c)
-        if joined == "~>>" then
+        if joined == "~>>" or joined == "//" then
             tokens.skip(c)
         end
         descend(c, first, precedence + 1, depth + 1)

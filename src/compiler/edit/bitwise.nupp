@@ -7,17 +7,35 @@ export const SHL: integer = 13
 export const SHR: integer = 14
 -- Shifts right and fills with the sign.
 export const SAR: integer = 15
+-- Floor division and its remainder. The machine forms are total: the
+-- graph checks the divisor and the one quotient that overflows before
+-- either runs, so neither has a failure site of its own.
+export const DIV: integer = 16
+export const MOD: integer = 17
 
 export const operators: {
     [string]: integer
-} = {["&"] = BAND, ["|"] = BOR, ["~"] = BXOR, ["<<"] = SHL, [">>"] = SHR, ["~>>"] = SAR}
+} = {
+    ["&"] = BAND,
+    ["|"] = BOR,
+    ["~"] = BXOR,
+    ["<<"] = SHL,
+    [">>"] = SHR,
+    ["~>>"] = SAR,
+    ["//"] = DIV,
+    ["%"] = MOD
+}
 
 export function contains(kind: integer): boolean
-    return kind >= BAND and kind <= SAR
+    return kind >= BAND and kind <= MOD
 end
 
 export function shifts(kind: integer): boolean
     return kind >= SHL and kind <= SAR
+end
+
+export function divides(kind: integer): boolean
+    return kind == DIV or kind == MOD
 end
 
 export function classify(op: string): integer?

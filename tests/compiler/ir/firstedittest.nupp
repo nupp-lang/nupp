@@ -86,12 +86,14 @@ import tests.compiler.ir.spanbinding
 import tests.compiler.ir.fieldcases
 import tests.compiler.ir.bitops
 import tests.compiler.ir.infixcases
+import tests.compiler.ir.divisioncases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
 import tests.compiler.ir.assertionchains
 import tests.compiler.ir.keptlengths
 import tests.compiler.ir.assertreasons
+import tests.compiler.ir.requirescases
 import tests.compiler.ir.moduleedits
 import tests.compiler.ir.iteration
 import tests.compiler.ir.bancases
@@ -1398,8 +1400,13 @@ M.logicalGuards = logicalguards.adoption
 M.assertionChains = assertionchains.adoption
 M.keptLengths = keptlengths.run
 M.assertReasons = assertreasons.run
+M.requiresCases = requirescases.run
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
+M.divisionValues = divisioncases.values
+M.divisionTyped = divisioncases.typed
+M.divisionTraps = divisioncases.traps
+M.divisionEncoded = divisioncases.encoded
 M.widthSigned = widthcases.signed
 M.widthUnsigned = widthcases.unsigned
 M.widthShifts = widthcases.shifts

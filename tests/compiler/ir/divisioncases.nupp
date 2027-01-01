@@ -1,0 +1,201 @@
+import assert
+import compiler.edit.allocation
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.encoding
+import compiler.edit.evaluator
+import compiler.edit.locationcheck
+import compiler.edit.machine
+import compiler.edit.native
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import tests.compiler.ir.boundscheck
+
+const I32_MIN = -2147483648
+const I32_MAX = 2147483647
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function lower(text: string): (source.Declaration, control.Graph)
+    local d = source.parse(text)[1]
+    local g = sourcegraph.lower(d)
+    control.verify(g, {})
+
+    return d, g
+end
+
+-- Both targets take the same graph. Nothing here runs the machine code.
+local function encodes(g: control.Graph): nil
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local target: native.Target = name == "arm64" and "arm64" or "x86_64"
+        local f = machine.select(g, target, control.verify(g, {}))
+        for _, plan in ipairs({allocation.allocate(f), allocation.allocate(f, 4)}) do
+            locationcheck.check(f, plan)
+            assert(#encoding.encode(f, plan, 0, {}).code > 0, name)
+        end
+    end
+end
+
+-- The value and the failure site, on the graph and on its reduced form.
+local function check(text: string, x: integer, y: integer, expected: integer, marker: string?): nil
+    local d, g = lower(text)
+    local facts = bounds.analyze(g, 8192)
+    assert(not facts.exhausted)
+    boundscheck.check(g, facts)
+    local reduced = bounds.reduce(g, facts)
+    control.verify(reduced, {})
+    local site = marker and assert(d.text:find(marker, 1, true), marker) or 0
+    for _, variant in ipairs({g, reduced}) do
+        local value, failure = evaluator.evaluate(variant, x, y, noLeaf)
+        assert(
+            value == expected and failure == site,
+            ("%s with %d, %d gave %d at %d, expected %d at %d"):format(d.text, x, y, value, failure, expected, site)
+        )
+    end
+end
+
+local function binary(kind: string, expr: string): string
+    return ("export function f(x: %s, y: %s): %s return %s end"):format(kind, kind, kind, expr)
+end
+
+local function refused(text: string, message: string): nil
+    local ok, problem = pcall(function(): nil
+        local d = source.parse(text)[1]
+        control.verify(sourcegraph.lower(d), {})
+    end)
+    assert(not ok, "expected a refusal of " .. text)
+    assert(tostring(problem):find(message, 1, true), tostring(problem) .. " lacks " .. message)
+end
+
+const I64_MIN = math.mininteger
+const I64_MAX = math.maxinteger
+const WORDS: {
+    integer
+} = {
+    0,
+    1,
+    -1,
+    2,
+    -2,
+    3,
+    -3,
+    7,
+    -7,
+    8,
+    -8,
+    100,
+    -100,
+    I32_MAX,
+    I32_MIN,
+    4294967296,
+    -4294967297,
+    123456789012345,
+    -987654321098765,
+    I64_MAX,
+    I64_MAX - 1,
+    I64_MIN,
+    I64_MIN + 1
+}
+
+-- Floor division and its remainder on i64, against this runtime's own.
+export function values(): nil
+    local quotient, remainder = binary("i64", "x // y"), binary("i64", "x % y")
+    local count: integer = 0
+    for _, x in ipairs(WORDS) do
+        for _, y in ipairs(WORDS) do
+            if y ~= 0 then
+                if x == I64_MIN and y == -1 then
+                    check(quotient, x, y, 0, "// y")
+                    check(remainder, x, y, 0)
+                else
+                    check(quotient, x, y, x // y)
+                    check(remainder, x, y, x % y)
+                end
+                count += 1
+            end
+        end
+    end
+    assert.eq(count, 23 * 22)
+    -- A literal divisor that cannot fail leaves no check behind.
+    local _, plain = lower(binary("i64", "x // 7 + y % -3"))
+    for _, op in ipairs(plain.body.operations) do
+        assert(op.kind ~= 77, "a literal divisor needs no assertion")
+    end
+    for _, x in ipairs(WORDS) do
+        check(binary("i64", "x // 7"), x, 0, x // 7)
+        check(binary("i64", "x % -3"), x, 0, x % -3)
+        check(binary("i64", "x % -1"), x, 0, 0)
+        if x ~= I64_MIN then
+            check(binary("i64", "x // -1"), x, 0, -x)
+        end
+    end
+    -- They bind as multiplication does, from the left.
+    check(binary("i64", "x + y // 2 * 3"), 10, 7, 19)
+    check(binary("i64", "x - y % 5 // 2"), 10, 9, 8)
+    check(binary("i64", "x // y // 2"), 100, 7, 7)
+    check(binary("i64", "x % y % 5"), 100, 13, 4)
+    check(binary("i64", "(x + y) // (x - y)"), 9, 12, -7)
+    check(binary("i64", "x // 3 & y"), 100, 6, 0)
+end
+
+export function typed(): nil
+    for _, x in ipairs({0, 1, -1, 7, -7, 100, I32_MAX, I32_MIN, I32_MIN + 1}) do
+        for _, y in ipairs({1, -1, 2, -2, 7, -7, I32_MAX, I32_MIN}) do
+            if x == I32_MIN and y == -1 then
+                check(binary("i32", "x // y"), x, y, 0, "// y")
+            else
+                check(binary("i32", "x // y"), x, y, x // y)
+            end
+            check(binary("i32", "x % y"), x, y, y == -1 and 0 or x % y)
+        end
+    end
+    for _, x in ipairs({0, 1, 7, 100, 2147483648, 4294967295}) do
+        for _, y in ipairs({1, 2, 7, 2147483648, 4294967295}) do
+            check(binary("u32", "x // y"), x, y, x // y)
+            check(binary("u32", "x % y"), x, y, x % y)
+        end
+    end
+    check(binary("u32", "x // 16 % 10"), 4294967295, 0, 5)
+    check(binary("i32", "x % 10 - y // 4"), -7, 9, 1)
+    check("export function f(x: i32, y: i32): i32 local q: i32 = x // y return q * y + x % y end", -17, 5, -17)
+end
+
+-- Division by zero stops at the operator, and so does the one quotient
+-- that does not fit.
+export function traps(): nil
+    for _, kind in ipairs({"i64", "i32", "u32"}) do
+        check(binary(kind, "x // y"), 5, 0, 0, "// y")
+        check(binary(kind, "x % y"), 5, 0, 0, "% y")
+        check(binary(kind, "x // 0"), 5, 0, 0, "// 0")
+        check(binary(kind, "x % 0"), 5, 0, 0, "% 0")
+    end
+    check(binary("i64", "x // y"), I64_MIN, -1, 0, "// y")
+    check(binary("i64", "x // -1"), I64_MIN, 0, 0, "// -1")
+    check(binary("i64", "x % y"), I64_MIN, -1, 0)
+    check(binary("i32", "x // -1"), I32_MIN, 0, 0, "// -1")
+    -- The left side fails first.
+    check(binary("i64", "(x + y) // (y - y)"), I64_MAX, 1, 0, "+ y")
+    refused(binary("i64", "x / y"), "")
+    refused("export function f(x: i32, y: u32): i32 return x // y end", "cannot mix i32 and u32")
+end
+
+-- Both targets take each shape, with the result in a register of its
+-- own and in one of its inputs.
+export function encoded(): nil
+    for _, text in ipairs({
+        binary("i64", "x // y"),
+        binary("i64", "x % y"),
+        binary("i64", "x // 7"),
+        binary("i64", "y % x + x // y"),
+        binary("i64", "(x // y) * (x % y) + (y // x)"),
+        binary("i32", "x // y"),
+        binary("i32", "x % y"),
+        binary("u32", "x // y % 10"),
+        "export function f(x: i64, y: i64): i64 local q = x // y local r = x % y while r > 0 do q = q // 2 + r % 3 r = r - 1 end return q end"
+    }) do
+        local _, g = lower(text)
+        encodes(g)
+    end
+end

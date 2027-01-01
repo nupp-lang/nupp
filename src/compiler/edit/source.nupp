@@ -367,7 +367,43 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             continue
         end
         local first, start = c.at, c.ordinal
+        -- A contract line is kept as the place its predicate starts. The
+        -- predicate is parsed once the parameters it names are known.
+        local requiresAt: {integer}, requiresFrom: {integer} = {}, {}
+        while c.text == "@" do
+            local look = tokens.lookahead(c)
+            tokens.skip(look)
+            if look.text == "ensures" then
+                reject(text, look.at, "@ensures is not supported yet")
+            elseif look.text ~= "requires" then
+                break
+            end
+            tokens.accept(c, look)
+            local key = advance(c)
+            expect(c, "(")
+            requiresAt[#requiresAt + 1], requiresFrom[#requiresFrom + 1] = key.at, c.ordinal
+            local depth: integer = 1
+            while depth > 0 do
+                if c.text == "" then
+                    reject(text, key.at, "expected ')' to close @requires")
+                elseif c.text == "(" then
+                    depth += 1
+                elseif c.text == ")" then
+                    depth -= 1
+                end
+                tokens.skip(c)
+            end
+        end
         local noraise, public, constant = tokens.declarationPrefix(c)
+        if #requiresAt > 0 then
+            if constant or c.text ~= "function" then
+                reject(text, requiresAt[1], "expected @requires on a function")
+            elseif noraise then
+                -- The check at entry can fail. A caller that proves the
+                -- predicate needs the unchecked entry, which does not exist yet.
+                reject(text, requiresAt[1], "@requires on a @noraise function is not supported yet")
+            end
+        end
         if constant then
             if noraise then
                 reject(text, first, "expected @noraise on a function")
@@ -420,17 +456,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             if noraise then
                 reject(text, first, "expected @noraise on a function")
             end
-            local kind = advance(c).text
-            local key = name(c)
-            if typesyntax.builtin(key.text) then
-                reject(text, key.at, "reserved type " .. key.text)
-            end
-            if known[key.text] then
-                reject(text, key.at, "duplicate type " .. key.text)
-            end
-            known[key.text] = true
-            local item = typesyntax.layout(c, kind, key, public)
-            layouts[key.text] = item
+            local item = typesyntax.layout(c, known, public)
+            layouts[item.name.text] = item
             ordered[#ordered + 1] = item
             continue
         end
@@ -453,15 +480,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         if #result > 0 then
             c.syntax = tokens.expressions()
         end
-        local generic: string? = nil
-        if take(c, "<") then
-            local binder = name(c)
-            if typesyntax.builtin(binder.text) then
-                reject(text, binder.at, "expected a type parameter")
-            end
-            generic = binder.text
-            expect(c, ">")
-        end
+        local generic = typesyntax.parameter(c)
         expect(c, "(")
         local params: {string} = {}
         local parameterTypes: {[integer]: tokens.Token}? = nil
@@ -730,9 +749,24 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                     end
                 end
             end
+            if #requiresAt > 0 then
+                reject(text, requiresAt[1], "@requires is not supported on a boolean function yet")
+            end
             body = predicates.parse(c, edges, params, boolMask, textInput)
         else
+            if #requiresAt > 0 and (textInput or textResult) then
+                reject(text, requiresAt[1], "@requires is not supported on a string function yet")
+            end
             if not textInput and not textResult then
+                if #requiresAt > 0 then
+                    local resume = c.ordinal
+                    for n, from in ipairs(requiresFrom) do
+                        tokens.position(c, from)
+                        statements.requirement(c, requiresAt[n], actions, builder)
+                    end
+                    tokens.position(c, resume)
+                    requiresAt = {}
+                end
                 structured, complete = statements.sequence(c, layouts, inputs, actions, builder, 0, arrayPredicate)
             end
             if nilResult and not complete then

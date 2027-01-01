@@ -5,6 +5,7 @@ import compiler.edit.keywords
 import compiler.edit.modules
 import compiler.edit.rows
 import compiler.edit.tokens
+import compiler.edit.typenames
 
 export const ROOT = "compiler.edit.keywords"
 export const ENTRY = ROOT .. ".reserved"
@@ -62,6 +63,28 @@ end
 
 export function adoption(): nil
     revisedIdentifiers()
+    local root = "compiler.edit.typenames"
+    local types = decision(root, realmodules.capture(root))
+    for _, word in ipairs({
+        "i64",
+        "i32",
+        "u32",
+        "u8",
+        "string",
+        "boolean",
+        "Array",
+        "Map",
+        "HashMap",
+        "Span",
+        "bytes"
+    }) do
+        assert(typenames.builtin(word) and ir.evaluateText(types, word) == 1)
+        assert(not typenames.builtin(word .. "_") and ir.evaluateText(types, word .. "_") == 0)
+        assert(name(word).text == word)
+    end
+    for _, word in ipairs({"", "integer", "number", "I32", "u33", "i32\0", "é"}) do
+        assert(not typenames.builtin(word) and ir.evaluateText(types, word) == 0)
+    end
     local body = decision(ROOT, sources())
     for _, word in ipairs({
         "and",

@@ -10,6 +10,7 @@ import compiler.edit.source
 import compiler.gpu.evaluate
 import compiler.gpu.lane
 import compiler.gpu.wgsl
+import tests.compiler.ir.gpusourcecases
 
 local M = {}
 
@@ -38,18 +39,8 @@ local function refused(text: string, message: string, marker: string): nil
     assert.eq(got:match("^(%d+):"), tostring(line))
 end
 
-const BRIGHTEN = [[
-@gpu
-export function brighten(exclusive out: Span<u32>, pixels: Span<u32>, amount: u32): nil
-    assert(#out == #pixels)
-    for i in range(#out) do
-        out[i] = math.u32.wrapadd(pixels[i], amount)
-    end
-end
-]]
-
 function M.aMapKernelCompilesFromSource(): nil
-    local k = kernel(BRIGHTEN)
+    local k = kernel(gpusourcecases.BRIGHTEN)
     assert.eq(k.name, "brighten")
     assert.eq(k.gather, false)
     assert.eq(#k.operations, 4)
@@ -64,23 +55,8 @@ function M.aMapKernelCompilesFromSource(): nil
     end
 end
 
-const ROOTS = [[
-@gpu
-export function roots(exclusive out: Span<u32>, parents: Span<u32>, hops: u32): nil
-    for i in range(#out) do
-        local at = i
-        for hop in range(hops) do
-            if at < #parents then
-                at = parents[at]
-            end
-        end
-        out[i] = at
-    end
-end
-]]
-
 function M.aGatherKernelCompilesFromSource(): nil
-    local k = kernel(ROOTS)
+    local k = kernel(gpusourcecases.ROOTS)
     assert.eq(k.gather, true)
     local text = wgsl.emit(k).text
     has(text, "fn roots(")
@@ -101,26 +77,8 @@ function M.aGatherKernelCompilesFromSource(): nil
     end
 end
 
-const SHADE = [[
-@gpu
-local function shade(exclusive out: Span<f32>, light: Span<f32>, gain: f32, steps: u32): nil
-    assert(#light == #out)
-    for i in range(#out) do
-        local x = light[i] * gain + 0.5
-        if x > 1 then
-            x = 1.0
-        elseif x < 0.0 then
-            x = -x / 2
-        else
-            x = math.sqrt(x) - f32(steps)
-        end
-        out[i] = x
-    end
-end
-]]
-
 function M.floatsBranchAndConvert(): nil
-    local k = kernel(SHADE)
+    local k = kernel(gpusourcecases.SHADE)
     has(wgsl.emit(k).text, "sqrt(")
     local light: {number} = {0.25, 4.0, -3.0, 0.0}
     local out: {number} = {0.0, 0.0, 0.0, 0.0}
@@ -138,30 +96,6 @@ function M.floatsBranchAndConvert(): nil
     end
 end
 
-const MIX = [[
-@gpu
-export function mix(exclusive out: Span<i32>, keys: Span<u32>, table: Span<i32>, bias: i32): nil
-    assert(#out == #keys)
-    for i in range(#out) do
-        local key = keys[i]
-        local bits: u32 = 0
-        local rest = key
-        while rest ~= 0 do
-            bits = math.u32.wrapadd(bits, rest & 1)
-            rest = rest >> 1
-        end
-        local slot = key % 8
-        local found = bias
-        if slot < #table and table[slot] ~= 0 then
-            found = math.i32.wrapmul(table[slot], math.i32.wrap(bits))
-        elseif not (key // 3 >= 2) or bits == 31 then
-            found = math.i32.wrapsub(bias, 7) ~>> 1
-        end
-        out[i] = (found ~ -1) | i32(0) & math.i32.saturate(key << 2)
-    end
-end
-]]
-
 local function wrapped(n: integer): integer
     local low = n & 0xffffffff
 
@@ -169,7 +103,7 @@ local function wrapped(n: integer): integer
 end
 
 function M.integersLoopGuardAndWrap(): nil
-    local k = kernel(MIX)
+    local k = kernel(gpusourcecases.MIX)
     assert.eq(k.gather, true)
     local text = wgsl.emit(k).text
     has(text, "fn mix(")
@@ -203,7 +137,9 @@ end
 
 function M.aModuleKeepsItsKernelsApart(): nil
     local unit = source.parseModule(
-        BRIGHTEN .. "\nexport function twice(x: i64): i64\n    return x + x\nend\n" .. ROOTS
+        gpusourcecases.BRIGHTEN
+        .. "\nexport function twice(x: i64): i64\n    return x + x\nend\n"
+        .. gpusourcecases.ROOTS
     )
     assert.eq(#unit.functions, 1)
     assert.eq(unit.functions[1].name, "twice")
@@ -211,7 +147,7 @@ function M.aModuleKeepsItsKernelsApart(): nil
     assert.eq(unit.kernels[1].name, "brighten")
     assert.eq(unit.kernels[1].public, true)
     assert.eq(unit.kernels[2].lane.gather, true)
-    local ok, problem = pcall(source.parseModule, BRIGHTEN .. BRIGHTEN)
+    local ok, problem = pcall(source.parseModule, gpusourcecases.BRIGHTEN .. gpusourcecases.BRIGHTEN)
     assert(not ok)
     has(tostring(problem), "duplicate declaration brighten")
 end
