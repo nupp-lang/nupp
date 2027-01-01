@@ -1,0 +1,140 @@
+-- Range endpoints and array extents are captured once per loop entry.
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.modules
+import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
+import tests.compiler.ir.mapgraphs
+
+export const ROOT = "iteration"
+export const PROGRAM = [[export function rangeSum(n: i64): i64
+    local sum = 0
+    for i in range(n) do
+        sum += i
+        n = 0
+    end
+    return sum
+end
+
+export function indexed(xs: Array<i64>): i64
+    local sum = 0
+    for i, value in xs do
+        sum += value + i
+    end
+    return sum
+end
+
+export function altered(xs: Array<i64>): i64
+    local sum = 0
+    for _, value in xs do
+        sum += value
+        xs:clear()
+    end
+    return sum
+end
+
+export function first(xs: Array<i64>): i64
+    for _, value in xs do
+        return value
+    end
+    return -1
+end
+
+export function nested(n: i64): i64
+    local sum = 0
+    for i in range(n) do
+        for j in range(i) do
+            sum += j
+        end
+    end
+    return sum
+end
+
+export function mixed(xs: Array<i64>): i64
+    local sum = 0
+    for i in range(#xs) do
+        sum += xs[i]
+    end
+    for i, value in xs do
+        i = 42
+        sum += value
+    end
+    return sum
+end]]
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call " .. name)
+end
+
+export function adoption(): nil
+    local work = workspace.open(ROOT, "arm64", 1)
+    local files: modules.Sources = {[ROOT] = PROGRAM}
+    local revision = assert(workspace.refresh(work, files))
+    local graphs, signatures = mapgraphs.resolve(ROOT, files, revision)
+
+    local function variants(name: string, checks: integer, retained: boolean?): {control.Graph}
+        local g = assert(graphs[ROOT .. "." .. name])
+        local facts = bounds.analyze(g, 8192)
+        assert(not facts.exhausted)
+        boundscheck.check(g, facts, signatures)
+        for i, op in ipairs(g.body.operations) do
+            if op.kind == flow.BOUNDS then
+                checks -= 1
+                assert((facts.removed[i] == nil) == (retained == true))
+            end
+        end
+        assert(checks == 0)
+        local reduced = bounds.reduce(g, facts)
+        control.verify(reduced, signatures)
+
+        return {g, reduced}
+    end
+
+    for _, g in ipairs(variants("rangeSum", 0)) do
+        for n = -1, 10 do
+            local limit = math.max(0, n)
+            local value, site = evaluator.evaluate(g, n, 0, unexpected)
+            assert(value == limit * (limit - 1) // 2 and site == 0)
+        end
+    end
+    for _, g in ipairs(variants("nested", 0)) do
+        assert(evaluator.evaluate(g, 5, 0, unexpected) == 10)
+    end
+    for _, g in ipairs(variants("indexed", 1)) do
+        local value, site = evaluator.evaluate(g, 0, 0, unexpected, {{4, 7, 9}})
+        assert(value == 23 and site == 0)
+    end
+    for _, g in ipairs(variants("mixed", 2)) do
+        assert(evaluator.evaluate(g, 0, 0, unexpected, {{4, 7, 9}}) == 40)
+    end
+    for _, g in ipairs(variants("first", 1)) do
+        assert(evaluator.evaluate(g, 0, 0, unexpected, {{}}) == -1)
+        assert(evaluator.evaluate(g, 0, 0, unexpected, {{7}}) == 7)
+    end
+    local start = assert(PROGRAM:find("export function altered", 1, true))
+    local at = assert(PROGRAM:find("for _, value", start, true)) - start + 1
+    for _, g in ipairs(variants("altered", 1, true)) do
+        local _, site = evaluator.evaluate(g, 0, 0, unexpected, {{1, 2}})
+        assert(site == at)
+    end
+    for _, body in ipairs({
+        "for i in range(n) do end return i",
+        "for i in n do end return 1",
+        "for i, i in xs do end return n",
+        "for i, x in n do end return n",
+        "for i, x in xs do end return x",
+        "local range = n for i in range(n) do end return n",
+        "for i in range(n, n) do end return n"
+    }) do
+        local bad = "export function invalid(xs: Array<i64>, n: i64): i64 " .. body .. " end"
+        assert(not pcall(workspace.edit, work, ROOT, bad))
+        assert(work.current == revision)
+    end
+    local delta = assert(workspace.edit(work, ROOT, (PROGRAM:gsub("range%(n%)", "range(n + 1)", 1))))
+    assert(table.concat(delta.checked) == ROOT .. ".rangeSum")
+    local undo = assert(workspace.edit(work, ROOT, PROGRAM))
+    assert(#undo.checked == 0)
+    workspace.close(work)
+end

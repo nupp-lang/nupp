@@ -9,7 +9,6 @@ import compiler.edit.graphinputs
 import compiler.edit.ir
 import compiler.edit.refinement
 import compiler.edit.rows
-import compiler.edit.source
 import compiler.edit.tokens
 import compiler.edit.valuewords
 import compiler.edit.valuepredicates
@@ -81,6 +80,31 @@ export const TEXT_SLICE: integer = -45
 export const OPTIONAL_TEXT_SLICE: integer = -46
 export const BINARY_BYTES: integer = -47
 export const EMPTY_RECORD: integer = -48
+export const WORD_DESTINATION_PAIR: integer = -50
+export const TEXT_READER: integer = -54
+export const TEXT_UNARY: integer = -55
+export const SPAN_WRITE: integer = -56
+export const TEXT_RANGE: integer = -57
+
+-- Keep the receiver in the signature. A two-word record procedure and
+-- a pair of scalars have different ownership, mutation and failure rules.
+const RECORD_TWO = -51
+const RECORD_FOUR = -53
+
+export function recordHelper(arity: integer): integer
+    assert(arity >= 1 and arity <= 5)
+    if arity == 1 then
+        return RECORD_CALL
+    end
+
+    return arity == 5 and WIDE_RECORD_CALL or RECORD_TWO - (arity - 2)
+end
+
+export function takesRecord(signature: integer?): boolean
+    return signature == RECORD_CALL
+        or signature == WIDE_RECORD_CALL
+        or signature ~= nil and signature >= RECORD_FOUR and signature <= RECORD_TWO
+end
 
 export function recordSignature(layout: tokens.Managed?): integer
     if not layout then
@@ -105,47 +129,11 @@ export function nullaryProducerSignature(resultBytes: boolean): integer
 end
 
 export const BORROW_SITE: integer = 0x100000000
-export type Graph = {
+export type Graph = graphinputs.Inputs & {
     slot: integer?,
-    boolMask: integer?,
     callMasks: {[string]: integer}?,
-    boolResult: boolean?,
-    byteMask: integer?,
-    byteArrays: {[integer]: boolean}?,
-    immutable: {[integer]: boolean}?,
-    digest: boolean?,
-    textSlice: boolean?,
-    byteSpan: boolean?,
-    recordWidths: {[integer]: integer}?,
-    recordKeys: {[integer]: string}?,
-    recordInputs: {[string]: string}?,
     -- Non-escaping one-word results whose constructor stores its input unchanged.
     localRecords: {[integer]: boolean}?,
-    ownedRecords: {[integer]: string}?,
-    ownedWidths: {[integer]: integer}?,
-    recordSizes: {[string]: integer}?,
-    recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
-    recordArrays: {[integer]: integer}?,
-    recordMaps: {[integer]: integer}?,
-    recordScalars: {[integer]: integer}?,
-    recordFlags: {[integer]: integer}?,
-    optionalResult: boolean?,
-    pairResult: boolean?,
-    span: boolean?,
-    arrays: {integer}?,
-    wordMapMask: integer?,
-    -- Synthetic map calls keyed by SSA result, stable across bounds reduction.
-    mapCalls: {[integer]: integer}?,
-    arrayParams: {[integer]: integer}?,
-    arrayFields: {[integer]: integer}?,
-    managedResult: tokens.Managed?,
-    ownedManaged: {[integer]: tokens.Managed}?,
-    recordResult: string?,
-    recordSize: integer?,
-    arrayResult: string?,
-    resultOwner: integer?,
-    aliasResult: boolean?,
-    growing: {[integer]: boolean}?,
     safe: {[integer]: boolean}?,
     accesses: {[integer]: refinement.Proof}?,
     waits: {[integer]: blockflow.Wait}?,
@@ -235,7 +223,7 @@ export function scanPair(b: rows.Body, at: integer): boolean
 end
 
 export function hasSpanDestination(g: Graph): boolean
-    return g.byteSpan == true and g.byteMask == 2
+    return g.byteSpan == true and g.arrayParams ~= nil and g.arrayParams[2] == 3
 end
 
 export function checkField(g: Graph, arg: integer, path: integer, flag: boolean?): nil
@@ -293,6 +281,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local arrayFields = g.arrayFields or {}
     local byteArrays = g.byteArrays or {}
     local immutable = g.immutable or {}
+    local textOwners: {[integer]: boolean} = {}
+    if g.textReader then
+        textOwners[1] = true
+    end
     local allocated: integer, total = 0, 0
     local filled: {integer} = {}
     local defined = valuewords.empty()
@@ -596,6 +588,19 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.y)
                 assert(arithmetic.classify(b.names[cursor]) == k and flow.site(b, cursor) > 0)
                 assert(not b.cleanup or #assert(assert(b.cleanup)[cursor]) == 0)
+            elseif k == flow.SPAN_WRITE then
+                local input, output = b.numbers[cursor], op.y
+                assert(g.byteSpan and not g.waits and leaves[b.names[cursor]] == SPAN_WRITE)
+                if input == 1 then
+                    assert(op.x == 1)
+                    use(1)
+                else
+                    assert(op.x == -1 and immutable[input] and pushed[input])
+                end
+                assert(output > 1 and output <= allocated and filled[output] == assert(arrays[output]))
+                assert((paramsByOwner[output] or growing[output]) and not byteArrays[output])
+                assert(not immutable[output] and not owned[output] and not mapOwners[output])
+                pushed[output], calls = true, true
             elseif k == flow.SCAN or k == flow.SCAN_RANGE or k == flow.DECODE or k == flow.STRUCT_CALL then
                 use(op.x)
                 use(1)
@@ -613,9 +618,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     local pair = scanPair(b, cursor)
                     if k == flow.DECODE then
                         local dest = op.y
-                        assert(pair and leaves[b.names[cursor]] == DECODE and not g.waits)
+                        local signature = byteArrays[dest] and DECODE or WORD_DESTINATION_PAIR
+                        assert(pair and leaves[b.names[cursor]] == signature and not g.waits)
                         assert(dest > 1 and arrays[dest] ~= nil and filled[dest] == arrays[dest])
-                        assert(byteArrays[dest] and not immutable[dest] and (paramsByOwner[dest] or growing[dest]))
+                        assert(not immutable[dest] and not mapOwners[dest] and not owned[dest])
+                        assert(paramsByOwner[dest] or growing[dest])
                         pushed[dest] = true
                     else
                         assert(op.y == 1 and leaves[b.names[cursor]] == (pair and SCAN_PAIR or SCAN))
@@ -648,7 +655,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.y)
                 assert(literals[op.y] == 0 or literals[op.y] == 1)
                 pushed[owner], calls = true, true
-            elseif k == flow.RESULT_CALL or k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
+            elseif k == flow.RESULT_CALL
+                or k == flow.ARRAY_PRODUCER
+                or flow.spanProducer(k)
+                or flow.wordProducer(k)
+            then
                 local owner = b.numbers[cursor]
 
                 local function inputBytes(input: integer): boolean
@@ -664,18 +675,46 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 end
 
                 local packed: boolean? = nil
-                if k ~= flow.RESULT_CALL then
+                if k == flow.TEXT_RANGE then
+                    assert(g.textReader and owner > 1)
+                    use(1)
+                    use(op.x)
+                    use(op.y)
+                elseif flow.spanProducer(k) then
+                    assert(g.byteSpan and op.x >= 1 and op.x < owner)
+                    if op.x == 1 then
+                        assert(paramsByOwner[1] == 1)
+                        use(1)
+                    else
+                        assert(immutable[op.x] and pushed[op.x])
+                    end
+                    if op.y ~= -1 then
+                        use(op.y)
+                    end
+                elseif k ~= flow.RESULT_CALL then
                     packed = inputBytes(op.x)
                 elseif op.x ~= -1 then
                     use(op.x)
                 end
                 assert(not g.waits and j > 1 and i == 1)
-                assert(flow.wordProducer(k) or op.y == -1)
+                assert(flow.wordProducer(k) or flow.spanProducer(k) or op.y == -1)
                 assert(b.operations[cursor - 1].kind == flow.LIST and b.numbers[cursor - 1] == owner)
                 assert(growing[owner] and arrays[owner] == 0 and not paramsByOwner[owner] and not mapOwners[owner])
                 local bytes = byteArrays[owner] == true
                 local signature = op.x == -1 and nullaryProducerSignature(bytes) or producerSignature(bytes, packed)
-                if owned[owner] then
+                if flow.spanProducer(k) then
+                    assert(bytes and immutable[owner] and not owned[owner])
+                    if k == flow.TEXT_RANGE then
+                        signature = TEXT_RANGE
+                        textOwners[owner] = true
+                    elseif k == flow.TEXT_PRODUCER then
+                        assert(textOwners[op.x] and op.y == -1)
+                        textOwners[owner] = true
+                        signature = TEXT_UNARY
+                    else
+                        signature = op.y == -1 and DIGEST_RESULT or SPAN_BYTES
+                    end
+                elseif owned[owner] then
                     assert(k == flow.RESULT_CALL and not bytes and not immutable[owner])
                     signature = op.x == -1 and EMPTY_RECORD or RECORD_RESULT
                 elseif flow.wordProducer(k) then
@@ -715,8 +754,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 local arity = b.numbers[cursor]
                 assert(not g.waits and op.x <= allocated)
                 assert(owned[op.x] and owned[op.x] == assert(g.recordInputs)[name])
-                if arity == 5 then
-                    assert(staged == 3 and leaves[name] == WIDE_RECORD_CALL and assert(g.callMasks)[name] == 0)
+                if arity ~= 0 then
+                    assert(
+                        arity == staged + 2 and leaves[name] == recordHelper(arity) and assert(g.callMasks)[name] == 0
+                    )
                     use(op.y)
                     for input = cursor - staged, cursor - 1 do
                         use(b.operations[input].x)
@@ -762,9 +803,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 local mask = assert(assert(g.callMasks)[name])
                 assert(mask >= 0 and mask >> arity == 0)
                 local first: integer = 1
-                if arity == 5 then
+                if takesRecord(leaves[name]) then
                     local arg = op.x + 1
-                    assert(leaves[name] == WIDE_RECORD_CALL and mask == 0 and widths[arg] and b.types[arg] == ir.RECORD)
+                    assert(
+                        leaves[name] == recordHelper(arity) and mask == 0 and widths[arg] and b.types[arg] == ir.RECORD
+                    )
                     checkRecordCall(g, arg, 0, name)
                     need = valueset.add(need, op.x)
                     first = 2

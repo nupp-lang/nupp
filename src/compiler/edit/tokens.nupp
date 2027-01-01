@@ -29,17 +29,17 @@ export type Term = {
     bracket: integer?,
     index: Index?
 }
-export type Syntax = {
-    arena: tokenarena.Arena,
-    nodes: postorder.Nodes,
+export record Syntax
+    arena: tokenarena.Arena
+    nodes: postorder.Nodes
     operands: {[integer]: Term}
-}
-export type Range = {
-    syntax: Syntax,
-    first: integer,
-    last: integer,
+end
+export record Range
+    syntax: Syntax
+    first: integer
+    last: integer
     overrides: {[integer]: Term}?
-}
+end
 export type Token = {
     internal: boolean?,
     infix: Range?,
@@ -136,9 +136,9 @@ export function reject(source: string, at: integer, message: string): never
     error(diagnostic(source, at, message), 0)
 end
 
-export function cursor(text: string): Cursor
-    local arena = tokenarena.new(text)
-    local syntax: Syntax = {arena = arena, nodes = postorder.new(), operands = {}}
+export function cursor(text: string, previous: tokenarena.Arena?): Cursor
+    local arena = previous and tokenarena.edit(previous, text) or tokenarena.new(text)
+    local syntax = Syntax(arena = arena, nodes = postorder.new(), operands = {})
     return {source = text, arena = arena, syntax = syntax, ordinal = 0, token = {text = "", at = 1}}
 end
 

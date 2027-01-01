@@ -7,7 +7,7 @@ local type Token = tokens.Token
 local type Action = statements.Action
 
 export function starts(c: tokens.Cursor): boolean
-    if c.token.text == "local" then
+    if c.token.text == "local" or c.token.text == "assert" then
         return true
     end
     local look = tokens.lookahead(c)

@@ -8,9 +8,8 @@ import compiler.edit.native
 
 const byte = string.char
 const words = packedfields.words
--- Both push variants call this local tail jump to libSystem. The return
--- address still points into the correct width-specific copy loop.
-const REALLOC = arrayabi.FREE - 8
+-- The push stubs and fixed record allocations share one tail jump.
+const REALLOC = arrayabi.REALLOC
 
 local function allocate(target: native.Target, packed: boolean, offset: integer): string
     local entry = packed and arrayabi.PUSH_BYTE or arrayabi.PUSH

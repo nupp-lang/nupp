@@ -34,7 +34,45 @@ local function probe(data: string): macho.Probe
     }
 end
 
+local function consumer(target: native.Target): nil
+    local work = workspace.open(digestcases.CLIENT, target, 1)
+    local files = digestcases.clients()
+    local revision = assert(workspace.refresh(work, files))
+    local probes: {macho.Probe} = {}
+    for i, size in ipairs({0, 4, 3, 2}) do
+        probes[
+            i
+        ] = {
+            name = digestcases.INSPECT,
+            x = 0,
+            y = 0,
+            z = size,
+            byteSpan = i == 1 and "" or "abc",
+            mode = "finish",
+            report = true,
+            countFrees = true
+        }
+    end
+    local site = arrayprobes.routedSite(revision, digestcases.INSPECT, digestcases.PAD, digestcases.paddingSite(files))
+    local expected = arrayprobes.record(
+        32,
+        task.DONE,
+        0,
+        1
+    ) .. arrayprobes.record(
+        0x461ba,
+        task.DONE,
+        0,
+        2
+    ) .. arrayprobes.record(0x361ba, task.DONE, 0, 2) .. arrayprobes.record(0, task.ASSERTION, site, 1)
+    local image = link.update(".nupp/spanresults_" .. target, revision, probes, nil)
+    link.verify(image)
+    arrayprobes.launch(image.path, expected)
+    workspace.close(work)
+end
+
 export function run(target: native.Target): nil
+    consumer(target)
     local root = digestcases.ROOT
     local work = workspace.open(root, target, 1)
     local sources = digestcases.sources()

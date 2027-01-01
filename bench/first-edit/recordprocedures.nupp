@@ -1,0 +1,68 @@
+import bench.arrayprobes
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.arenacases
+import tests.compiler.ir.recordprocedures
+
+local function run(target: native.Target): nil
+    local work = workspace.open(recordprocedures.ROOT, target, 1)
+    local files = recordprocedures.sources()
+    local start = os.monotonic()
+    local revision = assert(workspace.refresh(work, files))
+    local elapsed = os.monotonic() - start
+    local size = 0
+    for _, entry in ipairs(revision.entries) do
+        size += #entry.code
+    end
+    local path = ".nupp/recordprocedures_" .. target
+    local probes: {
+        macho.Probe
+    } = {
+        {name = recordprocedures.PARSE, x = 7, y = 0, mode = "finish", report = true, countFrees = true},
+        {name = recordprocedures.VISIT, x = 7, y = 0, mode = "finish", report = true, countFrees = true}
+    }
+    local image = link.update(path, revision, probes, nil)
+    link.verify(image)
+    local expected = arrayprobes.record(2, task.DONE, 0, 4) .. arrayprobes.record(8, task.DONE, 0, 4)
+    local launch = arrayprobes.launch(image.path, expected)
+    print(target, "compile ms", elapsed, "code bytes", size, "launch ms", launch)
+    for keep = 0, 1 do
+        local probe: macho.Probe = {
+            name = recordprocedures.TRIM,
+            x = 0,
+            y = keep,
+            mode = "finish",
+            report = true,
+            countFrees = true,
+            recordX = {0, 0, 0},
+            arraysX = {[1] = {7}, [2] = {0}, [3] = {1}}
+        }
+        local trim = link.update(path .. "_trim" .. tostring(keep), revision, {probe}, nil)
+        link.verify(trim)
+        local answer = keep == 0 and arrayprobes.record(0, task.BOUNDS, recordprocedures.boundsSite())
+            or arrayprobes.record(7, task.DONE, 0)
+        arrayprobes.launch(trim.path, answer)
+    end
+    workspace.close(work)
+
+    local lexer = workspace.open(arenacases.ROOT, target, 1)
+    local tokens = assert(workspace.refresh(lexer, arenacases.sources()))
+    local lookahead: macho.Probe = {
+        name = arenacases.LOOKAHEAD,
+        x = 17,
+        y = 0,
+        mode = "finish",
+        report = true,
+        countFrees = true
+    }
+    local executable = link.update(path .. "_tokens", tokens, {lookahead}, nil)
+    link.verify(executable)
+    arrayprobes.launch(executable.path, arrayprobes.record(6, task.DONE, 0, 5))
+    workspace.close(lexer)
+end
+
+run("arm64")
+run("x86_64")

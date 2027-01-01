@@ -64,6 +64,18 @@ export function run(target: native.Target): nil
         launch()
     end
 
+    for _, text in ipairs({"", "a.b", "é.name"}) do
+        probes[
+            #probes + 1
+        ] = {name = slicecases.WIDTH, x = 0, y = 0, byteSpan = text, mode = "finish", report = true, countFrees = true}
+    end
+    expected = arrayprobes.record(
+        0,
+        task.DONE,
+        0
+    ) .. arrayprobes.record(1, task.DONE, 0, 2) .. arrayprobes.record(2, task.DONE, 0, 2)
+    launch()
+
     local function reject(input: macho.Probe): nil
         assert(not pcall(link.update, path .. "_invalid", revision, {input}, nil), input.name)
     end
@@ -73,6 +85,7 @@ export function run(target: native.Target): nil
         local bad = table.clone(valid)
         bad.byteSpan = bytes
         reject(bad)
+        reject({name = slicecases.WIDTH, x = 0, y = 0, mode = "finish", byteSpan = bytes})
     end
     local wrong = table.clone(valid)
     wrong.textSlice = nil

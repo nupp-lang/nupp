@@ -5,22 +5,22 @@ import compiler.edit.native
 import compiler.edit.session
 import compiler.edit.store
 
-export type Workspace = {
-    root: string,
-    target: native.Target,
-    workers: integer,
-    cache: store.Cache,
-    files: modules.Sources,
-    units: modules.Cache,
-    visited: integer,
-    parsed: {string},
-    bound: {string},
-    current: session.Revision?,
+export record Workspace
+    root: string
+    target: native.Target
+    workers: integer
+    cache: store.Cache
+    files: modules.Sources
+    units: modules.Cache
+    visited: integer
+    parsed: {string}
+    bound: {string}
+    current: session.Revision?
     generation: integer
-}
+end
 
 export function open(root: string, target: native.Target, workers: integer, cache: store.Cache?): Workspace
-    return {
+    return Workspace(
         root = root,
         target = target,
         workers = workers,
@@ -32,7 +32,7 @@ export function open(root: string, target: native.Target, workers: integer, cach
         bound = {},
         current = nil,
         generation = 0
-    }
+    )
 end
 
 export function close(w: Workspace): nil

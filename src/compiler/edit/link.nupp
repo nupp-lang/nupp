@@ -231,7 +231,7 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
             and not p.transfer
             and not p.xs
             and not p.alias
-            and (not p.countFrees or p.ys ~= nil or p.arrayResult ~= nil),
+            and (not p.countFrees or p.ys ~= nil or p.arrayResult ~= nil or entry.growth),
             "wrong byte span arguments for " .. p.name
         )
         local trailing = ""
@@ -241,11 +241,11 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
             local start = p.w
             assert(
                 logical >= 2
-                and p.byteMask == 2
+                and (p.byteMask or 0) == (entry.byteMask or 0)
                 and p.z == nil
                 and (start ~= nil) == (logical == 3)
                 and (p.optionalResult == true) == (p.pairResult == true),
-                "wrong byte destination arguments for " .. p.name
+                "wrong array destination arguments for " .. p.name
             )
             if start ~= nil then
                 trailing = packedfields.wide(start)
@@ -253,7 +253,10 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
         else
             trailing = extraKey(p, logical + 1)
         end
-        local tag = entry.textSlice and "text slice" or "byte span"
+        if entry.textReader then
+            assert(utf8scan.invalidOffset(span) == #span, "invalid UTF-8 argument for " .. p.name)
+        end
+        local tag = entry.textReader and "text reader" or entry.textSlice and "text slice" or "byte span"
         return tag .. packedfields.word(logical) .. packedfields.word(#span) .. span .. trailing
     end
     assert(span == nil, "unexpected byte span argument for " .. p.name)

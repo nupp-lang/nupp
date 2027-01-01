@@ -1,3 +1,6 @@
+import compiler.edit.bounds
+import compiler.edit.ir
+import tests.compiler.ir.boundscheck
 import bench.realmodules
 import compiler.edit.binary
 import compiler.edit.control
@@ -111,5 +114,102 @@ export function adoption(): nil
     local shifted = ("%d:%d: digest failed in %s"):format(position.line + 1, position.column, ENTRY)
     assert(session.failure(moved, ENTRY, 1) == shifted)
     assert(not pcall(session.failure, moved, ENTRY, 2))
+    workspace.close(work)
+end
+
+export const CLIENT = "spanresults"
+export const INSPECT = CLIENT .. ".inspect"
+export const PAD = "compiler.edit.padding.pad"
+const PROGRAM = [[import compiler.edit.padding
+import compiler.edit.binary
+
+export function inspect(data: Span<u8>, size: i64): i64
+    local checksum: bytes = binary.digest(data)
+    local result: bytes = padding.pad(data, size)
+    if #result == 0 then
+        return #checksum
+    end
+    return #result * 65536 + i64(result[0]) * 256 + i64(checksum[0])
+end]]
+
+export function clients(): modules.Sources
+    local files = realmodules.capture("compiler.edit.padding")
+    files[ROOT] = realmodules.read(ROOT)
+    files[CLIENT] = PROGRAM
+
+    return files
+end
+
+export function paddingSite(files: modules.Sources): integer
+    local body = assert(files["compiler.edit.padding"])
+    return assert(body:find("assert(", 1, true)) - assert(body:find("export function", 1, true)) + 1
+end
+
+export function consumer(): nil
+    local files = clients()
+    local work = workspace.open(CLIENT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local signatures: ir.Signatures = {[PAD] = control.SPAN_BYTES, [ENTRY] = control.DIGEST_RESULT}
+    local graphs: {[string]: control.Graph} = {}
+    local reduced: {[string]: control.Graph} = {}
+    for _, d in ipairs(modules.resolve(CLIENT, files)) do
+        local g = sourcegraph.lower(d, signatures)
+        control.verify(g, signatures)
+        local facts = bounds.analyze(g, 8192)
+        boundscheck.check(g, facts, signatures)
+        graphs[d.name], reduced[d.name] = g, bounds.reduce(g, facts)
+    end
+
+    for _, helpers in ipairs({graphs, reduced}) do
+        local root = assert(helpers[INSPECT])
+        for _, data in ipairs({"", "abc", string.char(255, 0, 128)}) do
+            local input = octets(data)
+            for _, n in ipairs({#data, #data + 1, #data - 1}) do
+                local value, failure = evaluator.evaluate(root, 0, 0, unreachable, {input}, helpers, n)
+                if n < #data then
+                    assert(failure >= control.BORROW_SITE)
+                    assert(
+                        session.failure(
+                            revision,
+                            INSPECT,
+                            failure
+                        ) == session.failure(revision, PAD, paddingSite(files))
+                    )
+                else
+                    local first = assert(binary.digest(data):byte(1))
+                    local expected = n == 0 and 32 or n * 65536 + (input[1] or 0) * 256 + first
+                    assert(failure == 0 and value == expected)
+                end
+                assert(storage.pack(input) == data)
+            end
+        end
+    end
+    local graph = assert(graphs[INSPECT])
+    for index, op in ipairs(graph.body.operations) do
+        if op.kind == flow.SPAN_PRODUCER then
+            local x, y = op.x, op.y
+            op.x = graph.body.numbers[index]
+            assert(not pcall(control.verify, graph, signatures))
+            op.x, op.y = x, y == -1 and 2 or -1
+            assert(not pcall(control.verify, graph, signatures))
+            op.y = y
+        end
+    end
+    control.verify(graph, signatures)
+    for _, invalid in ipairs({
+        "bytes = binary.digest(data, size)",
+        "bytes = padding.pad(data)",
+        "bytes = padding.pad(size, size)",
+        "bytes = binary.digest(size)",
+        "Array<u8> = binary.digest(data)",
+        "bytes = binary.digest(data) result:push(0)"
+    }) do
+        local bad = "import compiler.edit.binary\nimport compiler.edit.padding\n"
+            .. "export function inspect(data: Span<u8>, size: i64): i64 local result: "
+            .. invalid
+            .. " return #result end"
+        assert(not pcall(workspace.edit, work, CLIENT, bad), invalid)
+        assert(work.current == revision)
+    end
     workspace.close(work)
 end
