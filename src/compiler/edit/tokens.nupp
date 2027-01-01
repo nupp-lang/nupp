@@ -217,6 +217,19 @@ export function expect(c: Cursor, text: string): nil
     end
 end
 
+-- A returning arm continues with another condition (elseif), an
+-- explicit else, or a fallthrough after the chain's closing end.
+export function alternative(c: Cursor): boolean?
+    if take(c, "elseif") then
+        return true
+    elseif take(c, "else") then
+        return false
+    end
+    expect(c, "end")
+
+    return nil
+end
+
 local function signature(c: Cursor, state: integer): (boolean?, boolean)
     local optional, bytes = false, false
     while state ~= 0 do

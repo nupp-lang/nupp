@@ -565,16 +565,10 @@ export function statement(
         end
         tokens.expect(c, "then")
         local yes = statement(c, body, edges, depth + 1, parameter, textResult, nil, booleanResult)
-        local no: integer
-        if tokens.take(c, "elseif") then
-            -- The final arm consumes the chain's single closing end.
-            no = statement(c, body, edges, depth + 1, parameter, textResult, true, booleanResult)
-        elseif tokens.take(c, "else") then
-            no = statement(c, body, edges, depth + 1, parameter, textResult, nil, booleanResult)
+        local chain = tokens.alternative(c)
+        local no = statement(c, body, edges, depth + 1, parameter, textResult, chain, booleanResult)
+        if chain == false then
             tokens.expect(c, "end")
-        else
-            tokens.expect(c, "end")
-            no = statement(c, body, edges, depth + 1, parameter, textResult, nil, booleanResult)
         end
         statementrows.connect(edges, id, yes, no)
     elseif parameter and value.literal == nil and nametext.prefix(value.text) == parameter then
