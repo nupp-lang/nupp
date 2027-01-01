@@ -14,7 +14,7 @@ The folders are their owner's alone. A deleted run's name goes in the project's 
 file first, so asking for it answers that it expired and it is never given out again.
 ]]
 import compiler.filepath
-import serde.json
+import nupp.serde.internal.json.values
 import nupp.runtime.entropy
 import nupp.compiler.fs
 import nupp.compiler.hash
@@ -248,7 +248,7 @@ function Store.find(self, name: string): (Run?, string?)
             break
         end
     end
-    local value: any = text ~= nil and json.decodevalue(text as string) or nil
+    local value: any = text ~= nil and values.decodevalue(text as string) or nil
     if type(value) ~= "table" or value.name ~= name or type(value.startedAt) ~= "number" then
         return nil, self:spent()[name] and "expired" or "unknown"
     end

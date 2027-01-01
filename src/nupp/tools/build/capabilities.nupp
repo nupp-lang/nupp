@@ -3,7 +3,7 @@
 -- only after the build has selected and validated one descriptor entry.
 import compiler.filepath
 import nupp.compiler.fs
-import serde.json
+import nupp.serde.internal.json.values
 
 export type Entry = {
     kind: string,
@@ -27,7 +27,7 @@ local function readDescriptor(record, dependencyName): {Entry}?, string?
     if not text then
         return nil, "dependency " .. dependencyName .. " has no nupp/capabilities.json"
     end
-    local document = json.decodevalue(text, json.NULL)
+    local document = values.decodevalue(text, values.NULL)
     if type(document) ~= "table" then
         return nil, path .. " is not valid JSON"
     end
@@ -39,7 +39,7 @@ local function readDescriptor(record, dependencyName): {Entry}?, string?
     if document.schema ~= 2 then
         return nil, path .. ".schema must be 2"
     end
-    if type(document.capabilities) ~= "table" or not json.isarray(document.capabilities) then
+    if type(document.capabilities) ~= "table" or not values.isarray(document.capabilities) then
         return nil, path .. ".capabilities must be an array"
     end
     local entries = {}

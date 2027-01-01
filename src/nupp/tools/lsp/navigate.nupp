@@ -15,7 +15,7 @@ import nupp.compiler.syntax.lexer
 import nupp.tools.lsp.text
 import nupp.tools.lsp.tree
 import nupp.tools.lsp.complete
-import nupp.tools.lsp.wire
+import nupp.serde.internal.json.values
 import nupp.compiler.types
 
 local uriToPath, pathToUri = text.uriToPath, text.pathToUri
@@ -27,8 +27,6 @@ local moduleMemberAt, documentationAt = tree.moduleMemberAt, tree.documentationA
 local fromTrivia = tree.fromTrivia
 local documentationOf = tree.documentationOf
 local membersOf = complete.membersOf
-
-local json = wire.json
 
 --- What navigation reads of a session: the documents it holds open, the lex it keeps
 --- per file, and the query graph every closed file comes from.
@@ -185,7 +183,7 @@ export function install(s: Session): Api
     local function definitionLocation(def)
         local source, tokens, index = resolveDefinition(def)
         if not source then
-            return json.NULL
+            return values.NULL
         end
         local tok = tokens[index]
 
@@ -299,7 +297,7 @@ export function install(s: Session): Api
 
     local function referencesFor(def, includeDeclaration)
         local wanted = symbolKey(def)
-        local locations = wire.array({})
+        local locations = values.asarray({})
         if not wanted or not def.token then
             return locations
         end
@@ -323,7 +321,7 @@ export function install(s: Session): Api
         end
         if includeDeclaration then
             local location = definitionLocation(def)
-            if location ~= json.NULL then
+            if location ~= values.NULL then
                 local key = location.uri .. ":" .. tostring(def.token.offset)
                 if not seen[key] then
                     locations[#locations + 1] = location
@@ -391,18 +389,18 @@ export function install(s: Session): Api
     local function memberLocation(member)
         local path, tok = memberDeclaration(member.moduleName, member.name)
         if not path then
-            return json.NULL
+            return values.NULL
         end
         local source = sourceForPath(path)
         if not source then
-            return json.NULL
+            return values.NULL
         end
 
         return {uri = pathToUri(path), range = tokenRange(source, tok),}
     end
 
     local function memberReferences(member, includeDeclaration)
-        local locations = wire.array({})
+        local locations = values.asarray({})
         local seen = {}
         for _, entry in ipairs(documentsMentioning(member.name)) do
             local hits = memberOccurrences(entry.result, member.moduleName, member.name)

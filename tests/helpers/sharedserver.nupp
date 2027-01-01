@@ -42,12 +42,13 @@ and edits at the points it offers (`Host.pump`) without a second thread.
 
 import compiler.filepath
 
+import serde.json
+
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")
 local lsp: any = loader("nupp.tools.lsp")
 local transport: any = loader("nupp.tools.lsp.transport")
 local text: any = loader("nupp.tools.lsp.text")
-local json: any = loader("nupp.tools.lsp.wire").json
 local net: any = loader("nupp.runtime.provider.nativenet")
 local clock: any = loader("nupp.runtime.provider.wallclock")
 
