@@ -52,11 +52,11 @@ end
 
 function Window.nextFrame(borrows self): number?
     local scheduled = self.scheduled
-    local pump = self.pump
-    return pump:next(self, || -> do
+    local pumpValue = self.pump
+    return pumpValue:next(self, || -> do
         local nextTime = table.remove(scheduled, 1)
         if nextTime ~= nil then
-            pump:pass(nextTime)
+            pumpValue:pass(nextTime)
         end
     end)
 end

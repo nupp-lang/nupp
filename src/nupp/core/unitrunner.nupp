@@ -20,8 +20,9 @@ import nupp.compiler.vm.nativecleanup
 import nupp.core.transportbundle
 import nupp.compiler.pe
 import nupp.compiler.backend.list
+import nupp.compiler.backend.backend
 
-local records = require("nupp.compiler.backend.backend")
+local records = backend
 local backends = list
 local sink = require("nupp.compiler.backend.nativegraph")
 

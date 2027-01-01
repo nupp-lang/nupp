@@ -25,6 +25,7 @@ import nupp.tools.doc.api
 import nupp.tools.doc.page
 import nupp.tools.doc.home
 import nupp.tools.cli.report
+import nupp.tools.doc.stdlib
 
 local diagnosticMod = diagnostic
 const {type LexError} = require("nupp.compiler.syntax.lexer")
@@ -55,7 +56,7 @@ local sweepMod = sweep
 local homeMod = home
 local frontmatterMod = frontmatter
 local diagnosticsMod = require("nupp.tools.doc.diagnostics")
-local stdlibMod = require("nupp.tools.doc.stdlib")
+local stdlibMod = stdlib
 local jsonCodec = require("serde.json")
 local sortedJson = sortedjson.encode
 
@@ -1393,9 +1394,9 @@ end
 -- removing it here is a rendering decision rather than a loss.
 local stripFrontMatter = frontmatterMod.strip
 
-local function embedFiles(root, markdown)
+local function embedFiles(root, markdownValue)
     local out, fence = {}, nil
-    for line in (markdown .. "\n"):gmatch("(.-)\n") do
+    for line in (markdownValue .. "\n"):gmatch("(.-)\n") do
         local marker = line:match("^%s*(```+)") or line:match("^%s*(~~~+)")
         if marker then
             if not fence then
@@ -1530,8 +1531,8 @@ local function sweptPages(root, configured, reserved, title)
     end
     local candidates = {}
     for _, swept in ipairs(expanded) do
-        local markdown, embedErr = embedFiles(root, swept.markdown)
-        if not markdown then
+        local markdownValue, embedErr = embedFiles(root, swept.markdown)
+        if not markdownValue then
             return nil, embedErr
         end
         candidates[#candidates + 1] = decorate({
@@ -1543,7 +1544,7 @@ local function sweptPages(root, configured, reserved, title)
             source = swept.source,
             layout = swept.layout,
             redirects = swept.redirects,
-            markdown = markdown,
+            markdown = markdownValue,
         })
     end
 
@@ -1771,7 +1772,7 @@ local function searchIndexJs(entries)
     return table.concat(out)
 end
 
-local function appendSearchEntries(entries, candidate, file, markdown)
+local function appendSearchEntries(entries, candidate, file, markdownValue)
     local url = "../" .. file
     if candidate.module then
         local module = candidate.module
@@ -1814,8 +1815,8 @@ local function appendSearchEntries(entries, candidate, file, markdown)
     else
         entries[
             #entries + 1
-        ] = {title = candidate.title, url = url, text = (candidate.heroText or "") .. " " .. markdown}
-        for _, heading in ipairs(markdownOutline(markdown)) do
+        ] = {title = candidate.title, url = url, text = (candidate.heroText or "") .. " " .. markdownValue}
+        for _, heading in ipairs(markdownOutline(markdownValue)) do
             if heading.level ~= 1 then
                 entries[
                     #entries + 1
@@ -1855,8 +1856,8 @@ memberOutline = function(members: {extractMod.Member}?): {pageMod.Entry}?
     return #entries > 0 and entries or nil
 end
 
-local function appendOutline(items: {pageMod.Entry}, markdown: string?)
-    for _, heading in ipairs(markdownOutline(markdown)) do
+local function appendOutline(items: {pageMod.Entry}, markdownValue: string?)
+    for _, heading in ipairs(markdownOutline(markdownValue)) do
         local parent = items[#items]
         if heading.level > 2 and parent then
             local children = parent.items or {}
@@ -1963,7 +1964,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
     for _, candidate in ipairs(pages) do
         local linkCandidate = candidate as Page2
         local file = routeFile(candidate.path)
-        local markdown, body, current = candidate.markdown or "", {}, nil
+        local markdownValue, body, current = candidate.markdown or "", {}, nil
         local items: {pageMod.Entry} = {}
         if candidate.module then
             local module = candidate.module
@@ -2000,13 +2001,13 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
                 end
             end
             local links = symbolLinks(linkIndex, module, relativePrefix(file))
-            markdown = renderMarkdown({module}, nil, modules, overview, nil, relativePrefix(file), links)
+            markdownValue = renderMarkdown({module}, nil, modules, overview, nil, relativePrefix(file), links)
             body[
                 #body + 1
-            ] = markdownHtml(rewriteConfiguredPageLinks(markdown, linkCandidate, linkPages, file), links, 0)
+            ] = markdownHtml(rewriteConfiguredPageLinks(markdownValue, linkCandidate, linkPages, file), links, 0)
         else
             local links = symbolLinks(linkIndex, nil, relativePrefix(file))
-            appendOutline(items, markdown)
+            appendOutline(items, markdownValue)
             -- The hero and the feature cards are read straight off the page's markdown
             -- (nupp.tools.doc.home), before the routing table below exists to
             -- rewrite their links against it. Route their links here, the same way the
@@ -2023,27 +2024,27 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
             -- that does not is a file written for somewhere else, most often a module
             -- overview reused at a second route, and it would otherwise render with no
             -- top-level heading at all.
-            if candidate.path ~= "" and markdown ~= "" and not markdown:match("^#%s") then
+            if candidate.path ~= "" and markdownValue ~= "" and not markdownValue:match("^#%s") then
                 body[#body + 1] = "<h1>" .. htmlEscape(candidate.title) .. "</h1>"
             end
-            local renderedMarkdown = rewriteConfiguredPageLinks(markdown, linkCandidate, linkPages, file)
+            local renderedMarkdown = rewriteConfiguredPageLinks(markdownValue, linkCandidate, linkPages, file)
             local featureStart, featureEnd
             if candidate.path == "" then
                 -- A home page can put its long-form feature tour directly after an
                 -- interactive introduction, before its lower-priority link sections.
-                featureStart, featureEnd = markdown:find("<!-- nupp:features -->", 1, true)
+                featureStart, featureEnd = markdownValue:find("<!-- nupp:features -->", 1, true)
             end
             if candidate.api and standardLibrary then
                 body[#body + 1] = markdownHtml(renderedMarkdown, links, 0)
             elseif featureStart and featureEnd then
                 local introduction = rewriteConfiguredPageLinks(
-                    markdown:sub(1, featureStart - 1),
+                    markdownValue:sub(1, featureStart - 1),
                     linkCandidate,
                     linkPages,
                     file
                 )
                 local remainder = rewriteConfiguredPageLinks(
-                    markdown:sub(featureEnd + 1),
+                    markdownValue:sub(featureEnd + 1),
                     linkCandidate,
                     linkPages,
                     file
@@ -2073,7 +2074,7 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
             candidate.path,
             candidate.layout
         )
-        appendSearchEntries(searchEntries, candidate, file, markdown)
+        appendSearchEntries(searchEntries, candidate, file, markdownValue)
         ok, err = writeFile(join(outDir, file), htmlValue)
         if not ok then
             return nil, err
@@ -2092,17 +2093,17 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
             end
         end
         local mdFile = candidate.path == "" and "index.md" or candidate.path .. ".md"
-        ok, err = writeFile(join(outDir, mdFile), markdown)
+        ok, err = writeFile(join(outDir, mdFile), markdownValue)
         if not ok then
             return nil, err
         end
         if candidate.path ~= "" then
-            ok, err = writeFile(join(outDir, candidate.path .. "/llms.txt"), markdown)
+            ok, err = writeFile(join(outDir, candidate.path .. "/llms.txt"), markdownValue)
             if not ok then
                 return nil, err
             end
         end
-        allMarkdown[#allMarkdown + 1] = {page = candidate, text = markdown}
+        allMarkdown[#allMarkdown + 1] = {page = candidate, text = markdownValue}
     end
 
     local llms = {"# " .. (settings.name or title), ""}

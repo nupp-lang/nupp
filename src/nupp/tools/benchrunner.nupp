@@ -9,6 +9,7 @@ import nupp.tools.version
 import nupp.bench.internal.statistics
 import nupp.tools.cli.report
 import nupp.compiler.process
+import debug.bench
 
 const _LOADS_BENCH = "@requires-dynamically debug.bench"
 
@@ -44,7 +45,7 @@ local type Bench = {
     decode: function(string, string, integer?): (any, string?),
     format: function(any, any?): string
 }
-local bench = require("debug.bench") as Bench
+local bench = bench as Bench
 local recordio = require("nupp.bench.internal.record")
 
 local function compare(recordValue: any, baseline: any): ({string}, {string})

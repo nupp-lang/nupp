@@ -17,6 +17,7 @@ import nupp.compiler.fs
 import nupp.compiler.syntax.parser
 import io.cli
 import nupp.compiler.syntax.cst
+import nupp.compiler.diagnostics
 
 local usageError = require("nupp.tools.cli.error").forCommand("ast")
 local cliModule = cli
@@ -114,7 +115,7 @@ local function run(options: any): integer
     -- failed parse; the parse errors travel with it as ordinary diagnostics.
     local failed = false
     for _, err in ipairs(result.errors) do
-        if require("nupp.compiler.diagnostics").severityOf(err) == "error" then
+        if diagnostics.severityOf(err) == "error" then
             failed = true
         end
     end

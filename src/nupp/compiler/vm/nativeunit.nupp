@@ -12,6 +12,7 @@ import nupp.compiler.syntax.lexer
 import nupp.compiler.types.generics
 import nupp.compiler.types
 import nupp.internal.loading
+import nupp.internal.metatable
 
 const _LOADS_TRIVIATABLE = "@requires-dynamically nupp.compiler.syntax.triviaarena.table"
 
@@ -21,7 +22,7 @@ const _LOADS_HASH = "@requires-dynamically nupp.compiler.hash"
 const assert2 = require("assert")
 
 local physical = nativephysical
-local metatables = require("nupp.internal.metatable")
+local metatables = metatable
 local owners: any = metatables.weak("k")
 local options: any = metatables.weak("k")
 

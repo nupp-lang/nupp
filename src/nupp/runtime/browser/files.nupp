@@ -7,13 +7,15 @@ import io.internal.files.messages
 import bytes.span
 import nupp.suspension
 import nupp.internal.loading
+import io.internal.path
+import nupp.io.internal.bytes
 
 const _LOADS_MEMORY = "@requires-dynamically nupp.runtime.browser.memory"
 const _LOADS_SPAN = "@requires-dynamically nupp.mem.span"
 
-local byteapi = require("nupp.io.internal.bytes")
+local byteapi = bytes
 
-const paths = require("io.internal.path")
+const paths = path
 local appPaths = require("io.internal.files.path")
 local privateIo = require("nupp.io")
 local scalarAdapters = scalars
@@ -88,11 +90,11 @@ local function protocol(value: any, field: string, minimum: integer): (integer?,
     return answer as integer, nil
 end
 
-local function effect(operation: string, path: any?, extra: any?, discard: (function(any): nil)?): (any?, string?)
+local function effect(operation: string, pathValue: any?, extra: any?, discard: (function(any): nil)?): (any?, string?)
     local payload = extra or {}
     payload.operation = operation
-    if path ~= nil then
-        local described = descriptor(path, 4)
+    if pathValue ~= nil then
+        local described = descriptor(pathValue, 4)
         payload.root = described.root
         payload.parts = described.parts
     end
@@ -129,8 +131,8 @@ export function apppath(kind: string, organization: string, app: string): (paths
     if APP_KINDS[kind] == nil then
         return nil, "unknown app path kind"
     end
-    local path = appPaths.browser(kind, organization, app)
-    local value, reason = effect("create-directory", path)
+    local pathValue = appPaths.browser(kind, organization, app)
+    local value, reason = effect("create-directory", pathValue)
     if reason ~= nil then
         return nil, reason
     end
@@ -138,11 +140,11 @@ export function apppath(kind: string, organization: string, app: string): (paths
         return nil, "browser file host returned an invalid create result"
     end
 
-    return path, nil
+    return pathValue, nil
 end
 
-export function stat(path: any, follow: boolean): (messages.FileKind?, integer?, number?, boolean?, string?)
-    local value, reason = effect("info", path)
+export function stat(pathValue: any, follow: boolean): (messages.FileKind?, integer?, number?, boolean?, string?)
+    local value, reason = effect("info", pathValue)
     if value == nil then
         return nil, nil, nil, nil, reason
     end
@@ -169,8 +171,8 @@ export function stat(path: any, follow: boolean): (messages.FileKind?, integer?,
     return kind as messages.FileKind, size as integer, (modified as number) * 1000, false, nil
 end
 
-export function exists(path: any): (boolean?, string?)
-    local value, reason = effect("exists", path)
+export function exists(pathValue: any): (boolean?, string?)
+    local value, reason = effect("exists", pathValue)
     if value == nil then
         return nil, reason
     end
@@ -181,8 +183,8 @@ export function exists(path: any): (boolean?, string?)
     return value.exists as boolean, nil
 end
 
-export function readLink(path: any): (nil, string?)
-    descriptor(path, 2)
+export function readLink(pathValue: any): (nil, string?)
+    descriptor(pathValue, 2)
     return nil, unavailable("symbolic links")
 end
 
@@ -192,8 +194,8 @@ export function createSymlink(target: any, link: any, kind: any): (boolean, stri
     return false, unavailable("symbolic links")
 end
 
-export function createDirectory(path: any): (boolean, string?)
-    local value, reason = effect("create-directory", path)
+export function createDirectory(pathValue: any): (boolean, string?)
+    local value, reason = effect("create-directory", pathValue)
     if value == nil then
         return false, reason
     end
@@ -202,8 +204,8 @@ export function createDirectory(path: any): (boolean, string?)
         or "browser file host returned an invalid create result"
 end
 
-export function remove(path: any, recursive: boolean?): (boolean, string?)
-    local value, reason = effect("remove", path, {recursive = recursive == true,})
+export function remove(pathValue: any, recursive: boolean?): (boolean, string?)
+    local value, reason = effect("remove", pathValue, {recursive = recursive == true,})
     if value == nil then
         return false, reason
     end
@@ -218,8 +220,8 @@ export function rename(from: any, to: any): (boolean, string?)
     return false, unavailable("rename")
 end
 
-export function list(path: any): (Entries?, string?)
-    local value, reason = effect("list", path)
+export function list(pathValue: any): (Entries?, string?)
+    local value, reason = effect("list", pathValue)
     if value == nil then
         return nil, reason
     end
@@ -273,7 +275,7 @@ function File.read(exclusive self, count: integer): (string?, string?)
     end
     local wanted = math.min(positive(count, "File:read count", 2), READ_SIZE)
     local destination = byteapi.Buffer.create(wanted)
-    local lease = require("nupp.io.internal.bytes").reserveAt(destination, 0, wanted)
+    local lease = bytes.reserveAt(destination, 0, wanted)
     local got: integer?
     local reason: string?
     do
@@ -318,7 +320,7 @@ function File.readinto(
 ): (integer?, string?)
     local from = counted(offset or 0, "File:readinto offset", 2)
     local wanted = math.min(positive(count or READ_SIZE, "File:readinto count", 2), READ_SIZE)
-    local lease = require("nupp.io.internal.bytes").reserveAt(destination, from, wanted)
+    local lease = bytes.reserveAt(destination, from, wanted)
     local got: integer?
     local reason: string?
     do
@@ -335,16 +337,16 @@ function File.readinto(
     return got, nil
 end
 
-function File.write(exclusive self, bytes: string): (boolean, string?)
+function File.write(exclusive self, bytesValue: string): (boolean, string?)
     if self._closed then
         return false, "the file is closed"
     end
-    local source = span.fromstring(bytes)
+    local source = span.fromstring(bytesValue)
     local wrote, reason = self:writespan(source)
     if wrote == nil then
         return false, reason
     end
-    if wrote ~= #bytes then
+    if wrote ~= #bytesValue then
         return false, "browser file host performed a short write"
     end
 
@@ -469,14 +471,14 @@ local function closeOrphan(response: any): nil
     end
 end
 
-require("nupp.io.internal.bytes").readercompat(File as table)
+bytes.readercompat(File as table)
 
-export function open(path: any, mode: messages.Mode?): (affine(File?), string?)
+export function open(pathValue: any, mode: messages.Mode?): (affine(File?), string?)
     local selected = mode or "r"
     if MODES[selected] == nil then
         error("nupp: io has no mode named " .. tostring(mode), 2)
     end
-    local value, reason = effect("open", path, {mode = selected,}, closeOrphan)
+    local value, reason = effect("open", pathValue, {mode = selected,}, closeOrphan)
     if value == nil then
         return nil, reason
     end
@@ -488,9 +490,9 @@ export function open(path: any, mode: messages.Mode?): (affine(File?), string?)
     return File(_handle = handle, _closed = false), nil
 end
 
-local function wholeRead(path: any): (string?, string?)
+local function wholeRead(pathValue: any): (string?, string?)
     pending = pending + 1
-    local opened, reason = open(path, "r")
+    local opened, reason = open(pathValue, "r")
     if opened == nil then
         pending = pending - 1
         return nil, reason
@@ -515,13 +517,13 @@ local function wholeRead(path: any): (string?, string?)
     return table.concat(pieces), nil
 end
 
-export function read(path: any): (string?, string?)
-    return wholeRead(path)
+export function read(pathValue: any): (string?, string?)
+    return wholeRead(pathValue)
 end
 
-local function wholeWrite(path: any, bytes: any, mode: messages.Mode): (boolean, string?)
+local function wholeWrite(pathValue: any, bytesValue: any, mode: messages.Mode): (boolean, string?)
     pending = pending + 1
-    local opened, reason = open(path, mode)
+    local opened, reason = open(pathValue, mode)
     if opened == nil then
         pending = pending - 1
         return false, reason
@@ -529,17 +531,17 @@ local function wholeWrite(path: any, bytes: any, mode: messages.Mode): (boolean,
     local file = opened as File
     local wrote: boolean
     local failure: string?
-    if type(bytes) == "string" then
-        wrote, failure = file:write(bytes as string)
+    if type(bytesValue) == "string" then
+        wrote, failure = file:write(bytesValue as string)
     else
-        local _, count = (loading.image("nupp.mem.span") as any).__sharedRef(bytes)
+        local _, count = (loading.image("nupp.mem.span") as any).__sharedRef(bytesValue)
         if count == nil then
             file:close()
             pending = pending - 1
             error("nupp: io contents must be a string or byte span", 3)
         end
         local moved: integer?
-        moved, failure = file:writespan(bytes as span.Span<uint8>)
+        moved, failure = file:writespan(bytesValue as span.Span<uint8>)
         wrote = moved ~= nil and moved == count
     end
     file:close()
@@ -548,26 +550,26 @@ local function wholeWrite(path: any, bytes: any, mode: messages.Mode): (boolean,
     return wrote, failure
 end
 
-export function write(path: any, bytes: any): (boolean, string?)
-    return wholeWrite(path, bytes, "w")
+export function write(pathValue: any, bytesValue: any): (boolean, string?)
+    return wholeWrite(pathValue, bytesValue, "w")
 end
 
-export function append(path: any, bytes: any): (boolean, string?)
-    return wholeWrite(path, bytes, "a")
+export function append(pathValue: any, bytesValue: any): (boolean, string?)
+    return wholeWrite(pathValue, bytesValue, "a")
 end
 
-export function writeAtomic(path: any, bytes: any): (boolean, string?)
-    descriptor(path, 2)
+export function writeAtomic(pathValue: any, bytesValue: any): (boolean, string?)
+    descriptor(pathValue, 2)
     return false, unavailable("atomic replacement")
 end
 
 export function copy(from: any, to: any): (boolean, string?)
-    local bytes, reason = wholeRead(from)
-    if bytes == nil then
+    local bytesValue, reason = wholeRead(from)
+    if bytesValue == nil then
         return false, reason
     end
 
-    return wholeWrite(to, bytes, "w")
+    return wholeWrite(to, bytesValue, "w")
 end
 
 export function pendingTransfers(): integer

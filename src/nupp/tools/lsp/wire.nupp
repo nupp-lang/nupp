@@ -8,7 +8,9 @@ here.
 
 --- The codec the server encodes and decodes with, configured so an empty object
 --- stays an object and a NaN never crosses the wire.
-export const json = require("serde.json")
+import serde.json
+
+export const json = json
 
 --- Marks `items` as a JSON array, so an empty one encodes as `[]` rather than
 --- `{}`.

@@ -35,13 +35,19 @@ import nupp.compiler.builtinextensions
 import nupp.compiler.check
 import nupp.internal.loading
 import nupp.compiler.ir.program
+import nupp.compiler.types
+import nupp.compiler.project.incremental
+import nupp.compiler.project.edges
+import nupp.compiler.project.store
+import nupp.compiler.project.fingerprint
+import nupp.compiler.stable
+import nupp.compiler.cinterop.cheader
 
 const _LOADS_TRIVIATABLE = "@requires-dynamically nupp.compiler.syntax.triviaarena.table"
 
 const _LOADS_ENV = "@requires-dynamically nupp.compiler.project.env"
 
 const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
-local types = require("nupp.compiler.types")
 local checker: any = check
 local environment: any = loading.image("nupp.compiler.project.env")
 local programValue = programgraph
@@ -73,11 +79,11 @@ local cacheParts: any = nil
 local function cache(): any
     if cacheParts == nil then
         cacheParts = {
-            incremental = require("nupp.compiler.project.incremental"),
-            edges = require("nupp.compiler.project.edges"),
-            store = require("nupp.compiler.project.store"),
-            fingerprint = require("nupp.compiler.project.fingerprint"),
-            stable = require("nupp.compiler.stable"),
+            incremental = incremental,
+            edges = edges,
+            store = store,
+            fingerprint = fingerprint,
+            stable = stable,
         }
     end
 
@@ -204,7 +210,7 @@ local function checkingEnvironment(moduleInstance: boolean?): any
             -- C declarations a checked module makes (`cdef`, import-c) are read
             -- by the C-header service: the VM's libclang on the host, the
             -- core's corecdecl over the same library on the core.
-            compilerServices = {cheader = require("nupp.compiler.cinterop.cheader")},
+            compilerServices = {cheader = cheader},
             -- The checkout's nupp.lua configures its projects, not a chunk;
             -- reading it would load Lua text from within `load`.
             config = {include = roots}
@@ -263,7 +269,7 @@ local function recordingSession(): any
             cache = false,
             nativeCompilerServices = false,
             settleCycles = true,
-            compilerServices = {cheader = require("nupp.compiler.cinterop.cheader")},
+            compilerServices = {cheader = cheader},
             config = {include = roots}
         })
     end
@@ -1047,13 +1053,19 @@ end
 --- What a unit's tree says as strict module `name`, and the module's value. `types`
 --- are types it may name beside the prelude's. `identity` is what the unit was made
 --- from, which tells its declarations from other units'.
-export function checkUnit(tree: any, path: string, name: string, types: {[string]: any}, identity: string): ({any}, any)
+export function checkUnit(
+    tree: any,
+    path: string,
+    name: string,
+    typesValue: {[string]: any},
+    identity: string
+): ({any}, any)
     markOpening(tree.root)
     local options = {
         moduleName = name,
         declarationModule = sourceIdentity(UNIT_SOURCE, identity),
         strict = true,
-        types = types
+        types = typesValue
     }
     local diagnostics, value = checker.check(tree, path, unitEnvironment(), options)
 

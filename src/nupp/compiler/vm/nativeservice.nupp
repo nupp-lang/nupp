@@ -10,6 +10,7 @@ import nupp.compiler.vm.nativephysical
 import nupp.compiler.vm.functioncleanup
 import nupp.internal.loading
 import nupp.compiler.hash
+import nupp.serde.internal.json.values
 
 local unit = nativeunit
 export const MAX_OWNERS: integer = 4096
@@ -136,16 +137,16 @@ local function heapEffectSnapshot(summary: any): any
             saved.flags[name] = {value = summary[name]}
         end
         for _, name in ipairs(heapEffectMaps) do
-            local values = summary[name]
+            local valuesValue = summary[name]
             need(
-                values == nil or type(values) == "table" and metatable.get(values) == nil,
+                valuesValue == nil or type(valuesValue) == "table" and metatable.get(valuesValue) == nil,
                 "heap effect map must be plain"
             )
             local entries = {}
-            for key, value in pairs(values or {}) do
+            for key, value in pairs(valuesValue or {}) do
                 entries[key] = value
             end
-            saved.maps[name] = {source = values, entries = entries}
+            saved.maps[name] = {source = valuesValue, entries = entries}
         end
     end
 
@@ -162,16 +163,16 @@ local function validateHeapEffect(saved: any, summary: any): nil
         need(summary[name] == saved.flags[name].value, "heap effect checked summary flag changed")
     end
     for _, name in ipairs(heapEffectMaps) do
-        local before, values = saved.maps[name], summary[name]
+        local before, valuesValue = saved.maps[name], summary[name]
         need(
-            values == before.source and (values == nil or metatable.get(values) == nil),
+            valuesValue == before.source and (valuesValue == nil or metatable.get(valuesValue) == nil),
             "heap effect checked summary map changed"
         )
-        for key, value in pairs(values or {}) do
+        for key, value in pairs(valuesValue or {}) do
             need(before.entries[key] == value, "heap effect checked summary map changed")
         end
         for key, value in pairs(before.entries) do
-            need(values[key] == value, "heap effect checked summary map changed")
+            need(valuesValue[key] == value, "heap effect checked summary map changed")
         end
     end
 end
@@ -978,7 +979,7 @@ export function cellRoles(g: any): any
     local collector = unit.ownerModule(item.owner, "nupp.runtime.vm.collector")
     local objects = unit.ownerModule(item.owner, "nupp.runtime.vm.objectconstruct")
     local scope = unit.ownerModule(item.owner, "nupp.runtime.core.servicescope")
-    local values = unit.ownerModule(item.owner, "nupp.runtime.vm.values")
+    local valuesValue = unit.ownerModule(item.owner, "nupp.runtime.vm.values")
 
     return {
         validInput = cell.functions.validInput,
@@ -986,7 +987,7 @@ export function cellRoles(g: any): any
         serviceScopeType = scope.checkedExports.types.ServiceScope,
         headerType = heap.checkedExports.types.Header,
         kindCell = heap.exportedConstants.KIND_CELL,
-        payloadMask = values.exportedConstants.PAYLOAD,
+        payloadMask = valuesValue.exportedConstants.PAYLOAD,
         owner = item.owner,
         publish = roots.exports.publish,
         storeResult = roots.exports.storeResult,
@@ -1022,7 +1023,7 @@ export function entryRoles(g: any): any
     local frames = unit.ownerModule(item.owner, "nupp.runtime.core.frames")
     local scope = unit.ownerModule(item.owner, "nupp.runtime.core.servicescope")
     local pages = unit.ownerModule(item.owner, "nupp.runtime.core.pagemappings")
-    local values = unit.ownerModule(item.owner, "nupp.runtime.vm.values")
+    local valuesValue = unit.ownerModule(item.owner, "nupp.runtime.vm.values")
 
     return {
         owner = item.owner,
@@ -1047,7 +1048,7 @@ export function entryRoles(g: any): any
         bindingType = entry.checkedExports.types.Binding,
         storageType = entry.checkedExports.types.Storage,
         frameType = frames.checkedExports.types.Frame,
-        nilValue = values.exportedConstants.NIL,
+        nilValue = valuesValue.exportedConstants.NIL,
         heapType = heap.checkedExports.types.Heap,
         serviceScopeType = scope.checkedExports.types.ServiceScope
     }
@@ -1378,7 +1379,7 @@ local function publicationReaches(g: any, value: integer, row: any): boolean
     return true
 end
 
-local function bindPublication(ctx: any, decl: any, values: any): nil
+local function bindPublication(ctx: any, decl: any, valuesValue: any): nil
     local call = calls[decl]
     local evidence = publicationEvidence(call)
     if not evidence then
@@ -1386,7 +1387,7 @@ local function bindPublication(ctx: any, decl: any, values: any): nil
     end
     need(call.publication == nil, "publication binding cannot be reissued")
     local physical = nativephysical
-    local actual = need(ctx.g.nativePhysical.values[values[2]], "publication lost its Heap descriptor")
+    local actual = need(ctx.g.nativePhysical.values[valuesValue[2]], "publication lost its Heap descriptor")
     local row
     for _, block in ipairs(ctx.g.blocks) do
         for index, op in ipairs(block.op) do
@@ -1440,21 +1441,21 @@ export function publicationArgument(g: any, decl: any, index: integer, value: in
     return true
 end
 
-export function operands(ctx: any, decl: any, values: any): any
+export function operands(ctx: any, decl: any, valuesValue: any): any
     local call = calls[decl]
     if not call then
-        return values
+        return valuesValue
     end
     need(call.caller == graphs[ctx.g], "foreign service call")
     if call.os then
-        table.insert(values, 1, scope(ctx))
+        table.insert(valuesValue, 1, scope(ctx))
     end
     if call.target.scoped then
-        values[#values + 1] = scope(ctx)
+        valuesValue[#valuesValue + 1] = scope(ctx)
     end
-    bindPublication(ctx, decl, values)
+    bindPublication(ctx, decl, valuesValue)
 
-    return values
+    return valuesValue
 end
 
 export function cleanupTarget(ctx: any, node: any, t: any, cleanup: any): any
@@ -2952,15 +2953,15 @@ end
 
 -- Edges may carry both a lexical binding and a held result. Keep every
 -- actual alias, intersecting at success joins rather than deduplicating SSA.
-local function returnAliases(g: any, edge: any, values: any): any
+local function returnAliases(g: any, edge: any, valuesValue: any): any
     local result, dest = {}, g.blocks[edge.target]
-    for value in pairs(values) do
+    for value in pairs(valuesValue) do
         if value <= g.nparams then
             result[value] = true
         end
     end
     for index, value in ipairs(edge.args) do
-        if values[value] then
+        if valuesValue[value] then
             result[dest.params[index]] = true
         end
     end
@@ -3185,13 +3186,13 @@ local function verifyReturnTails(g: any, item: any, origin: any): nil
             while nextFailure <= #failed do
                 local step = failed[nextFailure]
                 nextFailure = nextFailure + 1
-                local block, values = step.block, step.values
+                local block, valuesValue = step.block, step.values
                 local visited, changed = failureSeen[block], failureSeen[block] == nil
                 if not visited then
                     visited = {};
                     failureSeen[block] = visited
                 end
-                for value in pairs(values) do
+                for value in pairs(valuesValue) do
                     if not visited[value] then
                         visited[value], changed = true, true
                     end
@@ -3947,7 +3948,7 @@ export function build(): any
     local root = need(os.getenv("NUPP_COMPILER_ROOT"), "build source root required")
     local path = root .. "/build/core-heap-services/snapshot.json"
     local text = read(path)
-    local snapshot = require("nupp.serde.internal.json.values").decodevalue(text)
+    local snapshot = values.decodevalue(text)
     need(snapshot.version == 1 and snapshot.target == "aarch64-apple-darwin", "service snapshot version/target")
     local requested, listed = {}, {}
     for index, source in ipairs(paths) do
@@ -3984,7 +3985,7 @@ local function buildX64Startup(systemV: boolean): any
     local name = systemV and "linux-x64" or "win64"
     local path = root .. "/build/core-" .. name .. "-startup/snapshot.json"
     local text = read(path)
-    local snapshot = require("nupp.serde.internal.json.values").decodevalue(text)
+    local snapshot = values.decodevalue(text)
     local targetTriple = systemV and "x86_64-unknown-linux-gnu" or "x86_64-pc-windows-msvc"
     need(snapshot.version == 1 and snapshot.target == targetTriple, "x64 startup snapshot version/target")
     local requested, permitted = {}, {}

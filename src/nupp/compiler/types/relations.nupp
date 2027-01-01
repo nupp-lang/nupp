@@ -20,6 +20,7 @@ import nupp.compiler.types.flat
 import nupp.compiler.types.revisions
 import nupp.compiler.types.associated
 import nupp.compiler.types.generics
+import nupp.compiler.types.predicate
 
 local T = types
 local fixedWidth = fixedwidth
@@ -166,10 +167,10 @@ export function disjoint(a: Type, b: Type): string?
         return disjoint(b, a)
     end
     if a.tag == "constrained" or b.tag == "constrained" then
-        local predicate = require("nupp.compiler.types.predicate")
+        local predicateValue = predicate
         if a.tag == "constrained"
             and b.tag == "constrained"
-            and predicate.disjoint((a as T.Constrained).predicate, (b as T.Constrained).predicate)
+            and predicateValue.disjoint((a as T.Constrained).predicate, (b as T.Constrained).predicate)
         then
             return "constraints that admit nothing in common"
         end
@@ -1333,13 +1334,13 @@ local function check(a: Type, b: Type): boolean, string?
     -- prove is refused here and the source says so with `types.admit`. That is the
     -- whole reason this answers false instead of widening the way a literal does.
     if atag == "constrained" or btag == "constrained" then
-        local predicate = require("nupp.compiler.types.predicate")
+        local predicateValue = predicate
         if atag == "constrained" and btag == "constrained" then
             local fits, why = isAssignable((a as T.Constrained).base, (b as T.Constrained).base)
             if not fits then
                 return false, why
             end
-            if predicate.implies((a as T.Constrained).predicate, (b as T.Constrained).predicate) then
+            if predicateValue.implies((a as T.Constrained).predicate, (b as T.Constrained).predicate) then
                 return true
             end
             return false, ("%s is not established as %s"):format(T.tostring(a), T.tostring(b))
@@ -1354,7 +1355,7 @@ local function check(a: Type, b: Type): boolean, string?
         -- unproved and reads differently at the use.
         local constraint = (b as T.Constrained).predicate
         local into = (b as T.Constrained).base
-        if atag == "literal" and predicate.satisfiedByValue(constraint, (a as T.Literal).constant) == true then
+        if atag == "literal" and predicateValue.satisfiedByValue(constraint, (a as T.Literal).constant) == true then
             -- A proved value establishes the fixed-width fact as well: inside the
             -- base's own domain `wrap` is the identity, so a bound the value already
             -- satisfies is strictly the stronger claim. Without this a constrained

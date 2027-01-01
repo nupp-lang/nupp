@@ -3,8 +3,9 @@ import assert
 import nupp.serde.internal
 import nupp.serde.internal.document
 import nupp.serde.internal.documentcodec
+import nupp.util.internal.store
 
-local util = require("nupp.util.internal.store")
+local util = store
 
 --- Upgrades a saved entry from an older version to the current one.
 export interface Migration
@@ -42,8 +43,8 @@ end
 
 local interface Registered
     @readonly name: string
-    save: function(self, borrows store: util.Store): StoreEntry?
-    restore: function(self, store: util.Store, entry: StoreEntry): nil
+    save: function(self, borrows storeValue: util.Store): StoreEntry?
+    restore: function(self, storeValue: util.Store, entry: StoreEntry): nil
 end
 local record Selected<T is own.Copyable> is Registered
     @readonly name: string
@@ -53,8 +54,8 @@ local record Selected<T is own.Copyable> is Registered
     @readonly migration: Migration?
 end
 
-function Selected.save(self, borrows store: util.Store): StoreEntry?
-    local value = store:get(self.key)
+function Selected.save(self, borrows storeValue: util.Store): StoreEntry?
+    local value = storeValue:get(self.key)
     if value == nil then
         return nil
     end
@@ -62,7 +63,7 @@ function Selected.save(self, borrows store: util.Store): StoreEntry?
     return StoreEntry(name = self.name, version = self.version, value = documentcodec.fromBinding(self.binding, value))
 end
 
-function Selected.restore(self, store: util.Store, entry: StoreEntry): nil
+function Selected.restore(self, storeValue: util.Store, entry: StoreEntry): nil
     local value = entry.value
     assert(entry.version >= 1 and entry.version % 1 == 0, "invalid persisted key version")
     if entry.version ~= self.version then
@@ -74,7 +75,7 @@ function Selected.restore(self, store: util.Store, entry: StoreEntry): nil
     end
     local restored = documentcodec.into(self.binding, value)
     assert(restored ~= nil, "persisted key value cannot be nil")
-    store:set(self.key, restored)
+    storeValue:set(self.key, restored)
 end
 
 --- Saves and restores the entries of a [](types.Store) by name and
@@ -126,9 +127,9 @@ export interface StoreRegistry
     ---
     --- Entries are in registration order, each at its key's current version.
     --- A registered key the store holds no value under is left out.
-    --- @param store the store to read, which is borrowed
+    --- @param storeValue the store to read, which is borrowed
     --- @return the snapshot
-    save: function(self, borrows store: util.Store): StoreSnapshot
+    save: function(self, borrows storeValue: util.Store): StoreSnapshot
 
     --- Restores a snapshot's entries into a new store.
     ---
@@ -174,10 +175,10 @@ function Owned.register<T is own.Copyable>(
     self.ordered[#self.ordered + 1] = entry
 end
 
-function Owned.save(self, borrows store: util.Store): StoreSnapshot
+function Owned.save(self, borrows storeValue: util.Store): StoreSnapshot
     local entries: {StoreEntry} = {}
     for _, selected in ipairs(self.ordered) do
-        local entry = selected:save(store)
+        local entry = selected:save(storeValue)
         if entry ~= nil then
             entries[#entries + 1] = entry
         end

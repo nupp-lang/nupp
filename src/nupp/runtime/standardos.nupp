@@ -76,9 +76,10 @@ import io.internal.files.messages
 import io.internal.files.contracts
 import bytes.span.{Span}
 import nupp.internal.loading
+import io.internal.files.path
 
 -- Named by its whole path: the folder's own module is not loaded for it.
-const filesPath = require("io.internal.files.path")
+const filesPath = path
 
 -- Lua's own os table: the host's, or on the native core the library that
 -- publishes it as it initializes, which nothing may have required before this.
@@ -157,24 +158,24 @@ end
 --- Pass a string or `io.Path`. A populated directory requires
 --- `recursive = true`. Removing a symbolic link leaves its target intact.
 ---
---- @param path the path to remove
+--- @param pathValue the path to remove
 --- @param recursive whether to remove a directory's contents
 --- @return true on success, or nil on failure
 --- @return a failure reason, when unsuccessful
 --- @return the native error code, when supplied by the operating system
-export function remove(path: Path, recursive: boolean?): (boolean?, string?, number?)
+export function remove(pathValue: Path, recursive: boolean?): (boolean?, string?, number?)
     if recursive ~= nil and type(recursive) ~= "boolean" then
         error("bad argument #2 to 'remove' (recursive must be a boolean)", 2)
     end
     if rawget(_G, "__nuppBrowser") ~= nil or recursive == true then
-        local removed, reason = implementation("nupp.runtime.bindings.files").remove(path, recursive)
+        local removed, reason = implementation("nupp.runtime.bindings.files").remove(pathValue, recursive)
         if not removed then
             return nil, reason
         end
         return true
     end
 
-    return luaRemove(filename(path, 1, "remove"))
+    return luaRemove(filename(pathValue, 1, "remove"))
 end
 
 --- Renames a file or directory, replacing the destination when supported.
@@ -209,11 +210,11 @@ end
 --- A refused permission or another lookup failure is nil with an error rather
 --- than `false`, so a missing file is never confused with one that could not be
 --- checked.
---- @param path the path to test
+--- @param pathValue the path to test
 --- @return whether it resolves, or nil when the lookup failed
 --- @return the failure, when unsuccessful
-export function exists(path: Path): (boolean?, io.Error?)
-    return filesystem().exists(path)
+export function exists(pathValue: Path): (boolean?, io.Error?)
+    return filesystem().exists(pathValue)
 end
 
 --- Describes what a path refers to.
@@ -224,34 +225,34 @@ end
 --- local kind, size, modified, readonly, err = os.stat("nupp.lua")
 --- assert(kind == "file", err)
 --- ```
---- @param path the path to describe
+--- @param pathValue the path to describe
 --- @param nofollow whether to describe the link itself, false by default
 --- @return its kind, or nil on failure
 --- @return its byte size, zero for a directory
 --- @return its modification time in milliseconds since the Unix epoch
 --- @return whether the platform refuses writes to it
 --- @return the failure, when unsuccessful
-export function stat(path: Path, nofollow: boolean?): (FileKind?, integer?, number?, boolean?, io.Error?)
+export function stat(pathValue: Path, nofollow: boolean?): (FileKind?, integer?, number?, boolean?, io.Error?)
     if nofollow ~= nil and type(nofollow) ~= "boolean" then
         error("bad argument #2 to 'stat' (boolean expected)", 2)
     end
-    return filesystem().stat(path, nofollow)
+    return filesystem().stat(pathValue, nofollow)
 end
 
 --- Reads a symbolic link's target without resolving it.
---- @param path the link to read
+--- @param pathValue the link to read
 --- @return its target, or nil on failure
 --- @return the failure, when unsuccessful
-export function readlink(path: Path): (io.Path?, io.Error?)
-    return filesystem().readlink(path)
+export function readlink(pathValue: Path): (io.Path?, io.Error?)
+    return filesystem().readlink(pathValue)
 end
 
 --- Creates a directory and every missing parent. An existing directory succeeds.
---- @param path the directory to create
+--- @param pathValue the directory to create
 --- @return whether the directory exists afterward
 --- @return the failure, when unsuccessful
-export function mkdir(path: Path): (boolean, io.Error?)
-    return filesystem().mkdir(path)
+export function mkdir(pathValue: Path): (boolean, io.Error?)
+    return filesystem().mkdir(pathValue)
 end
 
 --- Iterates a directory's immediate children in the platform's order.
@@ -312,17 +313,17 @@ end
 ---
 --- The bytes go to a temporary beside the destination, which is then renamed over
 --- it. A failed write removes the temporary and leaves the destination as it was.
---- @param path the destination file
+--- @param pathValue the destination file
 --- @param bytes the byte string or view to write
 --- @return whether the file was replaced
 --- @return the failure, when unsuccessful
-export function writeatomic(path: Path, borrows bytes: string | Span<uint8>): (boolean, io.Error?)
+export function writeatomic(pathValue: Path, borrows bytes: string | Span<uint8>): (boolean, io.Error?)
     local write = filesystem().writeatomic as function(
-        path: Path,
+        pathValue: Path,
         borrows bytes: string | Span<uint8>
     ): (boolean, io.Error?)
 
-    return write(path, bytes)
+    return write(pathValue, bytes)
 end
 
 --- Creates a uniquely named empty file and returns its owner.
