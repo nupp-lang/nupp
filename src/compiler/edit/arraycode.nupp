@@ -7,7 +7,9 @@ import compiler.edit.native
 import compiler.edit.resumecode
 import compiler.edit.x64fields
 
-export const CAPTURE_LIMIT: integer = 64
+-- Nine words include the full digest range adapter. A byte offset
+-- within this payload still fits the x64 signed 8-bit displacement.
+export const CAPTURE_LIMIT: integer = 72
 
 const word = packedfields.word
 const words = packedfields.words

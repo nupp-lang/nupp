@@ -2743,7 +2743,15 @@ any earlier result before reusing the frame. The adapter adds 68 bytes
 on ARM64 and 67 bytes on x64.
 
 The [signed range probe](../../../../bench/first-edit/digestrange.nupp)
-compares complete digests for a full and a partial page against the
+compiles and runs the adapter writer for each target. The writer
+and its helpers comprise 16 functions occupying 5,032 bytes on ARM64
+and 5,203 bytes on x64. The probe checks every emitted byte against
+the [original encodings](../../../../tests/compiler/ir/digeststubs.nupp)
+and checks that the caller released its result exactly once. It links
+the returned bytes into the next executable. This tests the writer
+independently of the editor and linker closure.
+
+That executable compares complete digests for a full and a partial page against the
 existing CodeDirectory of a linked image. It also covers empty and
 unaligned ranges, negative starts, reversed ranges, and stops beyond
 the span. The native timings compare the range adapter with the same
@@ -3030,9 +3038,9 @@ runs both writers on each target. On the matching architecture it
 compares the result with the routine that just freed that result,
 excluding the patched call field.
 
-A probe can capture up to 64 bytes. It copies the payload only on an
+A probe can capture up to 72 bytes. It copies the payload only on an
 exact length match. A mismatch leaves the payload zeroed. The signed
-checks cover both outcomes at 63 and 64 bytes. On x64 the seven
+checks cover both outcomes at 63, 64, 71 and 72 bytes. On x64 the seven
 individual bytes at the end of a 63-byte copy require a near branch.
 A 64-byte copy uses whole words and still fits a short branch.
 
