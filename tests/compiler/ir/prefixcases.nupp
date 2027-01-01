@@ -3,7 +3,6 @@ import compiler.edit.arrayabi
 import compiler.edit.arrayruntime
 import compiler.edit.evaluator
 import compiler.edit.native
-import compiler.edit.seedpad
 import compiler.edit.storage
 import tests.compiler.ir.instructiongraphs
 import tests.compiler.ir.pushcases
@@ -31,7 +30,13 @@ export function expected(target: native.Target, count: integer): string
     assert(#words > 0 and #bytes_ > 0 and #release > 0)
     local jump = target == "arm64" and string.char(0, 0, 0, 0x14) or string.char(0xe9, 0, 0, 0, 0)
 
-    return seedpad.pad(words, 256) .. seedpad.pad(bytes_, 248) .. seedpad.pad(jump, 8) .. seedpad.pad(release, 512)
+    return words .. string.rep(
+        "\0",
+        256 - #words
+    ) .. bytes_ .. string.rep(
+        "\0",
+        248 - #bytes_
+    ) .. jump .. string.rep("\0", 8 - #jump) .. release .. string.rep("\0", 512 - #release)
 end
 
 local function unexpected(name: string, _: integer): integer

@@ -1,7 +1,6 @@
 import assert
 -- A source process returns its suspension buffer. The host saves only
 -- logical values, reopens the file and materializes the destination ABI.
-import compiler.edit.seedpad
 import compiler.edit.packedfields
 import compiler.edit.ir
 import compiler.edit.link
@@ -209,7 +208,7 @@ local function patched(base: Artifact, edited: Artifact, input: string, resume: 
     assert(exe.written > 0 and exe.written < #change.entries * macho.SLOT)
     for i, entry in ipairs(change.entries) do
         local at = exe.start + i * macho.SLOT
-        assert(exe.contents:sub(at + 1, at + macho.SLOT) == seedpad.pad(entry.code, macho.SLOT))
+        assert(exe.contents:sub(at + 1, at + macho.SLOT) == entry.code .. string.rep("\0", macho.SLOT - #entry.code))
     end
     print("patch", base.target, #change.changed, exe.written)
     local output = launch(path)

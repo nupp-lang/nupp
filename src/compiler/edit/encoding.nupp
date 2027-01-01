@@ -650,7 +650,7 @@ export function encode(
         patches[
             #patches + 1
         ] = {index = #parts + 1, to = to, order = order, invert = invert, callee = callee, call = callee ~= ""}
-        put(string.rep("\0", arm and 4 or (callee == "" and 2 or 5)))
+        put(native.branchSpace(arm, callee ~= ""))
         branches += 1
     end
 
