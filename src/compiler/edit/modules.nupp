@@ -308,7 +308,7 @@ export function stageEdit(
                 syntax = candidate.syntax
             else
                 local start = os.monotonic()
-                syntax = source.parseModule(text)
+                syntax = source.parseModule(text, old and old.syntax or nil)
                 result.parseMs += os.monotonic() - start
             end
             result.parsed[#result.parsed + 1] = path

@@ -36,6 +36,16 @@ export function open(root: string, target: native.Target, workers: integer, cach
     )
 end
 
+-- Start a separate build from the last published source units. Each
+-- editor can replace entries in its own maps. The next refresh still
+-- checks imports and rebuilds target-specific state in a new revision.
+export function fork(w: Workspace, target: native.Target, workers: integer, cache: store.Cache?): Workspace
+    local child = open(w.root, target, workers, cache)
+    child.files, child.units = table.clone(w.files), table.clone(w.units)
+
+    return child
+end
+
 export function close(w: Workspace): nil
     w.generation += 1
     w.visited = 0
