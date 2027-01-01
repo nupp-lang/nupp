@@ -1,0 +1,103 @@
+import bench.realmodules
+import compiler.edit.evaluator
+import compiler.edit.machobject
+import compiler.edit.native
+import compiler.edit.objectheader
+import compiler.edit.objectrows
+import compiler.edit.storage
+import tests.compiler.ir.instructiongraphs
+
+export const HEADER = "compiler.edit.objectheader"
+export const ROWS = "compiler.edit.objectrows"
+
+-- Freeze the two layouts used by the original writer. The text is
+-- 40 bytes, the entry starts at 8 and all three imports have callers.
+export function header(target: native.Target): {integer}
+    return {target == "arm64" and 1 or 0, 40, 3, 3, 33}
+end
+
+export function rows(): {integer}
+    return {40, 8, 3, 28, 3, 17, 1, 0, 2, 7, 16, 22}
+end
+
+export function expectedHeader(target: native.Target): string
+    local cpu = target == "arm64" and "cffaedfe0c00000100000000" or "cffaedfe0700000103000000"
+    return instructiongraphs.decode(
+        cpu
+        .. "0100000004000000180100000000000000000000190000009800000000000000"
+        .. "0000000000000000000000000000000000000000280000000000000038010000"
+        .. "000000002800000000000000070000000700000001000000000000005f5f7465"
+        .. "7874000000000000000000005f5f544558540000000000000000000000000000"
+        .. "0000000028000000000000003801000003000000600100000300000000040080"
+        .. "00000000000000000000000032000000180000000100000000000d0000000d00"
+        .. "0000000002000000180000007801000004000000b8010000210000000b000000"
+        .. "5000000000000000000000000000000001000000010000000300000000000000"
+        .. "0000000000000000000000000000000000000000000000000000000000000000"
+        .. "000000000000000000000000"
+    )
+end
+
+export function expectedRows(): string
+    return instructiongraphs.decode(
+        "1c0000000300002d110000000100002d000000000200002d010000000f010000"
+        .. "0800000000000000070000000100000000000000000000001000000001000000"
+        .. "000000000000000016000000010000000000000000000000"
+    )
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function check(root: string, values: {integer}, expected: string, invalid: {{integer}}): nil
+    local graphs = instructiongraphs.lower(root, realmodules.capture(root))
+    local graph = assert(graphs[root .. ".encode"])
+    local output, site = evaluator.evaluateArray(graph, 0, 0, unexpected, {values}, graphs)
+    assert(site == 0 and storage.pack(output) == expected)
+    for _, input in ipairs(invalid) do
+        local empty, failure = evaluator.evaluateArray(graph, 0, 0, unexpected, {input}, graphs)
+        assert(failure > 0 and #empty == 0)
+    end
+end
+
+local function verify(target: native.Target): nil
+    local layout = header(target)
+    local fields = expectedHeader(target)
+    assert(objectheader.encode(layout) == fields)
+    check(HEADER, layout, fields, {
+        {},
+        {2, 40, 3, 3, 33},
+        {0, 0, 0, 0, 7},
+        {1, 0xffffffff, 0, 0, 7},
+        {1, 1, 0, 0x1000000, 7}
+    })
+    local imports = {"_realloc", "_free", "_CC_SHA256"}
+    local calls: {machobject.Call} = {{at = 28, symbol = 3}, {at = 17, symbol = 1}, {at = 0, symbol = 2}}
+    local text = string.rep("a", 40)
+    local names = "\0_main\0_realloc\0_free\0_CC_SHA256\0"
+    local object = machobject.write(target == "arm64", text, 8, imports, calls)
+    assert(object == fields .. text .. expectedRows() .. names)
+    local leaf = machobject.write(target == "arm64", "ABCD", 0, {}, {})
+    assert(
+        #leaf == 339
+        and leaf:sub(313) == "ABCD" .. instructiongraphs.decode("010000000f0100000000000000000000") .. "\0_main\0"
+    )
+end
+
+export function adoption(): nil
+    verify("arm64")
+    verify("x86_64")
+    assert(objectrows.encode(rows()) == expectedRows())
+    check(ROWS, rows(), expectedRows(), {
+        {},
+        {40, 40, 0},
+        {40, 0, 1},
+        {40, 0, 0, 1},
+        {40, 0, 1, 37, 1, 7},
+        {40, 0, 1, 0, 0, 7},
+        {40, 0, 1, 0, 2, 7},
+        {40, 0, 1, 0, 1, 0, 1, 7},
+        {40, 0, 1, 0, 1, 4, 1, 7},
+        {40, 0, 1, 6}
+    })
+end
