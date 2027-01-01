@@ -37,14 +37,42 @@ export function descriptor(arm: boolean, slot: integer, borrowed: boolean, reg: 
     return address(arm, slot, reg)
 end
 
-export function init(target: native.Target, slot: integer, length: integer, growing: boolean): string
+export function init(target: native.Target, slot: integer, length: integer, growing: boolean, escapes: boolean?): string
     local arm = target == "arm64"
     local temp = scratch(arm)
     local code = native.load(target, temp, length) .. stack(arm, slot + arrayabi.LENGTH, temp, false)
     if growing then
         code ..= stack(arm, slot + arrayabi.CAPACITY, temp, false)
-        code ..= address(arm, slot + arrayabi.WORDS, temp)
+        -- An escaping empty array must never publish a stack address.
+        if escapes then
+            assert(length == 0)
+        else
+            code ..= address(arm, slot + arrayabi.WORDS, temp)
+        end
         code ..= stack(arm, slot + arrayabi.DATA, temp, false)
+    end
+
+    return code
+end
+
+-- The task frame belongs to the caller. Only a successful return
+-- moves ownership. Clearing the local flag leaves failure cleanup intact.
+export function result(target: native.Target, dest: integer, slot: integer?): string
+    local arm = target == "arm64"
+    local temp = scratch(arm)
+    local zero = native.load(target, temp, 0)
+    local code = slot and "" or zero
+    for i = 0, arrayabi.WORDS - 1 do
+        if slot then
+            code ..= stack(arm, slot + i, temp, true)
+        end
+        local wordIndex = dest + i
+        assert(wordIndex < 16)
+        code ..= arm and word(0xf9000040 | armfields.scaled(wordIndex, temp))
+            or byte(x64fields.rex(temp, 2), 0x89, 0x40 | modrm(temp, 2), wordIndex * 8)
+    end
+    if slot then
+        code ..= zero .. stack(arm, slot + arrayabi.HEAP, temp, false)
     end
 
     return code

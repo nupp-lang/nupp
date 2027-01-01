@@ -19,6 +19,8 @@ const HEADER = 6
 -- Synchronous pair functions never suspend. Their second result can
 -- reuse the first saved-value slot without growing the caller's frame.
 export const SECOND: integer = HEADER
+-- Only a synchronous array return publishes this four-word descriptor.
+export const ARRAY_RESULT: integer = HEADER + 1
 export const BYTES: integer = 8 * (HEADER + flow.MAX_VALUES + flow.MAX_FIELDS)
 local type Patch = {
     at: integer,

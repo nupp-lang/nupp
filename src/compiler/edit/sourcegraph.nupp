@@ -62,6 +62,7 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
         byteMask = d.byteMask,
         boolMask = d.boolMask,
         optionalResult = d.optionalResult,
+        arrayResult = d.arrayResult,
         pairResult = d.pairResult,
         span = d.span,
         body = b,
@@ -522,6 +523,25 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     end
 
     local function finishWith(s: Scope, e: infix.Expression?, second: tokens.Token?): nil
+        local result = d.arrayResult
+        if result then
+            local name = e and not e.left.index and not e.left.widenByte and source.arrayName(e)
+            local owner = name and s.arrays[name]
+            if not owner or borrowed[owner] or arrays[owner] ~= 0 or second then
+                tokens.reject(d.source, at, "expected an initially empty local array by name")
+            end
+            if (byteArrays[owner] == true) ~= (result == "u8") then
+                tokens.reject(d.source, at, "expected an owned Array<" .. result .. "> result")
+            end
+            if g.resultOwner and g.resultOwner ~= owner then
+                tokens.reject(d.source, at, "all returns must transfer the same array owner")
+            end
+            g.resultOwner = owner
+            growing[owner] = true
+            local length = arrayOp(flow.LENGTH, owner, -1, -1, at)
+            emit(ir.RETURN, length, 0, "", at)
+            return
+        end
         assert((second ~= nil) == (d.pairResult == true))
         local tag = d.optionalResult and ir.PRESENT or 0
         local first: integer
@@ -708,9 +728,6 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     if next(borrowed) ~= nil then
         g.arrayParams = borrowed
     end
-    if next(growing) ~= nil then
-        g.growing = growing
-    end
 
     local function finishBody(id: integer): nil
         local ret = d.body[id]
@@ -745,6 +762,9 @@ export function lower(d: source.Declaration, leaves: ir.Signatures?): control.Gr
     end
 
     finishBody(1)
+    if next(growing) ~= nil then
+        g.growing = growing
+    end
 
     -- Define each exact integer once in the entry block. It dominates
     -- every use, even when the first mention was in a conditional arm.

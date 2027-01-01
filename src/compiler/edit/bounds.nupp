@@ -428,6 +428,8 @@ export function reduce(g: control.Graph, facts: Facts): control.Graph
         arrays = g.arrays,
         arrayParams = g.arrayParams,
         growing = g.growing,
+        resultOwner = g.resultOwner,
+        arrayResult = g.arrayResult,
         safe = safe,
         accesses = accesses
     }

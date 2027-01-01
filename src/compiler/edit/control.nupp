@@ -48,6 +48,8 @@ export type Graph = {
     span: boolean?,
     arrays: {integer}?,
     arrayParams: {[integer]: integer}?,
+    arrayResult: string?,
+    resultOwner: integer?,
     growing: {[integer]: boolean}?,
     safe: {[integer]: boolean}?,
     accesses: {[integer]: refinement.Proof}?,
@@ -280,7 +282,16 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local filled: {integer} = {}
     local defined = valueset.empty()
     local cursor: integer, edge: integer = 0, 0
-    local calls = false
+    local resultOwner = g.resultOwner
+    assert((resultOwner ~= nil) == (g.arrayResult ~= nil))
+    if resultOwner then
+        assert(g.arrayResult == "u8" or g.arrayResult == "i64")
+        assert(not g.waits and not g.pairResult and not g.optionalResult)
+        assert(not paramsByOwner[resultOwner] and growing[resultOwner] and arrays[resultOwner] == 0)
+        assert((byteArrays[resultOwner] == true) == (g.arrayResult == "u8"))
+    end
+    -- Even an empty result goes through the guarded cleanup call.
+    local calls = resultOwner ~= nil
     local waits = g.waits or {}
     local seen: {[integer]: boolean} = {}
     local count: integer = 0
@@ -540,6 +551,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.x)
                 produces = false
             elseif k == ir.RETURN then
+                if resultOwner then
+                    local length = b.operations[cursor - 1]
+                    assert(j >= 2 and length.kind == flow.LENGTH and length.result == op.x)
+                    assert(b.numbers[cursor - 1] == resultOwner)
+                end
                 assert(not g.pairResult or (j >= 2 and b.operations[cursor - 1].kind == flow.SECOND))
                 use(op.x)
                 if g.optionalResult then
@@ -592,7 +608,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     end
     assert(allocated == #arrays)
     for owner, dynamic in pairs(growing) do
-        assert(dynamic and pushed[owner] and not paramsByOwner[owner])
+        assert(dynamic and (pushed[owner] or owner == resultOwner) and not paramsByOwner[owner])
     end
     for owner, capacity in ipairs(arrays) do
         assert(filled[owner] == capacity)
@@ -647,7 +663,8 @@ local function interpret(
     helpers: {[string]: Graph}?,
     z: integer?,
     w: integer?,
-    children: {[integer]: {[integer]: {integer}}}?
+    children: {[integer]: {[integer]: {integer}}}?,
+    published: {{integer}}?
 ): (integer, integer, boolean, integer)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
@@ -855,6 +872,10 @@ local function interpret(
             elseif k == flow.SECOND then
                 second = values[op.x + 1]
             elseif k == ir.RETURN then
+                if g.resultOwner then
+                    local result = assert(published)
+                    result[1] = assert(arrays[g.resultOwner])
+                end
                 return values[op.x + 1], 0, op.y ~= ir.ABSENT, second
             else
                 local e = op.y + ((k == JUMP or take) and 1 or 2)
@@ -883,9 +904,29 @@ export function evaluate(
     w: integer?,
     children: {[integer]: {[integer]: {integer}}}?
 ): (integer, integer)
-    assert(not g.optionalResult and not g.pairResult)
+    assert(not g.arrayResult and not g.optionalResult and not g.pairResult)
     local value, site = interpret(g, x, y, leaf, arguments, helpers, z, w, children)
     return value, site
+end
+
+export function evaluateArray(
+    g: Graph,
+    x: integer,
+    y: integer,
+    leaf: function(string, integer): integer,
+    arguments: {{integer}}?,
+    helpers: {[string]: Graph}?
+): ({integer}, integer)
+    assert(g.arrayResult and g.resultOwner)
+    local published: {{integer}} = {}
+    local length, site = interpret(g, x, y, leaf, arguments, helpers, nil, nil, nil, published)
+    if site ~= 0 then
+        assert(#published == 0)
+        return {}, site
+    end
+    assert(#published == 1 and #published[1] == length)
+
+    return published[1], 0
 end
 
 export function evaluateOptional(

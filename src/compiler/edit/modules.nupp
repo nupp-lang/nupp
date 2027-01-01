@@ -711,6 +711,7 @@ local function sameOutline(old: Unit, text: string, syntax: source.Module): bool
             or before.boolMask ~= d.boolMask
             or before.boolResult ~= d.boolResult
             or before.optionalResult ~= d.optionalResult
+            or before.arrayResult ~= d.arrayResult
             or before.pairResult ~= d.pairResult
             or before.textInput ~= d.textInput
             or before.textResult ~= d.textResult

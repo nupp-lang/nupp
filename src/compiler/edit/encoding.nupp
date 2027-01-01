@@ -249,7 +249,7 @@ local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instr
     elseif ins.kind == flow.LENGTH then
         return arraycode.length(arm, slot, fromArgument, register(arm, step.dst))
     elseif ins.kind == flow.LIST then
-        return arraycode.init(f.target, slot, assert(f.graph.arrays)[ins.owner], owns)
+        return arraycode.init(f.target, slot, assert(f.graph.arrays)[ins.owner], owns, f.graph.resultOwner == ins.owner)
     elseif ins.kind == flow.CLEAR then
         return arraycode.clear(f.target, slot, fromArgument)
     end
@@ -486,6 +486,10 @@ export function encode(
         put(stack(arm, p.words, 2, false))
     end
     put(arraycode.zeroHeap(f.target, p.arrays, p.owned))
+    local resultOwner = f.graph.resultOwner
+    if resultOwner then
+        put(arraycode.result(f.target, frame.ARRAY_RESULT))
+    end
     local runtime = false
     local distances: {integer}, seen: {[integer]: boolean} = {}, {}
     local writer: resumecode.Writer? = nil
@@ -575,6 +579,9 @@ export function encode(
                     or byte(rex(reg, 2), read and 0x8b or 0x89, 0x40 | modrm(reg, 2), slot * 8)
                 )
             elseif ins.kind == ir.RETURN then
+                if resultOwner then
+                    put(arraycode.result(f.target, frame.ARRAY_RESULT, p.arrays[resultOwner]))
+                end
                 presence(ins.returnTag == ir.PRESENT)
                 put(native.load(f.target, arm and 1 or 6, task.DONE))
                 if id < #f.blocks or #split > 0 or writer or #distances > 0 or #failures > 0 then

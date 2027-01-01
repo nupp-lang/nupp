@@ -67,6 +67,7 @@ export type Declaration = {
     recordFields: {[string]: RecordField}?,
     byteSpan: boolean?,
     optionalResult: boolean?,
+    arrayResult: string?,
     pairResult: boolean?,
     textInput: boolean?,
     textResult: boolean?,
@@ -601,7 +602,9 @@ export function requireScalarGraph(d: Declaration): nil
         reject(d.source, d.first, "expected a synchronous scalar graph with i64 results")
     end
     for _, a in ipairs(d.actions) do
-        if not SCALAR_ACTIONS[a.kind] or a.span then
+        local arrayAction = d.arrayResult
+            and (a.kind == "list" or a.kind == "push" or a.kind == "clear" or a.kind == "alias")
+        if (not SCALAR_ACTIONS[a.kind] and not arrayAction) or a.span then
             reject(d.source, a.key.at, "expected a scalar statement in this graph")
         end
         if d.pairResult and a.kind == "return" and not a.args[1] then
@@ -829,10 +832,18 @@ export function parseModule(text: string): Module
         local booleanResult = not pairResult and take(c, "boolean")
         local textResult = not pairResult and not booleanResult and take(c, "string")
         local resultType: tokens.Token? = nil
+        local arrayResult: string? = nil
         if not pairResult and not booleanResult and not textResult and not take(c, "i64") then
-            resultType = typesyntax.namedType(c)
+            if c.token.text == "Array" then
+                arrayResult = tokens.arrayType(c) and "u8" or "i64"
+            else
+                resultType = typesyntax.namedType(c)
+            end
         end
         local optionalResult = optionalPair or not pairResult and not booleanResult and take(c, "?")
+        if arrayResult and (optionalResult or generic or suspended or textInput or boolMask ~= 0) then
+            reject(text, fn.at, "expected a synchronous owned Array result")
+        end
         if byteSpan then
             -- With a destination, the only further parameter can be i64.
             local destination = #params >= 2 and arrayMask == 2 and byteMask == 2
@@ -912,6 +923,7 @@ export function parseModule(text: string): Module
             or byteSpan ~= nil
             or byteMask ~= 0
             or pairResult
+            or arrayResult ~= nil
             or arrayMask ~= 0 and not forwarding
             or wide and (#actions > 0 or suspended)
         if structured or noraise or #actions > 0 then
@@ -937,6 +949,7 @@ export function parseModule(text: string): Module
             textResult = textResult or nil,
             byteSpan = byteSpan and true or nil,
             optionalResult = optionalResult or nil,
+            arrayResult = arrayResult,
             pairResult = pairResult or nil,
             parameterTypes = parameterTypes,
             resultType = resultType,

@@ -26,6 +26,7 @@ export type Entry = {
     recordScalars: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
     optionalResult: boolean?,
+    arrayResult: string?,
     arrayMask: integer?,
     byteMask: integer?,
     growth: boolean?,
@@ -46,6 +47,7 @@ local type Index = {
     slots: native.Slots,
     masks: {[string]: integer},
     nonIntegerResults: {[string]: boolean},
+    arrayResults: {[string]: string},
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
     growthCount: integer
@@ -144,7 +146,7 @@ local function summary(
     if d.generic then
         tokens.reject(d.source, d.first, "expected a concrete specialization")
     end
-    local growth = false
+    local growth = d.arrayResult ~= nil
     local flags = (d.structured or #d.actions > 0) and FRAMED or 0
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
@@ -274,6 +276,9 @@ local function identity(
     }
     if d.pairResult then
         parts[#parts + 1] = "paired-i64-v1"
+    end
+    if d.arrayResult then
+        parts[#parts + 1] = "owned-array-v1:" .. d.arrayResult
     end
     if d.textResult then
         parts[#parts + 1] = d.optionalResult and "optional-utf8-v1" or "static-utf8-v1"
@@ -535,6 +540,7 @@ local function newIndex(): Index
         slots = {},
         masks = {},
         nonIntegerResults = {},
+        arrayResults = {},
         aggregates = {},
         safeCalls = {},
         growthCount = 0
@@ -543,7 +549,14 @@ end
 
 -- Scalar forwarding has no nominal argument information. Even a
 -- single-field struct cannot accept a caller passing a bare integer.
+local function checkArrayCall(index: Index, text: string, target: tokens.Token): nil
+    if index.arrayResults[target.text] then
+        tokens.reject(text, target.at, "calls returning owned arrays are unsupported")
+    end
+end
+
 local function scalarCall(index: Index, text: string, target: tokens.Token): nil
+    checkArrayCall(index, text, target)
     if index.aggregates[target.text] then
         tokens.reject(text, target.at, "cannot pass scalar arguments to " .. target.text)
     end
@@ -634,6 +647,7 @@ local function compileBodies(
             and (
                 index.nonIntegerResults[d.name] ~= (d.boolResult or d.optionalResult or d.textResult or d.pairResult)
                 or revision.entries[i].optionalResult ~= d.optionalResult
+                or revision.entries[i].arrayResult ~= d.arrayResult
                 or index.aggregates[d.name] ~= (d.structInputs or d.textInput or d.byteSpan or d.recordWidths and true)
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
@@ -650,13 +664,20 @@ local function compileBodies(
         end
         for _, action in ipairs(d.actions) do
             local called = action.callee
-            if called and not action.unpack and not action.scan and not action.byteView then
-                scalarCall(index, d.source, called)
+            if called then
+                if action.unpack or action.scan or action.byteView then
+                    checkArrayCall(index, d.source, called)
+                else
+                    scalarCall(index, d.source, called)
+                end
             end
         end
         local flags, growth = summary(d, effects, known, masks)
         if not reuse then
             masks[d.name] = parameterMask(d)
+            if d.arrayResult then
+                index.arrayResults[d.name] = d.arrayResult
+            end
             if d.structInputs or d.textInput or d.byteSpan or d.recordWidths then
                 index.aggregates[d.name] = true
             end
@@ -745,6 +766,7 @@ local function compileBodies(
             recordScalars = d.recordScalars,
             recordKeys = d.recordKeys,
             optionalResult = d.optionalResult,
+            arrayResult = d.arrayResult,
             boolMask = d.boolMask
         }
     end
