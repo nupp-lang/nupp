@@ -1280,6 +1280,13 @@ local function requiredmodules(root: any, source: string, follow: boolean): ({st
     return found, dynamic
 end
 
+-- Whether a source binds `ffi` as it starts. The core has no such module, so a
+-- program that carries the source does not link. One that asks for it under a
+-- `pcall` has another way to go and is not counted.
+local function startswithffi(source: string): boolean
+    return ("\n" .. source):find("\nimport%s+ffi%s*\n") ~= nil
+end
+
 -- Whether optional discovery can carry a library module. Known unavailable
 -- VM hosts and the versioned native loader make a provider nonportable, even
 -- when its loader has source. Mandatory checked dependencies bypass this
@@ -1315,7 +1322,7 @@ local function portable(root: string, library: string, seen: {[string]: boolean}
     local function carried(): boolean
         local source = read(root .. "/" .. library .. (library:sub(-4) == ".lua" and "" or ".nupp"))
         local parsed = parser.parse(source, root .. "/" .. library)
-        if #parsed.errors > 0 then
+        if #parsed.errors > 0 or startswithffi(source) then
             return false
         end
         local backend = native.backend(libraryName(root, library))
@@ -1377,6 +1384,9 @@ local function rejected(root: string, library: string): string
             local _, breaks = source:sub(1, problem.span.offset):gsub("\n", "")
 
             return ("%s does not parse: line %d: %s"):format(declared, breaks + 1, problem.message)
+        end
+        if startswithffi(source) then
+            return ("%s needs ffi, which the core does not answer"):format(declared)
         end
         local needed: {string} = {}
         local backend = native.backend(declared)

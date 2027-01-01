@@ -118,7 +118,8 @@ end
 
 --- Builds the project at `directory` as a core binary with `arguments`, with
 --- the fixture registry `fixture` names when one does. Answers the decoded
---- `--json` report, whether the build succeeded, and its standard error.
+--- `--json` report, whether the build succeeded, and its standard error, or the
+--- report's own text where a failed build printed nothing.
 export function build(directory: any, arguments: any, fixture: any): ...any
     local incli = loader("tests.helpers.incli")
     local argv = incli.words("build --json " .. (arguments or ""))
@@ -128,8 +129,13 @@ export function build(directory: any, arguments: any, fixture: any): ...any
         descriptors = true
     })
     local decoded = text ~= "" and json.decode(text) or {ok = false, diagnostics = {}}
+    local built = status == 0 and decoded.ok == true
+    if not built and errors == "" then
+        -- A `--json` build reports why it failed there and prints nothing.
+        errors = ("status %s: %s"):format(tostring(status), text)
+    end
 
-    return decoded, status == 0 and decoded.ok == true, errors
+    return decoded, built, errors
 end
 
 -- Every file of a package generation, by its path under the generation.

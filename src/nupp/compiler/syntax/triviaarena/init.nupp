@@ -48,8 +48,9 @@ end
 -- The name is a parameter so closure discovery treats the require as computed, the way
 -- `nupp.compiler.project.env` reaches its own host services. Concatenating two literals
 -- at the call read as computed only until something folded them back into one: the
--- generated Lua then said `require("nupp.compiler.syntax.triviaarena.ffi")` outright,
--- changing the embedded compiler's source closure.
+-- generated Lua then named the FFI arena outright, changing the embedded compiler's
+-- source closure. A build step that reads this file as text looks for such names too, so
+-- it is not spelled here.
 local function load(name: string): Provider
     return require("nupp.compiler.syntax.triviaarena." .. name) as Provider
 end

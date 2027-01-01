@@ -4372,16 +4372,29 @@ local function unexecutableIntrinsics(p: any): {string}
     return names
 end
 
+-- The first unresolved references with the module and line each stands in, and
+-- how many more there are.
+local function unresolvedReferences(p: any): string
+    local shown: {string} = {}
+    for index = 1, math.min(#p.unresolved, 5) do
+        local reference = p.unresolved[index]
+        local token = reference.token
+        shown[index] = ("%s (%s:%s)"):format(
+            reference.location,
+            tostring(p.owners[reference.owner + 1].scope.path),
+            tostring(token and token.line)
+        )
+    end
+
+    return table.concat(shown, ", ") .. " and " .. tostring(#p.unresolved - #shown) .. " more"
+end
+
 -- What a catalog must establish before any of its owners lowers: no
 -- unresolved reference, no unbound external and only executable intrinsics.
 export function admit(p: any): nil
     verify(p)
     if #p.unresolved > 0 then
-        local first = p.unresolved[1]
-        need(
-            false,
-            "unresolved executable reference " .. first.location .. " and " .. tostring(#p.unresolved - 1) .. " more"
-        )
+        need(false, "unresolved executable reference " .. unresolvedReferences(p))
     end
     local externals = unboundExternals(p)
     need(#externals == 0, "external execution bindings are not established: " .. table.concat(externals, ", "))
