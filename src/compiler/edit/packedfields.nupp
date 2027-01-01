@@ -12,8 +12,8 @@ end
 
 export function wide(n: integer): string
     local output: {integer} = {}
-    local _ = fieldwriter.append(output, n)
-    local _ = fieldwriter.append(output, n >> 32)
+    local _low = fieldwriter.append(output, n)
+    local _high = fieldwriter.append(output, n >> 32)
     return bytes(output)
 end
 
