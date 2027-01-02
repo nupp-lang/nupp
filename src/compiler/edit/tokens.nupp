@@ -448,18 +448,18 @@ export function readImports(c: Cursor, known: {[string]: boolean}, prior: {Impor
         bound[key], known[key] = path, true
     end
 
-    for i = 1, #rows, 3 do
+    for i = 1, #rows do
         local role = rows[i]
         if role == importrows.ROOT or role == importrows.PART then
             local segment = name(c)
             parts[#parts + 1] = segment.text
-            if rows[i + 3] ~= importrows.DOT or rows[i + 6] == importrows.OPEN then
+            if rows[i + 1] ~= importrows.DOT or rows[i + 2] == importrows.OPEN then
                 local path = table.concat(parts, ".")
                 if builtin(path) then
                     reject(c.source, segment.at, "delete the import of built-in library " .. path)
                 end
                 local types: {Token}? = nil
-                if rows[i + 3] == importrows.DOT then
+                if rows[i + 1] == importrows.DOT then
                     types = {}
                 else
                     bind(segment, path, table.concat(parts, ".", 1, #parts - 1))

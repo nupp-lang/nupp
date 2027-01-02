@@ -1,0 +1,40 @@
+-- Generated from docs/grammar.abnf by scripts/grammar/generate.nupp.
+import compiler.edit.tokenrows
+
+const COMPOUND = {
+    [15420] = true,
+    [15934] = true,
+    [15421] = true,
+    [15933] = true,
+    [15677] = true,
+    [32317] = true,
+    [11069] = true,
+    [11581] = true
+}
+
+-- Zero delegates a special token to the diagnostic and literal reader.
+export function scan(text: string, at: integer): (integer, integer, integer)
+    local pos = at + 1
+    local lead = text:byte(pos)
+    if lead and (lead == 32 or lead >= 9 and lead <= 13) then
+        pos = text:find("[^ \t\r\n\v\f]", pos + 1) or #text + 1
+        lead = text:byte(pos)
+    end
+    if not lead then
+        return tokenrows.EOF, #text, #text
+    end
+    local first = pos - 1
+    if lead >= 65 and lead <= 90 or lead >= 97 and lead <= 122 or lead == 95 then
+        local stop = text:find("[^0-9A-Z_a-z]", pos + 1)
+        return tokenrows.WORD, first, stop and stop - 1 or #text
+    end
+    local nextByte = text:byte(pos + 1) or 0
+    if lead == 34 or lead == 45 and nextByte == 45 or lead == 48 and (nextByte | 32) == 120 then
+        return 0, first, first
+    elseif lead >= 48 and lead <= 57 then
+        local stop = text:find("[^0-9]", pos + 1)
+        return tokenrows.NUMBER, first, stop and stop - 1 or #text
+    end
+
+    return tokenrows.PUNCTUATION, first, COMPOUND[lead * 256 + nextByte] and pos + 1 or pos
+end

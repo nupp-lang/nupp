@@ -283,8 +283,11 @@ export function empty(s: string): i64? return data.empty[s] end]]
 
     local w = workspace.open("app", "arm64", 1)
     local baseline = assert(workspace.refresh(w, files))
+    local before = assert(w.units.app).declarations
     local changedData = MAP_DATA:gsub("= 7", "= 8")
     local changed = assert(workspace.edit(w, "data", changedData))
+    local bound = assert(w.units.app).declarations
+    assert(before[1] ~= bound[1] and before[2] == bound[2])
     assert(table.concat(changed.checked, ",") == "app.get")
     assert(changed.entries[1].key ~= baseline.entries[1].key and changed.entries[1].code ~= baseline.entries[1].code)
     assert(changed.entries[2].key == baseline.entries[2].key and changed.entries[2].code == baseline.entries[2].code)

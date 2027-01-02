@@ -1,0 +1,325 @@
+-- A parser is a closed graph of functions. Its input, choice points and
+-- captures belong to the caller, so a parser can serve many documents.
+import grammar.abnf
+import grammar.analysis
+
+export record Buffer
+    words: {integer}
+    scratch: {integer}
+    limit: integer
+    space: integer
+    text: string = ""
+    pos: integer = 1
+    stop: integer = 1
+    count: integer = 0
+    top: integer = 0
+    frame: integer = 0
+    choice: integer = 0
+    far: integer = 1
+end
+
+local type Step = function(Buffer): integer
+export type Code = {Step}
+
+export function buffer(events: integer, scratch: integer): Buffer
+    assert(events >= 0 and scratch >= 0 and events <= math.maxinteger // 3)
+    local words: {integer}, stack: {integer} = {}, {}
+    for i = 1, events * 3 do
+        words[i] = 0
+    end
+    for i = 1, scratch do
+        stack[i] = 0
+    end
+
+    return Buffer(words = words, scratch = stack, limit = events, space = scratch)
+end
+
+-- A call frame holds the caller, the return address and the start offset.
+-- An alternative keeps that chain alive until the alternative is exhausted.
+local function call(target: integer, after: integer): Step
+    return function(s: Buffer): integer
+        local a, top = s.scratch, s.top
+        if s.space >= 0 and top + 3 > s.space then
+            return -2
+        end
+        a[top + 1], a[top + 2], a[top + 3] = s.frame, after, s.pos
+        s.frame, s.top = top + 1, top + 3
+
+        return target
+    end
+end
+
+local function finish(opcode: integer?): Step
+    return function(s: Buffer): integer
+        local a, f = s.scratch, s.frame
+        if opcode then
+            if s.count == s.limit then
+                return -3
+            end
+            local i, start = s.count * 3, a[f + 2]
+            local w = s.words
+            w[i + 1], w[i + 2], w[i + 3] = opcode, start, s.pos - start
+            s.count += 1
+        end
+        if f > s.choice then
+            s.top = f - 1
+        end
+        s.frame = a[f]
+
+        return a[f + 1]
+    end
+end
+
+local function split(first: integer, other: integer, left: analysis.First, right: analysis.First?): Step
+    return function(s: Buffer): integer
+        local b = s.pos < s.stop and s.text:byte(s.pos) or -1
+        if not left.empty and not left.bytes[b] then
+            return other
+        end
+        if right and not right.empty and not right.bytes[b] then
+            return first
+        end
+        local a, top = s.scratch, s.top
+        if s.space >= 0 and top + 5 > s.space then
+            return -2
+        end
+        a[top + 1], a[top + 2], a[top + 3] = s.choice, s.frame, other
+        a[top + 4], a[top + 5] = s.pos, s.count
+        s.top, s.choice = top + 5, top + 1
+
+        return first
+    end
+end
+
+-- Input is UTF-8. Positions in the output stay byte offsets.
+local function interval(lo: integer, hi: integer, after: integer): Step
+    return function(s: Buffer): integer
+        local at = s.pos
+        if at >= s.stop then
+            return 0
+        end
+        local b = assert(s.text:byte(at))
+        if b < 128 then
+            if b < lo or b > hi then
+                return 0
+            end
+            s.pos = at + 1
+            return after
+        end
+        if b < 194 or b > 244 or hi < 128 then
+            return 0
+        end
+        local size: integer = b < 224 and 2 or b < 240 and 3 or 4
+        if at + size > s.stop then
+            return 0
+        end
+        local point = b & (127 >> size)
+        for i = at + 1, at + size - 1 do
+            local nextByte = assert(s.text:byte(i))
+            if nextByte & 192 ~= 128 then
+                return 0
+            end
+            point = point * 64 + (nextByte & 63)
+        end
+        if point < lo
+            or point > hi
+            or point >= 55296 and point <= 57343
+            or size == 3 and point < 2048
+            or size == 4 and point < 65536
+        then
+            return 0
+        end
+        s.pos = at + size
+
+        return after
+    end
+end
+
+-- A thread stops at -1 only after its root consumes the entire slice.
+-- Failure restores both the pending calls and the last published event.
+export function run(
+    code: Code,
+    entry: integer,
+    text: string,
+    start: integer,
+    stop: integer,
+    s: Buffer,
+    budget: integer
+): (integer?, string?, integer)
+    s.pos, s.stop, s.text, s.far = start, stop, text, start
+    s.top, s.frame, s.choice, s.count = 0, 0, 0, 0
+    local pc = entry
+    while budget > 0 do
+        budget -= 1
+        pc = code[pc](s)
+        if pc <= 0 then
+            if pc == -1 and s.pos == stop then
+                return s.count, nil, s.pos
+            end
+            if s.pos > s.far then
+                s.far = s.pos
+            end
+            local a, c = s.scratch, s.choice
+            if pc < -1 or c == 0 then
+                s.count = 0
+                return nil, pc == -2 and "scratch full" or pc == -3 and "tape full" or "syntax", s.far
+            end
+            s.choice, s.frame, pc = a[c], a[c + 1], a[c + 2]
+            s.pos, s.count, s.top = a[c + 3], a[c + 4], c - 1
+        end
+    end
+    s.count = 0
+
+    return nil, "work limit", s.far
+end
+
+local function fail(s: Buffer): integer
+    return 0
+end
+
+-- Compile from a continuation back to its entry. A rule's address is
+-- reserved before its body so recursive references are ordinary calls.
+export function compile(rules: abnf.Rules, root: string, emit: {[string]: integer}): (Code, integer)
+    local starts = analysis.analyze(rules, root, emit)
+    local code: Code = {}
+    local addresses: {[string]: integer} = {}
+
+    local function add(step: Step): integer
+        assert(#code < 100000, "grammar too large")
+        code[#code + 1] = step
+        return #code
+    end
+
+    local lower: function(abnf.Node, integer): integer
+
+    local function rule(name: string): integer
+        local known = addresses[name]
+        if known then
+            return known
+        end
+        local pc = add(fail)
+        addresses[name] = pc
+        local start = lower(assert(rules[name], "undefined rule " .. name), add(finish(emit[name])))
+        code[pc] = code[start]
+
+        return pc
+    end
+
+    local size: integer = 0
+    lower = function(n: abnf.Node, after: integer): integer
+        size += 1
+        assert(size <= 100000, "grammar expansion exceeds budget")
+        local leading = assert(starts[n])
+        if leading.single then
+            local accepted = leading.bytes
+            return add(function(s: Buffer): integer
+                if s.pos >= s.stop or not accepted[assert(s.text:byte(s.pos))] then
+                    return 0
+                end
+                s.pos += 1
+
+                return after
+            end)
+        elseif n.kind == "ref" then
+            return add(call(rule(assert(n.name)), after))
+        elseif n.kind == "range" then
+            return add(interval(assert(n.first), assert(n.last), after))
+        elseif n.kind == "str" then
+            local points = assert(n.points)
+            local pc = after
+            for i = #points, 1, -1 do
+                local b = points[i]
+                if not n.exact and (b | 32) >= 97 and (b | 32) <= 122 then
+                    local nextpc = pc
+                    pc = add(function(s: Buffer): integer
+                        if s.pos < s.stop and (assert(s.text:byte(s.pos)) | 32) == (b | 32) then
+                            s.pos += 1
+                            return nextpc
+                        end
+
+                        return 0
+                    end)
+                else
+                    pc = add(interval(b, b, pc))
+                end
+            end
+            return pc
+        elseif n.kind == "rep" then
+            local body, lo, hi = assert(n.body), assert(n.lo), n.hi
+            local child = assert(starts[body])
+            if child.single then
+                -- One loop, one checkpoint for the entire byte run. The
+                -- next-shorter match is still available to a later suffix.
+                local accepted = child.bytes
+                local retry = add(fail)
+                code[retry] = function(s: Buffer): integer
+                    local a, top = s.scratch, s.top
+                    local minimum = a[top + 6]
+                    if s.pos > minimum then
+                        a[top + 4] = s.pos - 1
+                        s.choice, s.top = top + 1, top + 6
+                    end
+
+                    return after
+                end
+                return add(function(s: Buffer): integer
+                    local pos = s.pos
+                    local endAt = hi and math.min(s.stop, pos + hi) or s.stop
+                    local minimum = pos + lo
+                    while pos < endAt and accepted[assert(s.text:byte(pos))] do
+                        pos += 1
+                    end
+                    s.pos = pos
+                    if pos < minimum then
+                        return 0
+                    end
+                    if pos > minimum then
+                        local a, top = s.scratch, s.top
+                        if s.space >= 0 and top + 6 > s.space then
+                            return -2
+                        end
+                        a[top + 1], a[top + 2], a[top + 3] = s.choice, s.frame, retry
+                        a[top + 4], a[top + 5], a[top + 6] = pos - 1, s.count, minimum
+                        s.choice, s.top = top + 1, top + 6
+                    end
+
+                    return after
+                end)
+            end
+            local pc = after
+            if hi then
+                for i = lo + 1, hi do
+                    pc = add(split(lower(body, pc), pc, assert(starts[body]), nil))
+                end
+            else
+                pc = add(fail)
+                code[pc] = split(lower(body, pc), after, assert(starts[body]), nil)
+            end
+            for i = 1, lo do
+                pc = lower(body, pc)
+            end
+            return pc
+        end
+        local items = assert(n.items)
+        local pc = lower(items[#items], after)
+        for i = #items - 1, 1, -1 do
+            if n.kind == "alt" then
+                pc = add(
+                    split(
+                        lower(items[i], after),
+                        pc,
+                        assert(starts[items[i]]),
+                        i == #items - 1 and starts[items[i + 1]] or nil
+                    )
+                )
+            else
+                pc = lower(items[i], pc)
+            end
+        end
+
+        return pc
+    end
+    local entry = add(call(rule(root), -1))
+
+    return code, entry
+end
