@@ -1,0 +1,375 @@
+-- Vertex and fragment functions compiled from source by the replacement
+-- compiler, drawn on a real device where the machine has one. The shader
+-- text, the bind group entries, the packed span words and the uniform
+-- words all come from the one declaration, and each texel the device
+-- answers is compared with the CPU evaluator's for the same function and
+-- data.
+-- NUPP_REQUIRE_GPU turns a missing adapter from a skip into a failure.
+import assert
+import compiler.edit.kernelsource
+import compiler.gpu.binding
+import compiler.gpu.evaluate
+import compiler.gpu.lane
+import compiler.gpu.wgsl
+import tests.compiler.ir.gpusourcecases
+import tests.stdlib.io.gpu.gpusupport
+
+local loader: any = require
+local memory: any = loader("nupp.runtime.provider.wgpumemory")
+local device: any = loader("nupp.runtime.provider.gpudevice")
+local drawing: any = loader("nupp.runtime.provider.gpudraw")
+local storage: any = loader("nupp.runtime.storage")
+const check = gpusupport.check
+
+local M = {}
+
+local function bits(x: number): integer
+    return storage.decodeUint32(storage.encodeFloat32(x))
+end
+
+local function real(word: integer): number
+    return storage.decodeFloat32(storage.encodeUint32(word))
+end
+
+-- A fragment function that writes the shade a vertex function gave.
+const TONE = [[
+local struct Toned
+    @position clip: f32x4
+    shade: f32
+end
+
+@fragment
+export function tone(input: Toned): f32x4
+    return f32x4(input.shade, 0.0, 0.0, 1.0)
+end
+]]
+
+-- What one stage of a draw binds: its lane, the data its parameters
+-- hold, and for each span how many elements it reads and how many
+-- leading elements of the buffer it skips.
+local type Stage = {
+    k: lane.Lane,
+    data: evaluate.Data,
+    counts: {[integer]: integer},
+    offsets: {[integer]: integer}
+}
+
+-- A texture's texels as words of RGBA8, from its lanes in 0 to 1.
+local function texels(lanes: {number}): {integer}
+    local words: {integer} = {}
+    for i = 0, #lanes // 4 - 1 do
+        local word: integer = 0
+        for j = 0, 3 do
+            word |= assert(math.tointeger(math.floor(lanes[i * 4 + j + 1] * 255 + 0.5))) << j * 8
+        end
+        words[i + 1] = word
+    end
+
+    return words
+end
+
+-- The bind groups of a draw, from the layout entries of each stage: the
+-- uniform words and the packed words of each span as `binding` gives
+-- them, with nothing written by hand. Each span is uploaded to a
+-- resident buffer, which `buffers` collects.
+local function groups(context: any, stages: {Stage}, buffers: {any}): ({{any}}, {wgsl.Module})
+    local list: {{any}} = {}
+    local modules: {wgsl.Module} = {}
+    for at, stage in ipairs(stages) do
+        local k, data = stage.k, stage.data
+        local module = wgsl.emit(k)
+        modules[at] = module
+        for _, e in ipairs(binding.entries(k, module)) do
+            while #list <= e.group do
+                list[#list + 1] = {}
+            end
+            local entries = list[e.group + 1]
+            local entry: any = {binding = e.binding}
+            if e.kind == binding.UNIFORM then
+                entry.kind = "uniform"
+                entry.words = binding.uniforms(k, module, data, stage.counts, stage.offsets, 0)
+                assert.eq(#entry.words * 4, e.bytes)
+            elseif e.kind == binding.READ then
+                local words = binding.packed(k, data, e.parameter)
+                assert.eq(#words * 4 % e.bytes, 0)
+                local staged: any = memory.new("uint32_t[?]", #words)
+                for i, word in ipairs(words) do
+                    staged[i - 1] = word
+                end
+                local buffer = check(device.createbuffer(context, #words * 4))
+                buffers[#buffers + 1] = buffer
+                check(device.upload(context, buffer, 0, memory.raw(staged), #words * 4))
+                entry.kind, entry.buffer, entry.offset, entry.size = "storage", buffer, 0, #words * 4
+            elseif e.kind == binding.TEXTURE then
+                local lanes = assert(data.floats[e.parameter])
+                local width = assert(data.scalars[e.parameter])
+                entry.kind, entry.width, entry.height = "texture", width, #lanes // 4 // width
+                entry.words = texels(lanes)
+            else
+                assert.eq(e.kind, binding.SAMPLER)
+                entry.kind = "sampler"
+            end
+            entries[#entries + 1] = entry
+        end
+    end
+
+    return list, modules
+end
+
+-- The vertex buffer of a vertex lane: each vertex its inputs in order,
+-- packed as the attributes say.
+local function vertexBuffer(k: lane.Lane, vertices: {{{number}}}): ({integer}, {any}, integer)
+    local attributes: {any} = {}
+    local names: {
+        [integer]: string
+    } = {
+        [lane.F32] = "f32",
+        [lane.F32X2] = "f32x2",
+        [lane.F32X3] = "f32x3",
+        [lane.F32X4] = "f32x4",
+        [lane.U32] = "u32",
+        [lane.I32] = "i32",
+    }
+    local stride: integer = 0
+    for i, f in ipairs(k.inputs) do
+        attributes[i] = {format = assert(names[f.type]), offset = stride}
+        stride += math.max(1, lane.lanes(f.type)) * 4
+    end
+    local words: {integer} = {}
+    for _, vertex in ipairs(vertices) do
+        for i, f in ipairs(k.inputs) do
+            for _, n in ipairs(vertex[i]) do
+                words[#words + 1] = lane.float(f.type) and bits(n) or assert(math.tointeger(n)) & 0xffffffff
+            end
+        end
+    end
+
+    return words, attributes, stride
+end
+
+-- A vertex function that reads a span of structs, a span of f32 and a
+-- scalar places four points, and each lands on its texel with its shade.
+-- Each span's buffer starts with two elements the offsets skip.
+function M.aStructSpanIsPackedForADraw(): nil
+    local scatter = kernelsource.parseAll(gpusourcecases.SCATTER)[1].lane
+    local tone = kernelsource.parseAll(TONE)[1].lane
+    local size: integer, scale: number = 16, 2
+    local centers: {number} = {0.125, 0, 0, 0, 0.125, 0, -0.25, 0.25, 0}
+    local weights: {number} = {0.625, 0.75, 2}
+    local lit: {number} = {1, 0, 1}
+    local fades: {number} = {0.5, 4}
+    -- What the evaluator reads, and the same behind two elements of other values.
+    local plain: evaluate.Data = {
+        integers = {},
+        floats = {[2] = fades},
+        scalars = {},
+        reals = {[3] = scale},
+        fields = {[1] = {center = centers, weight = weights, lit = lit}}
+    }
+    local padded: evaluate.Data = {
+        integers = {},
+        floats = {[2] = {7, 7, 0.5, 4}},
+        scalars = {},
+        reals = {[3] = scale},
+        fields = {
+            [
+                1
+            ] = {
+                center = {9, 9, 9, 9, 9, 9, 0.125, 0, 0, 0, 0.125, 0, -0.25, 0.25, 0},
+                weight = {9, 9, 0.625, 0.75, 2},
+                lit = {1, 1, 1, 0, 1}
+            }
+        }
+    }
+    -- Four points, the last past both spans, each aimed at one texel.
+    local targets: {{integer}} = {{2, 3}, {10, 12}, {13, 6}, {5, 9}}
+    local vertices: {{{number}}} = {}
+    local want: {[integer]: integer} = {}
+    for i, target in ipairs(targets) do
+        local x = (target[1] + 0.5) / (size / 2) - 1
+        local y = 1 - (target[2] + 0.5) / (size / 2)
+        local cx, cy = centers[(i - 1) * 3 + 1] or 0, centers[(i - 1) * 3 + 2] or 0
+        local vertex: {{number}} = {{(x - cx) / scale, (y - cy) / scale, 0}, {i - 1}}
+        vertices[i] = vertex
+        local placed = evaluate.shade(scatter, vertex, plain)
+        assert(math.abs(placed[1][1] - x) < 1e-6 and math.abs(placed[1][2] - y) < 1e-6)
+        want[target[2] * size + target[1]] = bits(placed[2][1])
+    end
+
+    local context = gpusupport.open()
+    local buffers: {any} = {}
+    local bound, modules = groups(
+        context,
+        {
+            {k = scatter, data = padded, counts = {[1] = 3, [2] = 2}, offsets = {[1] = 2, [2] = 2}},
+            {k = tone, data = {integers = {}, floats = {}, scalars = {}, reals = {}}, counts = {}, offsets = {}}
+        },
+        buffers
+    )
+    assert.eq(#bound, 1)
+    assert.eq(#bound[1], 3)
+    local words, attributes, stride = vertexBuffer(scatter, vertices)
+    assert.eq(stride, 16)
+    local drawn: {integer} = check(
+        drawing.draw(context, {
+            vertex = {wgsl = modules[1].text, entryPoint = modules[1].entry},
+            fragment = {wgsl = modules[2].text, entryPoint = modules[2].entry},
+            groups = bound,
+            vertices = words,
+            attributes = attributes,
+            stride = stride,
+            count = #vertices,
+            points = true,
+            width = size,
+            height = size,
+            float = true,
+            clear = {-1, -1, -1, -1}
+        })
+    )
+    assert.eq(#drawn, size * size * 4)
+    local shaded: integer = 0
+    for texel = 0, size * size - 1 do
+        local red = drawn[texel * 4 + 1]
+        local expected = want[texel]
+        if expected ~= nil then
+            shaded += 1
+            assert(red == expected, ("texel %d: %.9g, expected %.9g"):format(texel, real(red), real(expected)))
+            assert.eq(drawn[texel * 4 + 4], bits(1))
+        else
+            assert(red == bits(-1), ("texel %d is drawn: %.9g"):format(texel, real(red)))
+        end
+    end
+    assert.eq(shaded, 4)
+    for _, buffer in ipairs(buffers) do
+        check(device.releasebuffer(context, buffer))
+    end
+    check(device.close(context))
+end
+
+-- The quad's pair draws one triangle that covers the target: the vertex
+-- function moves it by the camera's matrix, and the fragment function
+-- samples a texture the size of the target, so each texel of the target
+-- reads its own texel of the texture.
+function M.aTexturedTriangleIsDrawn(): nil
+    local kernels = kernelsource.parseAll(gpusourcecases.QUAD)
+    local project, paint = kernels[1].lane, kernels[2].lane
+    local size: integer = 4
+    -- A move by (0.5, -0.5), column-major, which the vertices undo.
+    local move: {number} = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.5, -0.5, 0, 1}
+    local image: {number} = {}
+    for texel = 0, size * size - 1 do
+        image[texel * 4 + 1] = texel % 6 / 5
+        image[texel * 4 + 2] = (texel + 2) % 6 / 5
+        image[texel * 4 + 3] = texel // 6 / 5
+        image[texel * 4 + 4] = 1
+    end
+    local material: evaluate.Data = {
+        integers = {},
+        floats = {[1] = {0.5, 1, 2, 1}, [2] = image},
+        scalars = {[2] = size},
+        reals = {}
+    }
+    local vertices: {{{number}}} = {{{-1.5, 1.5, 0}, {0, 0}}, {{2.5, 1.5, 0}, {2, 0}}, {{-1.5, -2.5, 0}, {0, 2}},}
+
+    local context = gpusupport.open()
+    local buffers: {any} = {}
+    local bound, modules = groups(
+        context,
+        {
+            {
+                k = project,
+                data = {integers = {}, floats = {[1] = move}, scalars = {}, reals = {}},
+                counts = {},
+                offsets = {}
+            },
+            {k = paint, data = material, counts = {}, offsets = {}}
+        },
+        buffers
+    )
+    assert.eq(#bound, 2)
+    assert.eq(#bound[2], 3)
+    local words, attributes, stride = vertexBuffer(project, vertices)
+    assert.eq(stride, 20)
+    local drawn: {integer} = check(
+        drawing.draw(context, {
+            vertex = {wgsl = modules[1].text, entryPoint = modules[1].entry},
+            fragment = {wgsl = modules[2].text, entryPoint = modules[2].entry},
+            groups = bound,
+            vertices = words,
+            attributes = attributes,
+            stride = stride,
+            count = 3,
+            width = size,
+            height = size,
+            float = true,
+            clear = {-1, -1, -1, -1}
+        })
+    )
+    assert.eq(#drawn, size * size * 4)
+    local distinct: {[string]: boolean} = {}
+    local colors: integer = 0
+    for y = 0, size - 1 do
+        for x = 0, size - 1 do
+            local uv: {number} = {(x + 0.5) / size, (y + 0.5) / size}
+            local want = evaluate.shade(paint, {{x + 0.5, y + 0.5, 0, 1}, uv}, material)[1]
+            local got: {string} = {}
+            for j = 1, 4 do
+                local n = real(drawn[(y * size + x) * 4 + j])
+                got[j] = ("%.4f"):format(n)
+                assert(
+                    math.abs(n - want[j]) < 1e-5,
+                    ("texel %d, %d lane %d: %.9g, expected %.9g"):format(x, y, j, n, want[j])
+                )
+            end
+            local key = table.concat(got, " ")
+            if not distinct[key] then
+                distinct[key] = true
+                colors += 1
+            end
+        end
+    end
+    -- Each texel has its own color, so a draw that sampled one place would fail.
+    assert.eq(colors, size * size)
+    check(device.close(context))
+end
+
+-- A draw the provider or the device refuses answers a problem, and the
+-- context draws again afterwards.
+function M.aDrawThatCannotRunIsRefused(): nil
+    local tone = wgsl.emit(kernelsource.parseAll(TONE)[1].lane)
+    local vertex = [[
+struct Out { @builtin(position) clip: vec4<f32>, @location(0) shade: f32 }
+@vertex fn place(@location(0) at: vec2<f32>) -> Out { return Out(vec4<f32>(at, 0.0, 1.0), 0.5); }
+]]
+
+    local function described(text: string, entries: {any}): any
+        return {
+            vertex = {wgsl = text, entryPoint = "place"},
+            fragment = {wgsl = tone.text, entryPoint = tone.entry},
+            groups = {entries},
+            vertices = {bits(0), bits(0)},
+            attributes = {{format = "f32x2", offset = 0}},
+            stride = 8,
+            count = 1,
+            points = true,
+            width = 1,
+            height = 1,
+            float = true
+        }
+    end
+
+    local context = gpusupport.open()
+    local _, problem = drawing.draw(context, described(vertex, {{binding = 0, kind = "depth"}}))
+    assert.eq(problem, "gpu: a draw binds a uniform, storage, texture or sampler, not depth")
+    _, problem = drawing.draw(context, described("fn place() { nothing }", {}))
+    assert(problem ~= nil and problem:find("gpu: GPU validation", 1, true), tostring(problem))
+    local short = described(vertex, {})
+    short.count = 2
+    _, problem = drawing.draw(context, short)
+    assert.eq(problem, "gpu: 2 vertices of 8 bytes do not fit in 2 words")
+    local drawn: {integer} = check(drawing.draw(context, described(vertex, {})))
+    assert.eq(real(drawn[1]), 0.5)
+    check(device.close(context))
+end
+
+return M
