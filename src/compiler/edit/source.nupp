@@ -365,6 +365,15 @@ export function relocate(before: Declaration, text: string, first: integer): Dec
     }
     d.body = syntaxshift.body(shift, before.body)
     d.actions = syntaxshift.actions(shift, before.actions)
+    if before.frameParameters then
+        local parameters: {spanparameters.Parameter} = {}
+        for i, item in ipairs(before.frameParameters) do
+            local moved: spanparameters.Parameter = table.clone(item)
+            moved.at = item.at + delta
+            parameters[i] = moved
+        end
+        d.frameParameters = parameters
+    end
     if before.parameterTypes then
         local parameters: {[integer]: tokens.Token} = {}
         for i, item in pairs(before.parameterTypes) do

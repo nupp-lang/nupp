@@ -545,6 +545,22 @@ end]]
     assert.deepeq(saved.declarations[2].actions, modules.resolve(ROOT, {[ROOT] = text})[2].actions)
 end
 
+local function shiftedSpan(): nil
+    local text = [[local function head(x: i64): i64 return x end
+export function run(exclusive out: Span<u32>, pixels: Span<u32>, amount: u32, carried: i64): i64
+    local before = carried * 3
+    brighten(out, pixels, amount)
+    return before + carried
+end]]
+    local original = source.parseModule(text)
+    local changed = text:gsub("return x end", "return x + 12 end")
+    local shared = source.parseModule(changed, original).functions[2]
+    local fresh = source.parseModule(changed).functions[2]
+    assert(shared.edges.yes == original.functions[2].edges.yes)
+    assert.deepeq(assert(shared.frameParameters), assert(fresh.frameParameters))
+    assert.deepeq(original.functions[2].frameParameters, source.parseModule(text).functions[2].frameParameters)
+end
+
 local function compiledPositions(): nil
     local root = "compiler.edit.positionrows"
     local d = modules.resolve(root, realmodules.capture(root))[1]
@@ -697,6 +713,7 @@ export function adoption(): nil
     declarationEdits()
     shiftedDeclarations()
     shiftedBindings()
+    shiftedSpan()
     compiledPositions()
     compiledDeclarations()
     denseNodes()

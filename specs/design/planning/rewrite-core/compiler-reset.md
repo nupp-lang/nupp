@@ -796,6 +796,11 @@ now unpacks that pair and appends the bytes to a
   [Function rows](incremental-compiler.md#reusing-function-bodies)
   now track token intervals and signature boundaries. Edits can share
   unchanged syntax and bindings without retaining the old source.
+  When a body edit moves later declarations, the parser and binder
+  reuse their structure and shift the byte positions. The
+  [position loop](../../../../src/compiler/edit/positionrows.nupp)
+  compiles for both targets. Move the remaining position fields out
+  of individual syntax objects and into per-declaration columns.
   Final statements now keep branch edges and operator positions in
   [columns](../../../../src/compiler/edit/statementrows.nupp) shared by
   both lowering paths. [Structured regions](unified-backend.md#structured-regions)
