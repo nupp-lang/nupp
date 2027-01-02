@@ -116,6 +116,7 @@ import tests.compiler.ir.floatcases
 import tests.compiler.ir.kernelnativecases
 import tests.compiler.ir.kernelroutinecases
 import tests.compiler.ir.kernelstagecases
+import tests.compiler.ir.spanelementcases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
@@ -1498,6 +1499,9 @@ M.kernelBoundInASession = kernelnativecases.boundInASession
 M.kernelExportedFromASession = kernelnativecases.exportedFromASession
 M.kernelFrameSlots = kernelnativecases.frameSlots
 M.kernelCalledFromOrdinaryCode = kernelnativecases.calledFromOrdinaryCode
+M.spanElementLoops = spanelementcases.loops
+M.spanElements = spanelementcases.elements
+M.spanElementRefusals = spanelementcases.refusals
 M.routinesMatchTheirDefinitions = kernelroutinecases.routinesMatchTheirDefinitions
 M.routinesKernelsCallRoutines = kernelroutinecases.kernelsCallRoutines
 M.routinesStagesCallRoutines = kernelroutinecases.stagesCallRoutines

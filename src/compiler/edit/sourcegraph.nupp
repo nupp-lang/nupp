@@ -29,12 +29,7 @@ import compiler.gpu.lane
 import compiler.edit.emptiness
 
 local type Scope = lexicalscope.Scope
-local type FrameSpan = {
-    data: integer,
-    length: integer,
-    element: string,
-    exclusive: boolean
-}
+local type FrameSpan = sourceoperands.HeldSpan
 const fork = lexicalscope.fork
 
 export function lower(
@@ -188,6 +183,7 @@ export function lower(
     -- The typed span parameters, each as the two values read from the
     -- task frame on entry, and the two register parameters.
     local frameSpans: {[string]: FrameSpan} = {}
+    operandContext.spans = frameSpans
     -- The vector and matrix scalars, each as its type and the words of
     -- its lanes.
     local frameVectors: {[string]: {
@@ -761,6 +757,12 @@ export function lower(
                     item = callee and call(s, callee, x) or x
                 end
                 recordlower.access(b, d.source, #constants, flow.SETFIELD, field, item, a.key.at)
+            elseif bracket ~= nil and frameSpans[assert(a.key.index).path] then
+                if callee then
+                    tokens.reject(d.source, callee.at, "an element of a typed span takes a value, not a call")
+                end
+                local held = assert(frameSpans[assert(a.key.index).path])
+                sourceoperands.spanWrite(operandContext, at, s, held, a.key, a.args[1])
             elseif bracket ~= nil then
                 local owner, index = sourceoperands.subscript(operandContext, at, s, a.key)
                 if byteArrays[owner] and callee then

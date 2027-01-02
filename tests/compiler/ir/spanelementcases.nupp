@@ -1,0 +1,186 @@
+-- Elements of a typed span parameter read and written by ordinary code.
+import assert
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.floatbits
+import compiler.edit.frame
+import compiler.edit.graphinputs
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+
+const BLOCK = evaluator.FRAME + frame.KERNEL_ARGUMENTS * 8
+const I32_MIN = -2147483648
+const I32_MAX = 2147483647
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function put(cells: {[integer]: integer}, at: integer, size: integer, n: integer): nil
+    for j = 0, size - 1 do
+        cells[at + j] = n >> j * 8 & 0xff
+    end
+end
+
+local function get(cells: {[integer]: integer}, at: integer): integer
+    local n: integer = 0
+    for j = 3, 0, -1 do
+        n = n << 8 | assert(cells[at + j])
+    end
+
+    return n
+end
+
+local function where(text: string, marker: string): integer
+    local at = assert(text:find(marker, 1, true))
+
+    return at
+end
+
+local function lower(text: string): (source.Declaration, graphinputs.Graph)
+    local d = source.parse(text)[1]
+    local g = sourcegraph.lower(d)
+    control.verify(g, {})
+
+    return d, g
+end
+
+-- The memory of one call: each span as 32-bit words with a gap after
+-- it, then the words of the scalars. Gives each span's address.
+local function laid(spans: {{integer}}, scalars: {integer}): ({[integer]: integer}, {integer})
+    local cells: {[integer]: integer} = {}
+    local addresses: {integer} = {}
+    local free: integer = 0x10000
+    for i, words in ipairs(spans) do
+        addresses[i] = free
+        for j, n in ipairs(words) do
+            put(cells, free + (j - 1) * 4, 4, n)
+        end
+        put(cells, BLOCK + (i - 1) * 16, 8, free)
+        put(cells, BLOCK + (i - 1) * 16 + 8, 8, #words)
+        free += #words * 4 + 64
+    end
+    for i, n in ipairs(scalars) do
+        put(cells, BLOCK + (#spans * 2 + i - 1) * 8, 8, n)
+    end
+
+    return cells, addresses
+end
+
+const SCALE = [[export function scale(exclusive out: Span<i32>, xs: Span<i32>, by: i32, carried: i64): i64
+    local i = 0
+    local sum = 0
+    while i < #xs do
+        out[i] = math.i32.wrapmul(xs[i], by)
+        sum = sum + i64(xs[i])
+        i = i + 1
+    end
+    return sum + carried - #out
+end]]
+
+-- A loop reads one span and writes another, and the length of each is
+-- the one its caller passed.
+export function loops(): nil
+    local _, g = lower(SCALE)
+    local xs: {integer} = {0, 1, -1, 7, I32_MAX, I32_MIN, 65536, -65537}
+    for _, by in ipairs({0, 1, -1, 3, 65536, I32_MAX, I32_MIN}) do
+        local words: {integer} = {}
+        for i, x in ipairs(xs) do
+            words[i] = x & 0xffffffff
+        end
+        local cells, addresses = laid({{9, 9, 9, 9, 9, 9, 9, 9}, words}, {by, 1000})
+        evaluator.remember(cells)
+        local value, site = evaluator.evaluate(g, 0, 0, noLeaf)
+        assert.eq(site, 0)
+        assert.eq(value, 7 - 1 - 65537 + 65536 + 1000 - 8)
+        for i, x in ipairs(xs) do
+            assert.eq(get(cells, addresses[1] + (i - 1) * 4), x * by & 0xffffffff)
+            assert.eq(get(cells, addresses[2] + (i - 1) * 4), x & 0xffffffff)
+        end
+    end
+    -- An output shorter than the input stops at the first element past it.
+    local cells, addresses = laid({{9, 9}, {1, 2, 3}}, {5, 0})
+    evaluator.remember(cells)
+    local _, site = evaluator.evaluate(g, 0, 0, noLeaf)
+    assert.eq(site, where(SCALE, "[i] = math"))
+    assert.eq(get(cells, addresses[1]), 5)
+    assert.eq(get(cells, addresses[1] + 4), 10)
+end
+
+const PICK = [[export function pick(us: Span<u32>, fs: Span<f32>, signed: Span<i32>, at: i64, bias: f32): f32
+    local u = us[at]
+    local s = signed[at + 1]
+    return fs[at] * bias + f32(u) + f32(s)
+end]]
+
+-- Each element has its type: a u32 has no sign, an i32 keeps its own
+-- and an f32 is its bits. An index outside the span stops at the read.
+export function elements(): nil
+    local d, g = lower(PICK)
+    local us: {integer}, signed: {integer} = {4294967295, 7, 0}, {5, I32_MIN & 0xffffffff, 4294967295, 3}
+    local fs: {integer} = {floatbits.encode(1.5), floatbits.encode(-0.25), floatbits.encode(8.0)}
+
+    local function call(at: integer): (integer, integer)
+        evaluator.remember((laid({us, fs, signed}, {at, floatbits.encode(2.0)})))
+
+        return evaluator.evaluate(g, 0, 0, noLeaf)
+    end
+
+    local value, site = call(0)
+    assert.eq(site, 0)
+    assert.eq(value, floatbits.encode(3.0 + 4294967295.0 - 2147483648.0))
+    value, site = call(1)
+    assert.eq(site, 0)
+    assert.eq(value, floatbits.encode(-0.5 + 7.0 - 1.0))
+    value, site = call(2)
+    assert.eq(site, 0)
+    assert.eq(value, floatbits.encode(16.0 + 0.0 + 3.0))
+    local _, past = call(3)
+    assert.eq(past, where(d.text, "[at]"))
+    local _, before = call(-1)
+    assert.eq(before, where(d.text, "[at]"))
+    local _, under = call(-2)
+    assert.eq(under, where(d.text, "[at]"))
+end
+
+local function refused(text: string, message: string): nil
+    local compile: any = session.compile
+    local ok, problem = pcall(compile, text, "arm64", store.new(), nil, true, 1)
+    assert(not ok, "expected a refusal of " .. text)
+    assert(tostring(problem):find(message, 1, true), tostring(problem) .. " lacks " .. message)
+end
+
+export function refusals(): nil
+    refused(
+        "export function f(xs: Span<u32>, i: i64): u32\n    xs[i] = 1\n    return xs[i]\nend",
+        "cannot write xs, which is not an exclusive parameter"
+    )
+    refused(
+        "export function f(xs: Span<boolean>, i: i64): i64\n    local x = xs[i]\n    return i\nend",
+        "xs is a span of boolean, and an element is read or written here only in a span of i32, u32 or f32"
+    )
+    refused(
+        "export function f(exclusive xs: Span<f32x3>, i: i64): i64\n    xs[i] = 1.0\n    return i\nend",
+        "xs is a span of f32x3, and an element is read or written here only in a span of i32, u32 or f32"
+    )
+    refused(
+        "export function f(exclusive xs: Span<u32>, i: i32): i64\n    xs[0] = i\n    return 1\nend",
+        "expected u32, got i32; convert it with u32(...)"
+    )
+    refused(
+        "export function f(xs: Span<f32>, i: f32): f32\n    return xs[i]\nend",
+        "an index is an integer, and this is an f32"
+    )
+    -- A function with nothing but a read still takes its arguments in the frame.
+    local revision = session.compile(
+        "export function f(xs: Span<i32>, carried: i64): i64\n    local before = carried * 3\n    return before + i64(xs[0])\nend",
+        "arm64",
+        store.new(),
+        nil,
+        true,
+        1
+    )
+    assert.eq(#revision.entries, 1)
+end
