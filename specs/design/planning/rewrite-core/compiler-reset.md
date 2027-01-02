@@ -652,9 +652,12 @@ now unpacks that pair and appends the bytes to a
   The [name classifier](unified-backend.md#borrowing-a-computed-string-in-a-predicate)
   now passes a full name and its computed prefix to that predicate.
   The compiler [joins names with constant text](unified-backend.md#joining-a-name-with-constant-text)
-  to represent lengths and values saved at function entry. Building
-  the full diagnostic still needs joins of several distinct strings
-  and a lookup that returns optional text inside the same function.
+  to represent lengths and values saved at function entry. The
+  [diagnostic helpers](unified-backend.md#joining-two-borrowed-strings)
+  join two independent strings. A reader can pass its input and
+  earlier results in either position. The full diagnostic still needs
+  to branch on an optional string lookup, retry with the prefix and
+  return the selected result.
   Synchronous helpers can grow a caller's packed byte array. The
   escape decoder consumes paired optional codes and offsets from
   both hex and Unicode readers.

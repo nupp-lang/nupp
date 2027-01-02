@@ -1841,7 +1841,7 @@ constant invalidates the function that reads it.
 
 The typed graph stores one `TEXT_JOIN` at the first `..`. The
 verifier checks the input, the validity of each UTF-8 run and the
-limits of eight copies and 512 constant bytes. This lowering handles
+limits of eight copies and 512 constant bytes. The unary form handles
 a single return with one string parameter. The expression can fail
 even with a literal prefix because the result may require allocation.
 
@@ -1880,6 +1880,54 @@ synthetic length. Each reported the right status and site with no
 result to release. A real join with eight copies and 512 literal bytes
 produced 528 bytes. Its body fit one 1,024-byte slot on both targets
 (960 bytes on ARM64 and 874 on x64).
+
+### Joining two borrowed strings
+
+The [diagnostic helpers](../../../../src/compiler/edit/nametext.nupp)
+take the name and its context separately.
+
+```nupp
+export function unknownName(kind: string, text: string): string
+    return "unknown " .. kind .. " " .. text
+end
+```
+
+Each gap after a literal run has one bit in the join mask. A zero
+copies the first parameter and a one copies the second. The first
+gap uses the low bit. The example has mask 2. A missing mask means
+the function takes one string. A zero mask means it takes two and
+uses only the first. Swapping the arguments changes the code key
+even when the literal runs stay the same.
+
+Both strings arrive as a pointer and a byte length. The frame stays
+between them in `x2` on ARM64 and `rdx` on x64. The encoder counts
+copies of each input and checks both products, their sum and the
+addition of the literal bytes before allocating the result.
+
+A reader calls the helper with `TEXT_PAIR_PRODUCER`. Both operands
+name string owners. Either can refer to the reader's input or to a
+previous result, and both can refer to the same string. The original
+length stays live if either operand needs it. Earlier results keep
+their lengths in their descriptors. The caller owns the new result
+and releases each allocation once.
+
+The MBP compiled 19 functions from the name helpers and their
+dependencies with one worker and the sources in memory. Changing
+`unknown ` to `missing ` rebuilt only `unknownName`. Undo checked
+and selected zero functions.
+
+| Target | Body bytes | unknownName | removedHint | Fresh, ms | Edit, ms | Undo, ms | 10,000 calls, ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ARM64 | 5,924 | 240 | 252 | 84.96 | 1.03 | 0.59 | 5.02 |
+| x64 via Rosetta | 5,828 | 216 | 226 | 87.51 | 0.84 | 0.47 | 11.87 |
+
+The first three time columns are single observations. The last column
+is the median of five launches after one warmup, including allocation
+and release, excluding linking and signing. The two helper sizes are
+included in the total body bytes.
+
+A join with eight alternating inputs and 512 constant bytes used
+952 bytes on ARM64 and 912 on x64. Both fit a 1,024-byte slot.
 
 ### Borrowed records and wider scalar arguments
 
