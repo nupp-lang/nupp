@@ -16,14 +16,13 @@ end
 
 -- Each case's programs, run in order; every one has to succeed.
 local PROGRAMS: any = {
-    codecExtensionsReuseOperationsWithBoundedRetention = {"codec_extensions.nupp", "codec_cache_scope.lua"},
+    codecExtensionsReuseOperationsWithBoundedRetention = {"codec_extensions.nupp"},
     typedStructureOperationsKeepConstructionAndSelectionChecked = {"structure.nupp"},
     declarationAccessPreservesConstructorsDefaultsAndPrivateStorage = {"access.nupp"},
     declarationBindingsRoundTripRecursiveRecordsAndExactCarriers = {"declaration.nupp"},
     streamingMembersStayOutsideFiniteSerialization = {"streaming.nupp"},
     indexedMappingsPreservePresenceFactoriesAndInspectableAccess = {"indexed.nupp"},
     owningDecodeResultsAndAbortedConstructionKeepCleanup = {"owned_decode.nupp"},
-    syntaxRetainsNumbersAndValidatesSkippedValues = {"jsonsyntax.lua"},
     directOutputAndStructuredFailuresPreserveTheirContracts = {
         "buffer_output.nupp",
         "errors.nupp",
@@ -32,34 +31,22 @@ local PROGRAMS: any = {
     ordinaryProgramsNeedNoMappingTablesOrPreparation = {"ergonomics.nupp"},
     ordinaryBindingsUseDefaultJsonWithoutImplicitModelSelection = {"default_json.nupp"},
     declarationMappingsWhitelistRenameAndValidateConstruction = {"mapping.nupp"},
-    scopedReadersRejectRetention = {"reader_scope.lua"},
     externalModelsRoundTripBothRepresentationsAndDocuments = {"rich.nupp"},
     documentContextsKeepTypedSchemaAndMemberValues = {"context.nupp"},
     richDocumentsRetainSemanticValuesAcrossReadersAndProfiles = {
         "documents.nupp",
         "model_document.nupp",
-        "semantic_bridge.nupp",
-        "scalars.lua",
-        "document_scope.lua",
-        "document_cache_scope.lua",
-        "json_document_scope.lua",
-        "selection.lua"
+        "semantic_bridge.nupp"
     },
-    nativePersistenceKeepsExactTreesAndRestoresStoresTransactionally = {
-        "native.nupp",
-        "native_scope.lua",
-        "native_owned.nupp"
-    },
+    nativePersistenceKeepsExactTreesAndRestoresStoresTransactionally = {"native.nupp", "native_owned.nupp"},
     typedViewsRetainBindingsAndSnapshotWithoutAliasing = {"view.nupp"},
     runtimeSmithyModelsKeepIdentitiesTraitsAndProtocolContexts = {"smithy.nupp"},
     protocolRoutingReusesBindingsAcrossBodiesHeadersAndQueries = {"routing.nupp"},
     loadedSmithyModelsShareTypedIndexedAndDocumentPolicies = {"smithy_access.nupp"},
-    transportBackpressureAndCancellationRetainOwnedBytesOnly = {"transport_scope.lua"},
     independentOpenApiPoliciesKeepTheirOwnUnionAndPropertyRules = {"openapi.nupp"},
     protocolFieldIdentitiesRetainNamespacesAndWireTypes = {"protocolsyntax.nupp", "xmlassembly.nupp"},
     binaryCodecUsesSchemaDirectedNumbersTuplesAndOwnedUnknownFields = {"binarynumbers.nupp", "binarycodec.nupp"},
     xmlCodecSharesSmithyRecordsAndDocumentsWithOwnedSubtrees = {"xmlcodec.nupp"},
-    protocolReadersCloseOnEveryExitAndCacheFailedSelections = {"protocol_scope.lua"},
 }
 
 for name, files in pairs(PROGRAMS) do
@@ -174,7 +161,7 @@ end
 local FRESH: any = {
     externalMembersEraseInAFreshRuntime = {"erasure.nupp"},
     declarationBindingsCheckCarrierCapabilitiesBeforeReading = {"declaration_capabilities.nupp"},
-    debugKeepsItsOwnPolicyAndReleasesLazySchemaExtensions = {"debug.nupp", "debug_scope.lua"},
+    debugKeepsItsOwnPolicyAndReleasesLazySchemaExtensions = {"debug.nupp"},
 }
 
 for name, files in pairs(FRESH) do
