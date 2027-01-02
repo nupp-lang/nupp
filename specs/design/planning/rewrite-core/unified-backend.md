@@ -1929,6 +1929,52 @@ included in the total body bytes.
 A join with eight alternating inputs and 512 constant bytes used
 952 bytes on ARM64 and 912 on x64. Both fit a 1,024-byte slot.
 
+### Returning a diagnostic after an optional lookup
+
+The [name diagnostic](../../../../src/compiler/edit/removed.nupp)
+tries the complete name first. For `string.pack` the dictionary
+offers a replacement. For `warn` the stored string is empty, so the
+message omits the suggestion. Only a missing entry computes the
+first component and tries the dictionary again. The method
+diagnostic can return nil instead of a message.
+
+The typed graph ends in `TEXT_PATH`. Its
+[plan](../../../../src/compiler/edit/textpath.nupp) records each
+lookup, local production, test and return in source order. A span
+has a definition bit and a presence bit. Both have to hold on every
+incoming edge before a call or a length test can use that span.
+Testing a pointer for nil establishes presence on the other edge.
+Testing a length for zero then distinguishes an empty suggestion.
+The verifier repeats the check with resolved call signatures.
+
+Only forward edges are allowed. The encoder interns equal exits by
+resolved callee and ordered span IDs with the existing hash-consing
+implementation. It leaves the lookups and guards in place. Parameters
+and dictionary results are borrowed. One owned temporary may survive
+a call. The common exit releases it on success and failure, leaving
+the returned string with the caller. Checked calls carry the original
+failure site through the same frame convention as other calls.
+
+This first form accepts up to 24 steps and two input strings. Only a
+single-input function can return an optional string. The native slot
+size still bounds the emitted code.
+
+The MBP compiled 25 functions from the diagnostic module and its
+dependencies with one worker and the sources in memory. Giving
+`warn` a suggestion rebuilt only the dictionary lookup. Undo checked
+and selected zero functions.
+
+| Target | Body bytes | unknown | method | Fresh, ms | Edit, ms | Undo, ms | 10,000 calls, ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ARM64 | 10,508 | 512 | 184 | 179.81 | 41.35 | 6.51 | 5.38 |
+| x64 via Rosetta | 8,995 | 513 | 175 | 175.39 | 38.74 | 8.76 | 11.25 |
+
+The two function sizes are included in total body bytes. Fresh,
+edit and undo are single observations. The last column is the
+median of five launches after one warmup. Each call misses both
+lookups, builds the prefix and the message, and releases both
+allocations. The times include launch and exclude signing and linking.
+
 ### Borrowed records and wider scalar arguments
 
 A flat record of one to 24 `i64` fields arrives as a pointer to the

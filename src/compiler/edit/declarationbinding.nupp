@@ -10,6 +10,7 @@ import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.infix
 import compiler.edit.textjoin
+import compiler.edit.textpath
 import compiler.edit.tokens
 import compiler.edit.postorder
 import compiler.edit.tokenvalue
@@ -745,6 +746,10 @@ export function bind(
             end
         elseif s.structItems then
             s.structItems = bindStructItems(s.structItems, s.left.at)
+        elseif s.op == "textPath" then
+            d.textPath = textpath.copy(assert(raw.textPath), 0, function(t: tokens.Token): tokens.Token
+                return call(t)
+            end)
         elseif s.op == "textJoin" then
             d.textJoin, d.joinMask = textjoin.bind(d.source, s, d.parameters, bindText)
         elseif s.op == "slice" then

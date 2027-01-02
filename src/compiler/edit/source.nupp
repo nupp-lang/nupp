@@ -8,6 +8,8 @@ import compiler.edit.removed
 import compiler.edit.declarationrows
 import compiler.edit.nametext
 import compiler.edit.textjoin
+import compiler.edit.textpath
+import compiler.edit.textpathsyntax
 import compiler.edit.textslice
 import compiler.edit.bitwise
 import compiler.edit.consteval
@@ -95,6 +97,7 @@ export type Declaration = {
     textInput: boolean?,
     textSlice: boolean?,
     textJoin: {string}?,
+    textPath: textpath.Plan?,
     joinMask: integer?,
     textReader: boolean?,
     textResult: boolean?,
@@ -170,6 +173,10 @@ const structuredOperand = infix.structuredOperand
 const SCALAR_ACTIONS: {
     [string]: boolean
 } = {bind = true, write = true, call = true, assert = true, ["if"] = true, ["while"] = true, ["return"] = true}
+
+export function twoStrings(d: Declaration): boolean
+    return d.joinMask ~= nil or d.textPath ~= nil and d.textPath.arity == 2
+end
 
 export function requireScalarGraph(d: Declaration): nil
     local leadingArray = #d.parameters > 2
@@ -378,6 +385,9 @@ export function relocate(before: Declaration, text: string, first: integer): Dec
     }
     d.body = syntaxshift.body(shift, before.body)
     d.actions = syntaxshift.actions(shift, before.actions)
+    if before.textPath then
+        d.textPath = textpath.copy(before.textPath, delta)
+    end
     if before.frameParameters then
         local parameters: {spanparameters.Parameter} = {}
         for i, item in ipairs(before.frameParameters) do
@@ -817,10 +827,12 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             arrayMask = arrayMask | 1
         end
         local join = textInput and textResult and textjoin.parse(c) or nil
-        if textPair and (#params ~= 2 or suspended or not join and (not booleanResult or noraise)) then
-            reject(text, fn.at, "expected a synchronous predicate or join over two strings")
+        local routed = textInput and textResult and textpathsyntax.starts(c)
+        local plan: textpath.Plan? = nil
+        if textPair and (#params ~= 2 or suspended or not join and not routed and (not booleanResult or noraise)) then
+            reject(text, fn.at, "expected a synchronous predicate or string result over two strings")
         end
-        local slice = textInput and textResult and (join ~= nil or textslice.starts(c))
+        local slice = textInput and textResult and (routed or join ~= nil or textslice.starts(c))
         local reader = textInput and not textResult and c.text == "local"
         if reader then
             if #params > 3
@@ -840,6 +852,9 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             byteSpan, arrayMask, textInput = textInput, 1, nil
             arrayPredicate = booleanResult
         elseif slice then
+            if routed and (#params ~= (textPair and 2 or 1) or textPair and optionalResult or scalarMask) then
+                reject(text, fn.at, "expected one string or two strings with a nonoptional result")
+            end
             if join and (#params ~= (textPair and 2 or 1) or optionalResult or scalarMask) then
                 reject(text, fn.at, "a string join takes one or two strings and returns a string")
             end
@@ -919,10 +934,10 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             end
             body = predicates.parse(c, edges, params, boolMask, textInput)
         else
-            if contractAt and (textInput or textResult or join) then
+            if contractAt and (textInput or textResult or join or routed) then
                 reject(text, contractAt, "a contract is not supported on a string function yet")
             end
-            if not textInput and not textResult and not join then
+            if not textInput and not textResult and not join and not routed then
                 if contractAt then
                     local resume = c.ordinal
                     local whole = true
@@ -1035,6 +1050,11 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 end
                 local absent: tokens.Token = {text = "nil", at = at}
                 body[1] = {left = absent, op = "return", right = absent, arguments = {}}
+            elseif routed then
+                local start = tokens.current(c)
+                plan = textpathsyntax.parse(c, params, optionalResult == true)
+                body[1] = {left = start, right = start, op = "textPath", arguments = {}}
+                c.textSlice = nil
             elseif slice then
                 body[1] = join or textslice.result(c, params[1])
                 c.textSlice = nil
@@ -1238,6 +1258,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             nilResult = nilResult or nil,
             arrayResult = slice and "bytes" or arrayResult,
             textSlice = slice or nil,
+            textPath = plan,
             textReader = reader or nil,
             digest = digest or nil,
             fileRead = fileRead or nil,

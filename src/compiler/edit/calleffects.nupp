@@ -13,6 +13,7 @@ import compiler.edit.removednames
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.tokens
+import compiler.edit.textpath
 import compiler.edit.postorder
 
 local type Index = {
@@ -109,6 +110,20 @@ end
 
 export function summary(d: source.Declaration, effects: {[string]: integer}, index: Index): (integer, boolean)
     local known, masks = index.known, index.masks
+    if d.textPath then
+        textpath.check(d.textPath, known, ir.STRING_LOOKUP, control.TEXT_UNARY, control.TEXT_JOIN_PAIR, d.source)
+        for _, step in ipairs(d.textPath.steps) do
+            if step.name ~= "" then
+                local called = effects[step.name] or 0
+                if step.kind == "lookup" and called ~= 0
+                    or step.kind ~= "lookup" and called & (FRAMED | SUSPENDS) ~= FRAMED
+                then
+                    tokens.reject(d.source, step.at, "expected a synchronous string helper")
+                end
+            end
+        end
+        return FRAMED | FAILS, true
+    end
     if d.generic then
         tokens.reject(d.source, d.first, "expected a concrete specialization")
     end

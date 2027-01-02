@@ -28,7 +28,7 @@ export function start(d: source.Declaration): (graphinputs.Graph, integer)
     end
     local lengthWord = d.byteSpan and 1 or 0
     local b: rows.Body = {
-        arity = #d.parameters + lengthWord + (d.joinMask ~= nil and 1 or 0),
+        arity = #d.parameters + lengthWord + (source.twoStrings(d) and 1 or 0),
         types = {},
         blocks = {},
         operations = {},
@@ -55,6 +55,7 @@ export function start(d: source.Declaration): (graphinputs.Graph, integer)
         byteSpan = d.byteSpan,
         textSlice = d.textSlice,
         textJoin = d.textJoin,
+        textPath = d.textPath,
         joinMask = d.joinMask,
         textReader = d.textReader,
         byteMask = d.byteMask,

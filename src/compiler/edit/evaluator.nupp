@@ -9,6 +9,7 @@ import compiler.edit.floatbits
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.storage
+import compiler.edit.textpatheval
 import compiler.edit.seedfile
 import compiler.edit.utf8scan
 import compiler.edit.wrapping
@@ -131,7 +132,8 @@ local function interpret(
     published: {{integer}}?,
     fifth: integer?,
     recordArrays: {[integer]: {[integer]: {integer}}}?,
-    textTest: TextTest?
+    textTest: TextTest?,
+    lookup: textpatheval.Lookup?
 ): (integer, integer, boolean, integer)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
@@ -147,7 +149,7 @@ local function interpret(
     end
     if g.byteSpan then
         local input = assert(arguments)[1]
-        if g.textReader or g.textField or g.textJoin then
+        if g.textReader or g.textField or g.textJoin or g.textPath then
             validateBytes(input)
             assert(utf8scan.invalidOffset(storage.pack(input)) == #input, "invalid UTF-8 input")
         end
@@ -401,6 +403,45 @@ local function interpret(
                 fields[3 - field] = values[op.x + 1]
                 out[1], out[2] = fields, table.clone(arrays[owner])
                 return #fields, 0, true, 0
+            elseif k == flow.TEXT_PATH then
+                local function call(name: string, left: {integer}, right: {integer}?): ({integer}?, integer)
+                    local child = assert(assert(helpers)[name])
+                    local data = {left}
+                    if right then
+                        data[2] = right
+                    end
+                    local out: {{integer}} = {}
+                    local size, site, present = interpret(
+                        child,
+                        0,
+                        0,
+                        leaf,
+                        data,
+                        helpers,
+                        right and 0 or nil,
+                        right and #right or nil,
+                        nil,
+                        out,
+                        nil,
+                        nil,
+                        nil,
+                        lookup
+                    )
+                    if site ~= 0 then
+                        return nil, helperSite(g, child, site)
+                    end
+                    assert(present and #out == 1 and #out[1] == size)
+
+                    return out[1], 0
+                end
+
+                local result, site = textpatheval.run(assert(g.textPath), assert(arguments), lookup, call)
+                if not result then
+                    return 0, site, false, 0
+                end
+                local out = assert(published)
+                out[1] = result
+                return #result, 0, true, 0
             elseif k == flow.TEXT_JOIN or k == flow.SPAN_PROVIDER then
                 local out = assert(published)
                 local input = arrays[1]
@@ -564,10 +605,21 @@ local function interpret(
                     assert(not child.optionalResult and not child.pairResult)
                     size, last = stagedInputs(g, values, i, child.body.arity)
                 elseif k == flow.TEXT_PAIR_PRODUCER then
-                    assert(g.textReader and child.textSlice and child.joinMask ~= nil and not child.optionalResult)
+                    assert(
+                        g.textReader
+                        and child.textSlice
+                        and (child.joinMask ~= nil or child.textPath and child.textPath.arity == 2)
+                        and not child.optionalResult
+                    )
                     size, last = 0, #arrays[op.y]
                 elseif k == flow.TEXT_RANGE then
-                    assert(g.textReader and child.textSlice and child.joinMask == nil and not child.optionalResult)
+                    assert(
+                        g.textReader
+                        and child.textSlice
+                        and child.joinMask == nil
+                        and not child.textPath
+                        and not child.optionalResult
+                    )
                     size, last = values[op.x + 1], values[op.y + 1]
                 elseif span then
                     assert(child.byteSpan and g.byteSpan and not child.optionalResult)
@@ -644,7 +696,11 @@ local function interpret(
                     size,
                     last,
                     nil,
-                    result
+                    result,
+                    nil,
+                    nil,
+                    nil,
+                    lookup
                 )
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
@@ -947,10 +1003,27 @@ export function evaluate(
     children: {[integer]: {[integer]: {integer}}}?,
     fifth: integer?,
     recordArrays: {[integer]: {[integer]: {integer}}}?,
-    textTest: TextTest?
+    textTest: TextTest?,
+    lookup: textpatheval.Lookup?
 ): (integer, integer)
     assert(not g.arrayResult and not g.optionalResult and not g.pairResult)
-    local value, site = interpret(g, x, y, leaf, arguments, helpers, z, w, children, nil, fifth, recordArrays, textTest)
+    local value, site = interpret(
+        g,
+        x,
+        y,
+        leaf,
+        arguments,
+        helpers,
+        z,
+        w,
+        children,
+        nil,
+        fifth,
+        recordArrays,
+        textTest,
+        lookup
+    )
+
     return value, site
 end
 
@@ -1019,18 +1092,15 @@ export function evaluateSlice(
     last: integer,
     graphs: {[string]: Graph}?,
     leaf: (function(string, integer): integer)?,
-    second: string?
+    second: string?,
+    lookup: textpatheval.Lookup?
 ): (string?, integer)
-    assert((g.joinMask ~= nil) == (second ~= nil), "wrong string arity")
+    local pair = g.joinMask ~= nil or g.textPath ~= nil and g.textPath.arity == 2
+    assert(pair == (second ~= nil), "wrong string arity")
     assert(g.textSlice and g.byteSpan and g.arrayResult == "bytes" and not g.pairResult)
-    assert(utf8scan.invalidOffset(input) == #input, "invalid UTF-8 input")
-    local data: {{integer}} = {}
-    for _, span in ipairs(second and {input, second} or {input}) do
-        local bytes: {integer} = {}
-        for i = 1, #span do
-            bytes[i] = assert(span:byte(i))
-        end
-        data[#data + 1] = bytes
+    local data: {{integer}} = {textpatheval.bytes(input)}
+    if second then
+        data[2] = textpatheval.bytes(second)
     end
     local arity = g.body.arity
     local published: {{integer}} = {}
@@ -1044,7 +1114,11 @@ export function evaluateSlice(
         arity >= 3 and first or nil,
         second and #second or arity == 4 and last or nil,
         nil,
-        published
+        published,
+        nil,
+        nil,
+        nil,
+        lookup
     )
     if site ~= 0 or not present then
         assert(#published == 0 and (site ~= 0 or g.optionalResult))

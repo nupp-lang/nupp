@@ -29,6 +29,8 @@ import compiler.edit.native
 import compiler.edit.taskabi
 import compiler.edit.textrecord
 import compiler.edit.textjoincode
+import compiler.edit.callframe
+import compiler.edit.textpathcode
 import compiler.edit.resumecode
 import compiler.edit.x64fields
 import compiler.edit.valuepredicates
@@ -45,7 +47,6 @@ const FAILURE_SITE = -2000
 -- Keep up to 1024 local failure labels clear of routed callee sites.
 const CALLEE_SITE = -4096
 const ARM_PAIR_SLOTS = 64
-const FRAME_LIMIT = 4096
 const MOVE_KEY_BIAS = control.VALUES + 3
 
 local type Failure = {
@@ -103,26 +104,6 @@ local function moves(f: machine.Function, list: {allocation.Move}): string
     end
 
     return code
-end
-
-local function stackFrame(arm: boolean, bytes_: integer, calls: boolean, hasInput: boolean): (string, string)
-    -- ARM64 uses unshifted immediate SP adjustments and frame addresses.
-    assert(bytes_ >= 0 and bytes_ < FRAME_LIMIT and bytes_ % 16 == 0)
-    if arm then
-        local enter = calls and packedfields.words({0xa9bf7bfd, 0x910003fd}) or ""
-        local leave = calls and word(0xa8c17bfd) or ""
-        if bytes_ > 0 then
-            enter ..= word(0xd10003ff | (bytes_ << 10))
-            leave = word(0x910003ff | (bytes_ << 10)) .. leave
-        end
-        return enter, leave .. word(0xd65f03c0)
-    end
-    local arg = hasInput and byte(0x48, 0x89, 0xf8) or ""
-    if bytes_ == 0 then
-        return arg, byte(0xc3)
-    end
-
-    return byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(bytes_) .. arg, byte(0xc9, 0xc3)
 end
 
 local function encodeCompare(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
@@ -762,7 +743,7 @@ end
 
 export function minimum(f: machine.Function, p: allocation.Plan): integer
     assert(not p.homes)
-    if f.graph.digest or f.graph.fileRead or f.graph.textField or f.graph.textJoin then
+    if f.graph.digest or f.graph.fileRead or f.graph.textField or f.graph.textJoin or f.graph.textPath then
         return f.target == "arm64" and 4 or 5
     end
     local arm = f.target == "arm64"
@@ -837,32 +818,6 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
     return size
 end
 
--- Calls always go to earlier slots. Distances add along a chain, so the
--- caller's slot bounds the high word of every resulting signed site.
-local function slotDistance(base: integer, destination: integer): integer
-    assert(destination >= 0 and destination < base and base // capacity.SLOT <= 0x7fffffff)
-    local bytes_ = base - destination
-    assert(bytes_ % capacity.SLOT == 0, "checked call must target an earlier slot")
-
-    return bytes_ // capacity.SLOT
-end
-
--- Add to the high half only. Keep x1/rsi (status) and x2/rdx (frame)
--- intact, and leave the helper's original low-word source offset alone.
-local function advanceSite(target: native.Target, distance: integer): string
-    if target == "arm64" then
-        local add = distance < 4096 and word(0x11000129 | (distance << 10))
-            or native.load(target, 0, distance) .. word(0x0b000129)
-        return word(0xb9402449) .. add .. word(0xb9002449)
-    elseif distance == 1 then
-        return byte(0xff, 0x42, 36)
-    elseif distance < 128 then
-        return byte(0x83, 0x42, 36, distance)
-    end
-
-    return byte(0x81, 0x42, 36) .. word(distance)
-end
-
 -- Keep empty parts as label anchors. Walking backward folds a whole chain
 -- before relaxation, even when other branches name its interior labels.
 local function fallthrough(parts: {string}, labels: {[integer]: integer}, patches: {native.Patch}): {native.Patch}
@@ -910,6 +865,10 @@ export function encode(
 ): native.Fragment
     local arm = f.target == "arm64"
     local fixups = transfers.new(arm, template)
+    if f.graph.textPath then
+        assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.TEXT_PATH)
+        return textpathcode.encode(f.target, base, f.graph.textPath, slots, distancesByName, fixups)
+    end
     if f.graph.textJoin then
         assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.TEXT_JOIN)
         return textjoincode.encode(
@@ -951,7 +910,7 @@ export function encode(
             exhausted = false
         }
     end
-    local enter, leave = stackFrame(arm, p.bytes, f.facts.calls, f.graph.body.arity > 0)
+    local enter, leave = callframe.stackFrame(arm, p.bytes, f.facts.calls, f.graph.body.arity > 0)
     local saved: integer = 1
     while saved <= p.saved do
         local slot = p.words + (f.facts.calls and 1 or 0) + saved - 1
@@ -1273,21 +1232,13 @@ export function encode(
                 patch(0, "", false, ins.name)
                 put(stack(arm, p.words, 2, true))
                 if ins.kind ~= flow.TEXT_TEST and (ins.kind ~= ir.CALL or ins.checked) then
-                    local distance = distancesByName and assert(distancesByName[ins.name])
-                        or slotDistance(base, assert(slots[ins.name]))
-                    assert(distance > 0 and distance <= 0x7fffffff)
+                    local distance = callframe.distance(base, slots, distancesByName, ins.name)
                     if not seen[distance] then
                         seen[distance] = true
                         distances[#distances + 1] = distance
                     end
                     tests += 1
-                    -- The callee published its status in the shared task frame.
-                    put(
-                        arm and packedfields.words({
-                            0xf9400041,
-                            0xf100003f | (taskabi.DONE << 10)
-                        }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, taskabi.DONE)
-                    )
+                    put(callframe.checkStatus(arm))
                     patch(CALLEE_SITE - distance, "ne", false, "")
                     if j == forward then
                         patch(FINISH, "", false, "")
@@ -1388,7 +1339,7 @@ export function encode(
     if #distances > 0 then
         for i, distance in ipairs(distances) do
             mark(CALLEE_SITE - distance)
-            put(advanceSite(f.target, distance))
+            put(callframe.advanceSite(f.target, distance))
             if i < #distances then
                 patch(CALLEE_FAILURE, "", false, "")
             end

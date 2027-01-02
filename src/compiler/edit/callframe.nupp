@@ -1,0 +1,69 @@
+-- Stack layout and failure propagation for synchronous checked calls.
+import compiler.edit.capacity
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.taskabi
+
+const word = packedfields.word
+const byte = string.char
+const FRAME_LIMIT = 4096
+
+export function stackFrame(arm: boolean, bytes_: integer, calls: boolean, hasInput: boolean): (string, string)
+    -- ARM64 uses unshifted immediate SP adjustments and frame addresses.
+    assert(bytes_ >= 0 and bytes_ < FRAME_LIMIT and bytes_ % 16 == 0)
+    if arm then
+        local enter = calls and packedfields.words({0xa9bf7bfd, 0x910003fd}) or ""
+        local leave = calls and word(0xa8c17bfd) or ""
+        if bytes_ > 0 then
+            enter ..= word(0xd10003ff | (bytes_ << 10))
+            leave = word(0x910003ff | (bytes_ << 10)) .. leave
+        end
+        return enter, leave .. word(0xd65f03c0)
+    end
+    local arg = hasInput and byte(0x48, 0x89, 0xf8) or ""
+    if bytes_ == 0 then
+        return arg, byte(0xc3)
+    end
+
+    return byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(bytes_) .. arg, byte(0xc9, 0xc3)
+end
+
+-- Calls always go to earlier slots. Distances add along a chain, so the
+-- caller's slot bounds the high word of every resulting signed site.
+local function slotDistance(base: integer, destination: integer): integer
+    assert(destination >= 0 and destination < base and base // capacity.SLOT <= 0x7fffffff)
+    local bytes_ = base - destination
+    assert(bytes_ % capacity.SLOT == 0, "checked call must target an earlier slot")
+
+    return bytes_ // capacity.SLOT
+end
+
+-- Add to the high half only. Keep x1/rsi (status) and x2/rdx (frame)
+-- intact, and leave the helper's original low-word source offset alone.
+export function advanceSite(target: native.Target, distance: integer): string
+    if target == "arm64" then
+        local add = distance < 4096 and word(0x11000129 | (distance << 10))
+            or native.load(target, 0, distance) .. word(0x0b000129)
+        return word(0xb9402449) .. add .. word(0xb9002449)
+    elseif distance == 1 then
+        return byte(0xff, 0x42, 36)
+    elseif distance < 128 then
+        return byte(0x83, 0x42, 36, distance)
+    end
+
+    return byte(0x81, 0x42, 36) .. word(distance)
+end
+
+export function distance(base: integer, slots: native.Slots, distances: native.Slots?, name: string): integer
+    local value = distances and assert(distances[name]) or slotDistance(base, assert(slots[name]))
+    assert(value > 0 and value <= 0x7fffffff)
+    return value
+end
+
+-- Keep the payload in x0/rax and the shared frame in x2/rdx.
+export function checkStatus(arm: boolean): string
+    return arm and packedfields.words({
+        0xf9400041,
+        0xf100003f | (taskabi.DONE << 10)
+    }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, taskabi.DONE)
+end

@@ -868,6 +868,7 @@ export function failure(
             or k == flow.BOUNDS and not facts.removed[i]
             or k == flow.TEXT_RECORD
             or k == flow.TEXT_JOIN
+            or k == flow.TEXT_PATH
             or k == flow.SPAN_PROVIDER
             or k == flow.ASSERT and not facts.safe[i]
             or (
