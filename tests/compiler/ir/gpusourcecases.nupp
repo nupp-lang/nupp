@@ -246,3 +246,40 @@ export function paint(input: VertexOut, material: Material, image: Texture2D, fi
     return math.mix(color, material.tint, input.uv.x)
 end
 ]]
+
+-- A vertex function that reads spans: a place and a weight for each
+-- instance, by an index that arrives with the vertex.
+export const SCATTER = [[
+local struct Blob
+    center: f32x3
+    weight: f32
+    lit: boolean
+end
+
+local struct Corner
+    position: f32x3
+    instance: u32
+end
+
+local struct Placed
+    @position clip: f32x4
+    shade: f32
+end
+
+@vertex
+export function scatter(input: Corner, blobs: Span<Blob>, fades: Span<f32>, scale: f32): Placed
+    local at = input.position * scale
+    local shade = f32(0.25)
+    if input.instance < #blobs then
+        local blob = blobs[input.instance]
+        at = at + blob.center
+        if blob.lit then
+            shade = blob.weight
+        end
+    end
+    if input.instance < #fades then
+        shade = shade * fades[input.instance]
+    end
+    return Placed(clip = f32x4(at, 1.0), shade = shade)
+end
+]]

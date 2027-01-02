@@ -11,6 +11,7 @@
 -- and samplers in parameter order. A fragment function binds in group 1,
 -- so it shares a pipeline with a vertex function from another module.
 import compiler.gpu.lane
+import compiler.gpu.lanecheck
 
 export const WORKGROUP_THREADS: integer = 256
 
@@ -190,11 +191,7 @@ local function printed(k: lane.Lane, name: string): Module
 
     local group = k.stage == lane.FRAGMENT and 1 or 0
     local buffers: integer = 0
-    if k.stage == lane.FUNCTION then
-        for i in ipairs(k.parameters) do
-            scalars[#scalars + 1] = i
-        end
-    elseif k.stage == lane.COMPUTE then
+    if k.stage ~= lane.FUNCTION then
         -- Each span of structs declares its own, named by its position:
         -- a struct's name in the source could be one this text uses.
         for i, p in ipairs(k.parameters) do
@@ -206,6 +203,12 @@ local function printed(k: lane.Lane, name: string): Module
                 line("}")
             end
         end
+    end
+    if k.stage == lane.FUNCTION then
+        for i in ipairs(k.parameters) do
+            scalars[#scalars + 1] = i
+        end
+    elseif k.stage == lane.COMPUTE then
         for pass = 1, 2 do
             for i, p in ipairs(k.parameters) do
                 if p.span and p.writable == (pass == 2) then
@@ -236,18 +239,40 @@ local function printed(k: lane.Lane, name: string): Module
         line(("@group(0) @binding(%d) var<uniform> uniforms: Uniforms;"):format(buffers))
     else
         local uniform = false
-        for _, p in ipairs(k.parameters) do
-            uniform = uniform or lane.scalar(p)
+        for i, p in ipairs(k.parameters) do
+            uniform = uniform or lane.scalar(p) or p.span
+            if p.span then
+                buffers += 1
+                slots[#slots + 1] = {parameter = i, binding = buffers, word = buffers - 1}
+            end
         end
         local binding: integer = uniform and 1 or 0
         if uniform then
             line("struct Uniforms {")
+            -- A count for each span the function reads and then an
+            -- offset for each, ahead of its other parameters.
+            for _, field in ipairs({"count", "offset"}) do
+                for _, slot in ipairs(slots) do
+                    line(("  %s_%d: u32,"):format(field, slot.parameter))
+                    bytes += 4
+                end
+            end
             place(0)
             line("}")
             line(("@group(%d) @binding(0) var<uniform> uniforms: Uniforms;"):format(group))
         end
         for i, p in ipairs(k.parameters) do
-            if not lane.scalar(p) then
+            if p.span then
+                line(
+                    (
+                        "@group(%d) @binding(%d) var<storage, read> storage_%d: array<%s>;"
+                    ):format(group, binding, i, stored(p, i))
+                )
+                binding += 1
+            end
+        end
+        for i, p in ipairs(k.parameters) do
+            if not lane.scalar(p) and not p.span then
                 local texture = p.type == lane.TEXTURE
                 slots[#slots + 1] = {parameter = i, binding = binding, word = 0}
                 line(
@@ -576,7 +601,7 @@ local function printed(k: lane.Lane, name: string): Module
 end
 
 export function emit(k: lane.Lane): Module
-    local problem = lane.verify(k)
+    local problem = lanecheck.verify(k)
     assert(problem == nil, problem)
     assert(k.stage ~= lane.FUNCTION, "a helper function is printed with the kernel that applies it")
 

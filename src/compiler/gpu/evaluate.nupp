@@ -9,6 +9,7 @@
 -- operation that traps in the language fails here,
 -- which is how a test finds a lane that claims a proof it does not have.
 import compiler.gpu.lane
+import compiler.gpu.lanecheck
 
 -- What a kernel is bound to, each by parameter position. Element i of an
 -- integer span is at index i + 1. A span of f32 or of vectors is flat:
@@ -522,7 +523,7 @@ end
 -- Runs a vertex or fragment lane once. Each input and each output is
 -- its lanes, an integer as one whole number.
 export function shade(k: lane.Lane, inputs: {{number}}, data: Data): {{number}}
-    local problem = lane.verify(k)
+    local problem = lanecheck.verify(k)
     assert(problem == nil, problem)
     assert(k.stage ~= lane.COMPUTE and #inputs == #k.inputs, "one value for each input")
     local values: Values = {integers = {}, floats = {}}
@@ -547,7 +548,7 @@ end
 
 -- Runs the lane once for each element of its output, in index order.
 export function run(k: lane.Lane, data: Data): nil
-    local problem = lane.verify(k)
+    local problem = lanecheck.verify(k)
     assert(problem == nil, problem)
     assert(k.stage == lane.COMPUTE, "a shader function runs through shade")
     local count = elements(k, data, assert(lane.output(k)))

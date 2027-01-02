@@ -175,7 +175,11 @@ end
 
 A struct parameter after the stage input is a block of uniforms. A
 `Texture2D` and a `Sampler` are bound in the order they are declared, and
-`sample(image, filter, uv)` reads a texel. A shader function can return
+`sample(image, filter, uv)` reads a texel. A `Span` parameter is a buffer
+the function reads by index, under the same rule as a kernel: a read
+stands inside a test such as `if input.instance < #blobs then`. It holds
+what a kernel's span holds, a struct included, and a shader function
+writes none. A shader function can return
 early from an `if` outside a loop, hold a struct in a local and change
 its fields, and return it.
 
@@ -201,7 +205,7 @@ Each refusal is reported at the source position of what caused it.
 | A read by an index nothing shows is inside the span | A device does not check bounds as the CPU does |
 | A loop test with `and` or `or` | Move the second test into the body |
 | Loops nested more than four deep | A fixed limit, named in one place |
-| A span in a shader function | Not built yet |
+| An `exclusive` span, or a write to a span, in a shader function | A shader function only reads its spans |
 | A string, an array, a closure or an allocation | Only plain data crosses to a device |
 
 ## What does not work yet
