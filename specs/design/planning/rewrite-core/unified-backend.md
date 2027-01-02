@@ -3015,7 +3015,7 @@ The four step functions occupied 1,144 bytes on ARM64 and 1,105 on
 x64, excluding callees. Twenty-four signed probes per target checked
 ranges, token kinds, decoded bytes, failures and line breaks. The
 [closed scanner](../../../../bench/first-edit/sourcetokens.nupp)
-selected 35 functions totaling 15,572 and 17,217 bytes respectively.
+selected 35 functions totaling 15,592 and 17,240 bytes respectively.
 The parser still runs on the seed.
 
 For a line break before a token, inspect only the gap from the previous
