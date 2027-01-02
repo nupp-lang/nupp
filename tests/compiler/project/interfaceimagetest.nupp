@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local T: any = loader("nupp.compiler.types")
@@ -1132,7 +1133,6 @@ end
         consumerPath,
         [[
 import producer
-import tests.helpers.chunks
 local type Cell = {n: integer}
 export function relay(value: Cell): (Cell, Cell)
     return producer.pair(value)

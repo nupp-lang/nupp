@@ -5,6 +5,7 @@ added, and hashed by a key's own `__hash`.
 ]]
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 
@@ -412,7 +413,6 @@ function M.mapsAndSetsKeepTheirOrderInASnapshot(): nil
     answers(
         [[
 import nupp.snapshot
-import tests.helpers.chunks
 local record Held
     numbers: HashMap<i64, string>
     names: HashSet<string>

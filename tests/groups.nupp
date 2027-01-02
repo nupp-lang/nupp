@@ -977,7 +977,6 @@ local processes = {
         -- load, the platform trust store read at start-up, a fresh host's stack, or
         -- a child the process library starts in a directory.
         filecomponenttest = "exit codes",
-        jsonfacadedefaulttest = "exit codes",
         netnativetest = "exit codes",
         parsertest = "exit codes",
         perfbudgettest = "exit codes",

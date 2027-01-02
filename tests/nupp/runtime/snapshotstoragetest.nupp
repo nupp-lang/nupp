@@ -3,6 +3,7 @@ import nupp.runtime.storage
 
 import bytes
 import tests.helpers.byname
+import tests.helpers.chunks
 local loader: any = byname.load
 local compactsave: any = loader("nupp.runtime.compactsave")
 local M = {}
@@ -213,7 +214,6 @@ function M.aCStructsUntypedPointerIsRefusedUnlessNull(): nil
     local problem = program(
         [[
 import nupp.snapshot
-import tests.helpers.chunks
 cdef struct Holder
     opaque: voidptr
 end

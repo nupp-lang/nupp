@@ -4,6 +4,7 @@
 -- gave, or the storage of a struct or C array the program passed as one.
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
@@ -393,7 +394,6 @@ end
 function M.aSliceOfElementsOfUnknownSizeStops(): nil
     const WRAPPED = [[
 import bytes.span
-import tests.helpers.chunks
 ]]
         .. MEMORY
         .. [[

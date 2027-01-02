@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 -- Restore policies: `nupp.snapshot.policy<T, D>(...)` is resolved by the type it
 -- covers, one per type, in the package that declares the type, and a descriptor
@@ -910,7 +911,6 @@ end
 function M.checksOnlyThePolicyModulesThatNameTheType(): nil
     local door = [[
 import nupp.snapshot
-import tests.helpers.chunks
 
 export record Door
     open: boolean

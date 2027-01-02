@@ -2,6 +2,7 @@
 -- chunk compiler the core compiler carries, which is how `nupp run` and
 -- `nupp test` execute Nupp.
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 
@@ -182,7 +183,7 @@ local function coreLoad(result: any, name: any, path: any): ...any
     end
 
     return function(...)
-        local value, failure = load(bytes, "@" .. display, "b")
+        local value, failure = chunks.load(bytes, "@" .. display, "b")
         if failure ~= nil then
             error(failure, 0)
         end
