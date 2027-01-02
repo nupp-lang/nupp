@@ -1360,6 +1360,7 @@ M.rangeLoops = iteration.ranges
 M.numericLoops = iteration.numeric
 M.removedNames = bancases.programs
 M.booleanTernaries = bancases.ternaries
+M.nilStores = bancases.nilStores
 M.packRefusals = packcases.refusals
 M.tailMarks = tailcases.marks
 M.removedNamesInSource = bancases.sources

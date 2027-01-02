@@ -168,6 +168,27 @@ export function ternaries(): nil
     end
 end
 
+-- Lua removes a key by storing nil. A collection of V holds no nil
+-- here, so the store is refused and names the call that removes.
+export function nilStores(): nil
+    local misses: {string} = {}
+    local map = "export function f(key: i64, value: i64): i64 local m: HashMap<i64, i64> = {} m[key] = value "
+    local keyed = "m[key] = nil does not remove an element in Nupp: use table.remove(m, key)"
+    refused(misses, map .. "m[key] = nil return 0 end", keyed)
+    local ordered = "export function f(key: i64, value: i64): i64 local m: Map<i64, i64> = {} m[key] = value "
+    refused(misses, ordered .. "m[key] = nil return 0 end", keyed)
+    local list = "export function f(key: i64, value: i64): i64 local xs: Array<i64> = {} xs:push(value) "
+    refused(misses, list .. "xs[0] = nil return 0 end", "use table.remove(xs, 0)")
+    local borrowed = "export function f(xs: Array<i64>, i: i64): i64 "
+    refused(misses, borrowed .. "xs[i] = nil return 0 end", "use table.remove(xs, i)")
+    refused(misses, borrowed .. "if i > 0 then xs[i + 1] = nil end return 0 end", "use table.remove(xs, i+1)")
+    assert(#misses == 0, table.concat(misses, "\n"))
+    -- A store of a value is untouched.
+    local kept = borrowed .. "xs[i] = 0 return 0 end"
+    session.compile(kept, "arm64", store.new(), nil, true, 1)
+    session.compile(kept, "x86_64", store.new(), nil, true, 1)
+end
+
 local function code(text: string): string
     text = text:gsub("%[%[.-%]%]", "")
     text = text:gsub("\"[^\"\n]*\"", "\"\"")
