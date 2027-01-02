@@ -1,0 +1,18 @@
+-- The gap before a token includes trivia before the first token and
+-- comments before EOF. Borrow the columns and the revision's text
+-- separately so no cursor or scanner state needs to be copied.
+import compiler.edit.arenafactory
+import compiler.edit.tokenrows
+import compiler.edit.tokenstep
+
+export function lineBreak(rows: tokenrows.Columns, a: arenafactory.Arena, ordinal: integer): integer
+    assert(ordinal >= 1 and ordinal <= #rows.kinds)
+    local stop = rows.starts[ordinal]
+    local first = tokenrows.stopAt(rows, ordinal - 1)
+    if first == stop then
+        return 0
+    end
+    local found = tokenstep.lineBreak(a.text, first, stop)
+
+    return found
+end

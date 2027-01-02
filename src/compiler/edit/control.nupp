@@ -698,8 +698,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 pushed[output], calls = true, true
             elseif k == flow.SCAN or k == flow.SCAN_RANGE or k == flow.DECODE or k == flow.STRUCT_CALL then
                 use(op.x)
-                use(1)
-                assert(g.byteSpan and b.numbers[cursor] == 1)
+                local owner = b.numbers[cursor]
+                if g.byteSpan then
+                    assert(owner == 1)
+                    use(1)
+                else
+                    assert(k == flow.SCAN_RANGE or k == flow.SCAN and op.y == 0)
+                    graphinputs.checkStringField(g, owner, allocated)
+                end
                 if k == flow.STRUCT_CALL then
                     assert(not g.waits and op.y == -1 and leaves[b.names[cursor]] == STRUCT_PAIR)
                     assert(j < block.count and b.operations[cursor + 1].kind == flow.UNPACK)
@@ -925,13 +931,22 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(not owned[owner])
                 if mapOwners[owner] then
                     local name = b.names[cursor]
+                    local PUT = "compiler.edit.wordmap.put"
                     local read = name == "compiler.edit.wordmap.find"
                         or name == "compiler.edit.wordmap.remove"
                         or name == "compiler.edit.wordmap.entry"
                         or name == "compiler.edit.wordmap.bounds"
+                        or name == "compiler.edit.wordmap.optionalFind"
+                        or name == "compiler.edit.wordmap.optionalClear"
+                        or name == "compiler.edit.wordmap.optionalRemove"
+                        or name == "compiler.edit.wordmap.optionalEntry"
+                        or name == "compiler.edit.wordmap.optionalBounds"
                     assert(
                         mapCalls[v] == owner
-                        and (arity == 3 and read or arity == 4 and name == "compiler.edit.wordmap.put"),
+                        and (
+                            arity == 3 and read
+                            or arity == 4 and (name == PUT or name == "compiler.edit.wordmap.optionalPut")
+                        ),
                         "invalid map helper"
                     )
                     assert(literals[b.operations[cursor - 1].x] == 0, "expected a zero map seed")

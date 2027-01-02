@@ -10,7 +10,9 @@ import compiler.edit.postorder
 local type MapBinding = {
     storage: tokens.Token,
     declared: boolean,
-    field: boolean?
+    field: boolean?,
+    -- The values are i64?: the runtime keeps a tag beside each.
+    optional: boolean?
 }
 local type Maps = {[string]: MapBinding}
 
@@ -113,6 +115,11 @@ local function helper(
     }
 end
 
+-- The runtime entry for a map, by whether its values can be nil.
+local function entry(binding: MapBinding, plain: string, optional: string): string
+    return binding.optional and optional or plain
+end
+
 local function narrow(
     text: string,
     actions: {statements.Action},
@@ -187,7 +194,8 @@ local function iteration(
     actions: {statements.Action},
     i: integer,
     loop: statements.Collection,
-    cells: infix.Expression
+    cells: infix.Expression,
+    source: MapBinding
 ): nil
     local header = table.clone(actions[loop.header])
     local at = assert(header.iterator).at
@@ -196,7 +204,7 @@ local function iteration(
 
     local counter = table.clone(actions[loop.counter])
     local first = hidden("first", i, at)
-    actions[i] = helper("bounds", first, actions[i].key, at, {cells, counter.args[1]})
+    actions[i] = helper(entry(source, "bounds", "optionalBounds"), first, actions[i].key, at, {cells, counter.args[1]})
     counter.args = {expression(first)}
     actions[loop.counter] = counter
 
@@ -212,7 +220,10 @@ local function iteration(
         elseif value then
             right = actions[value].key
         end
-        actions[item] = helper("entry", left, right, at, {cells, expression(counter.key)})
+        actions[item] = helper(entry(source, "entry", "optionalEntry"), left, right, at, {
+            cells,
+            expression(counter.key)
+        })
     end
 end
 
@@ -246,7 +257,7 @@ export function lower(
             if maps[name] then
                 tokens.reject(text, a.key.at, "duplicate local map " .. name)
             end
-            maps[name] = {storage = hidden("map", i, a.key.at), declared = false}
+            maps[name] = {storage = hidden("map", i, a.key.at), declared = false, optional = a.optionalValues}
         end
     end
     for i, name in ipairs(parameters) do
@@ -291,7 +302,14 @@ export function lower(
             if loop.value then
                 check(text, maps, actions[loop.value].key)
             end
-            iteration(actions, i, loop, storage(source, input.at))
+            if source.optional and loop.value then
+                tokens.reject(
+                    text,
+                    actions[loop.value].key.at,
+                    "a loop over a Map<i64, i64?> names only the key for now: for key in " .. input.text
+                )
+            end
+            iteration(actions, i, loop, storage(source, input.at), source)
         elseif a.mapHelper then
             -- Generated calls can borrow the physical array directly.
             continue
@@ -317,11 +335,24 @@ export function lower(
             local at = assert(a.key.bracket)
             local key = keyExpression(text, maps, a.key)
             checkExpression(text, maps, value)
-            actions[i] = helper("put", hidden("prior", i, at), hidden("present", i, at), at, {
-                storage(destination, a.key.at),
-                key,
-                value
-            })
+            if a.nilStore then
+                local clear = helper("optionalClear", hidden("prior", i, at), hidden("present", i, at), at, {
+                    storage(destination, a.key.at),
+                    key
+                })
+                clear.discard = true
+                actions[i] = clear
+            else
+                actions[
+                    i
+                ] = helper(
+                    entry(destination, "put", "optionalPut"),
+                    hidden("prior", i, at),
+                    hidden("present", i, at),
+                    at,
+                    {storage(destination, a.key.at), key, value}
+                )
+            end
         elseif removed then
             -- `table.remove(m, key)` is a statement: its results have
             -- no names.
@@ -331,10 +362,13 @@ export function lower(
             end
             local at = a.key.at
             checkExpression(text, maps, key)
-            local call = helper("remove", hidden("prior", i, at), hidden("present", i, at), at, {
-                storage(removed, at),
-                key
-            })
+            local call = helper(
+                entry(removed, "remove", "optionalRemove"),
+                hidden("prior", i, at),
+                hidden("present", i, at),
+                at,
+                {storage(removed, at), key}
+            )
             call.discard = true
             actions[i] = call
         else
@@ -359,7 +393,10 @@ export function lower(
                 local at = assert(value.left.bracket)
                 local key = keyExpression(text, maps, value.left)
                 local flag = narrow(text, actions, ranges, i, a.key.text)
-                actions[i] = helper("find", a.key, flag, at, {storage(from, value.left.at), key})
+                actions[i] = helper(entry(from, "find", "optionalFind"), a.key, flag, at, {
+                    storage(from, value.left.at),
+                    key
+                })
             else
                 for _, arg in ipairs(a.args) do
                     checkExpression(text, maps, arg)

@@ -502,6 +502,17 @@ local function records(g: Graph, arity: integer, suspended: boolean): nil
     end
 end
 
+-- A field scan borrows only the immutable descriptor installed by
+-- ARGARRAY, after its argument and slot have both been verified.
+export function checkStringField(g: Graph, owner: integer, allocated: integer): nil
+    assert(not g.byteSpan and not g.waits and owner >= 1 and owner <= allocated)
+    local arg = assert(assert(g.arrayParams)[owner])
+    local slot = assert(assert(g.arrayFields)[owner])
+    assert(slot >= 1 and slot <= assert(assert(g.recordWidths)[arg]))
+    assert(assert(assert(g.recordStrings)[arg]) & (1 << (slot - 1)) ~= 0)
+    assert(g.byteArrays and g.byteArrays[owner] and g.immutable and g.immutable[owner])
+end
+
 export function verify(
     g: Graph,
     arity: integer,

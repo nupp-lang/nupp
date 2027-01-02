@@ -43,6 +43,7 @@ export function register(suite: {[string]: any}): nil
     suite.decoderClients = decoderclients.adoption
     suite.spanPadding = paddingcases.adoption
     suite.arrayLoopProofs = boundstestcases.loops
+    suite.lengthCeilings = boundstestcases.ceilings
     suite.boundsInvalidations = boundstestcases.invalidations
     suite.boundsGuards = boundstestcases.guards
     suite.boundsCertificates = boundstestcases.certificates

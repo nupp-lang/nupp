@@ -179,6 +179,8 @@ export type Cursor = {
     localMaps: boolean?,
     -- Each local Array<i64?> by name: the hidden array of its cells.
     optionalCells: {[string]: string}?,
+    -- The local maps that hold nil, by name.
+    optionalMaps: {[string]: boolean}?,
     -- Set when a declaration names i32 or u32, converts or negates.
     typedScalars: boolean?,
     byteSpan: string?,
@@ -360,8 +362,9 @@ export function alternative(c: Cursor): boolean?
     return nil
 end
 
-local function signature(c: Cursor, state: integer): (boolean?, boolean)
+local function signature(c: Cursor, state: integer): (boolean?, boolean, string?)
     local optional, bytes = false, false
+    local element: string? = nil
     while state ~= 0 do
         local code = signaturetypes.classify(c.text) or 0
         state = signaturetypes.step(state, code)
@@ -374,11 +377,13 @@ local function signature(c: Cursor, state: integer): (boolean?, boolean)
             optional = true
         elseif code == signaturetypes.BYTES or code == signaturetypes.U8 then
             bytes = true
+        elseif code >= signaturetypes.I32 then
+            element = c.text
         end
         skip(c)
     end
 
-    return optional, bytes
+    return optional, bytes, element
 end
 
 -- A nil return means that no result pair begins at the cursor.
@@ -405,6 +410,20 @@ export function name(c: Cursor): Token
     return advance(c)
 end
 
+-- Reads the `<i64, i64?>` of a map that holds nil, if it is next.
+export function optionalMapType(c: Cursor): boolean
+    local look = lookahead(c)
+    if not (take(look, "<") and take(look, "i64") and take(look, ",") and take(look, "i64") and take(look, "?")) then
+        return false
+    end
+    if not take(look, ">") then
+        return false
+    end
+    accept(c, look)
+
+    return true
+end
+
 export function wordMapType(c: Cursor): nil
     signature(c, signaturetypes.MAP)
 end
@@ -420,9 +439,11 @@ export function optionalArrayType(c: Cursor): boolean
     return true
 end
 
-export function arrayType(c: Cursor): boolean
-    local _, bytes = signature(c, signaturetypes.ARRAY)
-    return bytes
+-- Whether the array holds bytes, and the name of its element when
+-- that is one of the 32-bit types.
+export function arrayType(c: Cursor): (boolean, string?)
+    local _, bytes, element = signature(c, signaturetypes.ARRAY)
+    return bytes, element
 end
 
 local function builtin(path: string): boolean

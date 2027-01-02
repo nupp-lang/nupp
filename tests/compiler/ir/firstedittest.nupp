@@ -34,7 +34,7 @@ import tests.compiler.ir.slotcases
 import tests.compiler.ir.registercases
 import tests.compiler.ir.releasecases
 import tests.compiler.ir.prefixcases
-import tests.compiler.ir.arenafactorycases
+import tests.compiler.ir.recordcases
 import tests.compiler.ir.digestcases
 import tests.compiler.ir.digeststubs
 import tests.compiler.ir.indexclients
@@ -1346,7 +1346,9 @@ function M.valueSets(): nil
     assert(valueset.isEmpty(valueset.difference(prior, prior)))
 end
 
-M.arenaFactory = arenafactorycases.adoption
+for name, test in pairs(recordcases.cases) do
+    M[name] = test
+end
 M.managedIndex = indexclients.adoption
 M.binaryDigest = digestcases.adoption
 M.digestStubs = digeststubs.adoption

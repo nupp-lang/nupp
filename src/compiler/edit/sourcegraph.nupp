@@ -312,6 +312,18 @@ export function lower(
     local function statement(s: Scope, a: statements.Action, top: boolean): nil
         local key, kind = a.key.text, a.kind
         local callee, extra = a.callee, a.unpack
+        -- An array of a 32-bit type is read and written by element only:
+        -- nothing it is handed to knows what it holds.
+        local elements = operandContext.elements
+        if elements and kind ~= "list" then
+            for _, e in ipairs(a.args) do
+                local owner = e.op == "" and not e.left.index and s.arrays[e.left.text] or nil
+                if owner and elements[owner] then
+                    local name = widths.name(assert(elements[owner]))
+                    tokens.reject(d.source, e.left.at, ("an Array<%s> stays in its function for now"):format(name))
+                end
+            end
+        end
         local bytesPair = extra ~= nil
             and callee ~= nil
             and not a.scan
@@ -386,6 +398,11 @@ export function lower(
             arrays[owner] = initial
             if (operands and operands.bytes) or kind == "list" and a.byteArray then
                 byteArrays[owner] = true
+            end
+            if a.element then
+                local elements = operandContext.elements or {}
+                operandContext.elements = elements
+                elements[owner] = assert(widths.named(a.element))
             end
             sourceoperands.arrayOp(operandContext, flow.LIST, owner, -1, -1, at)
             if a.stringResult then
@@ -839,6 +856,10 @@ export function lower(
         if result then
             local name = e and not e.left.index and not e.left.widenByte and statements.arrayName(e)
             local owner = name and s.arrays[name]
+            local held = operandContext.elements
+            if owner and held and held[owner] then
+                tokens.reject(d.source, at, "an array of a 32-bit type stays in its function for now")
+            end
             if result == "bytes" then
                 if not d.pairResult then
                     if not owner or not immutable[owner] or textOwners[owner] or borrowed[owner] or second then
@@ -955,7 +976,15 @@ export function lower(
         if bound(s, callee.text) then
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
-        assert(d.byteSpan and a.args[1].left.text == d.parameters[1])
+        local input = a.args[1].left
+        local owner: integer = 1
+        if a.scanField then
+            assert(not d.byteSpan and not miss and not a.decode and not a.unpack)
+            owner = sourceoperands.array(operandContext, s, input.text, input.at)
+            assert(byteArrays[owner] and immutable[owner])
+        else
+            assert(d.byteSpan and input.text == d.parameters[1])
+        end
         local destination: integer? = nil
         if a.decode then
             local target = a.args[2].left
@@ -973,7 +1002,8 @@ export function lower(
         local offset = sourceoperands.evaluate(operandContext, at, s, destination and a.args[3] or a.args[2])
         local fields = structures and structures[callee.text]
         if fields or leaves and leaves[callee.text] == control.STRUCT_PAIR then
-            if not fields
+            if a.scanField
+                or not fields
                 or #fields ~= 2
                 or miss
                 or destination
@@ -993,7 +1023,7 @@ export function lower(
             local third = a.args[3]
             local endValue = third and sourceoperands.evaluate(operandContext, at, s, third) or 0
             local value = emit(third and flow.SCAN_RANGE or flow.SCAN, offset, endValue, callee.text, callee.at, ir.I64)
-            b.numbers[#b.operations] = 1
+            b.numbers[#b.operations] = owner
             s.order[#s.order + 1], s.values[key] = key, value
             return
         end

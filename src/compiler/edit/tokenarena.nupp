@@ -6,6 +6,7 @@ import compiler.edit.grammarlex
 import compiler.edit.importrows
 import compiler.edit.names
 import compiler.edit.nametext
+import compiler.edit.tokengap
 import compiler.edit.tokenstep
 import compiler.edit.tokenrows
 import compiler.edit.scanindex
@@ -281,20 +282,7 @@ end
 -- counts. Both facts are read from the source and the token bounds, so
 -- an edited arena answers as a fresh scan of its text does.
 export function breaks(a: arenafactory.Arena, ordinal: integer): boolean
-    local rows = a.rows
-    assert(ordinal >= 1 and ordinal <= #rows.kinds)
-    local stop = rows.starts[ordinal]
-    local first = ordinal == 1 and 0 or rows.stops[ordinal - 1]
-    if first == stop then
-        return false
-    end
-    -- A line break commonly precedes a run of indentation.
-    local byte = a.text:byte(first + 1)
-    if byte == 10 or byte == 13 then
-        return true
-    end
-
-    return first + 1 < stop and tokenstep.lineBreak(a.text, first + 1, stop) ~= 0
+    return tokengap.lineBreak(a.rows, a, ordinal) ~= 0
 end
 
 -- Ordinal 1 is the first real token, with no row for the cursor's

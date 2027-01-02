@@ -1,0 +1,1091 @@
+-- Check a supplied certificate on the original typed graph. Each block's
+-- entry is an assumption discharged by every incoming edge, including
+-- backedges. The ABI entry has no assumptions about its arguments.
+import compiler.edit.bounds
+import compiler.edit.boundstate
+import compiler.edit.control
+import compiler.edit.graphinputs
+import compiler.edit.arithmetic
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.rows
+import compiler.edit.refinement
+
+local type Values = {[integer]: integer}
+local type Owners = {[integer]: boolean}
+local type State = {
+    lo: Values,
+    hi: Values,
+    length: Values,
+    below: Values,
+    ceilings: {[integer]: Owners},
+    margins: {[integer]: Values}
+}
+const MIN = math.mininteger
+const MAX = math.maxinteger
+
+local function empty(): State
+    return {lo = {}, hi = {}, length = {}, below = {}, ceilings = {}, margins = {}}
+end
+
+local function copy(s: State): State
+    local out = empty()
+    for v, n in pairs(s.lo) do
+        out.lo[v] = n
+    end
+    for v, n in pairs(s.hi) do
+        out.hi[v] = n
+    end
+    for v, owner in pairs(s.length) do
+        out.length[v] = owner
+    end
+    for v, owners in pairs(s.below) do
+        out.below[v] = owners
+    end
+    for v, owners in pairs(s.ceilings) do
+        out.ceilings[v] = table.clone(owners)
+    end
+    for v, margins in pairs(s.margins) do
+        out.margins[v] = table.clone(margins)
+    end
+
+    return out
+end
+
+local function range(s: State, v: integer): (integer, integer)
+    return s.lo[v] or MIN, s.hi[v] or MAX
+end
+
+local function forget(s: State, v: integer): nil
+    s.lo[v], s.hi[v], s.length[v], s.below[v] = nil, nil, nil, nil
+    s.ceilings[v], s.margins[v] = nil, nil
+end
+
+local function setRange(s: State, v: integer, lo: integer, hi: integer): nil
+    s.lo[v], s.hi[v] = lo, hi
+end
+
+local function constrain(s: State, v: integer, lo: integer, hi: integer): nil
+    local oldLo, oldHi = range(s, v)
+    setRange(s, v, math.max(oldLo, lo), math.min(oldHi, hi))
+end
+
+local function ownerBit(owner: integer): integer
+    return 1 << (owner - 1)
+end
+
+local function recordBelow(s: State, index: integer, owner: integer): nil
+    s.below[index] = (s.below[index] or 0) | ownerBit(owner)
+end
+
+-- A current length is itself an upper bound relative to its owner.
+local function knownCeilings(s: State, v: integer): Owners
+    local owners = table.clone(s.ceilings[v] or {})
+    local owner = s.length[v]
+    if owner then
+        owners[owner] = true
+    end
+
+    return owners
+end
+
+local function inheritCeilings(s: State, target: integer, source: integer, strict: boolean): nil
+    local ceilings = s.ceilings[target] or {}
+    for owner in pairs(knownCeilings(s, source)) do
+        ceilings[owner] = true
+        if strict then
+            recordBelow(s, target, owner)
+        end
+    end
+    s.ceilings[target] = ceilings
+end
+
+-- The checker can keep several independent claims for an index. It
+-- need only imply the one the production analysis chooses to retain.
+local function recordMargin(s: State, v: integer, owner: integer, distance: integer): nil
+    local margins = s.margins[v] or {}
+    margins[owner] = math.max(margins[owner] or 0, distance)
+    s.margins[v] = margins
+end
+
+local function invalidate(s: State, owner: integer, monotone: boolean, grows: boolean): nil
+    local bit = ownerBit(owner)
+    for v, array in pairs(s.length) do
+        if array == owner then
+            s.length[v] = nil
+            if grows then
+                recordBelow(s, v, owner)
+            end
+        end
+    end
+    for _, owners in pairs(s.ceilings) do
+        owners[owner] = nil
+    end
+    for _, margins in pairs(s.margins) do
+        margins[owner] = nil
+    end
+    if not monotone then
+        for v, owners in pairs(s.below) do
+            s.below[v] = owners & ~bit
+        end
+    end
+end
+
+local function maxLength(g: graphinputs.Graph, owner: integer): integer
+    if g.byteSpan and owner == 1 then
+        return math.maxinteger
+    end
+    local params = g.arrayParams or {}
+    local growing = g.growing or {}
+    if params[owner] or growing[owner] or g.fieldViews and g.fieldViews[owner] then
+        return flow.MAX_LENGTH
+    end
+
+    return assert(g.arrays)[owner]
+end
+
+local function checkMutation(g: graphinputs.Graph, s: State, target: integer, kind: integer): nil
+    local push = kind == flow.PUSH
+    local params = g.arrayParams or {}
+    for owner in ipairs(g.arrays or {}) do
+        local knownTarget = owner == target
+        if knownTarget or (not g.byteSpan and params[target] and params[owner]) then
+            local lo, hi = range(s, -owner)
+            lo = math.max(0, lo)
+            hi = math.min(maxLength(g, owner), hi)
+            invalidate(s, owner, push, knownTarget and push)
+            if push then
+                local increment = knownTarget and 1 or 0
+                local lowEnd = math.min(lo, flow.MAX_LENGTH - increment) + increment
+                setRange(s, -owner, lowEnd, math.min(hi + 1, flow.MAX_LENGTH))
+            elseif kind == flow.POP and knownTarget then
+                setRange(s, -owner, lo > 0 and lo - 1 or 0, hi > 0 and hi - 1 or 0)
+            else
+                setRange(s, -owner, 0, knownTarget and 0 or hi)
+            end
+        end
+    end
+end
+
+local function reflectLength(s: State, v: integer): nil
+    local owner = s.length[v]
+    if owner then
+        local lo, hi = range(s, v)
+        constrain(s, -owner, lo, hi)
+    end
+end
+
+-- Return a saturated endpoint on overflow. Saturation is monotone and
+-- therefore bounds all results of executions that survive the operation.
+local function endpoint(a: integer, b: integer, subtract: boolean): (integer, boolean)
+    if subtract then
+        if b > 0 and a < MIN + b then
+            return MIN, false
+        elseif b < 0 and a > MAX + b then
+            return MAX, false
+        end
+        return a - b, true
+    end
+    if b < 0 and a < MIN - b then
+        return MIN, false
+    elseif b > 0 and a > MAX - b then
+        return MAX, false
+    end
+
+    return a + b, true
+end
+
+local function compare(s: State, name: string, x: integer, y: integer): nil
+    local xl, xh = range(s, x)
+    local yl, yh = range(s, y)
+    if name == "lt" then
+        local ceiling = endpoint(yh, 1, true)
+        local floor = endpoint(xl, 1, false)
+        constrain(s, x, MIN, ceiling)
+        constrain(s, y, floor, MAX)
+        inheritCeilings(s, x, y, true)
+    elseif name == "ge" then
+        constrain(s, x, yl, MAX)
+        constrain(s, y, MIN, xh)
+        inheritCeilings(s, y, x, false)
+        for owner, distance in pairs(s.margins[x] or {}) do
+            recordMargin(s, y, owner, distance)
+        end
+    elseif name == "eq" then
+        constrain(s, x, yl, yh)
+        constrain(s, y, xl, xh)
+        inheritCeilings(s, x, y, false)
+        inheritCeilings(s, y, x, false)
+    else
+        assert(name == "ne")
+    end
+    reflectLength(s, x)
+    reflectLength(s, y)
+end
+
+local function imply(actual: State, claimed: boundstate.State, block: integer): nil
+    for v, n in pairs(claimed.lo) do
+        local lo = range(actual, v)
+        assert(lo >= n, "unproved lower bound at block " .. tostring(block))
+    end
+    for v, n in pairs(claimed.hi) do
+        local _, hi = range(actual, v)
+        assert(hi <= n, "unproved upper bound at block " .. tostring(block))
+    end
+    for v, owner in pairs(claimed.length) do
+        assert(actual.length[v] == owner, "unproved length identity at block " .. tostring(block))
+    end
+    for v, mask in pairs(claimed.below) do
+        assert((actual.below[v] or 0) & mask == mask, "unproved length relation at block " .. tostring(block))
+    end
+    for v, mask in pairs(claimed.atMost) do
+        local unproved = mask
+        for owner in pairs(knownCeilings(actual, v)) do
+            unproved = unproved & ~ownerBit(owner)
+        end
+        assert(unproved == 0, "unproved upper relation to length at block " .. tostring(block))
+    end
+    for v, margin in pairs(claimed.margins) do
+        local owners = actual.margins[v] or {}
+        assert(
+            margin.distance > 0 and (owners[margin.owner] or 0) >= margin.distance,
+            "unproved distance below length at block " .. tostring(block)
+        )
+    end
+end
+
+local function checkRemoval(
+    s: State,
+    proof: refinement.Proof,
+    at: integer,
+    index: integer,
+    size: integer,
+    owner: integer
+): nil
+    assert(
+        proof.op == at and proof.index == index and proof.owner == owner,
+        "bounds proof identifies the wrong operation"
+    )
+    local lo, hi = range(s, index)
+    assert(lo >= proof.lower and proof.lower >= 0, "unproved nonnegative index")
+    assert(hi <= proof.upper, "unproved index upper bound")
+    assert(proof.length == size and s.length[size] == owner, "bounds proof requires the current array length")
+    local sizeLo = range(s, size)
+    assert(proof.minimumLength <= sizeLo)
+    if proof.relational then
+        local margins = s.margins[index] or {}
+        assert(
+            (s.below[index] or 0) & ownerBit(owner) ~= 0 or (margins[owner] or 0) > 0,
+            "unproved index-to-length relation"
+        )
+    else
+        assert(proof.upper < proof.minimumLength, "unproved index below minimum length")
+    end
+end
+
+-- Rule out a failing assignment in the entry ranges before learning
+-- anything from the assertion itself. Length identities expire on resize.
+local function checkAssertion(s: State, test: string, x: integer, y: integer): nil
+    local lo, hi = range(s, x)
+    local start, stop = range(s, y)
+    local counterexample = true
+    if test == "eq" then
+        counterexample = x ~= y and (lo ~= stop or hi ~= start or lo ~= hi)
+    elseif test == "ne" then
+        counterexample = math.max(lo, start) <= math.min(hi, stop)
+    elseif test == "ge" then
+        counterexample = x ~= y and lo < stop
+    elseif test == "lt" then
+        local owner = s.length[y]
+        counterexample = hi >= start and (not owner or (s.below[x] or 0) & ownerBit(owner) == 0)
+    end
+    assert(not counterexample, "unproved assertion")
+end
+
+-- Check by division, independently of the compiler's split-word multiply.
+-- A negative product may have magnitude MAX + 1. Account for that one
+-- extra unit without ever constructing the positive magnitude of MIN.
+local function product(a: integer, b: integer): integer?
+    if a == 0 or b == 0 then
+        return 0
+    end
+    if a == 1 then
+        return b
+    end
+    if b == 1 then
+        return a
+    end
+    if a == MIN or b == MIN then
+        return nil
+    end
+    local x, y = math.abs(a), math.abs(b)
+    local limit = MAX // y
+    if (a < 0) ~= (b < 0) and y > 1 and MAX % y == y - 1 then
+        limit += 1
+    end
+    if x > limit then
+        return nil
+    end
+
+    return a * b
+end
+
+export type Graphs = {[string]: graphinputs.Graph}
+
+-- The array and record operations that leave every length alone. The list
+-- is written out here so that it is not the production pass's own.
+const QUIET: {
+    [integer]: boolean
+} = {
+    [flow.LOAD] = true,
+    [flow.STORE] = true,
+    [flow.BOUNDS] = true,
+    [flow.LENGTH] = true,
+    [flow.ASSERT] = true,
+    [flow.ARGARRAY] = true,
+}
+
+local function callsOut(b: graphinputs.Graph, at: integer): boolean
+    local body = b.body
+    local op = body.operations[at]
+    local k = op.kind
+
+    return k == ir.CALL
+        or k == flow.PAIR_CALL
+        or k == flow.WORD_PAIR_CALL
+        or k == flow.RECORD_CALL
+        or k == flow.OWNED_RECORD_CALL
+        or k == flow.SCALAR_CALL and body.types[op.x + 1] == ir.RECORD
+        or k == flow.BYTE_CALL
+        or k == flow.BUFFER_CALL
+        or k == flow.WORD_TEST
+        or k == flow.SET_TEST
+end
+
+-- Read a callee's body, and the bodies it calls, to decide whether a call
+-- to it can change a length. An unknown, suspending or recursive callee can.
+local function quiet(name: string, callees: Graphs?, visiting: {[string]: boolean}): boolean
+    local g = callees and callees[name]
+    if not g or g.waits or visiting[name] then
+        return false
+    end
+    visiting[name] = true
+    local body = g.body
+    local answer = true
+    for at, op in ipairs(body.operations) do
+        if callsOut(g, at) then
+            answer = answer and quiet(body.names[at], callees, visiting)
+        elseif op.kind >= flow.NEW and op.kind <= flow.SLICE_WRITE and not QUIET[op.kind] then
+            answer = false
+        end
+    end
+    visiting[name] = nil
+
+    return answer
+end
+
+local function constantOf(g: graphinputs.Graph, v: integer): integer?
+    local body = g.body
+    for at, op in ipairs(body.operations) do
+        if op.result == v then
+            return op.kind == ir.CONSTANT and body.numbers[at] or nil
+        end
+    end
+
+    return nil
+end
+
+-- Read a callee's body for the range every return tests its value against.
+-- The tests are the assertions that sit directly before a return and
+-- compare the returned value with a constant. A return with none of them
+-- leaves the result unbounded.
+local function ensured(name: string, callees: Graphs?): (integer?, integer?)
+    local g = callees and callees[name]
+    if not g then
+        return nil, nil
+    end
+    local body = g.body
+    local defined: {[integer]: integer} = {}
+    for at, op in ipairs(body.operations) do
+        if op.result >= 0 then
+            defined[op.result] = at
+        end
+    end
+
+    local function constant(v: integer): integer?
+        local at = defined[v]
+        if at and body.operations[at].kind == ir.CONSTANT then
+            return body.numbers[at]
+        end
+
+        return nil
+    end
+
+    local lo, hi = MAX, MIN
+    for at, op in ipairs(body.operations) do
+        if op.kind == ir.RETURN then
+            local low, high = MIN, MAX
+            local j = at - 1
+            while j >= 1 do
+                local test = body.operations[j]
+                if test.kind == flow.ASSERT then
+                    local kind = body.names[j]
+                    local right = test.x == op.x and constant(test.y) or nil
+                    local left = test.y == op.x and constant(test.x) or nil
+                    if right then
+                        if kind == "lt" and right > MIN then
+                            high = math.min(high, right - 1)
+                        elseif kind == "ge" then
+                            low = math.max(low, right)
+                        elseif kind == "eq" then
+                            low, high = math.max(low, right), math.min(high, right)
+                        end
+                    elseif left then
+                        if kind == "lt" and left < MAX then
+                            low = math.max(low, left + 1)
+                        elseif kind == "ge" then
+                            high = math.min(high, left)
+                        elseif kind == "eq" then
+                            low, high = math.max(low, left), math.min(high, left)
+                        end
+                    end
+                elseif test.kind ~= ir.CONSTANT then
+                    break
+                end
+                j -= 1
+            end
+            lo, hi = math.min(lo, low), math.max(hi, high)
+        end
+    end
+
+    return lo, hi
+end
+
+-- Read a callee's body for what it tests or proves of a value it returns
+-- as an optional result: at every such return, assertions that compare the
+-- value with a constant or put it below the length of its first parameter.
+local function presentResult(name: string, callees: Graphs?): bounds.Range?
+    local g = callees and callees[name]
+    if not g or g.waits then
+        return nil
+    end
+    local body = g.body
+    local defined: {[integer]: integer} = {}
+    local first: integer? = nil
+    for at, op in ipairs(body.operations) do
+        if op.result >= 0 then
+            defined[op.result] = at
+        end
+        if op.kind == flow.ARGARRAY and op.x == g.parameters[1][1] then
+            first = body.numbers[at]
+        end
+    end
+    local lo, hi, below, returns = MAX, MIN, true, 0
+    for at, op in ipairs(body.operations) do
+        if op.kind == ir.RETURN and op.y == ir.PRESENT then
+            local low, high, under = MIN, MAX, false
+            local j = at - 1
+            while j >= 1 do
+                local test = body.operations[j]
+                if test.kind == flow.ASSERT then
+                    local kind = body.names[j]
+                    local other = defined[test.y]
+                    local right = other and body.operations[other]
+                    if test.x ~= op.x or not right or not other then
+                        break
+                    elseif right.kind == ir.CONSTANT then
+                        local value = body.numbers[other]
+                        if kind == "lt" and value > MIN then
+                            high = math.min(high, value - 1)
+                        elseif kind == "ge" then
+                            low = math.max(low, value)
+                        end
+                    elseif right.kind == flow.LENGTH and kind == "lt" and body.numbers[other] == first then
+                        under = true
+                    end
+                elseif test.kind ~= ir.CONSTANT and test.kind ~= flow.LENGTH then
+                    break
+                end
+                j -= 1
+            end
+            lo, hi, below, returns = math.min(lo, low), math.max(hi, high), below and under, returns + 1
+        end
+    end
+    if returns == 0 then
+        return nil
+    end
+
+    return {lo = lo, hi = hi, below = below and 1 or nil}
+end
+
+-- The call whose optional result the branch at `at` tests, when edge `n`
+-- is the one where the tag is not zero.
+local function presentCall(b: rows.Body, s: State, at: integer, n: integer): integer?
+    local test, name = b.operations[at - 1], b.names[at - 1]
+    local zl, zh = range(s, test.y)
+    if name ~= "eq" and name ~= "ne" or (name == "eq") == (n == 1) or zl ~= 0 or zh ~= 0 then
+        return nil
+    end
+    for i = at - 2, 2, -1 do
+        if b.operations[i].result == test.x then
+            local call = b.operations[i - 1]
+            if b.operations[i].kind == flow.PRESENCE and call.kind == flow.WORD_VALUE and call.result >= 0 then
+                return i - 1
+            end
+
+            return nil
+        end
+    end
+
+    return nil
+end
+
+-- Read a callee's body for the range its entry tests each argument
+-- against: the assertions that open the first block and compare one
+-- parameter with a constant. Any other assertion there, a branch after
+-- them, or no test at all means the tests are not all known, and the
+-- answer is nil.
+local function demanded(name: string, callees: Graphs?): {bounds.Range}?
+    local g = callees and callees[name]
+    if not g or g.waits or #g.parameters[1] == 0 then
+        return nil
+    end
+    local body = g.body
+    local ranges: {bounds.Range} = {}
+    local order: {[integer]: integer} = {}
+    for n, parameter in ipairs(g.parameters[1]) do
+        ranges[n], order[parameter] = {lo = MIN, hi = MAX}, n
+    end
+    local block = body.blocks[1]
+    local tests: integer = 0
+    -- With no assertion, the bounds checks that open the body stand for
+    -- the entry tests: the callee returns only when they pass.
+    local checks: integer = 0
+    -- The parameter each array came in as, and the array each length is of.
+    local arrayOf: {[integer]: integer} = {}
+    local lengthOf: {[integer]: integer} = {}
+    for at = block.first + 1, block.first + block.count do
+        local op = body.operations[at]
+        if op.kind == flow.ARGARRAY then
+            arrayOf[body.numbers[at]] = assert(order[op.x])
+        elseif op.kind == flow.LENGTH then
+            lengthOf[op.result] = body.numbers[at]
+        elseif op.kind == flow.BOUNDS then
+            local n = order[op.x]
+            local owner = lengthOf[op.y]
+            if tests > 0 or not n or not owner or owner ~= body.numbers[at] or arrayOf[owner] ~= 1 or n == 1 then
+                break
+            end
+            ranges[n].lo, ranges[n].below = math.max(ranges[n].lo, 0), 1
+            checks += 1
+        elseif op.kind == flow.ASSERT and checks > 0 then
+            break
+        elseif op.kind == flow.ASSERT then
+            local kind = body.names[at]
+            local right = order[op.x] and constantOf(g, op.y) or nil
+            local left = order[op.y] and constantOf(g, op.x) or nil
+            local length = lengthOf[op.y]
+            local array = order[op.x] and length and arrayOf[length] or nil
+            if array and kind == "lt" then
+                local range = ranges[assert(order[op.x])]
+                if range.below and range.below ~= array then
+                    return nil
+                end
+                range.below = array
+            elseif right then
+                local range = ranges[assert(order[op.x])]
+                if kind == "lt" and right > MIN then
+                    range.hi = math.min(range.hi, right - 1)
+                elseif kind == "ge" then
+                    range.lo = math.max(range.lo, right)
+                elseif kind == "eq" then
+                    range.lo, range.hi = math.max(range.lo, right), math.min(range.hi, right)
+                else
+                    return nil
+                end
+            elseif left then
+                local range = ranges[assert(order[op.y])]
+                if kind == "lt" and left < MAX then
+                    range.lo = math.max(range.lo, left + 1)
+                elseif kind == "ge" then
+                    range.hi = math.min(range.hi, left)
+                elseif kind == "eq" then
+                    range.lo, range.hi = math.max(range.lo, left), math.min(range.hi, left)
+                else
+                    return nil
+                end
+            else
+                return nil
+            end
+            tests += 1
+        elseif op.kind == ir.COMPARE or op.kind == ir.BRANCH then
+            -- A precondition with an `or` tests behind a branch, and so
+            -- may anything that follows one.
+            return nil
+        elseif op.kind ~= ir.CONSTANT then
+            break
+        end
+    end
+    if tests == 0 and checks == 0 then
+        return nil
+    end
+
+    return ranges
+end
+
+-- The values a call passes, by parameter, how many parameters it fills,
+-- and the owner of the array it passes first, if it passes one.
+local function passed(b: rows.Body, at: integer): ({[integer]: integer}, integer, integer?)
+    local op = b.operations[at]
+    if op.kind == ir.CALL then
+        return {op.x}, 1, nil
+    elseif op.kind == flow.WORD_VALUE then
+        return {[2] = op.x}, 2, b.numbers[at]
+    end
+    local arity = b.numbers[at]
+    local values: {[integer]: integer} = {op.x, op.y}
+    for n = 3, arity do
+        local staged = b.operations[at - arity + n - 1]
+        assert(staged.kind == flow.CALL_INPUT, "expected a staged argument")
+        values[n] = staged.x
+    end
+
+    return values, arity, nil
+end
+
+-- A call the facts mark as meeting its precondition has to pass each
+-- argument inside the range the callee's entry tests, and below the length
+-- they test it against. The relation is read before the call, which may
+-- end it.
+local function checkCall(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: integer, callees: Graphs?): nil
+    local b = g.body
+    local name = b.names[at]
+    local need = demanded(name, callees)
+    local values, count, owner = passed(b, at)
+    local marked = facts.met ~= nil and facts.met[at] == true
+    assert(not marked or need and #need == count, "unproved precondition")
+    if not need or #need ~= count then
+        return
+    end
+    for n, want in ipairs(need) do
+        local value = values[n]
+        if value then
+            local from, to = range(s, value)
+            assert(not marked or from >= want.lo and to <= want.hi, "unproved precondition")
+            if want.below then
+                local margins = s.margins[value] or {}
+                local relation = owner ~= nil
+                    and want.below == 1
+                    and ((s.below[value] or 0) & ownerBit(owner) ~= 0 or (margins[owner] or 0) > 0)
+                assert(not marked or relation, "unproved index-to-length precondition")
+            end
+        else
+            assert(not marked or want.lo == MIN and want.hi == MAX and not want.below, "unproved precondition")
+        end
+    end
+end
+
+-- After the call: it returned, so its entry tests passed. A length the
+-- callee may have changed says nothing about the argument now.
+local function afterCall(s: State, g: graphinputs.Graph, at: integer, callees: Graphs?): nil
+    local b = g.body
+    local name = b.names[at]
+    local need = demanded(name, callees)
+    local values, count, owner = passed(b, at)
+    if not need or #need ~= count then
+        return
+    end
+    for n, want in ipairs(need) do
+        local value = values[n]
+        if value then
+            constrain(s, value, want.lo, want.hi)
+            if want.below == 1 and owner and quiet(name, callees, {}) then
+                recordBelow(s, value, owner)
+            end
+        end
+    end
+end
+
+-- Whether an assertion is one the facts say every caller proved: one of
+-- the first `facts.assumed` assertions, all in the first block. Those are
+-- rechecked at each call that is sent here, not in this body.
+local function entryTest(g: graphinputs.Graph, facts: bounds.Facts, at: integer): boolean
+    local left = facts.assumed or 0
+    local block = g.body.blocks[1]
+    for i = block.first + 1, block.first + block.count do
+        if left == 0 then
+            break
+        end
+        if g.body.operations[i].kind == flow.ASSERT then
+            if i == at then
+                return true
+            end
+            left -= 1
+        end
+    end
+
+    return false
+end
+
+-- Whether a bounds check is one the facts may say every caller proved:
+-- in the first block, after nothing but constants, lengths and other such
+-- checks, and of a parameter against the length of the array that is the
+-- first parameter. Those are rechecked at each call that is sent here.
+local function entryBound(g: graphinputs.Graph, facts: bounds.Facts, at: integer): boolean
+    local assumed = facts.entryAssumed
+    if not assumed or not assumed[at] or facts.assumed ~= 0 then
+        return false
+    end
+    local body = g.body
+    local order: {[integer]: integer} = {}
+    for n, parameter in ipairs(g.parameters[1]) do
+        order[parameter] = n
+    end
+    local arrayOf: {[integer]: integer} = {}
+    local lengthOf: {[integer]: integer} = {}
+    local block = body.blocks[1]
+    for i = block.first + 1, math.min(at, block.first + block.count) do
+        local op = body.operations[i]
+        if op.kind == flow.ARGARRAY then
+            arrayOf[body.numbers[i]] = order[op.x] or 0
+        elseif op.kind == flow.LENGTH then
+            lengthOf[op.result] = body.numbers[i]
+        elseif op.kind == flow.BOUNDS then
+            local n = order[op.x]
+            local owner = lengthOf[op.y]
+            if not n or n == 1 or not owner or owner ~= body.numbers[i] or arrayOf[owner] ~= 1 then
+                return false
+            end
+            if i == at then
+                return true
+            end
+        elseif op.kind ~= ir.CONSTANT then
+            return false
+        end
+    end
+
+    return false
+end
+
+local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: integer, callees: Graphs?): nil
+    local b = g.body
+    local op = b.operations[at]
+    local k, v, x, y = op.kind, op.result, op.x, op.y
+    local proof, safe = facts.removed[at], facts.safe[at]
+    assert(not proof or k == flow.BOUNDS, "bounds proof for a different opcode")
+    local demandedCall = k == ir.CALL or k == flow.SCALAR_CALL or k == flow.WORD_VALUE
+    if demandedCall then
+        checkCall(s, g, facts, at, callees)
+    else
+        assert(not (facts.met and facts.met[at]), "precondition mark on a different opcode")
+    end
+    assert(
+        not safe or k == arithmetic.ADD or k == arithmetic.SUB or k == arithmetic.MUL or k == flow.ASSERT,
+        "overflow proof for a different opcode"
+    )
+    if v >= 0
+        and k ~= ir.BRANCH
+        and k ~= control.JUMP
+        and k ~= ir.RETURN
+        and k ~= flow.FORWARD_BYTES
+        and k ~= flow.FORWARD_WORDS
+        and k ~= flow.FORWARD_UPDATE
+    then
+        forget(s, v)
+    end
+    if k == ir.CONSTANT then
+        local n = b.numbers[at]
+        setRange(s, v, n, n)
+    elseif k == arithmetic.MUL then
+        local xl, xh = range(s, x)
+        local yl, yh = range(s, y)
+        local a, b = product(xl, yl), product(xl, yh)
+        local c, d = product(xh, yl), product(xh, yh)
+        if a ~= nil and b ~= nil and c ~= nil and d ~= nil then
+            setRange(s, v, math.min(a, b, c, d), math.max(a, b, c, d))
+        else
+            assert(not safe, "invalid product overflow proof at operation " .. tostring(at))
+        end
+    elseif k == arithmetic.ADD or k == arithmetic.SUB then
+        local xl, xh = range(s, x)
+        local yl, yh = range(s, y)
+        local subtract = k == arithmetic.SUB
+        local lo, loFits = endpoint(xl, subtract and yh or yl, subtract)
+        local hi, hiFits = endpoint(xh, subtract and yl or yh, subtract)
+        assert(not safe or loFits and hiFits, "unproved overflow safety at operation " .. tostring(at))
+        setRange(s, v, lo, hi)
+        if subtract and yl > 0 then
+            local owner = s.length[x]
+            if owner then
+                recordBelow(s, v, owner)
+                recordMargin(s, v, owner, yl)
+            end
+        elseif not subtract and yh >= 0 then
+            for owner, distance in pairs(s.margins[x] or {}) do
+                if distance > yh then
+                    recordMargin(s, v, owner, distance - yh)
+                end
+            end
+        end
+    elseif k == flow.LIST or k == flow.ARGARRAY then
+        local owner = b.numbers[at]
+        invalidate(s, owner, false, false)
+        if k == flow.ARGARRAY or g.fieldViews and g.fieldViews[owner] then
+            setRange(s, -owner, 0, maxLength(g, owner))
+        else
+            local n = assert(g.arrays)[owner]
+            setRange(s, -owner, n, n)
+        end
+    elseif k == flow.DECODE or k == flow.SPAN_WRITE or k == flow.SLICE_WRITE then
+        local output = k == flow.SLICE_WRITE and b.numbers[at] or y
+        invalidate(s, output, false, false)
+        setRange(s, -output, 0, maxLength(g, output))
+    elseif k == flow.ARRAY_PRODUCER
+        or flow.spanProducer(k)
+        or k == flow.RESULT_CALL
+        or k == flow.MANAGED_CALL
+        or k == flow.WORD_PRODUCER
+        or k == flow.WORD_UPDATE
+    then
+        local result = b.numbers[at]
+        local params = g.arrayParams or {}
+        for owner in ipairs(g.arrays or {}) do
+            local second = k == flow.WORD_PRODUCER
+            local alias = (params[x] or second and params[y]) and params[owner] and not (g.byteSpan and owner == 1)
+            if owner == result
+                or k == flow.SPAN_WORD_PRODUCER and owner == y
+                or (k == flow.ARRAY_PRODUCER or flow.wordProducer(k)) and (owner == x or second and owner == y or alias)
+            then
+                invalidate(s, owner, false, false)
+                setRange(s, -owner, 0, maxLength(g, owner))
+            end
+        end
+        setRange(s, v, 0, maxLength(g, result))
+        s.length[v] = result
+    elseif k == flow.LOAD and (g.byteSpan and b.numbers[at] == 1 or g.byteArrays and g.byteArrays[b.numbers[at]]) then
+        setRange(s, v, 0, 255)
+    elseif k == flow.CLEAR or k == flow.PUSH or k == flow.POP then
+        checkMutation(g, s, b.numbers[at], k)
+    elseif k == flow.LENGTH then
+        local owner = b.numbers[at]
+        local lo, hi = range(s, -owner)
+        setRange(s, v, math.max(lo, 0), math.min(hi, maxLength(g, owner)))
+        s.length[v] = owner
+    elseif k == ir.CALL
+        or k == flow.PAIR_CALL
+        or k == flow.WORD_PAIR_CALL
+        or k == flow.RECORD_CALL
+        or k == flow.OWNED_RECORD_CALL
+        or k == flow.SCALAR_CALL and b.types[op.x + 1] == ir.RECORD
+        or k == flow.BYTE_CALL
+        or k == flow.BUFFER_CALL
+        or k == flow.WORD_TEST
+        or k == flow.SET_TEST
+        or k == flow.WORD_VALUE
+    then
+        if not quiet(b.names[at], callees, {}) then
+            for owner in ipairs(g.arrays or {}) do
+                if not g.byteSpan or owner ~= 1 then
+                    invalidate(s, owner, false, false)
+                    setRange(s, -owner, 0, maxLength(g, owner))
+                end
+            end
+        end
+        if k == ir.CALL and v >= 0 then
+            local lo, hi = ensured(b.names[at], callees)
+            if lo and hi and lo <= hi then
+                setRange(s, v, lo, hi)
+            end
+        end
+    elseif k == flow.BOUNDS then
+        local owner = b.numbers[at]
+        if proof and not entryBound(g, facts, at) then
+            checkRemoval(s, proof, at, x, y, owner)
+        end
+        local _, hi = range(s, y)
+        local ceiling = endpoint(hi, 1, true)
+        constrain(s, x, 0, ceiling)
+        if s.length[y] == owner then
+            recordBelow(s, x, owner)
+        end
+    elseif k == flow.ASSERT then
+        if safe and not entryTest(g, facts, at) then
+            checkAssertion(s, b.names[at], x, y)
+        end
+        compare(s, b.names[at], x, y)
+    end
+    if demandedCall then
+        afterCall(s, g, at, callees)
+    end
+end
+
+local function checkEdge(
+    g: graphinputs.Graph,
+    entries: {boundstate.State},
+    before: State,
+    at: integer,
+    n: integer,
+    callees: Graphs?
+): nil
+    local b = g.body
+    local op = b.operations[at]
+    local out = copy(before)
+    if op.kind == ir.BRANCH then
+        local test = b.operations[at - 1]
+        assert(test.kind == ir.COMPARE and test.result == op.x)
+        local name = b.names[at - 1]
+        local call = presentCall(b, out, at, n)
+        if n == 2 then
+            name = name == "lt" and "ge" or "ne"
+        end
+        compare(out, name, test.x, test.y)
+        local stated = call and presentResult(b.names[call], callees)
+        if call and stated and stated.lo <= stated.hi then
+            -- On this edge the callee returned a value, past its tests.
+            local v = b.operations[call].result
+            constrain(out, v, stated.lo, stated.hi)
+            if stated.below == 1 and quiet(b.names[call], callees, {}) then
+                recordBelow(out, v, b.numbers[call])
+            end
+        end
+    end
+    local edge = op.y + n
+    local target = b.edges[edge] + 1
+    -- Read every argument before rebinding any parameter. Backedges can
+    -- carry old parameter values in a different order.
+    local passed = copy(out)
+    local arguments = g.arguments[edge]
+    for j, param in ipairs(g.parameters[target]) do
+        local arg = arguments[j]
+        passed.lo[param], passed.hi[param] = range(out, arg)
+        passed.length[param] = nil
+        if owner = out.length[arg] then
+            passed.length[param] = owner
+        end
+        passed.below[param] = out.below[arg] or 0
+        local ceilings = out.ceilings[arg]
+        passed.ceilings[param] = table.clone(ceilings or {})
+        local margins = out.margins[arg]
+        if margins then
+            passed.margins[param] = table.clone(margins)
+        else
+            passed.margins[param] = nil
+        end
+    end
+    imply(passed, entries[target], target)
+end
+
+-- `callees` holds the graphs of the functions `g` calls. Without one for a
+-- callee, a call to it is taken to change every length.
+export function check(g: graphinputs.Graph, facts: bounds.Facts, signatures: ir.Signatures?, callees: Graphs?): nil
+    local b = g.body
+    local leaves: ir.Signatures = {}
+    for at, op in ipairs(b.operations) do
+        if op.kind == ir.CALL then
+            local failing = g.failing ~= nil and g.failing[b.names[at]] == true
+            leaves[b.names[at]] = failing and control.FAILING_UNARY or 1
+        elseif op.kind == flow.WORD_VALUE then
+            local tagged = b.operations[at + 1] and b.operations[at + 1].kind == flow.PRESENCE
+            leaves[b.names[at]] = tagged and control.OPTIONAL_WORD or control.WORD_VALUE
+        elseif op.kind == flow.RECORD_CALL or op.kind == flow.OWNED_RECORD_CALL then
+            leaves[b.names[at]] = op.kind == flow.OWNED_RECORD_CALL
+                and b.numbers[at] > 0
+                and control.recordHelper(b.numbers[at])
+                or control.RECORD_CALL
+        elseif op.kind == flow.WORD_PAIR_CALL then
+            leaves[b.names[at]] = b.numbers[at] == 3 and control.WORD_PAIR_THREE or control.WORD_PAIR_FOUR
+        elseif op.kind == flow.SCALAR_CALL then
+            leaves[b.names[at]] = b.types[op.x + 1] == ir.RECORD
+                and control.recordHelper(b.numbers[at], b.types[op.y + 1] == ir.RECORD)
+                or b.numbers[at]
+        elseif op.kind == flow.WORD_PRODUCER or op.kind == flow.FORWARD_WORDS then
+            leaves[b.names[at]] = control.WORD_PRODUCER
+        elseif op.kind == flow.WORD_UPDATE or op.kind == flow.FORWARD_UPDATE then
+            leaves[b.names[at]] = control.WORD_UPDATE
+        elseif op.kind == flow.ARRAY_PRODUCER or flow.spanProducer(op.kind) or op.kind == flow.RESULT_CALL then
+            leaves[b.names[at]] = assert(assert(signatures)[b.names[at]])
+        elseif op.kind == flow.FORWARD_BYTES then
+            leaves[b.names[at]] = control.OPTIONAL_BYTES
+        elseif op.kind == flow.SPAN_WRITE or op.kind == flow.SLICE_WRITE then
+            leaves[b.names[at]] = control.SPAN_WRITE
+        elseif op.kind == flow.DECODE then
+            leaves[b.names[at]] = g.byteArrays and g.byteArrays[op.y] and control.DECODE
+                or control.WORD_DESTINATION_PAIR
+        elseif op.kind == flow.TEXT_TEST then
+            leaves[b.names[at]] = control.TEXT_TEST
+        elseif op.kind == flow.WORD_TEST then
+            leaves[b.names[at]] = control.WORD_TEST
+        elseif op.kind == flow.SET_TEST then
+            leaves[b.names[at]] = control.SET_TEST
+        elseif op.kind == flow.STRUCT_CALL then
+            leaves[b.names[at]] = control.STRUCT_PAIR
+        elseif op.kind == flow.SCAN_RANGE then
+            leaves[b.names[at]] = control.SCAN_RANGE
+        elseif op.kind == flow.SCAN then
+            leaves[b.names[at]] = op.y == 0 and control.OFFSET
+                or (b.operations[at + 2].kind == flow.UNPACK and control.SCAN_PAIR or control.SCAN)
+        elseif op.kind == flow.BUFFER_CALL then
+            leaves[b.names[at]] = control.BUFFER_CALL
+        elseif op.kind == flow.BYTE_CALL then
+            leaves[b.names[at]] = control.BYTE_CALL
+        elseif op.kind == flow.PAIR_CALL then
+            leaves[b.names[at]] = control.PAIR
+        elseif op.kind == flow.BORROW then
+            leaves[b.names[at]] = control.SPAN
+        elseif op.kind == flow.VIEW then
+            leaves[b.names[at]] = control.VIEW
+        end
+    end
+    control.verify(g, leaves)
+    for at in pairs(facts.removed) do
+        assert(not facts.exhausted and at >= 1 and at <= #b.operations, "invalid bounds proof location")
+    end
+    for at, safe in pairs(facts.safe) do
+        assert(not safe or not facts.exhausted and at >= 1 and at <= #b.operations, "invalid overflow proof location")
+    end
+    if facts.exhausted then
+        for _ in pairs(facts.removed) do
+            assert(false, "a proof from an exhausted analysis")
+        end
+        for _ in pairs(facts.safe) do
+            assert(false, "a proof from an exhausted analysis")
+        end
+        return
+    end
+    assert(not g.waits and #facts.entries == #b.blocks)
+    imply(empty(), facts.entries[1], 1)
+    for id, block in ipairs(b.blocks) do
+        local entry = facts.entries[id]
+        local s: State = {
+            lo = table.clone(entry.lo),
+            hi = table.clone(entry.hi),
+            length = table.clone(entry.length),
+            below = table.clone(entry.below),
+            ceilings = {},
+            margins = {}
+        }
+        for v, mask in pairs(entry.atMost) do
+            local owners: Owners = {}
+            for owner in ipairs(g.arrays or {}) do
+                if mask & ownerBit(owner) ~= 0 then
+                    owners[owner] = true
+                end
+            end
+            s.ceilings[v] = owners
+        end
+        for v, margin in pairs(entry.margins) do
+            recordMargin(s, v, margin.owner, margin.distance)
+        end
+        local last = block.first + block.count
+        for at = block.first + 1, last do
+            operate(s, g, facts, at, callees)
+        end
+        local k = b.operations[last].kind
+        if k == ir.BRANCH or k == control.JUMP then
+            checkEdge(g, facts.entries, s, last, 1, callees)
+        end
+        if k == ir.BRANCH then
+            checkEdge(g, facts.entries, s, last, 2, callees)
+        end
+    end
+end

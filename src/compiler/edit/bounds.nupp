@@ -1,7 +1,5 @@
--- Intraprocedural interval and current-length facts for typed block SSA.
--- A negative key denotes an owner's mutable length. A positive bit in
--- below[v] relates an immutable value to that owner's *current* length.
--- A margin records v <= current length(owner) - distance for a positive distance.
+-- Solve the intraprocedural bounds and effect obligations for typed block SSA.
+import compiler.edit.boundstate
 import compiler.edit.budgetfactory
 import compiler.edit.capacity
 import compiler.edit.cons
@@ -15,18 +13,7 @@ import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.emptiness
 
-local type Values = {[integer]: integer}
-local type Margin = {
-    owner: integer,
-    distance: integer
-}
-export type State = {
-    lo: Values,
-    hi: Values,
-    length: Values,
-    below: Values,
-    margins: {[integer]: Margin}
-}
+local type State = boundstate.State
 export type Facts = {
     entries: {State},
     removed: {[integer]: refinement.Proof},
@@ -44,104 +31,6 @@ export type Facts = {
 
 const MIN = math.mininteger
 const MAX = math.maxinteger
-
-local function state(): State
-    return {lo = {}, hi = {}, length = {}, below = {}, margins = {}}
-end
-
-local function move(to: State, dst: integer, from: State, src: integer): nil
-    to.lo[dst], to.hi[dst] = from.lo[src] or MIN, from.hi[src] or MAX
-    local owner = from.length[src]
-    if owner then
-        to.length[dst] = owner
-    else
-        to.length[dst] = nil
-    end
-    to.below[dst] = from.below[src] or 0
-    local margin = from.margins[src]
-    if margin then
-        to.margins[dst] = margin
-    else
-        to.margins[dst] = nil
-    end
-end
-
-local function copy(s: State, g: graphinputs.Graph): State
-    local result = state()
-    for v = -#(g.arrays or {}), #g.body.types - 1 do
-        move(result, v, s, v)
-    end
-
-    return result
-end
-
--- Only weaken an entry. Jump to an unbounded endpoint on the first
--- expanding backedge so a large trip count never drives convergence.
-local function merge(g: graphinputs.Graph, old: State, nextState: State, back: boolean): boolean
-    local changed = false
-    for v = -#(g.arrays or {}), #g.body.types - 1 do
-        local low, high = nextState.lo[v] or MIN, nextState.hi[v] or MAX
-        if low < (old.lo[v] or MIN) then
-            old.lo[v] = back and MIN or low
-            changed = true
-        end
-        if high > (old.hi[v] or MAX) then
-            old.hi[v] = back and MAX or high
-            changed = true
-        end
-        if old.length[v] and old.length[v] ~= nextState.length[v] then
-            old.length[v] = nil
-            changed = true
-        end
-        local before = old.below[v] or 0
-        local after = before & (nextState.below[v] or 0)
-        if after ~= before then
-            old.below[v] = after
-            changed = true
-        end
-        local margin = old.margins[v]
-        if margin then
-            local incoming = nextState.margins[v]
-            if not incoming or incoming.owner ~= margin.owner then
-                old.margins[v] = nil
-                changed = true
-            elseif incoming.distance < margin.distance then
-                -- Avoid weakening a distance one iteration at a time.
-                if back then
-                    old.margins[v] = nil
-                else
-                    old.margins[v] = incoming
-                end
-                changed = true
-            end
-        end
-    end
-
-    return changed
-end
-
-local function resize(s: State, owner: integer, low: integer, high: integer, monotone: boolean?, grows: boolean?): nil
-    s.lo[-owner], s.hi[-owner] = low, high
-    local bit = 1 << (owner - 1)
-    for v, current in pairs(s.length) do
-        if current == owner then
-            s.length[v] = nil
-            if grows then
-                s.below[v] = (s.below[v] or 0) | bit
-            end
-        end
-    end
-    for v, margin in pairs(s.margins) do
-        if margin.owner == owner then
-            s.margins[v] = nil
-        end
-    end
-    if not monotone then
-        for v, mask in pairs(s.below) do
-            s.below[v] = mask & ~bit
-        end
-    end
-end
 
 local function maxLength(g: graphinputs.Graph, owner: integer): integer
     if g.byteSpan and owner == 1 then
@@ -166,48 +55,17 @@ local function mutate(g: graphinputs.Graph, s: State, owner: integer, kind: inte
     else
         lo, hi = 0, 0
     end
-    resize(s, owner, lo, hi, push, push)
+    boundstate.resize(s, owner, lo, hi, push, push)
     local params = g.arrayParams
     if params and params[owner] and not g.byteSpan then
         for alias in pairs(params) do
             if alias ~= owner then
                 lo = push and math.min(flow.MAX_LENGTH, math.max(0, s.lo[-alias] or MIN)) or 0
                 hi = math.min(flow.MAX_LENGTH, s.hi[-alias] or MAX)
-                resize(s, alias, lo, push and math.min(flow.MAX_LENGTH, hi + 1) or hi, push)
+                boundstate.resize(s, alias, lo, push and math.min(flow.MAX_LENGTH, hi + 1) or hi, push)
             end
         end
     end
-end
-
-local function refineLength(s: State, v: integer): nil
-    local owner = s.length[v]
-    if owner then
-        s.lo[-owner] = math.max(s.lo[-owner] or MIN, s.lo[v] or MIN)
-        s.hi[-owner] = math.min(s.hi[-owner] or MAX, s.hi[v] or MAX)
-    end
-end
-
-local function refine(s: State, op: string, x: integer, y: integer): nil
-    local xl, xh, yl, yh = s.lo[x] or MIN, s.hi[x] or MAX, s.lo[y] or MIN, s.hi[y] or MAX
-    if op == "lt" then
-        s.hi[x] = math.min(xh, yh == MIN and MIN or yh - 1)
-        s.lo[y] = math.max(yl, xl == MAX and MAX or xl + 1)
-        local owner = s.length[y]
-        if owner then
-            s.below[x] = (s.below[x] or 0) | (1 << (owner - 1))
-        end
-    elseif op == "ge" then
-        s.lo[x], s.hi[y] = math.max(xl, yl), math.min(yh, xh)
-        local margin, previous = s.margins[x], s.margins[y]
-        if margin and (not previous or margin.distance > previous.distance) then
-            s.margins[y] = margin
-        end
-    elseif op == "eq" then
-        local low, high = math.max(xl, yl), math.min(xh, yh)
-        s.lo[x], s.lo[y], s.hi[x], s.hi[y] = low, low, high, high
-    end
-    refineLength(s, x)
-    refineLength(s, y)
 end
 
 -- The successful results lie between the saturated endpoints. The
@@ -416,19 +274,19 @@ local function step(
     end
     if v >= 0 then
         s.lo[v], s.hi[v], s.length[v], s.below[v] = nil, nil, nil, nil
-        s.margins[v] = nil
+        s.atMost[v], s.margins[v] = nil, nil
     end
     local owner = b.numbers[i]
     if k == ir.CONSTANT then
         s.lo[v], s.hi[v] = owner, owner
     elseif k == flow.LIST then
         local size = assert(g.arrays)[owner]
-        resize(s, owner, size, g.fieldViews and g.fieldViews[owner] and flow.MAX_LENGTH or size)
+        boundstate.resize(s, owner, size, g.fieldViews and g.fieldViews[owner] and flow.MAX_LENGTH or size)
     elseif k == flow.DECODE or k == flow.SPAN_WRITE or k == flow.SLICE_WRITE then
         -- The borrowed source span cannot alias the destination. Even
         -- an absent result can leave partial output in the destination.
         local output = k == flow.SLICE_WRITE and owner or y
-        resize(s, output, 0, maxLength(g, output))
+        boundstate.resize(s, output, 0, maxLength(g, output))
     elseif k == flow.MANAGED_CALL
         or k == flow.RESULT_CALL
         or k == flow.ARRAY_PRODUCER
@@ -439,25 +297,25 @@ local function step(
         -- invalidate the caller's other borrowed descriptor.
         if k == flow.SPAN_WORD_PRODUCER then
             -- The word array can grow or shrink. The byte span cannot alias it.
-            resize(s, y, 0, maxLength(g, y))
+            boundstate.resize(s, y, 0, maxLength(g, y))
         elseif k == flow.ARRAY_PRODUCER or flow.wordProducer(k) then
-            resize(s, x, 0, maxLength(g, x))
+            boundstate.resize(s, x, 0, maxLength(g, x))
             if k == flow.WORD_PRODUCER then
-                resize(s, y, 0, maxLength(g, y))
+                boundstate.resize(s, y, 0, maxLength(g, y))
             end
             local params = g.arrayParams
             if params and (params[x] or k == flow.WORD_PRODUCER and params[y]) then
                 for alias in pairs(params) do
                     if alias ~= x and not (g.byteSpan and alias == 1) then
-                        resize(s, alias, 0, maxLength(g, alias))
+                        boundstate.resize(s, alias, 0, maxLength(g, alias))
                     end
                 end
             end
         end
-        resize(s, owner, 0, maxLength(g, owner))
+        boundstate.resize(s, owner, 0, maxLength(g, owner))
         s.lo[v], s.hi[v], s.length[v] = 0, maxLength(g, owner), owner
     elseif k == flow.ARGARRAY then
-        resize(s, owner, 0, maxLength(g, owner))
+        boundstate.resize(s, owner, 0, maxLength(g, owner))
     elseif k == flow.LOAD and (g.byteSpan and owner == 1 or g.byteArrays and g.byteArrays[owner]) then
         s.lo[v], s.hi[v] = 0, 255
     elseif k == flow.CLEAR or k == flow.PUSH or k == flow.POP then
@@ -468,7 +326,7 @@ local function step(
         if not (kept and kept[b.names[i]]) then
             for id in ipairs(g.arrays or {}) do
                 if not g.byteSpan or id ~= 1 then
-                    resize(s, id, 0, maxLength(g, id))
+                    boundstate.resize(s, id, 0, maxLength(g, id))
                 end
             end
         end
@@ -506,7 +364,7 @@ local function step(
         if facts and implied(s, b.names[i], x, y) then
             facts.safe[i] = true
         end
-        refine(s, b.names[i], x, y)
+        boundstate.refine(s, b.names[i], x, y)
     elseif k == flow.BOUNDS then
         local low, high = s.lo[x] or MIN, s.hi[x] or MAX
         local margin = s.margins[x]
@@ -587,7 +445,7 @@ local function outgoing(
 ): (integer, State)
     local b = g.body
     local tail = b.operations[last]
-    local s = copy(input, g)
+    local s = boundstate.copy(input, g)
     if tail.kind == ir.BRANCH then
         local test, name = b.operations[last - 1], b.names[last - 1]
         -- Read before the edge narrows the tag.
@@ -595,7 +453,7 @@ local function outgoing(
         if n == 2 then
             name = name == "lt" and "ge" or "ne"
         end
-        refine(s, name, test.x, test.y)
+        boundstate.refine(s, name, test.x, test.y)
         local range = call and results and results[b.names[call]]
         if call and range then
             -- The callee tests or proves its postcondition where it
@@ -610,9 +468,9 @@ local function outgoing(
     local e = tail.y + n
     local dest = b.edges[e] + 1
     if #g.parameters[dest] > 0 then
-        local before = copy(s, g)
+        local before = boundstate.copy(s, g)
         for j, v in ipairs(g.parameters[dest]) do
-            move(s, v, before, g.arguments[e][j])
+            boundstate.move(s, v, before, g.arguments[e][j])
         end
     end
 
@@ -638,7 +496,7 @@ local function solve(
             if pending[id] then
                 pending[id] = false
                 count -= 1
-                local s = copy(entries[id], g)
+                local s = boundstate.copy(entries[id], g)
                 local last = block.first + block.count
                 for i = block.first + 1, last do
                     if not cons.charge(budget) then
@@ -656,7 +514,7 @@ local function solve(
                     if not prior then
                         entries[dest] = edge
                     end
-                    if (not prior or merge(g, prior, edge, dest <= id)) and not pending[dest] then
+                    if (not prior or boundstate.merge(g, prior, edge, dest <= id)) and not pending[dest] then
                         pending[dest] = true
                         count += 1
                     end
@@ -666,7 +524,7 @@ local function solve(
     end
     -- No tentative decision made during iteration survives into this pass.
     for id, block in ipairs(b.blocks) do
-        local s = copy(entries[id], g)
+        local s = boundstate.copy(entries[id], g)
         for i = block.first + 1, block.first + block.count do
             if not cons.charge(budget) then
                 return nil
@@ -696,7 +554,7 @@ export function analyze(
     end
     local units = math.min(capacity.WORK, math.max(0, limit))
     local budget: workbudget.Budget = budgetfactory.new(units)
-    local facts = solve(g, state(), budget, kept, results, demands)
+    local facts = solve(g, boundstate.new(), budget, kept, results, demands)
     if not facts then
         return {entries = {}, removed = {}, safe = {}, work = units, exhausted = true}
     end
@@ -804,7 +662,7 @@ export function unproved(
         for id, block in ipairs(b.blocks) do
             local entry = facts.entries[id]
             if entry and at > block.first and at <= block.first + block.count then
-                local s = copy(entry, g)
+                local s = boundstate.copy(entry, g)
                 for i = block.first + 1, at - 1 do
                     step(g, s, i, nil, kept, results, demands)
                 end
@@ -834,7 +692,7 @@ export function unproved(
             if not entry then
                 return nil
             end
-            local s = copy(entry, g)
+            local s = boundstate.copy(entry, g)
             for i = block.first + 1, at - 1 do
                 step(g, s, i, nil, kept, results, demands)
             end

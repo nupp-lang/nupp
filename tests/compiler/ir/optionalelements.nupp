@@ -11,6 +11,7 @@ import compiler.edit.modules
 import compiler.edit.native
 import compiler.edit.workspace
 import bench.realmodules
+import tests.compiler.ir.optionalmaps
 
 export const ROOT = "optionalelements"
 const RUNTIME = "compiler.edit.wordmap"
@@ -254,4 +255,10 @@ export function adoption(): nil
     result[ROOT] = "export function f(i: i64): i64? local xs: Array<i64?> = {1, nil} return i end"
     local ok, message = pcall(modules.resolve, ROOT, result)
     assert(not ok and tostring(message):find("needs a synchronous i64 result", 1, true), tostring(message))
+end
+
+-- The test file's top level is at its limit of locals, so the map
+-- that holds nil is reached through this module.
+export function maps(): nil
+    optionalmaps.adoption()
 end

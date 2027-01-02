@@ -1,0 +1,238 @@
+import assert
+import bench.realmodules
+import compiler.edit.allocation
+import compiler.edit.control
+import compiler.edit.locationcheck
+import compiler.edit.machine
+import compiler.edit.native
+import compiler.edit.arenafactory
+import compiler.edit.tokenarena
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.graphinputs
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.tokenstep
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+
+export const ROOT = "fieldspan"
+export const BREAKS = ROOT .. ".breaks"
+export const FAULT = ROOT .. ".fault"
+const HELPER = "compiler.edit.tokenstep"
+const RANGE = HELPER .. ".lineBreak"
+const OFFSET = HELPER .. ".faultKind"
+const CLIENT = [[import compiler.edit.tokenstep
+
+export record Token
+    scratch: Array<i64>
+    text: string
+end
+
+export function breaks(t: Token, first: i64, stop: i64): i64
+    local count = #t.scratch
+    local n = tokenstep.lineBreak(t.text, first, stop)
+    return count + n
+end
+
+export function fault(t: Token, at: i64): i64
+    local n = tokenstep.faultKind(t.text, at)
+    return n
+end]]
+
+export function sources(): modules.Sources
+    local files = realmodules.capture(HELPER)
+    files[ROOT] = CLIENT
+    return files
+end
+
+local function locations(graph: graphinputs.Graph, signatures: ir.Signatures, kind: integer): nil
+    local facts = control.verify(graph, signatures)
+    for _, target in ipairs({"arm64", "x86_64"}) do
+        local f = machine.select(graph, target as native.Target, facts)
+        local plan = allocation.allocate(f)
+        locationcheck.check(f, plan)
+        local seen = false
+        for _, block in ipairs(f.blocks) do
+            for j, ins in ipairs(block) do
+                if ins.kind == kind then
+                    seen = true
+                    local original = ins.owner
+                    ins.owner = 3 - original
+                    assert.raises(function()
+                        locationcheck.check(f, plan)
+                    end)
+                    ins.owner = original
+                    if kind == flow.SCAN_RANGE then
+                        local stage = block[j - 1]
+                        assert(stage.kind == machine.RANGE_OFFSET and stage.x ~= ins.x)
+                        local first = stage.x
+                        stage.x = ins.x
+                        assert.raises(function()
+                            locationcheck.check(f, plan)
+                        end)
+                        stage.x = first
+                    end
+                    locationcheck.check(f, plan)
+                end
+            end
+        end
+        assert(seen)
+    end
+end
+
+local function owner(graph: graphinputs.Graph, signatures: ir.Signatures, range: boolean, field: integer): nil
+    local body = graph.body
+    local expected = range and field or 1
+    local kind = range and flow.SCAN_RANGE or flow.SCAN
+    local name = range and RANGE or OFFSET
+    assert(not graph.byteSpan and signatures[name] == (range and control.SCAN_RANGE or control.OFFSET))
+    for cursor, op in ipairs(body.operations) do
+        if op.kind == kind then
+            assert(body.names[cursor] == name and body.numbers[cursor] == expected)
+            assert(assert(graph.arrayFields)[expected] == field)
+            local packed, immutable = assert(graph.byteArrays), assert(graph.immutable)
+            assert(packed[expected] and immutable[expected])
+            for _, wrong in ipairs({0, 3 - expected, 3}) do
+                body.numbers[cursor] = wrong
+                assert.raises(function()
+                    control.verify(graph, signatures)
+                end)
+            end
+            body.numbers[cursor] = expected
+            immutable[expected] = nil
+            assert.raises(function()
+                control.verify(graph, signatures)
+            end)
+            immutable[expected] = true
+            packed[expected] = nil
+            assert.raises(function()
+                control.verify(graph, signatures)
+            end)
+            packed[expected] = true
+            locations(graph, signatures, kind)
+            return
+        end
+    end
+    error("missing scan of " .. name)
+end
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected leaf " .. name)
+end
+
+local function check(work: workspace.Workspace, field: integer): nil
+    local revision = assert(work.current)
+    local graphs, signatures = mapgraphs.resolve(ROOT, work.files, revision)
+    local breaks, fault = assert(graphs[BREAKS]), assert(graphs[FAULT])
+    owner(breaks, signatures, true, field)
+    owner(fault, signatures, false, field)
+
+    local function scan(graph: graphinputs.Graph, text: string, first: integer, stop: integer?): (integer, integer)
+        local bytes: {integer} = {}
+        for i = 1, #text do
+            bytes[i] = assert(text:byte(i))
+        end
+        local fields = {[3 - field] = {30, 31}, [field] = bytes}
+
+        return evaluator.evaluate(graph, 0, first, unexpected, {{0, 0}}, graphs, stop, nil, nil, nil, {fields})
+    end
+
+    for _, text in ipairs({"", "é\nX", "\0\r.", " --[[bad"}) do
+        for first = 0, #text do
+            local result, site = scan(fault, text, first)
+            assert(site == 0 and result == tokenstep.faultKind(text, first))
+            for stop = first, #text do
+                local count, failed = scan(breaks, text, first, stop)
+                assert(failed == 0 and count == 2 + tokenstep.lineBreak(text, first, stop))
+            end
+        end
+    end
+    local _, site = scan(breaks, "x", 0, 2)
+    assert(site > 0 and session.failure(revision, BREAKS, site):find(RANGE, 1, true))
+    assert.raises(function()
+        scan(breaks, string.char(195), 0, 1)
+    end)
+end
+
+local function invalid(work: workspace.Workspace): nil
+    local revision = assert(work.current)
+    for _, replacement in ipairs({
+        "local n = tokenstep.lineBreak(t.scratch, first, stop)",
+        "local n = tokenstep.lineBreak(t.missing, first, stop)",
+        "local n = tokenstep.lineBreak(t.text, first)",
+        "local n = tokenstep.faultKind(t.text, first, stop)",
+        "local n = tokenstep.lineBreak(t.text, t.text, stop)",
+        "local t = first\n    local n = tokenstep.lineBreak(t.text, first, stop)",
+        "local tokenstep = first\n    local n = tokenstep.lineBreak(t.text, first, stop)"
+    }) do
+        local bad, count = CLIENT:gsub("local n = tokenstep%.lineBreak%(t%.text, first, stop%)", replacement)
+        assert(count == 1)
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
+        assert(work.current == revision and work.files[ROOT] == CLIENT)
+    end
+end
+
+-- Use the same rows as the parser, including the leading and EOF gaps.
+local function gaps(): nil
+    local root = "compiler.edit.tokengap"
+    local files = realmodules.capture(root)
+    local work = workspace.open(root, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local graphs = mapgraphs.resolve(root, files, revision)
+    local query = assert(graphs[root .. ".lineBreak"])
+    for _, text in ipairs({"", "a+b", "\r  a --[[é\n]] b  c --tail\n"}) do
+        local a = arenafactory.new(text)
+        tokenarena.read(a, 100)
+        local rows = a.rows
+        local columns: {[integer]: {integer}} = {rows.kinds, rows.starts, rows.stops, rows.nameIds}
+        local data: {integer} = {}
+        for i = 1, #text do
+            data[i] = assert(text:byte(i))
+        end
+        local arguments = {{0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}
+        local fields: {[integer]: {[integer]: {integer}}} = {columns, {data}}
+        for ordinal, stop in ipairs(rows.starts) do
+            local start = ordinal == 1 and 0 or rows.stops[ordinal - 1]
+            local found, site = evaluator.evaluate(
+                query,
+                0,
+                0,
+                unexpected,
+                arguments,
+                graphs,
+                ordinal,
+                nil,
+                nil,
+                nil,
+                fields
+            )
+            assert(site == 0 and found == tokenstep.lineBreak(text, start, stop))
+            assert(tokenarena.breaks(a, ordinal) == (found == 1))
+        end
+    end
+    workspace.close(work)
+end
+
+export function adoption(): nil
+    gaps()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local initial = assert(workspace.refresh(work, sources()))
+    check(work, 2)
+    invalid(work)
+    -- The range scan now borrows the first descriptor. The offset scan
+    -- still borrows only one, but loads it from a different field.
+    local swapped = CLIENT:gsub("(scratch: Array<i64>)(%s+)(text: string)", "%3%2%1")
+    local edited = assert(workspace.edit(work, ROOT, swapped))
+    assert(#edited.selected == 2)
+    check(work, 1)
+    local undo = assert(workspace.edit(work, ROOT, CLIENT))
+    assert(#undo.selected == 0)
+    for i, entry in ipairs(undo.entries) do
+        assert(entry.key == initial.entries[i].key and entry.code == initial.entries[i].code)
+    end
+    workspace.close(work)
+end

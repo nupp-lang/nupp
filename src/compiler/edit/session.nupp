@@ -12,6 +12,7 @@ import compiler.edit.callabi
 import compiler.edit.calltargets
 import compiler.edit.bounds
 import compiler.edit.proofreport
+import compiler.edit.proofreplay
 import compiler.edit.capacity
 import compiler.edit.control
 import compiler.edit.flow
@@ -599,6 +600,16 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
     return leaves
 end
 
+-- Use the call shapes as seen by this caller. A callee's declaration
+-- alone cannot distinguish a scalar from a borrowed array at a call.
+export function lowerGraph(revision: Revision, d: source.Declaration): (graphinputs.Graph, ir.Signatures)
+    local index = assert(revision.index)
+    local leaves = callees(d, index)
+    local graph = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
+
+    return graph, leaves
+end
+
 -- Facts are keyed by the declaration text, referenced constants, callee
 -- contracts and target, exactly like the fragment that consumes them.
 local function prepare(
@@ -617,8 +628,7 @@ local function prepare(
         return nil, saved, nil
     end
     local start = os.monotonic()
-    local leaves = callees(d, index)
-    local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
+    local g, leaves = lowerGraph(revision, d)
     local lowered = os.monotonic()
     revision.lowerMs += lowered - start
     local original = g
@@ -1290,8 +1300,7 @@ export function obligations(revision: Revision, declarations: {source.Declaratio
     for _, d in ipairs(withProvedEntries(declarations, index)) do
         local facts = revision.proofs[d.name]
         if facts and not d.kernel then
-            local leaves = callees(d, index)
-            local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
+            local g = lowerGraph(revision, d)
             local tests = d.requires and #d.requires or 0
             local records = proofreport.collect(
                 d.name,
@@ -1309,6 +1318,34 @@ export function obligations(revision: Revision, declarations: {source.Declaratio
     end
 
     return out
+end
+
+--- Replay the evidence of a compiled module: every function is lowered
+--- again and its facts are checked by `proofreplay`, which shares no code
+--- with the analysis, against the graphs of the functions it calls. It
+--- raises at the first fact that does not hold. `declarations` are the
+--- ones the revision was compiled from. Not for an ordinary build.
+--- Returns the count of functions whose facts were replayed.
+export function replay(revision: Revision, declarations: {source.Declaration}): integer
+    local index = assert(revision.index, "the revision keeps no index")
+    local graphs: proofreplay.Graphs = {}
+    local checked: {source.Declaration} = {}
+    for _, d in ipairs(withProvedEntries(declarations, index)) do
+        if d.structured and not d.kernel then
+            local facts = revision.proofs[d.name]
+            local g = lowerGraph(revision, d)
+            if facts then
+                retarget(g, facts, index)
+                checked[#checked + 1] = d
+            end
+            graphs[d.name] = g
+        end
+    end
+    for _, d in ipairs(checked) do
+        proofreplay.check(assert(graphs[d.name]), assert(revision.proofs[d.name]), nil, graphs)
+    end
+
+    return #checked
 end
 
 export function compileEdit(
