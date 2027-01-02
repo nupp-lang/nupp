@@ -19,7 +19,11 @@ export type Data = {
     integers: {[integer]: {integer}},
     floats: {[integer]: {number}},
     scalars: {[integer]: integer},
-    reals: {[integer]: number}
+    reals: {[integer]: number},
+    -- A span of structs, by parameter position and then field name: each
+    -- field is held as a span of its type is, flat, with a matrix as
+    -- sixteen lanes and a boolean as 0 or 1.
+    fields: {[integer]: {[string]: {number}}}?
 }
 
 local type Values = {
@@ -256,6 +260,30 @@ local function sample(texels: {number}, width: integer, at: {number}): {number}
 end
 
 -- Runs the body from its first block and gives the RETURN it stops at.
+-- How many numbers hold one value of a type.
+local function lanesOf(t: integer): integer
+    if t == lane.F32X4X4 then
+        return 16
+    end
+
+    return lane.lanes(t) > 0 and lane.lanes(t) or 1
+end
+
+local function elements(k: lane.Lane, data: Data, position: integer): integer
+    local p = k.parameters[position]
+    local t = p.type
+    if t == lane.STRUCT then
+        local f = assert(p.fields)[1]
+
+        return #assert(assert(assert(data.fields)[position])[f.name]) // lanesOf(f.type)
+    end
+    if lane.float(t) then
+        return #assert(data.floats[position]) // (lane.lanes(t) > 0 and lane.lanes(t) or 1)
+    end
+
+    return #assert(data.integers[position])
+end
+
 local function body(k: lane.Lane, values: Values, data: Data): integer
     local ints, floats = values.integers, values.floats
     local slot: integer = lane.entryValues(k)
@@ -379,7 +407,30 @@ local function body(k: lane.Lane, values: Values, data: Data): integer
                 local p = k.parameters[position]
                 local width = lane.lanes(p.type) > 0 and lane.lanes(p.type) or 1
                 local at = ints[op.x + 1]
-                if kind == lane.LENGTH then
+                if p.type == lane.STRUCT and kind == lane.LENGTH then
+                    ints[to] = elements(k, data, position)
+                elseif p.type == lane.STRUCT then
+                    local f = assert(lane.field(p, k.names[i]))
+                    local span = assert(assert(assert(data.fields)[position])[f.name])
+                    width = lanesOf(f.type)
+                    assert(at >= 0 and at < elements(k, data, position), "a span index is out of bounds")
+                    if kind == lane.LOAD and lane.float(f.type) then
+                        local result: {number} = {}
+                        for j = 1, width do
+                            result[j] = math.f32.narrow(span[at * width + j])
+                        end
+                        floats[to] = result
+                    elseif kind == lane.LOAD then
+                        local n = assert(math.tointeger(span[at + 1]))
+                        ints[to] = f.type == lane.BOOL and (n ~= 0 and 1 or 0) or n
+                    elseif lane.float(f.type) then
+                        for j, n in ipairs(assert(floats[op.y + 1])) do
+                            span[at * width + j] = n
+                        end
+                    else
+                        span[at + 1] = ints[op.y + 1]
+                    end
+                elseif kind == lane.LENGTH then
                     if lane.float(p.type) then
                         ints[to] = #assert(data.floats[position]) // width
                     else
@@ -470,15 +521,6 @@ export function shade(k: lane.Lane, inputs: {{number}}, data: Data): {{number}}
     end
 
     return outputs
-end
-
-local function elements(k: lane.Lane, data: Data, position: integer): integer
-    local t = k.parameters[position].type
-    if lane.float(t) then
-        return #assert(data.floats[position]) // (lane.lanes(t) > 0 and lane.lanes(t) or 1)
-    end
-
-    return #assert(data.integers[position])
 end
 
 -- Runs the lane once for each element of its output, in index order.
