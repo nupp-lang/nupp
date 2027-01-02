@@ -322,12 +322,27 @@ export function wordAt(bytes: string, at: integer): integer
     return value
 end
 
+-- `main` after the carrier, but for its imports, which stand above every statement
+-- of the program, the carrier's included.
+local function carry(carrying: Carrying, main: string): string
+    local imports, rest = "", main
+    while true do
+        local line, after = rest:match("^(import [^\n]*\n)(.*)$")
+        if line == nil then
+            break
+        end
+        imports, rest = imports .. line, after as string
+    end
+
+    return imports .. assert(CARRIERS[carrying]) .. rest
+end
+
 -- Each carrier and each program after it, compiled with the typed lowering
 -- on, once.
 local carriers: {[string]: string} = {}
 
 local function carrier(main: string, carrying: Carrying): string
-    local program = assert(CARRIERS[carrying]) .. main
+    local program = carry(carrying, main)
     local cached = carriers[program]
     if cached ~= nil then
         return cached
@@ -428,7 +443,7 @@ end
 -- `carrier`, whose `body` comes with claims of `CLAIM_BYTES` zeros, which no function
 -- may have, for `loads` to write over.
 local function claimable(main: string, carrying: Carrying): string
-    local program = assert(CARRIERS[carrying]) .. main
+    local program = carry(carrying, main)
     local key = "claims\0" .. program
     if carriers[key] == nil then
         carriers[key] = claiming(program, function(functions: {any}): nil

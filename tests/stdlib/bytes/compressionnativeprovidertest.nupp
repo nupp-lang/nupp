@@ -1,7 +1,7 @@
+import bytes
 import assert
-import tests.helpers.byname
 
-local byteapi = byname.load("bytes")
+local byteapi = bytes
 local M = {}
 
 const DIRECTORY = "tests/fixtures/compression-codec/"
@@ -9,9 +9,9 @@ const MIB = 1048576
 
 local function read(name: string): string
     local file = assert(io.open(DIRECTORY .. name, "rb"))
-    local bytes = file:read("*a")
+    local data = file:read("*a")
     file:close()
-    return bytes as string
+    return data as string
 end
 
 -- These are shared facade checks on the frozen VM. The compressioncodec core
@@ -20,8 +20,8 @@ function M.independentBlockKindsMatchTheFacadeAtOneByteBoundaries(): nil
     local expected = read("input.bin")
     for _, format in ipairs({"gzip", "zlib", "deflate-raw"}) do
         for _, kind in ipairs({"stored", "fixed", "dynamic"}) do
-            local bytes = read(format .. "-" .. kind .. ".bin")
-            assert(byteapi.compress(format):decompress(bytes, {workspacebytes = 1}) == expected)
+            local data = read(format .. "-" .. kind .. ".bin")
+            assert(byteapi.compress(format):decompress(data, {workspacebytes = 1}) == expected)
         end
     end
 end

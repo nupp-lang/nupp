@@ -1,5 +1,5 @@
-import tests.helpers.byname
-local digest = byname.load("bytes").digest
+import bytes
+local digest = bytes.digest
 local M = {}
 
 -- Expected bytes independently generated with Node's OpenSSL-backed crypto.
@@ -68,11 +68,11 @@ function M.independentBoundaryVectors(): nil
         local name = vector[1] as string
         local length = vector[2] as integer
         local expected = vector[3] as string
-        local bytes: {string} = {}
+        local data: {string} = {}
         for index = 0, length - 1 do
-            bytes[#bytes + 1] = string.char((index * 73 + 19) % 256)
+            data[#data + 1] = string.char((index * 73 + 19) % 256)
         end
-        local input = table.concat(bytes)
+        local input = table.concat(data)
         assert(digest(name):computehex(input) == expected, name .. " length " .. length)
         local rolling = digest(name):create()
         for index = 1, length, 13 do

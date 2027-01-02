@@ -6,6 +6,7 @@ local checked: any = {}
 local M: any = legacy.set({}, {__index = program})
 local factoryName: any = "nupp.runtime.provider.corerecord"
 local providers: any = {
+    "nupp.internal.loading",
     "nupp.internal.metatable",
     "nupp.compiler.floatparts",
     "nupp.compiler.vm.imagebytes",

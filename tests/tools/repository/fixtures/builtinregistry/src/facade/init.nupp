@@ -2,7 +2,7 @@ import seededbuiltin
 import seededbuiltin.reader
 
 export function read(): integer
-    return seededbuiltin.reader.offset() + seededbuiltin.version() + reader.offset()
+    return seededbuiltin.version() + reader.offset()
 end
 
 const _PROVIDER = "@requires-dynamically nupp.runtime.provider.seeded"

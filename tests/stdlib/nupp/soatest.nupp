@@ -154,7 +154,7 @@ function M.aCommonRangeRelatesSoAAndContiguousViews(): nil
     local value, parsed, name, path = runs(
         PRELUDE
         .. [[
-import bytes.span local indexed = span
+local indexed = span
 const storage = carray(Particle, 3)
 storage[0].x = 2
 storage[1].x = 4

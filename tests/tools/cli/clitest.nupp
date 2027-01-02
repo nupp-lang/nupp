@@ -879,10 +879,9 @@ function M.runGivesTheProgramItsOwnArgTable(): nil
         ["nupp.lua"] = "return {include = {\".\"}}\n",
         [
             "v.nupp"
-        ] = "local args = io.cli.args\n"
-        .. "import io.cli local library = cli\n"
+        ] = "import io.cli\nimport later\n"
+        .. "local args = io.cli.args\nlocal library = cli\n"
         .. "assert(library.args == args and library ~= args)\n"
-        .. "import later\n"
         .. "assert(require(\"io.cli\").args == args)\n"
         .. "print(args[0], args[1], args[2], #args, later)\n",
         ["later.nupp"] = "local answer = comptime do\n    return 6 * 7\nend\n\nreturn answer\n",
