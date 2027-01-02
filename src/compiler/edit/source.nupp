@@ -93,6 +93,8 @@ export type Declaration = {
     aliasResult: boolean?,
     localMaps: boolean?,
     wordMapMask: integer?,
+    -- The positions of the parameters that are an Array<i64?>.
+    cellMask: integer?,
     pairResult: boolean?,
     textInput: boolean?,
     textSlice: boolean?,
@@ -606,6 +608,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local textInput: string? = nil
         local textPair = false
         local borrowedMap: tokens.Token? = nil
+        local cellMask: integer = 0
+        local cellNames: {[string]: string}? = nil
         local byteSpan: string? = nil
         local seen: {[string]: boolean} = {}
         local optionalInput: tokens.OptionalArm? = nil
@@ -684,6 +688,15 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 if not flagged then
                     boolMask = boolMask | (1 << (#params - 1))
                 end
+            elseif tokens.optionalArrayType(c) then
+                -- Borrowed as its hidden array of pairs. The source
+                -- name reaches the body only through the cell forms.
+                local bit = 1 << (#params - 1)
+                arrayMask, cellMask = arrayMask | bit, cellMask | bit
+                local hidden = "$cells" .. "p" .. #params
+                cellNames = cellNames or {}
+                cellNames[param.text] = hidden
+                params[#params] = hidden
             elseif c.text == "Array" then
                 local bit = 1 << (#params - 1)
                 if tokens.arrayType(c) then
@@ -902,6 +915,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         c.structReturn = resultType ~= nil or nil
         -- Named parameters can bind to records with concrete map fields.
         c.localMaps = (borrowedMap ~= nil or parameterTypes ~= nil) or nil
+        c.optionalCells = cellNames
         if booleanGuards then
             local managed = resultType and #params == 2 and boolMask == 2 and parameterTypes and parameterTypes[1]
             if pairResult or optionalResult or textResult or resultType and not managed then
@@ -1271,6 +1285,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             fileRead = fileRead or nil,
             localMaps = (maps or cells) or nil,
             wordMapMask = borrowedMap and 1 or nil,
+            cellMask = cellMask ~= 0 and cellMask or nil,
             pairResult = pairResult or nil,
             parameterTypes = parameterTypes,
             scalarMask = scalarMask,
