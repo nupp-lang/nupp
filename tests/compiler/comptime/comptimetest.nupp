@@ -1129,7 +1129,7 @@ function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead(): nil
         "local find = string.find\nlocal pattern: string\n"
         .. "if _VERSION == \"Lua 5.1\" then\n  pattern = \"[^\\32-\\255]\"\n"
         .. "else\n  pattern = \"[\\0-\\31]\"\nend\n"
-        .. "local function search(text: string): any return find(text, pattern) end\nreturn search(\"a\")\n"
+        .. "local function search(text: string): integer? return (find(text, pattern)) end\nlocal _ = search(\"a\")\n"
     )
     source:close()
     local incli = loader("tests.helpers.incli")
