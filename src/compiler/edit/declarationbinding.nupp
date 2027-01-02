@@ -5,6 +5,7 @@ import compiler.edit.digitspan
 import compiler.edit.localmaps
 import compiler.edit.nameguards
 import compiler.edit.nametext
+import compiler.edit.predicates
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.infix
@@ -725,7 +726,7 @@ export function bind(
             for j, arg in ipairs(statement.arguments) do
                 s.arguments[j] = (arg.text == "true" or arg.text == "false") and arg or resolve(arg)
             end
-        elseif s.op == "call" then
+        elseif s.op == "call" or predicates.presence(s.op) then
             s.left = call(s.left)
         elseif s.op == "forwardBytes" or s.op == "forwardWords" then
             s.left, s.right = call(s.left), resolve(s.right)

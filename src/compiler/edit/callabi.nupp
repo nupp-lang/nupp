@@ -1,6 +1,7 @@
 -- Call shapes used by the dependency index and the effect checker.
 import compiler.edit.callmasks
 import compiler.edit.source
+import compiler.edit.ir
 import compiler.edit.control
 import compiler.edit.widths
 
@@ -65,6 +66,9 @@ export function classify(d: source.Declaration): (integer, boolean)
             return control.SPAN_WRITE, true
         end
         return SPAN_WORDS, true
+    end
+    if d.textInput and d.optionalResult and not d.structured and not d.suspended and #d.parameters == 1 then
+        return d.textResult and ir.STRING_LOOKUP or ir.INTEGER_LOOKUP, false
     end
     if d.textField then
         assert(d.recordResult and d.recordSize == 2 and d.byteSpan and #d.parameters == 2)

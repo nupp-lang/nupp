@@ -1,6 +1,7 @@
 -- Connect short-circuit edges directly to the next test or a shared
--- terminal. These expressions contain only total scalar comparisons.
+-- terminal. A test compares scalars or checks an optional result.
 import compiler.edit.nameguards
+import compiler.edit.nametext
 import compiler.edit.operatorclass
 import compiler.edit.guardedges
 import compiler.edit.guardpaths
@@ -44,20 +45,41 @@ local function scalar(tree: Tree): (tokens.Token, boolean)
     return value, tree.booleans[value.text] == true
 end
 
+export function presence(op: string): boolean
+    return op == "presentCall" or op == "absentCall"
+end
+
+local function textTest(c: tokens.Cursor): tokens.Statement
+    local left = textOperand(c)
+    local input: tokens.Token? = nil
+    if c.text == "(" and left.literal == nil and nameguards.qualified(left.text) then
+        tokens.skip(c)
+        input = tokens.name(c)
+        tokens.expect(c, ")")
+    end
+    tokens.rejectTernary(c)
+    local op, at = c.text, c.at
+    if op ~= "==" and op ~= "~=" then
+        tokens.reject(c.source, at, input and "expected == nil or ~= nil" or "expected string equality or inequality")
+    end
+    tokens.skip(c)
+    if input then
+        if c.literal ~= nil or not tokens.take(c, "nil") then
+            tokens.reject(c.source, c.at, "expected nil after " .. op)
+        end
+        return {op = op == "~=" and "presentCall" or "absentCall", left = left, right = input, arguments = {}}
+    end
+
+    return {op = op, left = left, right = textOperand(c), arguments = {}}
+end
+
 local function comparison(tree: Tree, negate: integer): tokens.Statement
     local c = tree.cursor
     if tree.parameter then
         if negate > 0 then
             tokens.reject(c.source, c.at, "expected a boolean after not")
         end
-        local left = textOperand(c)
-        tokens.rejectTernary(c)
-        local op, at = c.text, c.at
-        if op ~= "==" and op ~= "~=" then
-            tokens.reject(c.source, at, "expected string equality or inequality")
-        end
-        tokens.skip(c)
-        return {op = op, left = left, right = textOperand(c), arguments = {}}
+        return textTest(c)
     end
     local left, booleanLeft = scalar(tree)
     if c.text == "(" and not booleanLeft and nameguards.qualified(left.text) then
@@ -239,7 +261,15 @@ export function parse(
     guardedges.connect(tree.paths, 1, last, last + 1, last + (tree.yesAt and 2 or 1))
     for i, term in ipairs(tree.terms) do
         statementrows.append(edges, 0, tree.paths.yes[i], tree.paths.no[i])
-        if parameter then
+        if presence(term.op) then
+            local root = nametext.head(term.left.text)
+            if root == parameter or root == parameters[2] then
+                tokens.reject(c.source, term.left.at, "cannot call a string parameter")
+            end
+            if term.right.text ~= parameter and term.right.text ~= parameters[2] then
+                tokens.reject(c.source, term.right.at, "expected a string parameter")
+            end
+        elseif parameter then
             -- Canonicalize a pair with the first argument on the left.
             -- Otherwise the literal may belong to either argument.
             local input = parameter

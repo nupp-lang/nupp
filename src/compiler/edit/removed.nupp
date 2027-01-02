@@ -4,7 +4,7 @@ import compiler.edit.nametext
 import compiler.edit.removedhints
 
 export function name(text: string): boolean
-    return removedhints.lookup(text) ~= nil or removedhints.lookup(nametext.head(text)) ~= nil
+    return removedhints.contains(text, nametext.head(text))
 end
 
 -- The diagnostic for an unresolved name of the given kind.

@@ -1,5 +1,6 @@
 -- Native entry sets are explicit. The editor and library builds keep all
 -- bodies because those clients can request a new entry without rebinding.
+import compiler.edit.predicates
 import compiler.edit.source
 
 -- Both key construction and reachability must see these same edges.
@@ -14,7 +15,7 @@ export function visit(d: source.Declaration, dependency: function(string): nil):
         end
     end
     for _, s in ipairs(d.body) do
-        if s.op == "call" or s.op == "forwardBytes" or s.op == "forwardWords" then
+        if s.op == "call" or s.op == "forwardBytes" or s.op == "forwardWords" or predicates.presence(s.op) then
             dependency(s.left.text)
         end
     end

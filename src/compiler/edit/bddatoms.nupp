@@ -7,15 +7,18 @@ export type Index = {
     count: integer
 }
 
--- The first four tags also establish the selector's predicate order.
+-- The test tags also establish the selector's predicate order.
 export const LESS: integer = 1
 export const BOOL_EQUAL: integer = 2
 export const EQUAL: integer = 3
 export const TEXT_EQUAL: integer = 4
-export const CALL: integer = 5
-export const RETURN: integer = 6
-export const BOOL_RETURN: integer = 7
-export const TEXT_RETURN: integer = 8
+export const TEXT_PRESENT: integer = 5
+export const INTEGER_PRESENT: integer = 6
+-- All terminals use CALL as their sort key and must follow every test.
+export const CALL: integer = 7
+export const RETURN: integer = 8
+export const BOOL_RETURN: integer = 9
+export const TEXT_RETURN: integer = 10
 
 export const PARAMETER: integer = 1
 export const TEXT: integer = 2
@@ -154,7 +157,7 @@ local function compare(o: Order, a: integer, b: integer): integer
     end
     x += 1
     y += 1
-    if left == TEXT_EQUAL then
+    if left == TEXT_EQUAL or left == TEXT_PRESENT or left == INTEGER_PRESENT then
         while keys[x + 1] == keys[y + 1] do
             if keys[x + 1] == 0 then
                 return 0

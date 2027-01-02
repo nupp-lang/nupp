@@ -10,11 +10,17 @@ import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.removed
 import compiler.edit.opcodes
+import compiler.edit.predicates
 
 export const CONSTANT: integer = 1
 export const COMPARE: integer = 38
 export const TEXT_EQ: integer = 39
 export const TEXT_LITERAL: integer = 40
+-- A lookup reads one borrowed string and returns a tagged integer
+-- or a nullable pointer to static text. The branch consumes only its tag.
+export const LOOKUP_PRESENT: integer = 41
+export const STRING_LOOKUP: integer = -76
+export const INTEGER_LOOKUP: integer = -77
 export const CALL: integer = opcodes.CALL
 export const BRANCH: integer = 125
 export const RETURN: integer = 127
@@ -36,7 +42,7 @@ local function emit(b: Body, kind: integer, x: integer, y: integer, token: token
     local result: integer = 0
     if kind ~= RETURN and kind ~= BRANCH then
         result = #b.types
-        b.types[result + 1] = (kind == COMPARE or kind == TEXT_EQ) and BOOL or I64
+        b.types[result + 1] = (kind == COMPARE or kind == TEXT_EQ or kind == LOOKUP_PRESENT) and BOOL or I64
     end
     b.operations[index] = {kind = kind, result = result, x = x, y = y}
     b.positions[index] = token.at
@@ -116,8 +122,28 @@ export function comparison(op: string, x: integer, y: integer): (string, integer
     return name, x, y, op == "~=" or op == "<=" or op == ">="
 end
 
-local function test(text: string, d: source.Declaration, b: Body, s: tokens.Statement): (integer, boolean)
+local function test(
+    text: string,
+    d: source.Declaration,
+    b: Body,
+    s: tokens.Statement,
+    known: Signatures
+): (integer, boolean)
     if d.textInput then
+        if predicates.presence(s.op) then
+            local signature = known[s.left.text]
+            if not d.boolResult or signature ~= STRING_LOOKUP and signature ~= INTEGER_LOOKUP then
+                tokens.reject(text, s.left.at, "expected a string lookup returning string? or i64?")
+            end
+            local input = s.right.text == d.parameters[1] and 0 or 1
+            if s.right.text ~= d.parameters[input + 1] or s.right.index or s.right.literal ~= nil then
+                tokens.reject(text, s.right.at, "expected a string parameter for the lookup")
+            end
+            b.names[#b.operations + 1] = s.left.text
+            local tag = signature == STRING_LOOKUP and TEXT or I64
+            local condition = emit(b, LOOKUP_PRESENT, input, tag, s.left)
+            return condition, s.op == "absentCall"
+        end
         local literal = s.right.literal
         local input = s.left.text == d.parameters[1] and 0 or 1
         if s.left.text ~= d.parameters[input + 1] or s.left.index or (s.op ~= "==" and s.op ~= "~=") then
@@ -227,7 +253,7 @@ export function check(text: string, d: source.Declaration, known: Signatures): B
             end
             emit(b, RETURN, id, tag, s.left)
         else
-            local condition, flip = test(text, d, b, s)
+            local condition, flip = test(text, d, b, s, known)
             local edge = #b.edges
             local yes, no = d.edges.yes[index], d.edges.no[index]
             b.edges[edge + 1], b.edges[edge + 2] = (flip and no or yes) - 1, (flip and yes or no) - 1
@@ -269,7 +295,7 @@ export function verify(b: Body, known: Signatures): nil
             assert(block.count == 2)
             local first, last = b.operations[nextOp + 1], b.operations[nextOp + 2]
             assert(
-                first.kind == TEXT_EQ and last.kind == BRANCH
+                (first.kind == TEXT_EQ or first.kind == LOOKUP_PRESENT) and last.kind == BRANCH
                 or (first.kind == CONSTANT or first.kind == TEXT_LITERAL)
                 and last.kind == RETURN
                 and last.x == first.result
@@ -292,6 +318,11 @@ export function verify(b: Body, known: Signatures): nil
                 local n = b.numbers[nextOp]
                 assert(op.x == 0 and op.y == 0)
                 assert(kindOfResult == I64 or kindOfResult == BOOL and (n == 0 or n == 1))
+            elseif kind == LOOKUP_PRESENT then
+                assert(stringLeaf and kindOfResult == BOOL and op.x >= 0 and op.x < b.arity)
+                assert(op.y == TEXT or op.y == I64)
+                assert(known[b.names[nextOp]] == (op.y == TEXT and STRING_LOOKUP or INTEGER_LOOKUP))
+                predicate = true
             elseif kind == TEXT_EQ or kind == TEXT_LITERAL then
                 local literal = b.names[nextOp]
                 if not stringLeaf then
@@ -312,7 +343,9 @@ export function verify(b: Body, known: Signatures): nil
                 assert(b.names[nextOp] == "lt" and b.types[op.x + 1] == I64 or b.names[nextOp] == "eq")
                 assert(b.operations[nextOp + 1].kind == BRANCH)
             elseif kind == BRANCH then
-                assert(j > 1 and b.operations[nextOp - 1].kind == (stringLeaf and TEXT_EQ or COMPARE))
+                assert(j > 1)
+                local previous = b.operations[nextOp - 1].kind
+                assert(stringLeaf or previous == COMPARE)
                 assert(op.x == nextValue - 1 and op.y == edge)
                 for k = 1, 2 do
                     local target = b.edges[edge + k]
@@ -403,6 +436,10 @@ local function run(
                 -- Keep the evaluator's scalar slots unboxed. The result
                 -- indexes this body's immutable literal column.
                 values[op.result + 1] = i
+            elseif op.kind == LOOKUP_PRESENT then
+                local input = op.x == 1 and secondText or text
+                local helper = assert(program[b.names[i]])
+                condition = run(helper, {}, input, true, 0, 0, nil, nil, op.y == TEXT) ~= nil
             elseif op.kind == TEXT_EQ then
                 local input = op.x == 1 and secondText or text
                 condition = input == (op.y == 1 and secondText or b.names[i])
@@ -449,14 +486,22 @@ local function runText(b: Body, text: string, optional: boolean): integer?
     return run(b, {}, text, optional, 0, 0)
 end
 
-export function evaluateText(b: Body, value: string, second: string?): integer
-    if second ~= nil then
-        assert(utf8scan.invalidOffset(second) == #second and utf8scan.invalidOffset(value) == #value)
-        verify(b, {})
-        return assert(run(b, {}, value, false, 0, 0, nil, nil, false, second))
+export function evaluateText(b: Body, value: string, second: string?, lookups: {[string]: Body}?): integer
+    assert(not b.framed and b.types[1] == TEXT and utf8scan.invalidOffset(value) == #value)
+    assert(not second or utf8scan.invalidOffset(second) == #second)
+    local known: Signatures = {}
+    if lookups then
+        for name, helper in pairs(lookups) do
+            verify(helper, {})
+            assert(not helper.framed and helper.arity == 1 and helper.types[1] == TEXT)
+            local last = helper.operations[#helper.operations]
+            assert(last.kind == RETURN and last.y ~= 0)
+            known[name] = helper.types[last.x + 1] == TEXT and STRING_LOOKUP or INTEGER_LOOKUP
+        end
     end
+    verify(b, known)
 
-    return assert(runText(b, value, false))
+    return assert(run(b, lookups or {}, value, false, 0, 0, nil, nil, false, second))
 end
 
 export function evaluateOptionalText(b: Body, value: string): integer?

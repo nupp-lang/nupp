@@ -93,6 +93,7 @@ import tests.compiler.ir.textcases
 import tests.compiler.ir.stringabi
 import tests.compiler.ir.optionalcalls
 import tests.compiler.ir.optionalarrays
+import tests.compiler.ir.lookupcalls
 import tests.compiler.ir.optionalcases
 import tests.compiler.ir.optionalinputs
 import tests.compiler.ir.optionalwords
@@ -1417,6 +1418,7 @@ M.byteWidthEdits = bytearrays.widthEdits
 M.byteLengthAcrossCall = bytearrays.lengthAcrossCall
 M.hexadecimalSource = literalcases.moduleResolution
 M.realRowLayouts = rowlayouts.realRowLayouts
+M.lookupPresence = lookupcalls.adoption
 M.optionalMapLookup = optionalcases.mapLookup
 M.optionalDecisions = optionalcases.decisions
 M.optionalDependencies = optionalcases.dependencies
