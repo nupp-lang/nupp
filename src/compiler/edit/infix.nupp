@@ -164,8 +164,7 @@ export function structuredOperand(t: tokens.Token): boolean
         or index ~= nil and (index.op ~= nil or nameguards.start(index.left.text))
 end
 
-export function expression(c: Cursor): Expression
-    local value = parse(c)
+local function split(value: tokens.Token): Expression
     local parts = value.infix
     if parts and parts.last - parts.first == 2 and parts.syntax.nodes.children[parts.last] == 2 then
         local op = tokens.term(parts, parts.last)
@@ -176,6 +175,10 @@ export function expression(c: Cursor): Expression
     end
 
     return {left = value, right = value, op = ""}
+end
+
+export function expression(c: Cursor): Expression
+    return split(parse(c))
 end
 
 export function structLiteral(c: Cursor): {tokens.StructItem}
@@ -488,6 +491,16 @@ export function readSource(c: Cursor, parameter: string): tokens.Statement?
     return {left = root, right = input, op = "readSource", yes = 0, no = 0, arguments = {}}
 end
 
+-- Each arm gets its own return edge. An unselected arithmetic operation
+-- or indexed read must never run, even when the selected value is zero.
+local function scalarArm(c: Cursor, body: {tokens.Statement}, edges: statementrows.Columns): integer
+    local value = parse(c)
+    local id = statementrows.append(edges, 0, 0, 0)
+    body[id] = {left = value, op = "return", right = value, arguments = {}}
+
+    return id
+end
+
 export function statement(
     c: Cursor,
     body: {tokens.Statement},
@@ -553,7 +566,8 @@ export function statement(
     local acceptsText = branch and parameter ~= nil or not branch and textResult == true
     local value: tokens.Token
     local returned: Expression? = nil
-    local boolean = branch and takeBooleanGuard(c) or nil
+    local boolean = not parameter and takeBooleanGuard(c) or nil
+    local conditional = boolean ~= nil
     if boolean then
         value = boolean
     elseif acceptsText or parameter then
@@ -561,8 +575,12 @@ export function statement(
     elseif branch then
         value = parse(c)
     else
-        returned = expression(c)
-        value = returned.left
+        value = parse(c)
+        conditional = operatorclass.comparison(c.text)
+        if not conditional then
+            returned = split(value)
+            value = returned.left
+        end
     end
     local item: tokens.Statement = {
         left = value,
@@ -572,7 +590,7 @@ export function statement(
     }
     body[id] = item
     edges.operators[id] = returned and returned.operatorAt or 0
-    if branch then
+    if branch or conditional then
         if boolean then
             item.op, edges.operators[id] = "boolean", boolean.at
         else
@@ -587,6 +605,17 @@ export function statement(
             else
                 item.right = parse(c)
             end
+        end
+        if not branch then
+            tokens.expect(c, "and")
+            if c.text == "nil" or c.text == "true" or c.text == "false" or c.booleans and c.booleans[c.text] then
+                reject(c.source, c.at, "use an if for a boolean or optional middle operand")
+            end
+            local selected = scalarArm(c, body, edges)
+            tokens.expect(c, "or")
+            local fallback = scalarArm(c, body, edges)
+            statementrows.connect(edges, id, selected, fallback)
+            return id
         end
         tokens.expect(c, "then")
         local yes = statement(c, body, edges, depth + 1, parameter, textResult, nil, booleanResult)
