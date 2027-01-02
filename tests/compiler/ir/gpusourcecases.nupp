@@ -107,21 +107,21 @@ end
 -- A shader module: the structs its functions name, a vertex function
 -- and a fragment function that follows it.
 export const QUAD = [[
-struct Camera
+local struct Camera
     transform: f32x4x4
 end
 
-struct VertexIn
+local struct VertexIn
     position: f32x3
     uv: f32x2
 end
 
-struct VertexOut
+local struct VertexOut
     @position clip: f32x4
     uv: f32x2
 end
 
-struct Material
+local struct Material
     tint: f32x4
 end
 

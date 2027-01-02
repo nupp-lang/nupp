@@ -278,9 +278,52 @@ function M.aShaderFunctionRefusesWhatItCannotDo(): nil
     )
     refused(
         structs .. "@compute\nfunction f(input: Out): f32x4\nend\n",
-        "expected @gpu, @vertex or @fragment",
+        "expected a struct or a function marked @gpu, @vertex or @fragment",
         "compute"
     )
+end
+
+function M.aModuleHoldsShaderFunctionsBesideOrdinaryOnes(): nil
+    local unit = source.parseModule(
+        "local struct Pair\n    low: i64\n    high: i64\nend\n"
+        .. "local struct Exposure\n    gain: i64\nend\n"
+        .. gpusourcecases.QUAD
+        .. "\nexport function twice(x: i64): i64\n    return x + x\nend\n"
+        .. gpusourcecases.BRIGHTEN
+    )
+    assert.eq(#unit.functions, 1)
+    assert.eq(#unit.kernels, 3)
+    assert.eq(unit.kernels[1].lane.stage, lane.VERTEX)
+    assert.eq(unit.kernels[2].lane.stage, lane.FRAGMENT)
+    assert.eq(unit.kernels[3].name, "brighten")
+    assert.eq(lane.joined(unit.kernels[1].lane, unit.kernels[2].lane), nil)
+    local _, why = kernelvalue.specify(unit.kernels[1])
+    assert.eq(why, "only a compute kernel dispatches")
+
+    -- A struct the compiler lays out for the CPU is a uniform block too
+    -- when a shader holds every field's type.
+    local plain = source.parseModule(
+        "local struct Light\n    gain: f32\n    steps: u32\nend\n"
+        .. "local struct Pixel\n    @position at: f32x4\nend\n"
+        .. "@fragment\nfunction glow(input: Pixel, light: Light): f32x4\n"
+        .. "    return f32x4(light.gain * f32(light.steps))\nend\n"
+    )
+    assert.eq(#plain.kernels, 1)
+    has(wgsl.emit(plain.kernels[1].lane).text, "  param_1: f32,\n  param_2: u32,\n")
+
+    local ok, problem = pcall(
+        source.parseModule,
+        "local struct Pixel\n    @position at: f32x4\nend\nlocal struct Pixel\n    @position at: f32x4\nend\n"
+    )
+    assert(not ok)
+    has(tostring(problem), "duplicate")
+    ok, problem = pcall(
+        source.parseModule,
+        "local struct Wide\n    total: i64\nend\nlocal struct Pixel\n    @position at: f32x4\nend\n"
+        .. "@fragment\nfunction glow(input: Pixel, wide: Wide): f32x4\n    return f32x4(0.0)\nend\n"
+    )
+    assert(not ok)
+    has(tostring(problem), "i32, u32, f32, boolean")
 end
 
 function M.aModuleKeepsItsKernelsApart(): nil

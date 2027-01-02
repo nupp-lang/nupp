@@ -360,9 +360,11 @@ local function parseCursor(c: Cursor, previous: Module?): Module
     )
     local bodyStart = c.ordinal
     local kernels: {kernelsource.Kernel} = {}
+    -- The structs a shader function may name, from the structs above it.
+    local shapes: kernelsource.Shapes = {}
     while c.text ~= "" do
         if kernelsource.starts(c) then
-            local kernel = kernelsource.parse(c)
+            local kernel = kernelsource.declaration(c, shapes)
             if known[kernel.name] then
                 reject(text, kernel.first, "duplicate declaration " .. kernel.name)
             end
@@ -464,7 +466,19 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             if noraise then
                 reject(text, first, "expected @noraise on a function")
             end
+            if c.text == "struct" and kernelsource.shaderStruct(c) then
+                -- Its fields are types only a shader holds, so it is
+                -- laid out for the device and not for the CPU.
+                local at = c.at
+                local shader = kernelsource.shape(c, shapes)
+                if known[shader] then
+                    reject(text, at, "duplicate type " .. shader)
+                end
+                known[shader] = true
+                continue
+            end
             local item = typesyntax.layout(c, known, public)
+            kernelsource.adopt(shapes, item.name.text, item.fields, item.types)
             layouts[item.name.text] = item
             ordered[#ordered + 1] = item
             continue
