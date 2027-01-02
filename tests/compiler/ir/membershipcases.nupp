@@ -1,0 +1,94 @@
+import assert
+import compiler.edit.capacity
+import compiler.edit.decisions
+import compiler.edit.ir
+import compiler.edit.membership
+import compiler.edit.membershipcode
+import compiler.edit.native
+import compiler.edit.rows
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.store
+
+local function checked(text: string): rows.Body
+    local known: ir.Signatures = {fallback = 1}
+    local body = ir.check(text, source.parse(text)[1], known)
+    ir.verify(body, known)
+    return body
+end
+
+local function tests(name: string, values: {integer}): string
+    local lines: {string} = {}
+    for i, value in ipairs(values) do
+        lines[i] = "if " .. name .. " == " .. tostring(value) .. " then return 1 end\n"
+    end
+
+    return table.concat(lines)
+end
+
+local function dense(name: string, position: integer): nil
+    local start = "export function member(a: i64, b: i64, c: i64, d: i64): i64\n"
+    local tail = "return 0 end"
+    local forward = start .. tests(name, {127, 128, 158, 190}) .. tail
+    local reverse = start .. tests(name, {190, 158, 128, 128, 127}) .. tail
+    local body = checked(forward)
+    for _, input in ipairs({body, checked(reverse)}) do
+        local raw = decisions.reduce(input, false, false, 0)
+        local pattern = assert(membership.recognize(raw))
+        assert(pattern.position == position and pattern.low == 127)
+        assert(pattern.mask == (1 << 63 | 1 << 31 | 3))
+    end
+
+    -- Sharing the success leaf alone already beats the source chain.
+    -- The selected code must improve on both layouts.
+    local shared = decisions.reduce(body, true, false, capacity.WORK)
+
+    local function compare(target: native.Target): nil
+        local baseline = session.compile(forward, target, store.new(), nil, false)
+        local optimized = session.compile(forward, target, store.new(), nil, true)
+        local reordered = session.compile(reverse, target, store.new(), nil, true)
+        local code = optimized.entries[1].code
+        assert(#code > 0 and #code < #baseline.entries[1].code)
+        assert(#code < #native.encode(target, shared, 0, {}).code)
+        assert(code == reordered.entries[1].code)
+        local zero = start .. tests(name, {0, 1, 2, 3, 4, 5, 6, 7}) .. tail
+        local small = session.compile(zero, target, store.new(), nil, true)
+        assert(small.entries[1].code == membershipcode.encode(target, position, 0, 255))
+    end
+
+    compare("arm64")
+    compare("x86_64")
+end
+
+local function boundaries(): nil
+    local start = "export function member(a: i64, b: i64): i64"
+    local first = tests("a", {0, 1, 2})
+    local four = first .. tests("a", {3})
+
+    local function plan(body: string, result: string, optional: boolean?): decisions.Plan
+        local text = start .. (optional and "?\n" or "\n") .. body .. "return " .. result .. " end"
+        return decisions.reduce(checked(text), false, false, 0)
+    end
+
+    local zero = assert(membership.recognize(plan(four, "0")))
+    assert(zero.low == 0 and zero.mask == 15)
+    assert(not membership.recognize(plan(first, "0")))
+    assert(not membership.recognize(plan(first .. tests("a", {-1}), "0")))
+    assert(not membership.recognize(plan(first .. tests("a", {64}), "0")))
+    assert(not membership.recognize(plan(tests("a", {128, 129, 130, 131}), "0")))
+    assert(not membership.recognize(plan(first .. tests("b", {3}), "0")))
+    assert(not membership.recognize(plan(first .. "if a < 3 then return 1 end ", "0")))
+    assert(not membership.recognize(plan(first .. "if a == b then return 1 end ", "0")))
+    assert(not membership.recognize(plan(first .. "if a == 3 then return 2 end ", "0")))
+    assert(not membership.recognize(plan(four, "1")))
+    assert(not membership.recognize(plan(four, "a")))
+    assert(not membership.recognize(plan(four, "fallback(a)")))
+    assert(not membership.recognize(plan(four, "0", true)))
+end
+
+export function run(): nil
+    for position, name in ipairs({"a", "b", "c", "d"}) do
+        dense(name, position)
+    end
+    boundaries()
+end

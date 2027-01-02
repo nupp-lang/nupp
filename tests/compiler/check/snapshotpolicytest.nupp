@@ -758,7 +758,7 @@ end
 
 function M.aReopenHelperInAnotherModuleIsAdmittedOnlyWhenItReopens(): nil
     for mode, expected in pairs({["r+"] = 0, w = 1}) do
-        local source = prepareWith("        reopen.at(state.path, state.offset)", "\nimport game.reopen\n")
+        local source = "import game.reopen\n" .. prepareWith("        reopen.at(state.path, state.offset)", "")
         local found
         project(
             {
@@ -879,11 +879,7 @@ end
 end
 
 function M.aPrepareTheCheckerCannotSeeIsRefused(): nil
-    local helpers = [[
-
-import game.helpers
-]]
-    local source = namedPrepare(helpers, "helpers.rebuild")
+    local source = "import game.helpers\n" .. namedPrepare("", "helpers.rebuild")
     local found
     project(
         {

@@ -22,6 +22,7 @@ import compiler.edit.flow
 import compiler.edit.frame
 import compiler.edit.ir
 import compiler.edit.machine
+import compiler.edit.machinekinds
 import compiler.edit.native
 import compiler.edit.taskabi
 import compiler.edit.textrecord
@@ -462,7 +463,7 @@ local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instr
     local fromArgument = borrowed(f, ins.owner)
     local growing = f.graph.growing
     local owns = growing ~= nil and growing[ins.owner] == true
-    if machine.ownedField(ins.kind) then
+    if machinekinds.ownedField(ins.kind) then
         local scratch = arm and 9 or 1
         local read = ins.kind == flow.OWNED_GET
         local value = register(arm, read and step.dst or step.right)
@@ -601,9 +602,9 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 if ins.kind == flow.RESULT_CALL then
                     size += arm and 4 or 5
                 end
-            elseif machine.arrayCall(ins.kind) or machine.scalarCall(ins.kind) and ins.kind ~= ir.CALL then
+            elseif machinekinds.arrayCall(ins.kind) or machinekinds.scalarCall(ins.kind) and ins.kind ~= ir.CALL then
                 -- Argument setup, call, frame reload, status test and branch.
-                size += arm and (machine.scalarCall(ins.kind) and 20 or 24)
+                size += arm and (machinekinds.scalarCall(ins.kind) and 20 or 24)
                     or (ins.kind == flow.RESULT_CALL and ins.x < 0 and 19 or 22)
             elseif ins.owner > 0 then
                 -- A span length can already be in the destination register.
@@ -782,7 +783,7 @@ export function encode(
 
     local function arrayArguments(ins: machine.Instruction, step: allocation.Step): nil
         -- A producer's destination stays empty until the callee succeeds.
-        local input = machine.arrayProducer(ins.kind) and assert(ins.secondOwner) or ins.owner
+        local input = machinekinds.arrayProducer(ins.kind) and assert(ins.secondOwner) or ins.owner
         local slot = p.arrays[input]
         local fromArgument = borrowed(f, input)
         if ins.kind == flow.OWNED_RECORD_CALL or ins.kind == flow.MANAGED_CALL then
@@ -954,7 +955,7 @@ export function encode(
                 local arg = ins.argument or 3
                 local reg = arm and arg or (arg == 3 and 1 or arg == 4 and 7 or 2)
                 put(moveRegister(arm, register(arm, step.left), reg))
-            elseif ins.kind == machine.EMPTY_COLUMNS then
+            elseif ins.kind == machinekinds.EMPTY_COLUMNS then
                 tests += 1
                 local width = assert(f.graph.recordSize)
                 local total = graphinputs.managedWidth(assert(constructor), width)
@@ -987,7 +988,7 @@ export function encode(
                 if valuepredicates.has(ins.after, ins.result) then
                     put(native.load(f.target, register(arm, step.dst), 1))
                 end
-            elseif machine.arrayCall(ins.kind) or machine.scalarCall(ins.kind) then
+            elseif machinekinds.arrayCall(ins.kind) or machinekinds.scalarCall(ins.kind) then
                 -- The second argument is already in B. Consume staged rdi
                 -- before loading the first scalar, descriptor or record payload.
                 if not arm and ins.arity ~= nil and ins.y >= 0 then
@@ -1001,7 +1002,7 @@ export function encode(
                         put(moveRegister(false, 7, 9))
                     end
                 end
-                if machine.arrayCall(ins.kind) then
+                if machinekinds.arrayCall(ins.kind) then
                     arrayArguments(ins, step)
                 elseif ins.kind == flow.RECORD_CALL and assert(ins.field) > 0 then
                     -- The parent is in x0/rax. Pass its borrowed child directly in
@@ -1029,11 +1030,11 @@ export function encode(
                         }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, taskabi.DONE)
                     )
                     patch(CALLEE_SITE - distance, "ne", false, "")
-                    if ins.kind == flow.FORWARD_BYTES or machine.forwardWords(ins.kind) then
+                    if ins.kind == flow.FORWARD_BYTES or machinekinds.forwardWords(ins.kind) then
                         -- Keep the callee's length and DONE registers, and
                         -- leave its descriptor, presence and cursor in place.
                         patch(FINISH, "", false, "")
-                    elseif machine.resultCall(ins.kind) then
+                    elseif machinekinds.resultCall(ins.kind) then
                         put(arraycode.takeResult(f.target, frame.ARRAY_RESULT, p.arrays[ins.owner]))
                     end
                 end
@@ -1047,8 +1048,8 @@ export function encode(
                 end
             elseif ins.owner > 0 then
                 put(array(f, p, ins, step))
-            elseif ins.kind == flow.SECOND or machine.frameRead(ins.kind) then
-                local read = machine.frameRead(ins.kind)
+            elseif ins.kind == flow.SECOND or machinekinds.frameRead(ins.kind) then
+                local read = machinekinds.frameRead(ins.kind)
                 local slot = ins.kind == flow.PRESENCE and frame.PRESENCE or frame.SECOND
                 local reg = register(arm, read and step.dst or step.left)
                 put(

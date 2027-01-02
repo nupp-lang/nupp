@@ -45,13 +45,13 @@ const ALLOWED: {
     [string]: {[string]: integer}
 } = {
     ["control.nupp"] = {["math.type"] = 1},
-    ["evaluator.nupp"] = {["math.type"] = 5},
+    ["evaluator.nupp"] = {["math.type"] = 3},
     ["flow.nupp"] = {["math.type"] = 1},
     ["graphinputs.nupp"] = {["math.type"] = 24},
     ["ir.nupp"] = {["math.type"] = 1},
     ["link.nupp"] = {["math.type"] = 9},
     ["locationcheck.nupp"] = {["math.type"] = 1},
-    ["macho.nupp"] = {["math.type"] = 13}
+    ["macho.nupp"] = {["math.type"] = 11}
 }
 
 -- Collect every miss, so one run shows them all.
@@ -191,6 +191,7 @@ export function sources(): nil
         assert(not text:find("[^%w_]_G[^%w_]") and not text:find("[^%w_]_ENV[^%w_]"), file .. " uses _G or _ENV")
         assert(not text:find("@private", 1, true), file .. " uses @private")
         assert(not text:find(" %? "), file .. " uses a ternary")
+        assert(not text:find("const%.%.%."), file .. " uses const...")
         assert(not text:find("[^%w_.]package%."), file .. " uses package")
         assert(not text:find("%.lua[^%w_]"), file .. " names a Lua file")
     end

@@ -5,9 +5,15 @@ the lengths where a dispatch changes shape.
 ]]
 
 import assert
+import compiler.edit.kernelsource
 import compiler.gpu.lane
+import compiler.gpu.lanecheck
 import compiler.gpu.routines
+import compiler.gpu.spike.lexkernels
 import compiler.gpu.wgsl
+import compiler.gpu.evaluate
+import tests.compiler.ir.gpusourcecases
+import tests.helpers.gpulargecases
 
 local M = {}
 
@@ -208,6 +214,169 @@ function M.theKernelsPrintWithoutABranchOnAnIndex(): nil
     assert.contains(assert(texts.sourcestable), "loop {\n")
     assert.contains(assert(texts.take), "select(")
     assert(texts.clearflag)
+end
+
+-- A tokenizer made of these parts: two gather kernels mark each byte
+-- that starts a token with the token's kind, and compact turns the marks
+-- into the list of token positions and the list of their kinds. It is a
+-- test of the subset, and the compiler's lexer stays what it is.
+function M.aTokenizerIsKernelsAndCompact(): nil
+    local text = "local total = 0\nfor i in range(12) do\n    total = total + i * 3 -- sum\nend\nreturn total<=40"
+    local marks = lexkernels.twin(text)
+    local count = #text
+    local positions: {integer}, flags: {integer} = {}, {}
+    for at = 1, count do
+        positions[at], flags[at] = at - 1, marks[at] ~= 0 and 1 or 0
+    end
+    local plan = routines.new(count)
+    local where, kinds, flagged = routines.buffer(plan), routines.buffer(plan), routines.buffer(plan)
+    local starts, sums = routines.compact(plan, where, flagged)
+    local kept = routines.compact(plan, kinds, flagged)
+    local contents: {[integer]: {integer}} = {[where] = positions, [kinds] = marks, [flagged] = flags}
+    routines.run(plan, contents)
+
+    -- The same tokens from one pass over the bytes.
+    local wantStarts: {integer}, wantKinds: {integer} = {}, {}
+    local reference = lexkernels.reference(text)
+    for at = 1, count do
+        if reference[at] ~= 0 then
+            wantStarts[#wantStarts + 1], wantKinds[#wantKinds + 1] = at - 1, reference[at]
+        end
+    end
+    local tokens = assert(contents[sums])[count]
+    assert.eq(tokens, #wantStarts)
+    assert(tokens > 20, tostring(tokens))
+    for i = 1, tokens do
+        assert.eq(assert(contents[starts])[i], wantStarts[i], "start " .. tostring(i))
+        assert.eq(assert(contents[kept])[i], wantKinds[i], "kind " .. tostring(i))
+    end
+    -- The first tokens are the names `local` and `total`, then `=`.
+    assert.eq(table.concat(wantStarts, " ", 1, 4), "0 6 12 14")
+    assert.eq(table.concat(wantKinds, " ", 1, 4), "1 1 3 2")
+end
+
+local function joined(text: string): lane.Lane
+    return kernelsource.parseAll(text)[1].lane
+end
+
+-- What a caller's function gives for two values, worked out here.
+local function latest(a: integer, b: integer): integer
+    return b ~= 0 and b or a
+end
+
+local function compose(a: integer, b: integer): integer
+    local scale = (a >> 16) * (b >> 16) & 0xffff
+    local offset = ((a & 0xffff) * (b >> 16) + (b & 0xffff)) & 0xffff
+
+    return scale << 16 | offset
+end
+
+-- A caller's function is applied to the element before and the one
+-- after, in that order, so a fold from the start gives the same values
+-- whenever the function is associative.
+function M.scanAppliesACallersFunctionInOrder(): nil
+    local cases = {
+        {join = joined(gpusourcecases.LATEST), fold = latest, identity = 0, modulus = 3},
+        {join = joined(gpusourcecases.COMPOSE), fold = compose, identity = 0x00010000, modulus = 0x7fffffff}
+    }
+    for _, case in ipairs(cases) do
+        for _, count in ipairs(LENGTHS) do
+            local input = sample(count, case.modulus)
+            for _, inclusive in ipairs({true, false}) do
+                local plan = routines.new(count)
+                local contents: {[integer]: {integer}} = {[routines.buffer(plan)] = input}
+                local result = routines.scanWith(plan, 1, case.join, case.identity, inclusive)
+                routines.run(plan, contents)
+                local want: {integer} = {}
+                local running: integer = case.identity
+                for i, n in ipairs(input) do
+                    local after = case.fold(running, n)
+                    want[i] = inclusive and after or running
+                    running = after
+                end
+                same(contents[result] or {}, want, case.join.name .. " scan of " .. tostring(count))
+            end
+        end
+    end
+end
+
+function M.aScanKernelCarriesTheFunctionItApplies(): nil
+    local plan = routines.new(257)
+    routines.buffer(plan)
+    routines.scanWith(plan, 1, joined(gpusourcecases.LATEST), 0, true)
+    assert.eq(#plan.steps, 9)
+    local text = wgsl.emit(plan.steps[1].kernel).text
+    assert(text:find("fn apply_1(given_1: u32, given_2: u32) -> u32 {", 1, true), text)
+    assert(text:find("= apply_1(v", 1, true), text)
+    -- The verifier holds the call to the helper it names.
+    local kernel = plan.steps[1].kernel
+    assert.eq((lanecheck.verify(kernel)), nil)
+    local at: integer = 0
+    for i, op in ipairs(kernel.operations) do
+        if op.kind == lane.APPLY then
+            at = i
+        end
+    end
+    local given = assert(kernel.operands[at])
+    kernel.operands[at] = {given[1]}
+    assert.eq((lanecheck.verify(kernel)), "latest takes 2 values")
+    kernel.operands[at] = given
+    local helpers = kernel.helpers
+    kernel.helpers = nil
+    assert.eq((lanecheck.verify(kernel)), "an applied function is one of the lane's helpers")
+    kernel.helpers = helpers
+    assert(helpers)[1].stage = lane.FRAGMENT
+    assert.eq((lanecheck.verify(kernel)), "a helper is a function of values")
+    assert(helpers)[1].stage = lane.FUNCTION
+    assert.eq((lanecheck.verify(kernel)), nil)
+    -- Two values of the element's type, and one back.
+    local plain = routines.new(4)
+    routines.typed(plain, lane.I32)
+    assert(not pcall(routines.scanWith, plain, 1, joined(gpusourcecases.LATEST), 0, true))
+end
+
+-- The plain loops a million-element device run is held to give what the
+-- evaluator gives at sizes it can run.
+function M.thePlainLoopsForLargeRunsAgreeWithTheEvaluator(): nil
+    for _, count in ipairs({0, 1, 257, 700}) do
+        local values = gpulargecases.sample(count, 1000, 7)
+        local flags = gpulargecases.sample(count, 2, 11)
+        local keys = gpulargecases.sample(count, 256, 13)
+        for _, inclusive in ipairs({true, false}) do
+            local plan = routines.new(count)
+            local contents: {[integer]: {integer}} = {[routines.buffer(plan)] = values}
+            local result = routines.scan(plan, 1, lane.WRAPADD, 0, inclusive)
+            routines.run(plan, contents)
+            same(contents[result] or {}, gpulargecases.sums(values, inclusive), "sums of " .. tostring(count))
+        end
+        local plan = routines.new(count)
+        local contents: {[integer]: {integer}} = {[routines.buffer(plan)] = values, [routines.buffer(plan)] = flags}
+        local out, counts = routines.compact(plan, 1, 2)
+        routines.run(plan, contents)
+        local want, total = gpulargecases.kept(values, flags)
+        same(contents[out] or {}, want, "kept of " .. tostring(count))
+        if count > 0 then
+            assert.eq(assert(contents[counts])[count], total)
+        end
+        local sorting = routines.new(count)
+        local held: {[integer]: {integer}} = {[routines.buffer(sorting)] = keys, [routines.buffer(sorting)] = values}
+        local sortedKeys, sortedValues = routines.sort(sorting, 1, 2, 8)
+        routines.run(sorting, held)
+        local wantKeys, wantValues = gpulargecases.ordered(keys, values, 8)
+        same(held[sortedKeys] or {}, wantKeys, "keys of " .. tostring(count))
+        same(held[sortedValues] or {}, wantValues, "values of " .. tostring(count))
+    end
+    local roots = kernelsource.parseAll(gpusourcecases.ROOTS)[1].lane
+    for _, hops in ipairs({0, 1, 20}) do
+        local list = gpulargecases.parents(500)
+        local out: {integer} = {}
+        for i = 1, 530 do
+            out[i] = 0
+        end
+        local data: evaluate.Data = {integers = {out, list}, floats = {}, scalars = {[3] = hops}, reals = {}}
+        evaluate.run(roots, data)
+        same(assert(data.integers[1]), gpulargecases.roots(list, 530, hops), "roots after " .. tostring(hops))
+    end
 end
 
 return M

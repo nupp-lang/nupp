@@ -24,29 +24,42 @@ end]]
 
 local function denseNodes(): nil
     local nodes = postorder.new()
-    assert(postorder.append(nodes, 7, 0) == 1)
-    assert(postorder.append(nodes, 9, 0) == 2)
-    assert(postorder.append(nodes, 8, 2) == 3)
-    assert(postorder.append(nodes, 11, 0) == 4)
-    assert(postorder.append(nodes, 10, 2) == 5)
+    assert(postorder.append(nodes, 7, 0, 1) == 1)
+    assert(postorder.append(nodes, 9, 0, 1) == 2)
+    assert(postorder.append(nodes, 8, 2, 1) == 3)
+    assert(postorder.append(nodes, 11, 0, 1) == 4)
+    assert(postorder.append(nodes, 10, 2, 1) == 5)
     assert(table.concat(nodes.tokens, ",") == "7,9,8,11,10")
-    assert(table.concat(nodes.children, ",") == "0,0,2,0,2")
+    assert(table.concat(nodes.shapes, ",") == "256,256,258,256,258")
     assert(table.concat(nodes.first, ",") == "1,2,1,4,1")
 
     assert.raises(function()
-        postorder.append(nodes, 12, 2)
+        postorder.append(nodes, 12, 2, 1)
     end)
-    assert(#nodes.tokens == 5 and #nodes.children == 5 and #nodes.first == 5)
+    assert(#nodes.tokens == 5 and #nodes.shapes == 5 and #nodes.first == 5)
+    assert.raises(function()
+        postorder.append(nodes, 12, 0, math.maxinteger)
+    end)
+    assert(#nodes.tokens == 5 and #nodes.shapes == 5 and #nodes.first == 5)
     postorder.truncate(nodes, 3)
     assert(table.concat(nodes.tokens, ",") == "7,9,8")
-    assert(table.concat(nodes.children, ",") == "0,0,2")
+    assert(table.concat(nodes.shapes, ",") == "256,256,258")
     assert(table.concat(nodes.first, ",") == "1,2,1")
-    assert(postorder.append(nodes, 13, 1) == 4 and nodes.first[4] == 1)
+    assert(postorder.append(nodes, 13, 1, 1) == 4 and nodes.first[4] == 1)
     assert.raises(function()
         postorder.truncate(nodes, 5)
     end)
     postorder.truncate(nodes, 0)
-    assert(#nodes.tokens == 0 and #nodes.children == 0 and #nodes.first == 0)
+    assert(#nodes.tokens == 0 and #nodes.shapes == 0 and #nodes.first == 0)
+
+    for _, word in ipairs({-36028797018963968, 36028797018963967}) do
+        local row = postorder.append(nodes, 1, 0, word)
+        assert(postorder.word(nodes.shapes[row]) == word)
+    end
+    assert.raises(function()
+        postorder.append(nodes, 1, 0, math.mininteger)
+    end)
+    assert(#nodes.tokens == 2 and #nodes.shapes == 2 and #nodes.first == 2)
 end
 
 local function unavailable(name: string, _: integer): integer
@@ -59,15 +72,16 @@ local function compiledNodes(): nil
     local root = "compiler.edit.postorder"
     local files = realmodules.capture(root)
     local declarations = modules.resolve(root, files)
-    assert(#declarations == 3 and declarations[2].name == root .. ".append" and declarations[3].nilResult)
+    assert(#declarations == 5 and declarations[2].name == root .. ".append" and declarations[3].nilResult)
     local append = sourcegraph.lower(declarations[2])
     local truncate = sourcegraph.lower(declarations[3])
     control.verify(append, {})
     control.verify(truncate, {})
     local seed, rows = postorder.new(), postorder.new()
-    local columns = {[1] = {[1] = rows.tokens, [2] = rows.children, [3] = rows.first}}
+    local columns = {[1] = {[1] = rows.tokens, [2] = rows.shapes, [3] = rows.first}}
 
     local function step(token: integer, children: integer?, fault: string?): nil
+        local word = token == 8 and -3 or token
         local g = children and append or truncate
         local result, at = evaluator.evaluate(
             g,
@@ -77,7 +91,7 @@ local function compiledNodes(): nil
             {{0, 0, 0}},
             nil,
             children,
-            nil,
+            children and word or nil,
             nil,
             nil,
             columns
@@ -86,13 +100,13 @@ local function compiledNodes(): nil
             local d = children and declarations[2] or declarations[3]
             assert(at == assert(d.text:find(fault, 1, true)))
         elseif children then
-            assert(at == 0 and result == postorder.append(seed, token, children))
+            assert(at == 0 and result == postorder.append(seed, token, children, word))
         else
             assert(at == 0 and result == 0)
             postorder.truncate(seed, token)
         end
         assert(table.concat(seed.tokens, ",") == table.concat(rows.tokens, ","))
-        assert(table.concat(seed.children, ",") == table.concat(rows.children, ","))
+        assert(table.concat(seed.shapes, ",") == table.concat(rows.shapes, ","))
         assert(table.concat(seed.first, ",") == table.concat(rows.first, ","))
     end
 
@@ -102,6 +116,7 @@ local function compiledNodes(): nil
     step(11, 0)
     step(10, 2)
     step(12, 2, "assert(child > 0")
+    step(math.maxinteger, 0, "assert(word >=")
     step(3)
     step(13, 1)
     step(5, nil, "assert(count >= 0")
@@ -132,7 +147,8 @@ end]]
         local term = tokens.term(range, row)
         local at = syntax.nodes.tokens[row]
         assert(term.text == word and text:sub(at, at + #word - 1) == word and term.at == at)
-        assert(syntax.nodes.children[row] == children[i])
+        assert(postorder.arity(syntax.nodes.shapes[row]) == children[i])
+        assert(postorder.word(syntax.nodes.shapes[row]) == #word)
         assert(syntax.nodes.first[row] == range.first + starts[i] - 1)
     end
     assert(#syntax.nodes.tokens == 7)
@@ -140,6 +156,48 @@ end]]
     check(d, 4, 5, 13)
     check(d, math.maxinteger, math.maxinteger, 0, "* 2")
     check(d, math.maxinteger, 1, 0, "+ y")
+end
+
+local function generatedWords(): nil
+    local cursor = tokens.cursor("if false then -longname elseif true then x ~>> 2 else neg // 3 end")
+    tokens.skip(cursor)
+    local range = assert(infix.parse(cursor).infix)
+    local expected = {
+        "0",
+        "1",
+        "==",
+        "@guard",
+        "longname",
+        "neg",
+        "1",
+        "1",
+        "==",
+        "@guard",
+        "x",
+        "2",
+        "~>>",
+        "neg",
+        "3",
+        "//",
+        "if",
+        "if"
+    }
+    assert(range.first == 1 and range.last == #expected)
+    for i, text in ipairs(expected) do
+        local t = tokens.term(range, i)
+        assert(t.text == text, t.text)
+        local size = postorder.word(range.syntax.nodes.shapes[i])
+        local name, at = tokens.readTerm(range, i)
+        assert(name == t.text and at == t.at)
+        if size > 0 then
+            assert(cursor.source:sub(t.at, t.at + size - 1) == text)
+        else
+            assert(size < 0)
+        end
+    end
+    -- A source identifier named neg is distinct from generated negation.
+    assert(postorder.word(range.syntax.nodes.shapes[6]) < 0)
+    assert(postorder.word(range.syntax.nodes.shapes[14]) == 3)
 end
 
 local function compactExpressions(): nil
@@ -160,7 +218,7 @@ local function compactExpressions(): nil
     tokens.expect(c, ",")
     local sum = infix.expression(c)
     assert(sum.op == "+" and sum.left.text == "model.BIAS" and assert(sum.right.index).left.text == "j")
-    assert(#nodes.tokens == 5 and #first.syntax.words == 5 and emptiness.none(first.syntax.operands))
+    assert(#nodes.tokens == 5 and #nodes.shapes == 5 and emptiness.none(first.syntax.operands))
     tokens.expect(c, ",")
     local last = assert(infix.parse(c).infix)
     assert(last.first == 6 and last.last == 10 and last.syntax == first.syntax)
@@ -206,8 +264,8 @@ local function lookahead(): nil
         and cursor.at == token.at
         and cursor.literal == token.literal
     )
-    assert(#cursor.syntax.nodes.tokens == 0 and #cursor.syntax.nodes.children == 0 and #cursor.syntax.nodes.first == 0)
-    assert(emptiness.none(cursor.syntax.operands) and #cursor.syntax.words == 0)
+    assert(#cursor.syntax.nodes.tokens == 0 and #cursor.syntax.nodes.shapes == 0 and #cursor.syntax.nodes.first == 0)
+    assert(emptiness.none(cursor.syntax.operands))
 
     local text = [[export function compute(x: i64, y: i64): i64
     if x + y * 2 < 10 then
@@ -324,12 +382,16 @@ end]]
     end
     local third = assert(nextUnit.functions[3].body[1].left.infix)
     assert(tokens.term(third, third.last).at == assert(changed:find("*", 1, true)))
+    assert(third.syntax.text == nextUnit.functions[3].text and third.syntax.base == nextUnit.functions[3].first - 1)
+    assert(tokens.term(third, third.first).text == "x" and tokens.term(third, third.last).text == "*")
     local longer = text:gsub("x %+ 4", "x + 44")
     local shifted = source.parseModule(longer, nextUnit)
     assert(shifted.functions[1].body == original.functions[1].body)
     assert(shifted.functions[3].body ~= original.functions[3].body)
     local moved = assert(shifted.functions[3].body[1].left.infix)
     assert(tokens.term(moved, moved.last).at == assert(longer:find("*", 1, true)))
+    assert(moved.syntax.text == third.syntax.text and moved.syntax.base == third.syntax.base + 1)
+    assert(tokens.term(moved, moved.last).text == "*" and tokens.term(third, third.last).text == "*")
     local renamed = text:gsub("function a", "function z")
     assert(source.parseModule(renamed, original).functions[2].body ~= original.functions[2].body)
     local prefix = "export const K: i64 = 1\n"
@@ -498,6 +560,7 @@ export function adoption(): nil
     limits()
     parsedTree()
     compactExpressions()
+    generatedWords()
     operatorClasses()
     lookahead()
     rebind()

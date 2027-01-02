@@ -2,48 +2,28 @@
 
 import nupp.internal.loading
 
-const _LOADEDREFLECTION_REQUIRES = "@requires-dynamically nupp.runtime.provider.corereflection"
-local type LoadedReflection = {
-    attach: function(owner: any, spec: any, space: function(): any): nil,
-    declareShape: function(owner: any, shape: any, loaded: boolean): nil,
-    namespace: function(): any,
-    namespaceThrough: function(loader: any): any,
-    sameDeclaration: function(one: any, other: any): boolean
-}
-
+-- @requires-dynamically nupp.runtime.provider.corereflection
 -- `nupp.runtime.provider.corereflection`, loaded when first wanted.
-local function loadedReflection(): LoadedReflection
-    return loading.image("nupp.runtime.provider.corereflection") as LoadedReflection
+local function loadedReflection(): any
+    return loading.image("nupp.runtime.provider.corereflection") as any
 end
 
-const _LOADEDNAMESPACES_REQUIRES = "@requires-dynamically nupp.runtime.provider.corenamespace"
-local type LoadedNamespaces = {publishWorkerRecord: function(owner: any, address: string): nil}
-
+-- @requires-dynamically nupp.runtime.provider.corenamespace
 -- `nupp.runtime.provider.corenamespace`, loaded when first wanted.
-local function loadedNamespaces(): LoadedNamespaces
-    return loading.image("nupp.runtime.provider.corenamespace") as LoadedNamespaces
+local function loadedNamespaces(): any
+    return loading.image("nupp.runtime.provider.corenamespace") as any
 end
 
-const _LOADEDSETOPERATORS_REQUIRES = "@requires-dynamically nupp.runtime.setoperators"
-local type LoadedSetOperators = {install: function(prototype: table, identity: string): nil}
-
+-- @requires-dynamically nupp.runtime.setoperators
 -- `nupp.runtime.setoperators`, loaded when first wanted.
-local function loadedSetOperators(): LoadedSetOperators
-    return loading.image("nupp.runtime.setoperators") as LoadedSetOperators
+local function loadedSetOperators(): any
+    return loading.image("nupp.runtime.setoperators") as any
 end
 
-const _LOADEDPROTOCOL_REQUIRES = "@requires-dynamically nupp.runtime.protocol"
-local type LoadedProtocol = {
-    compareFields: function(owner: any, fields: {string}): nil,
-    describe: function(owner: any, name: string, fields: {string}): nil,
-    install: function(owner: any, fields: {string}): nil,
-    installMixed: function(owner: any, names: {string}): nil,
-    receiving: function(names: {string}, fields: {string}, mixed: {string}?): function(any, any, any): nil
-}
-
+-- @requires-dynamically nupp.runtime.protocol
 -- `nupp.runtime.protocol`, loaded when first wanted.
-local function loadedProtocol(): LoadedProtocol
-    return loading.image("nupp.runtime.protocol") as LoadedProtocol
+local function loadedProtocol(): any
+    return loading.image("nupp.runtime.protocol") as any
 end
 
 local function copy(value: any): any

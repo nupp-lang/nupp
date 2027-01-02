@@ -1265,6 +1265,90 @@ on a string parameter or result. Some functions now reach their body
 before the parser rejects them. Seeing an error later in the source
 does not mean that the signature passed binding.
 
+### Calling a predicate from another predicate
+
+The [machine selector](../../../../src/compiler/edit/machinekinds.nupp)
+asks whether an operation can clobber registers. Its answer depends
+on several smaller classifications.
+
+```nupp
+export function clobbers(kind: i64): boolean
+    return scalarCall(kind) or arrayCall(kind) or kind == opcodes.PUSH or kind == EMPTY_COLUMNS
+end
+```
+
+A boolean function can call an earlier local predicate or an imported
+one. Both functions must consist of total scalar decisions. The call
+takes one to four arguments, each a parameter or constant of type
+`i64` or `boolean`. Binding checks even arguments the callee ignores.
+
+[Composition](../../../../src/compiler/edit/predicatecalls.nupp)
+substitutes the arguments and connects both results to the caller's
+continuations. In the example, a true result from `scalarCall` returns
+immediately. A false result enters `arrayCall`. Working backward
+lets the compiler intern each comparison with its two successor IDs.
+Equal successors eliminate a test. Only reachable rows enter the usual
+decision selector. This step preserves short-circuit order. The
+selector separately considers canonical ordering and checks code size.
+
+The bound decision is part of the caller's cache key. Changing a
+private predicate can change an exported one without changing its
+signature. The [edit cases](../../../../tests/compiler/ir/predicatecallcases.nupp)
+compare incremental output with a fresh build after that edit and its
+undo. The [selector cases](../../../../tests/compiler/ir/machinekindcases.nupp)
+compare all 11 classifications with the seed on every input from
+−1 through 130.
+
+### Testing membership in a small set of integers
+
+The register classifier asks whether one opcode equals any of 34
+constants between 79 and 129. The BDD can share their exits, but each
+equality is a distinct predicate. Those predicates cannot all be true
+at once. The [selector](../../../../src/compiler/edit/selection.nupp)
+can exploit that fact with a single word.
+
+The [recognizer](../../../../src/compiler/edit/membership.nupp) walks
+the false edges of an equality chain. Every comparison must use the
+same parameter, every hit must return one and the final miss must
+return zero. Reject calls, optional result tags and other outcomes.
+The walk visits each test at most once and uses constant space.
+
+For a set with minimum `low`, set bit `value - low` for each constant.
+When an earlier minimum changes, shift the mask to match. The first
+implementation requires at least four tests, a minimum in 0 through
+127 and a span of at most 63. The minimum fits a signed byte in an x64
+addressing mode.
+
+The [machine code](../../../../src/compiler/edit/membershipcode.nupp)
+subtracts `low` from the input with wrapping machine arithmetic. An
+unsigned difference below 64 selects the corresponding bit. Every
+other difference gives zero, including an input below the minimum.
+This range check matters because variable shifts can ignore the high
+bits of the shift count. The compiler uses this sequence only when
+it saves bytes over the shorter of the two branch layouts.
+
+A MacBook Pro probe compiled the
+[register classifier](../../../../src/compiler/edit/machinekinds.nupp)
+as a closed function and compared its bytes with the equivalent chain
+of constant equalities in Apple Clang 21 at `-O2`.
+
+| Target | Branches | Mask | Clang | Branches ns | Mask ns | Clang ns |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | 288 B | 40 B | 44 B | 6.27 | 1.24 | 1.37 |
+| x64 under Rosetta | 276 B | 30 B | 47 B | 7.10 | 2.59 | 4.10 |
+
+Times are median nanoseconds per indirect call in one process per
+target. Each sample visited −1 through 130 in order 500 times. After
+three warmups, 12 samples rotated the three implementations. This
+measures a predictable sequence on one machine. It says little about
+opcode frequencies in a real compile or performance on an x64 CPU.
+
+Across the classifier module and its dependencies, the same 19 bodies
+went from 2,364 to 1,748 bytes on ARM64 and from 1,718 to 1,182 on x64.
+The [tests](../../../../tests/compiler/ir/membershipcases.nupp) cover
+all four argument positions, changes in the minimum, bit 63, repeated
+values and decisions that must keep their branches.
+
 ### Borrowed string input
 
 The [arithmetic classifier](../../../../src/compiler/edit/arithmetic.nupp)
@@ -2110,7 +2194,10 @@ allocation once each. The seed still supplies the host string type.
 
 [locate](../../../../src/compiler/edit/locations.nupp) counts newlines
 before a zero-based offset. It returns a Position with one-based line and
-byte column. In a multibyte character, each byte advances the column.
+byte column. CR and LF end a line and terminate a line comment.
+CRLF and LFCR each count as one break. An offset between the two
+bytes stays on the preceding line. In a multibyte character, each
+byte advances the column.
 The caller binds fields by name. The two result words follow declaration
 order, even when a constructor lists its fields in another order. The
 [location probes](../../../../bench/first-edit/locations.nupp) reorder
@@ -2259,8 +2346,15 @@ checks the columns and executes all three paths.
 ### Postorder syntax storage
 
 The [parser](../../../../src/compiler/edit/postorder.nupp) stores a token
-byte position, child count and first subtree row in three parallel arrays.
-Its constructor takes no arguments. It returns one allocation holding
+byte position, packed child count and word, and first subtree row in
+three parallel arrays. Each expression has at most 127 rows. The
+child count fits in the low byte. The [word reader](../../../../src/compiler/edit/tokens.nupp)
+uses the remaining bits to recover the source length or a generated
+term. This removes a fourth array of string references. Operators can
+be read without constructing a token. The parser still uses the seed
+to slice the declaration text.
+
+The constructor takes no arguments. It returns one allocation holding
 the record and its empty descriptors. Each array can grow independently.
 The [native probe](../../../../bench/first-edit/arrayrecords.nupp)
 counts releases for an empty record and for all three grown arrays
@@ -2913,6 +3007,33 @@ and 22.38 and 21.06 ms for `infix.nupp` (134 uses, 67 references).
 Each run measured eleven batches of twelve arena imports, excluding
 scanning. The declaration parser and development driver still run
 on the seed.
+
+### Reading one token at a time
+
+The [parser cursor](../../../../src/compiler/edit/tokenarena.nupp)
+and file scanner now share [one step](../../../../src/compiler/edit/tokenstep.nupp).
+It returns a half-open byte range. An empty range means EOF. A missing
+start leaves the first bad byte in the second result, even at byte zero.
+The parser identifies the diagnostic on that error path. A quoted token
+replaces the scratch bytes. Each consumer saves the decoded value before
+the next quoted token.
+
+The four step functions occupied 1,144 bytes on ARM64 and 1,105 on
+x64, excluding callees. Twenty-four signed probes per target checked
+ranges, token kinds, decoded bytes, failures and line breaks. The
+[closed scanner](../../../../bench/first-edit/sourcetokens.nupp)
+selected 35 functions totaling 15,592 and 17,240 bytes respectively.
+The parser still runs on the seed.
+
+For a line break before a token, inspect only the gap from the previous
+token. Adjacent tokens need no read. A leading newline answers before
+any indentation. On the MBP, querying every gap in `lexeme.nupp`,
+`tokens.nupp` and `infix.nupp` took 0.74, 4.41 and 4.96 ms in the seed,
+down from 0.96, 6.09 and 11.85 ms. On a single line of 512 calls the
+time fell from 29.54 to 1.61 ms. Reading all tokens into a new arena
+without line queries took 2–3% longer on the three files and 13% longer
+on the single line. These medians of twelve alternating pairs isolate
+two operations. A parse queries only some gaps.
 
 ### Locating the executable entry
 

@@ -9,6 +9,7 @@
 -- operation that traps in the language fails here,
 -- which is how a test finds a lane that claims a proof it does not have.
 import compiler.gpu.lane
+import compiler.gpu.lanecheck
 
 -- What a kernel is bound to, each by parameter position. Element i of an
 -- integer span is at index i + 1. A span of f32 or of vectors is flat:
@@ -206,6 +207,28 @@ local function lanewise(name: string, x: number, y: number, z: number): number
         return maximum(x, y)
     elseif name == "clamp" then
         return minimum(maximum(x, y), z)
+    elseif name == "inversesqrt" then
+        return math.f32.narrow(1.0 / math.sqrt(x))
+    elseif name == "sin" then
+        return math.f32.narrow(math.sin(x))
+    elseif name == "cos" then
+        return math.f32.narrow(math.cos(x))
+    elseif name == "tan" then
+        return math.f32.narrow(math.tan(x))
+    elseif name == "exp" then
+        return math.f32.narrow(math.exp(x))
+    elseif name == "log" then
+        return math.f32.narrow(math.log(x))
+    elseif name == "atan2" then
+        return math.f32.narrow(math.atan(x, y))
+    elseif name == "pow" then
+        return math.f32.narrow(x ^ y)
+    elseif name == "step" then
+        return y < x and 0.0 or 1.0
+    elseif name == "smoothstep" then
+        local t = minimum(maximum(math.f32.narrow(math.f32.narrow(z - x) / math.f32.narrow(y - x)), 0.0), 1.0)
+
+        return math.f32.narrow(math.f32.narrow(t * t) * math.f32.narrow(3.0 - math.f32.narrow(2.0 * t)))
     end
     assert(name == "mix")
     local rest = math.f32.narrow(1.0 - z)
@@ -226,6 +249,22 @@ local function call(name: string, arguments: {{number}}): {number}
         local result: {number} = {}
         for j, n in ipairs(x) do
             result[j] = math.f32.narrow(n / size)
+        end
+
+        return result
+    elseif name == "distance" then
+        local apart: {number} = {}
+        for j, n in ipairs(x) do
+            apart[j] = math.f32.narrow(n - y[j])
+        end
+
+        return {math.f32.narrow(math.sqrt(dot(apart, apart)))}
+    elseif name == "reflect" then
+        -- x - 2 * dot(y, x) * y
+        local twice = math.f32.narrow(2.0 * dot(y, x))
+        local result: {number} = {}
+        for j, n in ipairs(x) do
+            result[j] = math.f32.narrow(n - math.f32.narrow(twice * y[j]))
         end
 
         return result
@@ -326,6 +365,28 @@ local function body(k: lane.Lane, values: Values, data: Data): integer
                 else
                     ints[to] = ints[chosen + 1]
                 end
+            elseif kind == lane.APPLY then
+                -- The helper runs on the values it is given, as a
+                -- lane of its own.
+                local helper = assert(k.helpers)[assert(math.tointeger(k.numbers[i]))] as lane.Lane
+                local given: Data = {integers = {}, floats = {}, scalars = {}, reals = {}}
+                for j, v in ipairs(assert(k.operands[i])) do
+                    local held = k.types[v + 1]
+                    if held == lane.F32 then
+                        given.reals[j] = assert(floats[v + 1])[1]
+                    elseif lane.float(held) then
+                        given.floats[j] = assert(floats[v + 1])
+                    else
+                        given.scalars[j] = ints[v + 1]
+                    end
+                end
+                local inner: Values = {integers = {}, floats = {}}
+                local result: integer = assert(helper.operands[body(helper, inner, given)])[1]
+                if lane.float(t) then
+                    floats[to] = assert(inner.floats[result + 1])
+                else
+                    ints[to] = inner.integers[result + 1]
+                end
             elseif kind == lane.CALL then
                 local arguments: {{number}} = {}
                 for j, v in ipairs(assert(k.operands[i])) do
@@ -337,6 +398,16 @@ local function body(k: lane.Lane, values: Values, data: Data): integer
                 floats[
                     to
                 ] = sample(assert(data.floats[position]), assert(data.scalars[position]), assert(floats[op.x + 1]))
+            elseif kind == lane.TEXEL then
+                local position = assert(math.tointeger(k.numbers[i]))
+                local texels, width = assert(data.floats[position]), assert(data.scalars[position])
+                local column = math.min(ints[op.x + 1], width - 1)
+                local row = math.min(ints[op.y + 1], #texels // 4 // width - 1)
+                local result: {number} = {}
+                for j = 1, 4 do
+                    result[j] = math.f32.narrow(texels[(row * width + column) * 4 + j])
+                end
+                floats[to] = result
             elseif lane.binary(kind) and lane.float(t) then
                 local x, y = assert(floats[op.x + 1]), assert(floats[op.y + 1])
                 local result: {number} = {}
@@ -500,7 +571,7 @@ end
 -- Runs a vertex or fragment lane once. Each input and each output is
 -- its lanes, an integer as one whole number.
 export function shade(k: lane.Lane, inputs: {{number}}, data: Data): {{number}}
-    local problem = lane.verify(k)
+    local problem = lanecheck.verify(k)
     assert(problem == nil, problem)
     assert(k.stage ~= lane.COMPUTE and #inputs == #k.inputs, "one value for each input")
     local values: Values = {integers = {}, floats = {}}
@@ -525,7 +596,7 @@ end
 
 -- Runs the lane once for each element of its output, in index order.
 export function run(k: lane.Lane, data: Data): nil
-    local problem = lane.verify(k)
+    local problem = lanecheck.verify(k)
     assert(problem == nil, problem)
     assert(k.stage == lane.COMPUTE, "a shader function runs through shade")
     local count = elements(k, data, assert(lane.output(k)))

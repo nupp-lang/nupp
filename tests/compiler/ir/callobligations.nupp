@@ -1,0 +1,178 @@
+-- At a direct call to a unary function, the bounds pass decides whether
+-- the argument proves the callee's `@requires`. The independent checker
+-- rechecks each such call against the tests that open the callee's body.
+import assert
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.resultrange
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+import tests.compiler.ir.boundscheck
+
+export const ROOT = "callobligations"
+const HELP = "callobligationshelp"
+
+const HELPERS = [[
+@requires(x >= 0)
+@requires(x < 8)
+export function next(x: i64): i64
+    return x + 1
+end
+
+@requires(x >= 0 or x < -9)
+export function either(x: i64): i64
+    return x
+end]]
+
+const CLIENT = "import "
+    .. HELP
+    .. "\n"
+    .. [[
+export function proved(xs: Array<i64>, x: i64): i64
+    if x >= 0 then
+        if x < 8 then
+            local y = callobligationshelp.next(x)
+            return y + #xs
+        end
+    end
+    return -1
+end
+
+export function unproved(xs: Array<i64>, x: i64): i64
+    local y = callobligationshelp.next(x)
+    return y + #xs
+end
+
+export function after(xs: Array<i64>, x: i64): i64
+    local y = callobligationshelp.next(x)
+    if x < #xs then
+        return xs[x]
+    end
+    return y
+end
+
+export function opaque(xs: Array<i64>, x: i64): i64
+    if x >= 0 then
+        local y = callobligationshelp.either(x)
+        return y + #xs
+    end
+    return -1
+end]]
+
+local type Graphs = {[string]: control.Graph}
+
+const LEAVES: ir.Signatures = {[HELP .. ".next"] = 1, [HELP .. ".either"] = 1}
+const NEXT = HELP .. ".next"
+
+local function sources(helpers: string): modules.Sources
+    return {[ROOT] = CLIENT, [HELP] = helpers}
+end
+
+local function size(set: {[integer]: any}?): integer
+    local count: integer = 0
+    for _ in pairs(set or {}) do
+        count += 1
+    end
+
+    return count
+end
+
+local function call(graph: control.Graph): integer
+    for i, op in ipairs(graph.body.operations) do
+        if op.kind == ir.CALL then
+            return i
+        end
+    end
+    error("missing call")
+end
+
+local function ranges(): nil
+    local parsed = source.parse(HELPERS)
+    local need = assert(resultrange.exact(parsed[1].requires, "x"))
+    assert(need.lo == 0 and need.hi == 7)
+    -- An `or` is not a range, and neither is a comparison with a value.
+    assert(parsed[2].requires == nil)
+
+    local function stated(line: string): bounds.Range?
+        local d = source.parse(line .. "\nexport function f(x: i64, y: i64): i64\n    return x\nend")[1]
+        return resultrange.exact(d.requires, "x")
+    end
+
+    local exact = assert(stated("@requires(3 <= x and x <= 3)"))
+    assert(exact.lo == 3 and exact.hi == 3)
+    assert(stated("@requires(x >= 0 and x < y)") == nil)
+    assert(stated("@requires(x ~= 3)") == nil)
+    assert(resultrange.exact(nil, "x") == nil)
+end
+
+local function checked(): nil
+    local graphs: Graphs = {}
+    local demands: {[string]: bounds.Range} = {[NEXT] = {lo = 0, hi = 7}}
+    for _, d in ipairs(modules.resolve(ROOT, sources(HELPERS))) do
+        local graph = sourcegraph.lower(d, LEAVES)
+        control.verify(graph, LEAVES)
+        graphs[d.name] = graph
+    end
+
+    local function facts(short: string, with: boolean): (control.Graph, bounds.Facts)
+        local graph = assert(graphs[ROOT .. "." .. short], short)
+        return graph, bounds.analyze(graph, 8192, nil, nil, with and demands or nil)
+    end
+
+    -- The guarded call proves the precondition and the bare one does not.
+    local proved, provedFacts = facts("proved", true)
+    assert(size(provedFacts.met) == 1 and assert(provedFacts.met)[call(proved)])
+    boundscheck.check(proved, provedFacts, nil, graphs)
+    local unproved, unprovedFacts = facts("unproved", true)
+    assert(size(unprovedFacts.met) == 0)
+    boundscheck.check(unproved, unprovedFacts, nil, graphs)
+    local _, untold = facts("proved", false)
+    assert(size(untold.met) == 0)
+
+    -- A forged mark is refused, and so is a true one the checker is given
+    -- no callee for.
+    unprovedFacts.met = {[call(unproved)] = true}
+    assert.raises(function()
+        boundscheck.check(unproved, unprovedFacts, nil, graphs)
+    end)
+    assert.raises(function()
+        boundscheck.check(proved, provedFacts)
+    end)
+
+    -- A precondition with an `or` is never marked, whatever is claimed.
+    local opaque = assert(graphs[ROOT .. ".opaque"])
+    local claimed = bounds.analyze(opaque, 8192, nil, nil, {[HELP .. ".either"] = {lo = 0, hi = 7}})
+    claimed.met = {[call(opaque)] = true}
+    assert.raises(function()
+        boundscheck.check(opaque, claimed, nil, graphs)
+    end)
+
+    -- A call that returns proved its precondition, so the argument is in
+    -- range after it.
+    local after, afterFacts = facts("after", true)
+    assert(size(afterFacts.removed) == 1 and size(afterFacts.met) == 0)
+    boundscheck.check(after, afterFacts, nil, graphs)
+    assert.raises(function()
+        boundscheck.check(after, afterFacts)
+    end)
+    local _, plain = facts("after", false)
+    assert(size(plain.removed) == 0)
+end
+
+-- A function of scalars with a contract takes the graph path, and
+-- compiles on both targets.
+local function compiles(): nil
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        assert(session.compile(HELPERS, name as any, store.new(), nil, true, 1))
+    end
+end
+
+export function run(): nil
+    ranges()
+    checked()
+    compiles()
+end

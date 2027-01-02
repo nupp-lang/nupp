@@ -1,17 +1,17 @@
 -- One revision owns the source, token columns and interned names.
 -- The columns are append-only. Lookahead can discover a lexical error,
 -- but only the caller decides whether to report it.
-import compiler.edit.lexeme
 import compiler.edit.importrows
 import compiler.edit.names
 import compiler.edit.nametext
-import compiler.edit.textliteral
+import compiler.edit.tokenstep
 import compiler.edit.tokenrows
 import compiler.edit.scanrows
 import compiler.edit.storage
 
 export type Arena = {
     text: string,
+    scratch: {integer},
     rows: tokenrows.Columns,
     literals: {[integer]: string},
     values: {string},
@@ -25,6 +25,7 @@ export type Arena = {
 export function new(text: string): Arena
     return {
         text = text,
+        scratch = {},
         rows = tokenrows.new(),
         literals = {},
         values = {},
@@ -38,31 +39,17 @@ end
 
 -- Ends are exclusive. Invalid rows use an empty range at the fault
 -- position so both returned cursor positions preserve the diagnostic.
-local function scan(text: string, at: integer): (integer, integer, integer, string?)
-    local start, stop = lexeme.nextBounds(text, at)
-    if start == nil then
-        return tokenrows.COMMENT_ERROR, stop, stop, nil
+local function scan(a: Arena, at: integer): (integer, integer, integer, string?)
+    local first, stop = tokenstep.scan(a.text, a.scratch, at)
+    if first == nil then
+        return tokenstep.faultKind(a.text, at), stop, stop, nil
     end
-    if start == #text then
-        return tokenrows.EOF, start, stop, nil
-    end
-    local lead = assert(text:byte(start + 1))
-    if lead == 34 then
-        local value, cursor = textliteral.scan(text, start)
-        if value == nil then
-            return tokenrows.STRING_ERROR, cursor, cursor, nil
-        end
-
-        return tokenrows.QUOTED, start, cursor, value
-    end
-    local kind = lexeme.wordClass(lead)
-    if kind == 1 then
-        return tokenrows.WORD, start, stop, nil
-    elseif kind == 2 then
-        return tokenrows.NUMBER, start, stop, nil
+    local kind = tokenstep.kind(a.text, first, stop)
+    if kind == tokenrows.QUOTED then
+        return kind, first, stop, storage.pack(a.scratch)
     end
 
-    return tokenrows.PUNCTUATION, start, stop, nil
+    return kind, first, stop, nil
 end
 
 local function appendWord(a: Arena, start: integer, stop: integer, value: string): integer
@@ -91,6 +78,7 @@ local function append(a: Arena, kind: integer, start: integer, stop: integer, li
         a.literals[ordinal] = literal
     elseif kind >= tokenrows.EOF then
         a.recent = {}
+        a.scratch = {}
     end
 
     return ordinal
@@ -282,10 +270,11 @@ export function edit(old: Arena, text: string): Arena
                 renumber(first)
             end
             a.recent = {}
+            a.scratch = {}
             return a
         else
             suffix = -match
-            local kind, start, stop, literal = scan(text, at)
+            local kind, start, stop, literal = scan(a, at)
             if kind == tokenrows.WORD and not private then
                 local word = nametext.range(text, start, stop)
                 local id = names.lookup(word, old.pool)
@@ -319,6 +308,36 @@ export function edit(old: Arena, text: string): Arena
     return a
 end
 
+-- Whether no byte separates a scanned token from the one before it.
+-- The first token touches nothing.
+export function touches(a: Arena, ordinal: integer): boolean
+    local rows = a.rows
+    assert(ordinal >= 1 and ordinal <= #rows.kinds)
+
+    return ordinal > 1 and rows.starts[ordinal] == rows.stops[ordinal - 1]
+end
+
+-- Whether a line break lies between a scanned token and the one before
+-- it. Only spaces and comments lie there, so a break inside a comment
+-- counts. Both facts are read from the source and the token bounds, so
+-- an edited arena answers as a fresh scan of its text does.
+export function breaks(a: Arena, ordinal: integer): boolean
+    local rows = a.rows
+    assert(ordinal >= 1 and ordinal <= #rows.kinds)
+    local stop = rows.starts[ordinal]
+    local first = ordinal == 1 and 0 or rows.stops[ordinal - 1]
+    if first == stop then
+        return false
+    end
+    -- A line break commonly precedes a run of indentation.
+    local byte = a.text:byte(first + 1)
+    if byte == 10 or byte == 13 then
+        return true
+    end
+
+    return first + 1 < stop and tokenstep.lineBreak(a.text, first + 1, stop) ~= 0
+end
+
 -- Ordinal 1 is the first real token, with no row for the cursor's
 -- initial placeholder. Reads past EOF or a lexical error repeat that row.
 export function read(
@@ -331,7 +350,7 @@ export function read(
     local found = tokenrows.position(rows, ordinal, step)
     while found == 0 do
         local at = tokenrows.stopAt(rows, #rows.kinds)
-        local kind, start, stop, literal = scan(a.text, at)
+        local kind, start, stop, literal = scan(a, at)
         append(a, kind, start, stop, literal)
         found = tokenrows.position(rows, ordinal, step)
     end

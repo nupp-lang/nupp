@@ -1,0 +1,71 @@
+-- Recognize a total decision over one word with a constant result for
+-- each hit and one shared miss. No field access, call or optional tag
+-- may disappear when the comparison chain becomes a bit test.
+import compiler.edit.decisions
+
+export type Pattern = {
+    position: integer,
+    low: integer,
+    mask: integer
+}
+
+local function returns(node: decisions.Node, value: integer): boolean
+    return node.order == "return"
+        and node.target == ""
+        and node.left.parameter < 0
+        and not node.left.text
+        and node.left.literal == value
+end
+
+export function recognize(plan: decisions.Plan): Pattern?
+    -- The smallest candidate has four tests and two terminals.
+    if #plan.nodes < 6 or plan.exhausted then
+        return nil
+    end
+    local node = plan.nodes[plan.root]
+    local parameter = node.right.parameter
+    if parameter < 0 then
+        return nil
+    end
+    local low: integer, high: integer, mask: integer = 191, -1, 0
+    local count: integer = 0
+    -- Verified decision edges point to smaller IDs. The no path visits
+    -- each test at most once, even when all the yes edges share a leaf.
+    while node.order == "eq" do
+        if node.right.parameter ~= parameter
+            or node.left.parameter >= 0
+            or node.left.text
+            or not returns(plan.nodes[node.yes], 1)
+        then
+            return nil
+        end
+        local value = node.left.literal
+        -- Restrict the base to a nonnegative signed byte on both targets.
+        -- Check the domain before subtracting, including at i64 extremes.
+        if value < 0 or value > 190 then
+            return nil
+        end
+        if value > high then
+            high = value
+        end
+        if value < low then
+            if high - value > 63 then
+                return nil
+            end
+            if count > 0 then
+                mask = mask << (low - value)
+            end
+            low = value
+        elseif high - low > 63 then
+            return nil
+        end
+        mask = mask | (1 << (value - low))
+        count += 1
+        node = plan.nodes[node.no]
+    end
+    if count < 4 or low > 127 or not returns(node, 0) then
+        return nil
+    end
+
+    return {position = parameter + 1, low = low, mask = mask}
+end

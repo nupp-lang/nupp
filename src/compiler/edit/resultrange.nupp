@@ -1,6 +1,7 @@
--- The range of a result that a function's `@ensures` lines state against
--- integer literals. A caller may assume it, because every return of the
--- function tests or proves each line.
+-- The ranges a function's contract states against integer literals: of its
+-- result in `@ensures`, which a caller may assume because every return
+-- tests or proves each line, and of a parameter in `@requires`, which a
+-- caller proves or the entry tests.
 import compiler.edit.bounds
 import compiler.edit.infix
 import compiler.edit.tokens
@@ -17,20 +18,23 @@ local function literal(t: tokens.Token): integer?
     return value and math.tointeger(value) or nil
 end
 
-local function plain(t: tokens.Token): boolean
-    return t.text == "result" and not t.infix and not t.index and not t.widenByte
+local function plain(t: tokens.Token, subject: string): boolean
+    return t.text == subject and not t.infix and not t.index and not t.widenByte
 end
 
---- Nil when no line bounds `result` by a literal.
-export function of(ensures: {infix.Expression}?): bounds.Range?
+-- Narrow `lo..hi` by each comparison of `subject` with a literal. The
+-- count is of the comparisons that were not of that form.
+local function narrow(tests: {infix.Expression}, subject: string): (integer, integer, integer)
     local lo, hi = MIN, MAX
-    for _, test in ipairs(ensures or {}) do
+    local other: integer = 0
+    for _, test in ipairs(tests) do
         local op = test.op
         local value = literal(test.right)
-        if not (value and plain(test.left)) then
+        if not (value and plain(test.left, subject)) then
             -- `3 <= result` states what `result >= 3` states.
             value = literal(test.left)
-            if not (value and plain(test.right)) then
+            if not (value and plain(test.right, subject)) then
+                other += 1
                 continue
             end
             op = op == "<" and ">" or op == ">" and "<" or op == "<=" and ">=" or op == ">=" and "<=" or op
@@ -45,9 +49,33 @@ export function of(ensures: {infix.Expression}?): bounds.Range?
             hi = math.min(hi, value - 1)
         elseif op == "==" then
             lo, hi = math.max(lo, value), math.min(hi, value)
+        else
+            other += 1
         end
     end
+
+    return lo, hi, other
+end
+
+--- Nil when no line bounds `result` by a literal.
+export function of(ensures: {infix.Expression}?): bounds.Range?
+    local lo, hi = narrow(ensures or {}, "result")
     if lo == MIN and hi == MAX then
+        return nil
+    end
+
+    return {lo = lo, hi = hi}
+end
+
+--- The range of `subject` that is the whole of a precondition: every
+--- comparison bounds it by a literal. Nil when one does not, since an
+--- argument inside the range would then not prove the precondition.
+export function exact(requires: {infix.Expression}?, subject: string): bounds.Range?
+    if not requires then
+        return nil
+    end
+    local lo, hi, other = narrow(requires, subject)
+    if other > 0 then
         return nil
     end
 

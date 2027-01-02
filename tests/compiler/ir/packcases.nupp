@@ -1,0 +1,30 @@
+import compiler.edit.session
+import compiler.edit.store
+
+const LEAF = "export function g(x: i64): i64 return x end\n"
+const MESSAGE = "a ... pack is not built yet in the replacement compiler: pass an Array<T>"
+
+-- A pack is not compiled yet. Each place a `...` can stand says so.
+export function refusals(): nil
+    local cases: {
+        string
+    } = {
+        "export function f(x: i64, ...): i64 return x end",
+        "export function f(x: i64, ...args: i64): i64 return x end",
+        "export function f(...): i64 return 0 end",
+        "export function f(x: i64): i64 return g(...) end",
+        "export function f(x: i64): i64 return g(x...) end",
+        "export function f(x: i64): i64 local y = g(...) return y end",
+        "export function f(x: i64): i64 local y = ... return 0 end"
+    }
+    local misses: {string} = {}
+    for _, text in ipairs(cases) do
+        local ok, reason = pcall(session.compile, LEAF .. text, "arm64", store.new(), nil, true, 1)
+        if ok then
+            misses[#misses + 1] = "accepted: " .. text
+        elseif not tostring(reason):find(MESSAGE, 1, true) then
+            misses[#misses + 1] = text .. " gave " .. tostring(reason)
+        end
+    end
+    assert(#misses == 0, table.concat(misses, "\n"))
+end

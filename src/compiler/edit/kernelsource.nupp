@@ -25,6 +25,7 @@ import compiler.edit.nameguards
 import compiler.edit.tokenrows
 import compiler.edit.tokens
 import compiler.gpu.lane
+import compiler.gpu.lanecheck
 
 local type Cursor = tokens.Cursor
 const take = tokens.take
@@ -529,7 +530,7 @@ local function mathCall(st: State, s: Scope, at: integer): Term
         for i, term in ipairs(list) do
             values[i] = spread(st, term, over)
         end
-        local whole = first.text == "dot" or first.text == "length"
+        local whole = first.text == "dot" or first.text == "length" or first.text == "distance"
         local v = emit(st, lane.CALL, whole and lane.F32 or over, 0, 0, at)
         st.k.names[#st.k.operations], st.k.operands[#st.k.operations] = first.text, values
         return plain(v, at)
@@ -591,6 +592,27 @@ local function sampled(st: State, s: Scope, at: integer): Term
     expect(c, ")")
     local v = emit(st, lane.SAMPLE, lane.F32X4, uv, places[2], at)
     st.k.numbers[#st.k.operations] = places[1]
+
+    return plain(v, at)
+end
+
+-- `load(texture, x, y)`: the texel at whole coordinates, held to the
+-- texture's edges.
+local function loaded(st: State, s: Scope, at: integer): Term
+    local c = st.c
+    expect(c, "(")
+    local name = tokens.name(c)
+    local position = st.opaque[name.text]
+    if position == nil or st.k.parameters[position].type ~= lane.TEXTURE then
+        reject(c.source, name.at, "load takes a Texture2D parameter and two u32 coordinates")
+    end
+    expect(c, ",")
+    local x = typed(st, expression(st, s, 1), lane.U32)
+    expect(c, ",")
+    local y = typed(st, expression(st, s, 1), lane.U32)
+    expect(c, ")")
+    local v = emit(st, lane.TEXEL, lane.F32X4, x, y, at)
+    st.k.numbers[#st.k.operations] = position
 
     return plain(v, at)
 end
@@ -709,6 +731,8 @@ local function atom(st: State, s: Scope): Term
         return plain(v, at)
     elseif name.text == "sample" and c.text == "(" and st.k.stage ~= lane.COMPUTE then
         return sampled(st, s, at)
+    elseif name.text == "load" and c.text == "(" and st.k.stage ~= lane.COMPUTE then
+        return loaded(st, s, at)
     end
     if c.text == "(" then
         if t == nil then
@@ -1435,6 +1459,64 @@ local function state(c: Cursor, k: lane.Lane): State
     }
 end
 
+-- `(a: T, b: T): T` and a body that ends in `return`: a function of
+-- values, which a routine applies inside its kernels. The cursor is at
+-- the `(`.
+local function helper(
+    c: Cursor,
+    first: integer,
+    public: boolean,
+    name: string,
+    at: integer,
+    shapes: {[string]: {lane.Field}}
+): Kernel
+    local k = blank(name)
+    k.stage = lane.FUNCTION
+    k.types = {}
+    local st = state(c, k)
+    st.shapes = shapes
+    expect(c, "(")
+    while c.text ~= ")" do
+        local parameter = tokens.name(c)
+        if st.fixed[parameter.text] ~= nil or TYPES[parameter.text] ~= nil then
+            reject(c.source, parameter.at, "expected distinct parameters")
+        end
+        expect(c, ":")
+        if c.text == "Span" or c.text == "exclusive" then
+            reject(c.source, c.at, "a @gpu function that gives a value takes values, not spans")
+        end
+        local t = readType(st)
+        k.parameters[#k.parameters + 1] = {name = parameter.text, type = t, span = false, writable = false}
+        st.fixed[parameter.text] = value(st, t)
+        if not take(c, ",") then
+            break
+        end
+    end
+    expect(c, ")")
+    expect(c, ":")
+    k.outputs = {{name = "result", type = readType(st), builtin = ""}}
+    local scope: Scope = {order = {}, values = {}, inside = {}}
+    open(st, {})
+    if block(st, scope, 0) ~= "return" then
+        reject(c.source, c.at, "a @gpu function that gives a value ends in its return")
+    end
+    local last = c.at
+    tokens.skip(c)
+    local values = returned(st, scope)
+    leave(st, lane.RETURN, 0, last)
+    k.operands[#k.operations] = values
+    if c.text ~= "end" then
+        reject(c.source, c.at, "a function ends after its return: expected end")
+    end
+    tokens.skip(c)
+    local problem, where = lanecheck.verify(k)
+    if problem then
+        reject(c.source, where and st.positions[where] or at, problem)
+    end
+
+    return {name = name, public = public, first = first, lane = k, positions = st.positions}
+end
+
 -- The cursor is at the `@` of `@gpu`. Ends after the function's `end`.
 export function parse(c: Cursor, shapes: {[string]: {lane.Field}}?): Kernel
     local first = c.at
@@ -1446,6 +1528,16 @@ export function parse(c: Cursor, shapes: {[string]: {lane.Field}}?): Kernel
     end
     expect(c, "function")
     local fn = tokens.name(c)
+    -- A function that gives a value is a helper, not a kernel.
+    local look = tokens.lookahead(c)
+    while look.text ~= ")" and look.text ~= "" do
+        tokens.skip(look)
+    end
+    tokens.skip(look)
+    tokens.skip(look)
+    if look.text ~= "nil" then
+        return helper(c, first, public, fn.text, fn.at, shapes or {})
+    end
     local k = blank(fn.text)
     local st = state(c, k)
     st.shapes = shapes or {}
@@ -1549,7 +1641,7 @@ export function parse(c: Cursor, shapes: {[string]: {lane.Field}}?): Kernel
         reject(c.source, c.at, "a kernel is one loop over its output: expected end")
     end
     tokens.skip(c)
-    local problem, where = lane.verify(k)
+    local problem, where = lanecheck.verify(k)
     if problem then
         reject(c.source, where and st.positions[where] or fn.at, problem)
     end
@@ -1637,8 +1729,12 @@ end
 -- each become a parameter of the lane, a texture, a sampler, or a value.
 local function bound(st: State, shapes: Shapes): nil
     local c, k = st.c, st.k
+    if c.text == "exclusive" then
+        reject(c.source, c.at, "a shader function only reads its spans")
+    end
     local name = tokens.name(c)
-    if st.records[name.text] ~= nil or st.opaque[name.text] ~= nil or st.fixed[name.text] ~= nil then
+    local taken = st.records[name.text] ~= nil or st.opaque[name.text] ~= nil or st.fixed[name.text] ~= nil
+    if taken or st.spans[name.text] ~= nil then
         reject(c.source, name.at, "expected distinct parameters")
     end
     expect(c, ":")
@@ -1661,8 +1757,21 @@ local function bound(st: State, shapes: Shapes): nil
         k.parameters[#k.parameters + 1] = {name = name.text, type = t, span = false, writable = false}
         st.opaque[name.text] = #k.parameters
         tokens.skip(c)
-    elseif c.text == "Span" then
-        reject(c.source, c.at, "a shader function has no spans yet")
+    elseif take(c, "Span") then
+        -- A span a shader function reads: it writes none.
+        expect(c, "<")
+        local position = #k.parameters + 1
+        local element = shapes[c.text]
+        if element ~= nil then
+            k.parameters[
+                position
+            ] = {name = name.text, type = lane.STRUCT, span = true, writable = false, shape = c.text, fields = element}
+            tokens.skip(c)
+        else
+            k.parameters[position] = {name = name.text, type = readType(st), span = true, writable = false}
+        end
+        expect(c, ">")
+        st.spans[name.text], st.classes[position] = position, position
     else
         local t = readType(st)
         k.parameters[#k.parameters + 1] = {name = name.text, type = t, span = false, writable = false}
@@ -1759,7 +1868,7 @@ local function stage(c: Cursor, shapes: Shapes): Kernel
         reject(c.source, c.at, "a shader function ends after its return: expected end")
     end
     tokens.skip(c)
-    local problem, where = lane.verify(k)
+    local problem, where = lanecheck.verify(k)
     if problem then
         reject(c.source, where and st.positions[where] or fn.at, problem)
     end

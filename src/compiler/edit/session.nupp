@@ -21,6 +21,7 @@ import compiler.edit.source
 import compiler.edit.calleffects
 import compiler.edit.tokens
 import compiler.edit.store
+import compiler.edit.predicatecalls
 
 export type Entry = {
     arity: integer?,
@@ -209,7 +210,7 @@ local function identity(
     local parts: {
         string
     } = {
-        d.structured and "edition2-loop-v14" or "edition2-i64-frame-v11",
+        d.structured and "edition2-loop-v14" or "edition2-i64-frame-v12",
         target,
         tostring(share),
         tostring(flags),
@@ -713,7 +714,8 @@ local function compileBodies(
             end
         end
         local flags, growth = calleffects.summary(d, effects, index)
-        local ensured = resultrange.of(d.ensures)
+        -- A range is a fact about an i64. A narrower or float result has none.
+        local ensured = not d.scalarResult and resultrange.of(d.ensures) or nil
         if reuse and resultrange.key(index.resultRanges[d.name]) ~= resultrange.key(ensured) then
             -- Callers outside this batch read the range.
             return nil
@@ -1013,6 +1015,10 @@ export function compile(
 ): Revision
     local start = os.monotonic()
     local declarations = source.parse(text)
+    local predicates: predicatecalls.Scope = {}
+    for _, d in ipairs(declarations) do
+        predicatecalls.bind(d, predicates)
+    end
     local parsed = os.monotonic()
     local revision = compileDeclarations(declarations, target, cache, previous, share, workers)
     revision.parseMs = parsed - start

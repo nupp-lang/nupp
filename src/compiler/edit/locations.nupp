@@ -11,11 +11,22 @@ export function locate(text: string, offset: integer): Position
     local first: integer = 0
     local i: integer = 0
     while i < offset do
-        if assert(text:byte(i + 1)) == 10 then
-            line += 1
-            first = i + 1
-        end
+        local byte = assert(text:byte(i + 1))
         i += 1
+        if byte == 10 or byte == 13 then
+            -- CRLF and LFCR each finish one line. An offset between
+            -- the two bytes still belongs to the preceding line.
+            if i < #text then
+                local other = assert(text:byte(i + 1))
+                if byte == 10 and other == 13 or byte == 13 and other == 10 then
+                    i += 1
+                end
+            end
+            if i <= offset then
+                line += 1
+                first = i
+            end
+        end
     end
     local column = offset - first + 1
 

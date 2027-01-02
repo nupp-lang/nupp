@@ -728,7 +728,10 @@ local function interpret(
             then
                 local child = assert(assert(helpers)[b.names[i]])
                 local pair = k == flow.PAIR_CALL
-                if pair then
+                local optional = pair and child.optionalResult == true and not child.pairResult
+                if optional then
+                    assert(child.body.arity == 1 and b.operations[i + 1].kind == flow.PRESENCE)
+                elseif pair then
                     assert(scalarPair(child) and child.body.arity == 1)
                 elseif k == flow.BYTE_CALL then
                     assert(child.byteMask == 1 and child.body.arity == 2 and not assert(child.arrayParams)[2])
@@ -761,11 +764,14 @@ local function interpret(
                 elseif not pair then
                     data = {arrays[owner]}
                 end
-                local result, site, _, extra = interpret(child, a, c, leaf, data, helpers)
+                local result, site, present, extra = interpret(child, a, c, leaf, data, helpers)
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
                 end
                 values[v], pending = result, extra
+                if optional then
+                    presence = present and 1 or 0
+                end
             elseif k == flow.PRESENCE then
                 values[v] = presence
             elseif k == flow.UNPACK then
@@ -904,12 +910,7 @@ export function evaluateArray(
         validateBytes(data[1])
     elseif g.arrayResult == "bytes" and g.body.arity >= 2 then
         assert(
-            not g.arrayParams
-            and not arguments
-            and math.type(x) == "integer"
-            and math.type(y) == "integer"
-            and (z == nil or math.type(z) == "integer")
-            and (w == nil or math.type(w) == "integer"),
+            not g.arrayParams and not arguments and math.type(x) == "integer" and math.type(y) == "integer",
             "expected i64 arguments for bytes conversion"
         )
     end

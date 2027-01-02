@@ -1,0 +1,88 @@
+-- Shared operation IDs for the portable IR and its scalar graph.
+
+export const ADD: integer = 7
+export const SUB: integer = 8
+export const MUL: integer = 9
+
+export const NEW: integer = 66
+export const LIST: integer = 67
+export const INIT: integer = 68
+export const SEAL: integer = 69
+export const LOAD: integer = 72
+export const STORE: integer = 73
+export const BOUNDS: integer = 74
+export const LENGTH: integer = 75
+export const CLEAR: integer = 76
+export const ASSERT: integer = 77
+export const ARGARRAY: integer = 78
+export const PUSH: integer = 79
+export const BORROW: integer = 80
+export const GETFIELD: integer = 81
+export const SETFIELD: integer = 82
+export const SECOND: integer = 83
+export const RELEASE: integer = 84
+export const PAIR_CALL: integer = 85
+export const UNPACK: integer = 86
+export const BYTE_CALL: integer = 87
+export const SCAN: integer = 88
+export const PRESENCE: integer = 89
+export const VIEW: integer = 90
+export const SCAN_RANGE: integer = 91
+export const CALL: integer = 92
+-- The output owner is in numbers, the fields owner in x. Neither is SSA.
+export const BUFFER_CALL: integer = 93
+-- The preceding empty LIST receives the callee's owned descriptor.
+export const RESULT_CALL: integer = 94
+-- The x operand names the source descriptor, not an SSA value.
+export const ARRAY_PRODUCER: integer = 95
+-- x is the source offset, y the separately owned destination array.
+export const DECODE: integer = 96
+-- Return the callee's complete optional byte result and cursor.
+export const FORWARD_BYTES: integer = 97
+-- First input is a word array. The second is another array owner for
+-- WORD_PRODUCER or an SSA scalar for WORD_UPDATE.
+export const WORD_PRODUCER: integer = 98
+export const YIELD: integer = 99
+export const WORD_UPDATE: integer = 100
+export const STRUCT_CALL: integer = 101
+export const WORD_TEST: integer = 102
+export const SET_TEST: integer = 103
+-- Transfer the caller's output descriptor directly to a fresh producer.
+export const FORWARD_UPDATE: integer = 104
+export const FORWARD_WORDS: integer = 105
+-- Stage arguments three and four only after all operands have been evaluated.
+export const CALL_INPUT: integer = 106
+export const SCALAR_CALL: integer = 107
+-- Pass the record argument itself or its one-based child reference slot.
+export const RECORD_CALL: integer = 108
+export const WORD_PAIR_CALL: integer = 109
+export const OWNED_RECORD_CALL: integer = 110
+export const OWNED_GET: integer = 111
+export const OWNED_SET: integer = 112
+export const MANAGED_CALL: integer = 113
+-- A checked runtime provider consumes the full borrowed span.
+export const SPAN_PROVIDER: integer = 114
+export const POP: integer = 115
+-- x is the borrowed byte span owner. y is the optional scalar input.
+export const SPAN_PRODUCER: integer = 116
+export const TEXT_PRODUCER: integer = 117
+-- Borrow a read-only byte sequence and a distinct, mutable word descriptor.
+export const SPAN_WRITE: integer = 118
+-- A range always borrows the leading string. Both operands are SSA indices.
+export const TEXT_RANGE: integer = 119
+export const TEXT_RECORD: integer = 120
+export const TEXT_RECORD_CALL: integer = 121
+-- A borrowed span and a distinct word descriptor produce owned bytes.
+export const SPAN_WORD_PRODUCER: integer = 122
+
+export function spanProducer(kind: integer): boolean
+    return kind == SPAN_PRODUCER
+        or kind == SPAN_WORD_PRODUCER
+        or kind == TEXT_PRODUCER
+        or kind == TEXT_RANGE
+        or kind == TEXT_RECORD_CALL
+end
+
+export function wordProducer(kind: integer): boolean
+    return kind == WORD_PRODUCER or kind == WORD_UPDATE
+end

@@ -10,6 +10,7 @@ import compiler.edit.removed
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.tokens
+import compiler.edit.postorder
 
 local type Index = {
     known: ir.Signatures,
@@ -36,7 +37,7 @@ end
 local function provenCount(parts: tokens.Range, id: integer): boolean
     local nodes = parts.syntax.nodes
     local term = tokens.term(parts, id)
-    if nodes.children[id] == 2 then
+    if postorder.arity(nodes.shapes[id]) == 2 then
         if term.text ~= "&" then
             return false
         end
@@ -60,12 +61,12 @@ local function mayFail(t: tokens.Token?): boolean
     if parts then
         local nodes = parts.syntax.nodes
         for id = parts.first, parts.last do
-            local term = tokens.term(parts, id)
-            if term.bracket or arithmetic.classify(term.text) then
+            local text, _, term = tokens.readTerm(parts, id)
+            if (term and term.bracket) or arithmetic.classify(text) then
                 return true
             end
-            if nodes.children[id] == 2
-                and (term.text == "<<" or term.text == ">>" or term.text == "~>>")
+            if postorder.arity(nodes.shapes[id]) == 2
+                and (text == "<<" or text == ">>" or text == "~>>")
                 and not provenCount(parts, id - 1)
             then
                 return true
@@ -269,7 +270,27 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 end
                 growth = growth or scalar or buffers
             elseif a.unpack then
-                if d.suspended or not synchronous or known[name] ~= control.PAIR or masks[name] ~= 0 then
+                if a.optionalCall then
+                    if d.suspended or called & SUSPENDS ~= 0 or known[name] ~= control.OPTIONAL_UNARY then
+                        tokens.reject(
+                            d.source,
+                            callee.at,
+                            "a nil test needs an optional result: "
+                            .. name
+                            .. " does not take one i64 and return an i64?"
+                        )
+                    elseif not synchronous then
+                        -- A function that is only a tree of returns gives
+                        -- its tag in a register, which no call reads yet.
+                        tokens.reject(
+                            d.source,
+                            callee.at,
+                            "cannot bind the i64? of "
+                            .. name
+                            .. " yet: it has no statements, so it keeps no frame for its tag"
+                        )
+                    end
+                elseif d.suspended or not synchronous or known[name] ~= control.PAIR or masks[name] ~= 0 then
                     tokens.reject(d.source, callee.at, "expected a synchronous unary i64 pair helper " .. name)
                 end
             elseif known[name] ~= control.SPAN or masks[name] ~= 1 or not synchronous then

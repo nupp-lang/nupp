@@ -16,6 +16,7 @@ import compiler.edit.mapliteral
 import compiler.edit.statements
 import compiler.edit.tokenarena
 import compiler.edit.tokens
+import compiler.edit.postorder
 import compiler.edit.typesyntax
 import compiler.edit.predicates
 import compiler.edit.localmaps
@@ -99,6 +100,9 @@ export type Declaration = {
     span: boolean?,
     structured: boolean?,
     noraise: boolean?,
+    -- The comparisons of the `@requires` lines, when they are the whole
+    -- precondition. The entry tests them as the leading assertions.
+    requires: {infix.Expression}?,
     -- The comparisons of the `@ensures` lines, owed at each return, and
     -- where the first line is.
     ensures: {infix.Expression}?,
@@ -202,7 +206,10 @@ export function requireDecision(d: Declaration): nil
         if step.op == "lookup" and d.textInput and (d.optionalResult or d.resultType) and #d.body == 1 then
             continue
         end
-        if step.op ~= "return" and not operatorclass.comparison(step.op) then
+        if step.op ~= "return"
+            and not (d.boolResult and step.op == "predicateCall")
+            and not operatorclass.comparison(step.op)
+        then
             reject(d.source, step.left.at, "expected a pure scalar decision")
         end
     end
@@ -215,7 +222,7 @@ local function checkSpan(text: string, param: string, actions: {Action}, body: {
         local parts = t.infix
         if parts then
             for i = parts.first, parts.last do
-                if parts.syntax.nodes.children[i] == 0 then
+                if postorder.arity(parts.syntax.nodes.shapes[i]) == 0 then
                     scalar(tokens.term(parts, i))
                 end
             end
@@ -506,7 +513,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             end
         end
         if #result > 0 then
-            c.syntax = tokens.expressions()
+            c.syntax = tokens.expressions(text)
         end
         local generic = typesyntax.parameter(c)
         expect(c, "(")
@@ -734,6 +741,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local booleanGuards = boolMask ~= 0 and not booleanResult
         local body: {tokens.Statement} = {}
         local ensures: {infix.Expression}? = nil
+        local requires: {infix.Expression}? = nil
         if #ensuresAt > 0 and seen.result then
             reject(text, ensuresAt[1], "a parameter named result hides the result in @ensures")
         end
@@ -792,9 +800,23 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             if not textInput and not textResult then
                 if contractAt then
                     local resume = c.ordinal
+                    local whole = true
                     for n, from in ipairs(requiresFrom) do
                         tokens.position(c, from)
+                        local before = #actions
                         statements.requirement(c, requiresAt[n], actions, builder)
+                        -- An `or` lowers to a branch. A caller is told
+                        -- nothing about such a precondition.
+                        whole = whole and #actions == before + 1
+                        if whole then
+                            requires = requires or {}
+                            for _, test in ipairs(actions[#actions].args) do
+                                requires[#requires + 1] = test
+                            end
+                        end
+                    end
+                    if not whole then
+                        requires = nil
                     end
                     for n, from in ipairs(ensuresFrom) do
                         -- Each return owes these comparisons. An `or` would
@@ -951,9 +973,13 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         -- The typed forms are lowered only by the graph.
         local typed = scalarMask ~= nil or scalarResult ~= nil or c.typedScalars == true
-        local children = c.syntax.nodes.children
-        for i = firstNode + 1, #children do
-            typed = typed or children[i] == 1 or children[i] == 3
+        local shapes = c.syntax.nodes.shapes
+        for i = firstNode + 1, #shapes do
+            local count = postorder.arity(shapes[i])
+            if count == 1 or count == 3 then
+                typed = true
+                break
+            end
         end
         c.typedScalars = nil
         structured = structured
@@ -1023,8 +1049,9 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             body = body,
             text = text:sub(first, last),
             source = text,
-            structured = structured or noraise or ensures ~= nil,
+            structured = structured or noraise or ensures ~= nil or #requiresAt > 0,
             noraise = noraise,
+            requires = requires,
             ensures = ensures,
             ensuresAt = ensures and ensuresAt[1] or nil,
             actions = actions,
@@ -1032,6 +1059,10 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             first = first
         }
         local d = result[#result]
+        -- A reused range keeps only this declaration, even after the
+        -- rest of the source changes. Positions remain file-relative.
+        c.syntax.text = d.text
+        c.syntax.base = first - 1
         markAliasResult(d)
         -- Named types can select a structured ABI after binding.
         if not parameterTypes and not resultType then

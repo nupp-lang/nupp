@@ -1,0 +1,165 @@
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+
+const CODE = [[export function g(x: i64): i64?
+    local y = x * 2
+    if y > 10 then return y end
+    return nil
+end
+export function f(x: i64): i64
+    local v = g(x)
+    if v == nil then return -1 end
+    return v + 1
+end
+export function twice(x: i64): i64?
+    local v = g(x)
+    if v == nil then return nil end
+    local w = g(v)
+    if w == nil then return 0 end
+    return w
+end]]
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected scalar call " .. name)
+end
+
+local function refused(misses: {string}, text: string, expected: string): nil
+    local ok, reason = pcall(session.compile, text, "arm64", store.new(), nil, true, 1)
+    if ok then
+        misses[#misses + 1] = "accepted: " .. text
+    elseif not tostring(reason):find(expected, 1, true) then
+        misses[#misses + 1] = text .. " gave " .. tostring(reason)
+    end
+end
+
+-- `local v = g(x) if v == nil then return ... end` binds the i64 of an
+-- i64? on the edge where it is present.
+export function guarded(): nil
+    local ds = source.parse(CODE)
+    local signatures: ir.Signatures = {g = control.OPTIONAL_UNARY}
+    local g = sourcegraph.lower(ds[1], {})
+    control.verify(g, {})
+    local helpers: {[string]: control.Graph} = {g = g}
+    local f = sourcegraph.lower(ds[2], signatures)
+    control.verify(f, signatures)
+    local twice = sourcegraph.lower(ds[3], signatures)
+    control.verify(twice, signatures)
+    for x = -3, 12 do
+        local doubled = x * 2
+        local value, site = evaluator.evaluate(f, x, 0, noLeaf, nil, helpers)
+        assert(site == 0 and value == (doubled > 10 and doubled + 1 or -1), "f " .. x)
+        local result, miss = evaluator.evaluateOptionalScalar(twice, x, 0, nil, nil, nil, helpers)
+        local expected: integer? = nil
+        if doubled > 10 then
+            expected = doubled * 2 > 10 and doubled * 2 or 0
+        end
+        assert(miss == 0 and result == expected, "twice " .. x)
+    end
+    session.compile(CODE, "arm64", store.new(), nil, true, 1)
+    session.compile(CODE, "x86_64", store.new(), nil, true, 1)
+
+    local misses: {string} = {}
+    local leaf = "export function g(x: i64): i64? if x > 0 then return x end return nil end\n"
+    local plain = "export function g(x: i64): i64 local y = x + 1 return y end\n"
+    local caller = "export function f(x: i64): i64 local v = g(x) if v == nil then return 0 end return v end"
+    refused(misses, leaf .. caller, "cannot bind the i64? of g yet")
+    refused(misses, plain .. caller, "a nil test needs an optional result")
+    refused(
+        misses,
+        CODE .. "\nexport function h(x: i64): i64 local v = g(x) if v == nil then return v end return v end",
+        "cannot use an absent result"
+    )
+    refused(
+        misses,
+        CODE .. "\nexport function h(x: i64): i64 local v = g(x) return v end",
+        "expected an integer result"
+    )
+    assert(#misses == 0, table.concat(misses, "\n"))
+end
+
+const ARMS = [[export function g(x: i64): i64?
+    local y = x * 2
+    if y > 10 then return y end
+    return nil
+end
+export function present(x: i64): i64
+    local v = g(x)
+    if v ~= nil then return v + 1 end
+    return -1
+end
+export function truthy(x: i64): i64
+    local v = g(x)
+    if v then return v + 1 end
+    return -1
+end
+export function either(x: i64): i64
+    local t = 0
+    local v = g(x)
+    if v ~= nil then
+        t = v + 1
+    else
+        t = 5
+    end
+    return t
+end
+export function nested(x: i64): i64
+    local t = -1
+    local v = g(x)
+    if v ~= nil then
+        t = -2
+        local w = g(v)
+        if w then t = w end
+    end
+    return t
+end]]
+
+-- `if v ~= nil then` and `if v then` open the only block that sees v.
+export function arms(): nil
+    local ds = source.parse(ARMS)
+    local signatures: ir.Signatures = {g = control.OPTIONAL_UNARY}
+    local g = sourcegraph.lower(ds[1], {})
+    control.verify(g, {})
+    local helpers: {[string]: control.Graph} = {g = g}
+    local graphs: {control.Graph} = {}
+    for i = 2, 5 do
+        local graph = sourcegraph.lower(ds[i], signatures)
+        control.verify(graph, signatures)
+        graphs[#graphs + 1] = graph
+    end
+    for x = -3, 12 do
+        local doubled = x * 2
+        local has = doubled > 10
+        local expected: {
+            integer
+        } = {
+            has and doubled + 1 or -1,
+            has and doubled + 1 or -1,
+            has and doubled + 1 or 5,
+            has and (doubled * 2 > 10 and doubled * 2 or -2) or -1
+        }
+        for i, graph in ipairs(graphs) do
+            local value, site = evaluator.evaluate(graph, x, 0, noLeaf, nil, helpers)
+            assert(site == 0 and value == expected[i], "function " .. i .. " at " .. x)
+        end
+    end
+    session.compile(ARMS, "arm64", store.new(), nil, true, 1)
+    session.compile(ARMS, "x86_64", store.new(), nil, true, 1)
+
+    local misses: {string} = {}
+    local head = CODE .. "\nexport function h(x: i64): i64 local t = 0 local v = g(x) "
+    -- Outside the block the name does not exist, so an absent value is never read.
+    refused(misses, head .. "if v ~= nil then return v end return v end", "unknown integer v")
+    refused(misses, head .. "if v ~= nil then t = v else t = v end return t end", "unknown integer v")
+    refused(misses, head .. "if v then t = v end return t + v end", "unknown integer v")
+    local leaf = "export function g(x: i64): i64? if x > 0 then return x end return nil end\n"
+    local plain = "export function g(x: i64): i64 local y = x + 1 return y end\n"
+    local caller = "export function f(x: i64): i64 local v = g(x) if v ~= nil then return v end return 0 end"
+    refused(misses, leaf .. caller, "cannot bind the i64? of g yet")
+    refused(misses, plain .. caller, "a nil test needs an optional result")
+    assert(#misses == 0, table.concat(misses, "\n"))
+end

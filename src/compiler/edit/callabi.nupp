@@ -118,6 +118,15 @@ export function classify(d: source.Declaration): (integer, boolean)
         return #d.parameters == 1 and control.WORD_MAP or control.WORD_MAP_KEY, true
     end
     local unaryPair = d.pairResult and not d.byteSpan and not d.arrayMask and #d.parameters == 1
+    local unaryOptional = d.optionalResult
+        and not d.pairResult
+        and not d.byteSpan
+        and not d.textInput
+        and not d.recordKeys
+        and not d.arrayResult
+        and not d.suspended
+        and #d.parameters == 1
+        and parameterMask(d) == 0
     local scan = d.byteSpan and #d.parameters == 2 and not d.byteMask and not d.arrayResult
     local decode = d.byteSpan
         and #d.parameters == 3
@@ -205,6 +214,7 @@ export function classify(d: source.Declaration): (integer, boolean)
         and control.SCAN_RANGE
         or #d.parameters == 2 and mask == BUFFER_ARRAYS and control.BUFFER_CALL
         or unaryPair and control.PAIR
+        or unaryOptional and control.OPTIONAL_UNARY
         or wordPair and (arity == 3 and control.WORD_PAIR_THREE or control.WORD_PAIR_FOUR)
         or scan and d.optionalResult and (d.pairResult and control.SCAN_PAIR or control.SCAN)
         or scan and not d.pairResult and control.OFFSET
@@ -214,6 +224,7 @@ export function classify(d: source.Declaration): (integer, boolean)
         or predicate
         or d.span
         or unaryPair
+        or unaryOptional
         or wordPair
         or d.byteMask
         or scan

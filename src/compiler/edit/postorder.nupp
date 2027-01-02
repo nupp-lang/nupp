@@ -2,18 +2,23 @@
 -- its root, and its children are adjacent subtrees immediately before it.
 export type Nodes = {
     tokens: {integer},
-    children: {integer},
+    shapes: {integer},
     first: {integer}
 }
 
 export function new(): Nodes
-    return {tokens = {}, children = {}, first = {}}
+    return {tokens = {}, shapes = {}, first = {}}
 end
 
-export function append(nodes: Nodes, at: integer, children: integer): integer
-    assert(at > 0 and children >= 0)
+-- Each expression has at most 127 rows. Keep the child count in the
+-- low byte and a signed source width or generated word in the rest.
+-- Pack before changing any column, so overflow leaves the tree intact.
+export function append(nodes: Nodes, at: integer, children: integer, word: integer): integer
+    assert(at > 0 and children >= 0 and children < 256)
+    assert(word >= -36028797018963968 and word <= 36028797018963967)
+    local shape = (word << 8) | children
     local count = #nodes.tokens
-    assert(#nodes.children == count and #nodes.first == count)
+    assert(#nodes.shapes == count and #nodes.first == count)
     assert(children <= count, "postorder child underflow")
     local row = count + 1
     local first: integer = row
@@ -27,7 +32,7 @@ export function append(nodes: Nodes, at: integer, children: integer): integer
     end
 
     nodes.tokens[row] = at
-    nodes.children[row] = children
+    nodes.shapes[row] = shape
     nodes.first[row] = first
 
     return row
@@ -36,10 +41,19 @@ end
 export function truncate(nodes: Nodes, count: integer): nil
     local size = #nodes.tokens
     assert(count >= 0 and count <= size)
-    assert(#nodes.children == size and #nodes.first == size)
+    assert(#nodes.shapes == size and #nodes.first == size)
     while #nodes.tokens > count do
         table.remove(nodes.tokens)
-        table.remove(nodes.children)
+        table.remove(nodes.shapes)
         table.remove(nodes.first)
     end
+end
+
+export function arity(shape: integer): integer
+    return shape & 255
+end
+
+-- Floor division also recovers negative tags with nonzero arity.
+export function word(shape: integer): integer
+    return shape // 256
 end

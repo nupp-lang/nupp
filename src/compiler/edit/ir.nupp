@@ -9,12 +9,13 @@ import compiler.edit.rows
 import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.removed
+import compiler.edit.opcodes
 
 export const CONSTANT: integer = 1
 export const COMPARE: integer = 38
 export const TEXT_EQ: integer = 39
 export const TEXT_LITERAL: integer = 40
-export const CALL: integer = 92
+export const CALL: integer = opcodes.CALL
 export const BRANCH: integer = 125
 export const RETURN: integer = 127
 -- RETURN.y is zero for an ordinary result. Optional leaves retain a
@@ -195,7 +196,9 @@ export function check(text: string, d: source.Declaration, known: Signatures): B
     end
     for index, s in ipairs(d.body) do
         local first = #b.operations
-        if s.op == "call" then
+        if s.op == "predicateCall" then
+            tokens.reject(text, s.left.at, "resolve predicate calls before lowering")
+        elseif s.op == "call" then
             if leaf then
                 tokens.reject(text, s.left.at, "expected a decision leaf without calls")
             end

@@ -104,7 +104,7 @@ function M.shiftedFailure(): nil
     }
     local first = assert(workspace.refresh(w, files))
     local site = assert(leaf:find("+", 1, true))
-    local edited = prefix:gsub("return 11", "return\n123")
+    local edited = prefix:gsub("return 11", "return 123\n")
     local moved = assert(workspace.edit(w, "lib", edited .. leaf))
     assert(w.visited == 1 and moved.keyCount == 1 and table.concat(moved.checked) == "lib.earlier")
     assert(session.failure(moved, "app.run", site):match("^3:"))
