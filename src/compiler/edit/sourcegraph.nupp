@@ -617,7 +617,7 @@ export function lower(
                 local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
                 -- A map assignment discards both prior-value results. Keep
                 -- them out of subsequent joins and loop parameters.
-                if a.mapHelper and #a.args == 4 then
+                if a.mapHelper and (#a.args == 4 or a.discard) then
                     return
                 end
                 s.order[#s.order + 1], s.values[key] = key, first

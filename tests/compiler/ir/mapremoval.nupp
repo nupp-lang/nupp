@@ -1,0 +1,170 @@
+-- table.remove(m, key) on a local map, against a model in the test.
+import compiler.edit.evaluator
+import compiler.edit.graphinputs
+import compiler.edit.modules
+import compiler.edit.workspace
+import bench.realmodules
+import tests.compiler.ir.mapgraphs
+
+export const ROOT = "mapremoval"
+const RUNTIME = "compiler.edit.wordmap"
+
+export const PROGRAM = [[export function drop(count: i64, gone: i64): i64
+    local m: HashMap<i64, i64> = {}
+    local i = 0
+    while i < count do
+        local key = i * 4
+        m[key] = i + 87
+        i += 1
+    end
+    table.remove(m, gone)
+    local v = m[gone]
+    if v == nil then
+        return -1
+    end
+    return v
+end
+
+export function order(count: i64, gone: i64): i64
+    local m: Map<i64, i64> = {}
+    local i = 0
+    while i < count do
+        local key = i * 4
+        m[key] = i + 87
+        i += 1
+    end
+    table.remove(m, gone)
+    table.remove(m, gone)
+    local total = 0
+    for key, value in m do
+        total = total * 3 + key + value
+    end
+    return total
+end
+
+export function again(count: i64, gone: i64): i64
+    local m: Map<i64, i64> = {}
+    local i = 0
+    while i < count do
+        local key = i * 4
+        m[key] = i + 87
+        i += 1
+    end
+    table.remove(m, gone)
+    m[gone] = 5
+    table.remove(m, 0)
+    local total = 0
+    for key, value in m do
+        total = total * 3 + key + value
+    end
+    local v = m[gone]
+    if v == nil then
+        return -1
+    end
+    return total + v
+end]]
+
+export function sources(): modules.Sources
+    local files = realmodules.capture(RUNTIME)
+    files[ROOT] = PROGRAM
+
+    return files
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+-- The same steps over an ordered list of pairs.
+local function model(count: integer): {{integer}}
+    local pairs: {{integer}} = {}
+    for i = 0, count - 1 do
+        pairs[#pairs + 1] = {i * 4, i + 87}
+    end
+
+    return pairs
+end
+
+local function strike(pairs: {{integer}}, key: integer): nil
+    for i, pair in ipairs(pairs) do
+        if pair[1] == key then
+            table.remove(pairs, i)
+            return
+        end
+    end
+end
+
+local function digest(pairs: {{integer}}): integer
+    local total: integer = 0
+    for _, pair in ipairs(pairs) do
+        total = total * 3 + pair[1] + pair[2]
+    end
+
+    return total
+end
+
+export function expectedOrder(count: integer, gone: integer): integer
+    local pairs = model(count)
+    strike(pairs, gone)
+
+    return digest(pairs)
+end
+
+export function expectedAgain(count: integer, gone: integer): integer
+    local pairs = model(count)
+    strike(pairs, gone)
+    pairs[#pairs + 1] = {gone, 5}
+    strike(pairs, 0)
+    if gone == 0 then
+        return -1
+    end
+
+    return digest(pairs) + 5
+end
+
+export function adoption(): nil
+    local files = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local plans = mapgraphs.resolve(ROOT, files, revision)
+    local drop, order, again = assert(
+        plans[ROOT .. ".drop"]
+    ), assert(plans[ROOT .. ".order"]), assert(plans[ROOT .. ".again"])
+
+    local function check(graph: graphinputs.Graph, x: integer, y: integer, expected: integer): nil
+        local value, site = evaluator.evaluate(graph, x, y, unreachable, nil, plans)
+        assert(site == 0 and value == expected, x .. " " .. y .. " gave " .. value .. ", expected " .. expected)
+    end
+
+    -- Sizes on both sides of each growth, and a key at the start, in
+    -- the middle, at the end and not there at all.
+    for _, count in ipairs({0, 1, 2, 3, 5, 8, 9, 13, 33}) do
+        for _, gone in ipairs({0, 4, (count // 2) * 4, (count - 1) * 4, count * 4, 3, -4}) do
+            check(drop, count, gone, -1)
+            check(order, count, gone, expectedOrder(count, gone))
+            check(again, count, gone, expectedAgain(count, gone))
+        end
+        -- A key that stays is still found.
+        if count > 1 then
+            check(drop, count, -8, -1)
+        end
+    end
+    workspace.close(work)
+    local x64 = workspace.open(ROOT, "x86_64", 1)
+    assert(workspace.refresh(x64, files))
+    workspace.close(x64)
+
+    -- Only the statement form removes, and only from a local map.
+    local head = "export function f(key: i64): i64 local m: HashMap<i64, i64> = {} m[key] = 1 "
+    for _, body in ipairs({
+        "local old = table.remove(m, key) return 0 end",
+        "table.remove(m) return 0 end",
+        "table.remove(m, key, 1) return 0 end",
+        "table.remove(m, m) return 0 end",
+        "return table.remove(m, key) end"
+    }) do
+        local edition = sources()
+        edition[ROOT] = head .. body
+        assert(not pcall(modules.resolve, ROOT, edition), body)
+    end
+end

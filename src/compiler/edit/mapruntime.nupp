@@ -38,7 +38,13 @@ end
 export function check(text: string, helpers: {tokens.Token}, declarations: {source.Declaration}): nil
     for _, t in ipairs(helpers) do
         local put = t.text == PATH .. ".put"
-        assert(put or t.text == PATH .. ".find" or t.text == PATH .. ".bounds" or t.text == PATH .. ".entry")
+        assert(
+            put
+            or t.text == PATH .. ".find"
+            or t.text == PATH .. ".remove"
+            or t.text == PATH .. ".bounds"
+            or t.text == PATH .. ".entry"
+        )
         local found = false
         for _, d in ipairs(declarations) do
             if d.name == t.text and d.public and not d.generic then
