@@ -315,7 +315,7 @@ Each of the old emitter's device cases has this answer.
 |---|---|
 | Counted maps agree with the CPU | Loops in a lane, on the CPU in `gpulanetest` and from source on a device in `gpukerneltest` |
 | Unsupported operations are refused at the source | `lane.verify` and the source lowering's refusals, in `gpulanetest` and `gpusourcetest` |
-| Scalar and vector elements round trip | `i32`, `u32`, `f32` and the float vectors, in `gpulanetest`. A span of booleans, which the old emitter kept as one byte an element, is not in the lane yet and must be before this phase |
+| Scalar and vector elements round trip | `i32`, `u32`, `f32` and the float vectors, in `gpulanetest`. A span of booleans is one byte an element, as the old emitter kept it, with an atomic word under an output, in `gpulanetest`. The source front end still refuses one |
 | A geometry projection agrees with the CPU | Vector arithmetic and `dot`, in `gpulanetest` |
 | A generated spec compiles, binds and dispatches through the public context | Needs a build that turns a `@gpu` function into a kernel value for `io.gpu`. The new compiler has no such build step yet, so this case moves only when it does |
 

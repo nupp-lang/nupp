@@ -311,3 +311,25 @@ export function along(): lane.Lane
 
     return k
 end
+
+-- out[i] = not flags[i] or limits[i] < limit
+export function flip(): lane.Lane
+    local k = build.start(
+        "flip",
+        {
+            build.span("out", lane.BOOL, true),
+            build.span("flags", lane.BOOL, false),
+            build.span("limits", lane.U32, false),
+            build.scalar("limit", lane.U32)
+        },
+        false
+    )
+    build.open(k, {})
+    local flag = build.access(k, lane.LOAD, 2, lane.BOOL, 0, 0)
+    local under = build.compare(k, "lt", build.access(k, lane.LOAD, 3, lane.U32, 0, 0), 1)
+    local off = build.emit(k, lane.NOT, lane.BOOL, flag, 0)
+    build.access(k, lane.STORE, 1, lane.BOOL, 0, build.select(k, lane.BOOL, off, off, under))
+    build.leave(k, lane.RETURN, 0)
+
+    return k
+end

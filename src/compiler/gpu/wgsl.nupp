@@ -49,6 +49,18 @@ local function typeName(t: integer): string
     return "bool"
 end
 
+-- How a span's elements are held. A boolean takes a byte, four to a
+-- word, as `io.gpu` lays a span of booleans out. Each element of an
+-- output is written by its own invocation, so two of them can be
+-- writing one word: the word is atomic.
+local function stored(p: lane.Parameter): string
+    if p.type == lane.BOOL then
+        return p.writable and "atomic<u32>" or "u32"
+    end
+
+    return typeName(p.type)
+end
+
 local function value(v: integer): string
     return "v" .. tostring(v)
 end
@@ -162,7 +174,7 @@ export function emit(k: lane.Lane): Module
                     line(
                         (
                             "@group(0) @binding(%d) var<storage, %s> storage_%d: array<%s>;"
-                        ):format(buffers, p.writable and "read_write" or "read", i, typeName(p.type))
+                        ):format(buffers, p.writable and "read_write" or "read", i, stored(p))
                     )
                     buffers += 1
                 end
@@ -275,6 +287,14 @@ export function emit(k: lane.Lane): Module
         return ("storage_%d[uniforms.offset_%d + %s]"):format(position, position, value(op.x))
     end
 
+    -- The word a boolean element's byte is in, and the byte's shift.
+    local function byte(i: integer, op: lane.Operation): (string, string)
+        local position = assert(math.tointeger(k.numbers[i]))
+        local at = ("(uniforms.offset_%d + %s)"):format(position, value(op.x))
+
+        return ("storage_%d[%s / 4u]"):format(position, at), ("((%s %% 4u) * 8u)"):format(at)
+    end
+
     local function statement(i: integer, op: lane.Operation): nil
         local kind = op.kind
         local t = k.types[op.result + 1]
@@ -367,8 +387,17 @@ export function emit(k: lane.Lane): Module
             line(target .. value(op.x) .. "." .. ("xyzw"):sub(op.y + 1, op.y + 1) .. ";")
         elseif kind == lane.SPLAT then
             line(target .. typeName(t) .. "(" .. value(op.x) .. ");")
+        elseif kind == lane.LOAD and t == lane.BOOL then
+            local word, shift = byte(i, op)
+            line(target .. ("((%s >> %s) & 0xffu) != 0u;"):format(word, shift))
         elseif kind == lane.LOAD then
             line(target .. element(i, op) .. ";")
+        elseif kind == lane.STORE and k.types[op.y + 1] == lane.BOOL then
+            -- The invocation owns this byte alone. The masks leave the
+            -- word's other bytes to the invocations that own them.
+            local word, shift = byte(i, op)
+            line(("atomicAnd(&%s, ~(0xffu << %s));"):format(word, shift))
+            line(("atomicOr(&%s, u32(%s) << %s);"):format(word, value(op.y), shift))
         elseif kind == lane.STORE then
             line(element(i, op) .. " = " .. value(op.y) .. ";")
         else
