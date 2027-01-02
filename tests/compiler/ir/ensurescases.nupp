@@ -4,7 +4,9 @@ import assert
 import compiler.edit.bounds
 import compiler.edit.control
 import compiler.edit.evaluator
+import compiler.edit.floatbits
 import compiler.edit.flow
+import compiler.edit.native
 import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.sourcegraph
@@ -67,7 +69,24 @@ local function refused(text: string, piece: string, lowering: boolean?): nil
     assert(tostring(message):find(piece, 1, true), tostring(message))
 end
 
+local function floatComparisons(): nil
+    local text = "@ensures(x <= y)\nexport function pass(x: f32, y: f32): i64 return 1 end"
+    local _, _, graph, facts = assertions(text)
+    local one, two = floatbits.encode(1.0), floatbits.encode(2.0)
+    local nan = floatbits.encode(0.0 / 0.0)
+    for _, g in ipairs({graph, bounds.reduce(graph, facts)}) do
+        local value, ok = evaluator.evaluate(g, one, two, unreachable)
+        assert(value == 1 and ok == 0)
+        local _, equal = evaluator.evaluate(g, one, one, unreachable)
+        assert(equal == 0)
+        local _, greater = evaluator.evaluate(g, two, one, unreachable)
+        local _, unordered = evaluator.evaluate(g, nan, one, unreachable)
+        assert(greater ~= 0 and unordered == greater)
+    end
+end
+
 export function run(): nil
+    floatComparisons()
     -- Each of the two returns owes the comparison, and each proves it.
     local found, proved = assertions("@ensures(result >= 0)\n" .. CLAMP)
     assert(found == 2 and proved == 2)
@@ -100,7 +119,7 @@ export function run(): nil
     end
 
     for _, name in ipairs({"arm64", "x86_64"}) do
-        local target = name as any
+        local target = name as native.Target
         assert(session.compile("@ensures(result >= 0)\n" .. CLAMP, target, store.new(), nil, true, 1))
         assert(session.compile("@ensures(result < 10)\n" .. PASS, target, store.new(), nil, true, 1))
         assert(session.compile(SAME, target, store.new(), nil, true, 1))
