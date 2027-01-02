@@ -1,10 +1,13 @@
 import assert
 import bench.realmodules
+import compiler.edit.allocation
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.graphinputs
 import compiler.edit.ir
+import compiler.edit.locationcheck
+import compiler.edit.machine
 import compiler.edit.workspace
 import tests.compiler.ir.mapgraphs
 
@@ -99,7 +102,134 @@ local function exercise(work: workspace.Workspace, src: integer, dst: integer): 
     assert(checked == 1 and not facts.exhausted)
 end
 
+const BYTE_SOURCE = [[export record Input
+    scratch: Array<u8>
+    pool: Array<i64>
+    other: Array<i64>
+end
+
+export function remember(data: Span<u8>, pool: Array<i64>): i64
+    pool:clear()
+    if #data > 0 then
+        pool:push(i64(data[0]))
+    end
+    return #data
+end
+
+export function read(a: Input): i64
+    local n = remember(a.scratch, a.pool)
+    return n
+end
+
+export function aliased(a: Input): i64
+    assert(#a.other > 0)
+    local n = remember(a.scratch, a.pool)
+    return n + a.other[0]
+end]]
+
+local function verifyByteWriter(g: graphinputs.Graph, calls: ir.Signatures, src: integer, dst: integer): nil
+    assert(not g.byteSpan and calls[ROOT .. ".remember"] == control.SPAN_WRITE)
+    local b = g.body
+    local owners = assert(g.arrayFields)
+    for at, op in ipairs(b.operations) do
+        if op.kind == flow.SPAN_WRITE then
+            local input, output = b.numbers[at], op.y
+            assert(op.x == -1 and owners[input] == src and owners[output] == dst)
+            b.numbers[at] = output
+            assert.raises(function()
+                control.verify(g, calls)
+            end)
+            b.numbers[at] = input
+            op.y = input
+            assert.raises(function()
+                control.verify(g, calls)
+            end)
+            op.y = output
+            op.x = 1
+            assert.raises(function()
+                control.verify(g, calls)
+            end)
+            op.x = -1
+
+            local f = machine.select(g, "arm64", control.verify(g, calls))
+            local plan = allocation.allocate(f)
+            locationcheck.check(f, plan)
+            for _, block in ipairs(f.blocks) do
+                for _, ins in ipairs(block) do
+                    if ins.kind == flow.SPAN_WRITE then
+                        assert(ins.owner == input and ins.secondOwner == output)
+                        ins.owner = output
+                        assert.raises(function()
+                            locationcheck.check(f, plan)
+                        end)
+                        ins.owner = input
+                        ins.secondOwner = input
+                        assert.raises(function()
+                            locationcheck.check(f, plan)
+                        end)
+                        ins.secondOwner = output
+                        locationcheck.check(f, plan)
+                        return
+                    end
+                end
+            end
+            error("missing selected byte writer")
+        end
+    end
+    error("missing byte writer")
+end
+
+local function exerciseBytes(work: workspace.Workspace, src: integer, dst: integer): nil
+    local revision = assert(work.current)
+    local graphs, calls, _, leaf = mapgraphs.resolve(ROOT, work.files, revision)
+    local read = assert(graphs[ENTRY])
+    verifyByteWriter(read, calls, src, dst)
+    local pool: {integer} = {99}
+    local fields: {[integer]: {[integer]: {integer}}} = {[1] = {[src] = {255, 0}, [dst] = pool, [3] = pool}}
+    local value, site = evaluator.evaluate(read, 0, 0, leaf, {{0, 0, 0}}, graphs, nil, nil, nil, nil, fields)
+    assert(value == 2 and site == 0 and #pool == 1 and pool[1] == 255)
+
+    local recordFields = assert(fields[1])
+    recordFields[src] = {}
+    local alias = ROOT .. ".aliased"
+    local g = assert(graphs[alias])
+    local facts = assert(revision.proofs[alias])
+    local checked = 0
+    for i, op in ipairs(g.body.operations) do
+        if op.kind == flow.BOUNDS then
+            assert(not facts.removed[i])
+            checked += 1
+        end
+    end
+    assert(checked == 1 and not facts.exhausted)
+    local _, failure = evaluator.evaluate(g, 0, 0, leaf, {{0, 0, 0}}, graphs, nil, nil, nil, nil, fields)
+    assert(failure > 0 and #pool == 0)
+end
+
+local function byteWriter(): nil
+    local work = workspace.open(ROOT, "arm64", 1)
+    assert(workspace.refresh(work, {[ROOT] = BYTE_SOURCE}))
+    exerciseBytes(work, 1, 2)
+    local swapped, count = BYTE_SOURCE:gsub("(scratch: Array<u8>)(%s+)(pool: Array<i64>)", "%3%2%1")
+    assert(count == 1)
+    local revision = assert(workspace.edit(work, ROOT, swapped))
+    exerciseBytes(work, 2, 1)
+    for _, change in ipairs({
+        {"scratch: Array<u8>", "scratch: Array<i64>"},
+        {"scratch: Array<u8>", "scratch: string"},
+        {"pool: Array<i64>", "pool: Array<u8>"}
+    }) do
+        local invalid = swapped:gsub(change[1], change[2], 1)
+        assert.raises(function()
+            workspace.edit(work, ROOT, invalid)
+        end)
+        assert(work.current == revision)
+    end
+    workspace.close(work)
+end
+
 export function run(): nil
+    byteWriter()
     local files = realmodules.capture("compiler.edit.names")
     files[ROOT] = SOURCE
     local work = workspace.open(ROOT, "arm64", 1)

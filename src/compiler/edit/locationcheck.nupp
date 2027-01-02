@@ -855,8 +855,12 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                             assert(not g.sliceInputs and s.right ~= 0)
                         end
                     else
-                        assert(g.byteSpan and ins.x == op.x and output == op.y and ins.owner == g.body.numbers[at])
-                        if ins.owner == 1 then
+                        assert(ins.x == op.x and output == op.y and ins.owner == g.body.numbers[at])
+                        assert(ins.arity == nil and ins.immediate == nil)
+                        if not g.byteSpan then
+                            assert(ins.x == -1 and s.left == 0)
+                            graphinputs.checkWriterFields(g, ins.owner, output, allocated)
+                        elseif ins.owner == 1 then
                             assert(ins.x == 1 and params[1] == 1 and s.left ~= 0)
                         else
                             assert(ins.x == -1 and s.left == 0 and not results[ins.owner])

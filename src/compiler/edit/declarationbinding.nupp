@@ -317,17 +317,42 @@ export function bind(
         if not (action and action.mapHelper) and (records[root] or aggregates and aggregates[root]) then
             tokens.reject(d.source, t.at, "cannot call an aggregate parameter")
         end
-        if action and action.sliceField then
-            local input, output = action.args[1].left, action.args[2].left
-            local from = recordFields and recordFields[input.text]
-            local to = recordFields and recordFields[output.text]
-            if not from or not from.stringField then
-                tokens.reject(d.source, input.at, "expected a string field for the slice")
+        if action and action.byteCall and recordFields then
+            local first, second = action.args[1], action.args[2]
+            local input, output = first.left, second.left
+            local from, to = recordFields[input.text], recordFields[output.text]
+            if action.writerField
+                or from
+                and from.byteArray
+                and first.op == ""
+                and not input.index
+                and not input.infix
+                and not input.widenByte
+                and #action.args == 2
+                and to
+                and to.array
+            then
+                if not from or action.sliceAt and not from.stringField then
+                    tokens.reject(d.source, input.at, "expected a string field for the slice")
+                end
+                if not to
+                    or not to.array
+                    or to.map
+                    or to.stringField
+                    or to.byteArray
+                    or not action.sliceAt and nametext.head(input.text) ~= nametext.head(output.text)
+                    or second.op ~= ""
+                    or output.index
+                    or output.infix
+                    or output.widenByte
+                then
+                    tokens.reject(d.source, output.at, "expected an Array<i64> field for the writer destination")
+                end
+                action.writerField = true
+                from.borrowed, to.borrowed = true, true
             end
-            if not to or not to.array or to.map or to.stringField or to.byteArray then
-                tokens.reject(d.source, output.at, "expected an Array<i64> field for the slice destination")
-            end
-            from.borrowed, to.borrowed = true, true
+        elseif action and action.writerField then
+            tokens.reject(d.source, t.at, "expected a record with a string field")
         end
         if action and action.unpackThird then
             local receiver = action.args[1].left
@@ -466,7 +491,7 @@ export function bind(
                 and operand.op == ""
                 and field
                 and field.stringField
-                and not action.sliceField
+                and not action.writerField
             then
                 if action.kind ~= "bind"
                     or not action.byteCall and not action.decode
@@ -639,7 +664,7 @@ export function bind(
             then
                 action.recordCall, action.ownedRecordCall = true, owned or nil
                 action.recordPair = j == 2 or nil
-            elseif not action.managedResult and not (action.scanField and j == 1 or action.sliceField and j <= 2) then
+            elseif not action.managedResult and not (action.scanField and j == 1 or action.writerField and j <= 2) then
                 arg.left = resolve(arg.left)
             end
             if arg.op ~= "" then

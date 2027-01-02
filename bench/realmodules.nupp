@@ -567,11 +567,9 @@ export function read(path: string): string
         assert(count == 1)
         return buffers(fields, true, nil)
     elseif path == "compiler.edit.arenafactory" then
-        -- The arena owns both maps. The generic capture uses Map for
-        -- annotations that may borrow a map through its interface.
-        local literals, literalMaps = migrate(text):gsub("literals: Map<", "literals: HashMap<")
-        local fields, recentMaps = literals:gsub("recent: Map<", "recent: HashMap<")
-        assert(literalMaps == 1 and recentMaps == 1)
+        -- The arena owns the hint map and both packed dictionaries.
+        local fields, recentMaps = migrate(text):gsub("recent: Map<", "recent: HashMap<")
+        assert(recentMaps == 1)
         local packed, count = fields:gsub("scratch: Array<i64>", "scratch: Array<u8>")
         assert(count == 1)
         return packed
@@ -583,7 +581,10 @@ export function read(path: string): string
     elseif path == "compiler.edit.tokenlook" then
         -- The seed's string hint avoids repeated substring hashing. Native
         -- code borrows the token bytes and compares the packed key in place.
-        local direct, reads = text:gsub("rows%.(%a+)%[count%]", "rows.%1[count - 1]")
+        local plain, imports = text:gsub("import compiler%.edit%.storage\n", "")
+        local borrowed, views = plain:gsub("storage%.pack%(a%.scratch%)", "a.scratch")
+        assert(imports == 1 and views == 1)
+        local direct, reads = borrowed:gsub("rows%.(%a+)%[count%]", "rows.%1[count - 1]")
         local unhinted, hits = direct:gsub(
             "    local slot = %(assert%(value:byte%(1%)%) %* 31 %+ #value%) & 255\n"
             .. "    local id = a%.recent%[slot%]\n"

@@ -17,3 +17,20 @@ export function intern(text: string, pool: {integer}): integer
 
     return pool[at + 1]
 end
+
+-- The live arena keeps the dictionary itself. Store the length in the
+-- value slot just before the bytes, so the scan trailer reader can use
+-- the same format. Count from the log, past the movable slot table.
+export function save(text: string, pool: {integer}): integer
+    local at, present = textmap.locate(text, pool, 1)
+    if at == nil then
+        return 0
+    end
+    if present == 0 then
+        pool[at + 1] = #text
+    end
+    local capacityAt: integer = 2
+    local base = 4 + pool[capacityAt + 1]
+
+    return at - base + 1
+end

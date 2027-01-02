@@ -6,7 +6,7 @@ export type Arena = {
     text: string,
     scratch: {integer},
     rows: tokenrows.Columns,
-    literals: {[integer]: string},
+    literals: {integer},
     values: {string},
     identifiers: {integer},
     recent: {[integer]: integer},

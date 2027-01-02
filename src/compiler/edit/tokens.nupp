@@ -407,7 +407,7 @@ end
 export function name(c: Cursor): Token
     local a = c.arena
     local id = a.rows.nameIds[c.ordinal]
-    if id == nil or id == 0 then
+    if id == nil or id <= 0 then
         rejectPack(c)
         reject(c.source, c.at, "expected an identifier")
     end

@@ -36,7 +36,7 @@ local function compare(text: string): nil
     local nextRef: integer = 1
     local i: integer = 1
     while true do
-        tokenarena.read(arena, i)
+        local expected, first, decoded, last = tokenarena.read(arena, i)
         local kind = arena.rows.kinds[i]
         if kind >= tokenrows.EOF then
             if kind == tokenrows.EOF then
@@ -53,7 +53,8 @@ local function compare(text: string): nil
         assert(rows[base + 2] == arena.rows.starts[i])
         assert(rows[base + 3] == arena.rows.stops[i])
         if kind == tokenrows.QUOTED then
-            local value = assert(arena.literals[i])
+            local value = assert(decoded)
+            assert(arena.rows.nameIds[i] < 0)
             if not refs[value] then
                 refs[value] = nextRef
                 nextRef += 1 + ((#value + 7) >> 3)
@@ -64,7 +65,6 @@ local function compare(text: string): nil
         end
         if imported then
             local token, at, literal, stop = tokenarena.read(imported, i)
-            local expected, first, decoded, last = tokenarena.read(arena, i)
             assert(token == expected and at == first and stop == last and literal == decoded)
         end
         i += 1

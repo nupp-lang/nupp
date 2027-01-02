@@ -710,7 +710,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             elseif k == flow.SPAN_WRITE or k == flow.SLICE_WRITE then
                 local input, output = b.numbers[cursor], op.y
                 local field = sliceInputs[v]
-                assert((g.byteSpan or field) and not g.waits and leaves[b.names[cursor]] == SPAN_WRITE)
+                assert(not g.waits and leaves[b.names[cursor]] == SPAN_WRITE)
                 if k == flow.SLICE_WRITE then
                     output = b.numbers[cursor]
                     assert(flow.site(b, cursor) > 0)
@@ -720,9 +720,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                         graphinputs.checkStringField(g, field, allocated)
                         graphinputs.checkWordField(g, output, allocated)
                     else
-                        assert(paramsByOwner[1] == 1)
+                        assert(g.byteSpan and paramsByOwner[1] == 1)
                         use(1)
                     end
+                elseif not g.byteSpan then
+                    assert(op.x == -1)
+                    graphinputs.checkWriterFields(g, input, output, allocated)
                 elseif input == 1 then
                     assert(op.x == 1)
                     use(1)
@@ -733,7 +736,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     assert(byteArrays[input] and not paramsByOwner[input] and filled[input] == arrays[input])
                     assert(not immutable[input] or pushed[input])
                 end
-                assert((field or output > 1) and output <= allocated and filled[output] == assert(arrays[output]))
+                assert(
+                    (not g.byteSpan or output > 1) and output <= allocated and filled[output] == assert(arrays[output])
+                )
                 assert((paramsByOwner[output] or growing[output]) and not byteArrays[output])
                 assert(not immutable[output] and not owned[output] and not mapOwners[output])
                 pushed[output], calls = true, true

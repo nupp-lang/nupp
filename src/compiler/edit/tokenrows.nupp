@@ -12,6 +12,7 @@ export type Columns = {
     kinds: {integer},
     starts: {integer},
     stops: {integer},
+    -- Positive name IDs, negative literal references, zero for neither.
     nameIds: {integer}
 }
 
@@ -77,6 +78,8 @@ export function append(rows: Columns, kind: integer, start: integer, stop: integ
     assert(kind >= WORD and kind <= STRING_ERROR and start >= 0 and stop >= start)
     if kind == WORD then
         assert(name > 0)
+    elseif kind == QUOTED then
+        assert(name < 0)
     else
         assert(name == 0)
     end

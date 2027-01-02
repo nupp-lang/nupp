@@ -990,15 +990,17 @@ export function encode(
             return
         elseif ins.kind == flow.SPAN_WRITE or ins.kind == flow.SPAN_WORD_PRODUCER then
             local output = ins.kind == flow.SPAN_WRITE and assert(ins.secondOwner) or assert(ins.thirdOwner)
-            put(arraycode.descriptor(arm, p.arrays[output], borrowed(f, output), arm and 3 or 1))
-            if input == 1 then
+            if input == 1 and f.graph.byteSpan then
                 local length = ins.kind == flow.SPAN_WRITE and step.left or step.right
                 put(moveRegister(arm, register(arm, length), arm and 1 or 6))
                 put(arraycode.descriptor(arm, slot, true, arm and 0 or 7))
             else
                 local growing = f.graph.growing
-                put(arraycode.view(arm, slot, false, growing ~= nil and growing[input] == true))
+                put(arraycode.view(arm, slot, fromArgument, growing ~= nil and growing[input] == true))
             end
+            -- The borrowed view uses rcx as scratch on x64. Install the destination
+            -- last.
+            put(arraycode.descriptor(arm, p.arrays[output], borrowed(f, output), arm and 3 or 1))
             return
         elseif flow.spanProducer(ins.kind) and input ~= 1 then
             if ins.x >= 0 then
