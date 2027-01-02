@@ -98,6 +98,10 @@ export type Declaration = {
     span: boolean?,
     structured: boolean?,
     noraise: boolean?,
+    -- The comparisons of the `@ensures` lines, owed at each return, and
+    -- where the first line is.
+    ensures: {infix.Expression}?,
+    ensuresAt: integer?,
     name: string,
     public: boolean,
     parameters: {string},
@@ -370,22 +374,25 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         -- A contract line is kept as the place its predicate starts. The
         -- predicate is parsed once the parameters it names are known.
         local requiresAt: {integer}, requiresFrom: {integer} = {}, {}
+        local ensuresAt: {integer}, ensuresFrom: {integer} = {}, {}
         while c.text == "@" do
             local look = tokens.lookahead(c)
             tokens.skip(look)
-            if look.text == "ensures" then
-                reject(text, look.at, "@ensures is not supported yet")
-            elseif look.text ~= "requires" then
+            if look.text ~= "requires" and look.text ~= "ensures" then
                 break
             end
             tokens.accept(c, look)
             local key = advance(c)
             expect(c, "(")
-            requiresAt[#requiresAt + 1], requiresFrom[#requiresFrom + 1] = key.at, c.ordinal
+            if key.text == "requires" then
+                requiresAt[#requiresAt + 1], requiresFrom[#requiresFrom + 1] = key.at, c.ordinal
+            else
+                ensuresAt[#ensuresAt + 1], ensuresFrom[#ensuresFrom + 1] = key.at, c.ordinal
+            end
             local depth: integer = 1
             while depth > 0 do
                 if c.text == "" then
-                    reject(text, key.at, "expected ')' to close @requires")
+                    reject(text, key.at, "expected ')' to close @" .. key.text)
                 elseif c.text == "(" then
                     depth += 1
                 elseif c.text == ")" then
@@ -394,11 +401,12 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 tokens.skip(c)
             end
         end
+        local contractAt = requiresAt[1] or ensuresAt[1]
         local noraise, public, constant = tokens.declarationPrefix(c)
-        if #requiresAt > 0 then
+        if contractAt then
             if constant or c.text ~= "function" then
-                reject(text, requiresAt[1], "expected @requires on a function")
-            elseif noraise then
+                reject(text, contractAt, "expected a contract on a function")
+            elseif noraise and #requiresAt > 0 then
                 -- The check at entry can fail. A caller that proves the
                 -- predicate needs the unchecked entry, which does not exist yet.
                 reject(text, requiresAt[1], "@requires on a @noraise function is not supported yet")
@@ -705,6 +713,10 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         end
         local booleanGuards = boolMask ~= 0 and not booleanResult
         local body: {tokens.Statement} = {}
+        local ensures: {infix.Expression}? = nil
+        if #ensuresAt > 0 and seen.result then
+            reject(text, ensuresAt[1], "a parameter named result hides the result in @ensures")
+        end
         local edges = statementrows.new()
         local builder: statements.Builder = {}
         local actions: {Action}, inputs: {string} = {}, {}
@@ -749,23 +761,37 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                     end
                 end
             end
-            if #requiresAt > 0 then
-                reject(text, requiresAt[1], "@requires is not supported on a boolean function yet")
+            if contractAt then
+                reject(text, contractAt, "a contract is not supported on a boolean function yet")
             end
             body = predicates.parse(c, edges, params, boolMask, textInput)
         else
-            if #requiresAt > 0 and (textInput or textResult) then
-                reject(text, requiresAt[1], "@requires is not supported on a string function yet")
+            if contractAt and (textInput or textResult) then
+                reject(text, contractAt, "a contract is not supported on a string function yet")
             end
             if not textInput and not textResult then
-                if #requiresAt > 0 then
+                if contractAt then
                     local resume = c.ordinal
                     for n, from in ipairs(requiresFrom) do
                         tokens.position(c, from)
                         statements.requirement(c, requiresAt[n], actions, builder)
                     end
+                    for n, from in ipairs(ensuresFrom) do
+                        -- Each return owes these comparisons. An `or` would
+                        -- need a branch at every return.
+                        local owed: {Action} = {}
+                        tokens.position(c, from)
+                        statements.requirement(c, ensuresAt[n], owed, {})
+                        if #owed ~= 1 then
+                            reject(text, ensuresAt[n], "`or` in @ensures is not supported yet")
+                        end
+                        ensures = ensures or {}
+                        for _, test in ipairs(owed[1].args) do
+                            ensures[#ensures + 1] = test
+                        end
+                    end
                     tokens.position(c, resume)
-                    requiresAt = {}
+                    contractAt = nil
                 end
                 structured, complete = statements.sequence(c, layouts, inputs, actions, builder, 0, arrayPredicate)
             end
@@ -921,7 +947,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             or arrayResult ~= nil
             or arrayMask ~= 0 and not forwarding
             or wide and (#actions > 0 or suspended)
-        if structured or noraise or #actions > 0 then
+        if structured or noraise or ensures or #actions > 0 then
             for _, s in ipairs(body) do
                 if s.op == "call" then
                     reject(text, s.left.at, "expected a scalar return after local statements")
@@ -970,8 +996,10 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             body = body,
             text = text:sub(first, last),
             source = text,
-            structured = structured or noraise,
+            structured = structured or noraise or ensures ~= nil,
             noraise = noraise,
+            ensures = ensures,
+            ensuresAt = ensures and ensuresAt[1] or nil,
             actions = actions,
             inputs = inputs,
             first = first
