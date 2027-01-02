@@ -192,6 +192,11 @@ export function lower(
         end
 
         local arrayCall = kind == flow.BYTE_CALL or kind == flow.BUFFER_CALL or kind == flow.WORD_VALUE
+        if not kind and leaves and leaves[callee.text] == control.FAILING_UNARY then
+            local failing: {[string]: boolean} = g.failing or {}
+            failing[callee.text] = true
+            g.failing = failing
+        end
 
         return emit(kind or ir.CALL, argument, second or (arrayCall and -1 or 1), callee.text, callee.at)
     end

@@ -343,6 +343,17 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 flags = flags | FAILS
             end
         elseif callee
+            and known[callee.text] == 1
+            and (masks[callee.text] or 0) == 0
+            and effects[callee.text] == FRAMED | FAILS
+            and d.structured
+            and (not wide or d.byteSpan)
+            and (a.kind == "bind" or a.kind == "call")
+            and not d.suspended
+        then
+            -- The call tests the status the callee leaves in the task frame.
+            flags = flags | FAILS
+        elseif callee
             and (
                 known[callee.text] ~= 1
                 or (masks[callee.text] or 0) ~= 0

@@ -889,7 +889,8 @@ export function check(g: graphinputs.Graph, facts: bounds.Facts, signatures: ir.
     local leaves: ir.Signatures = {}
     for at, op in ipairs(b.operations) do
         if op.kind == ir.CALL then
-            leaves[b.names[at]] = 1
+            local failing = g.failing ~= nil and g.failing[b.names[at]] == true
+            leaves[b.names[at]] = failing and control.FAILING_UNARY or 1
         elseif op.kind == flow.WORD_VALUE then
             local tagged = b.operations[at + 1] and b.operations[at + 1].kind == flow.PRESENCE
             leaves[b.names[at]] = tagged and control.OPTIONAL_WORD or control.WORD_VALUE

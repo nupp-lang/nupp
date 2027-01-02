@@ -598,6 +598,100 @@ local function optionals(): nil
     refused(FIND .. "@noraise\n" .. FOUND, "possible failure in @noraise function found")
 end
 
+const HALF = [[
+@requires(x >= 0 and x < 100)
+export function half(x: i64): i64
+    return x + 1
+end
+
+@requires(x >= 0)
+export function bump(x: i64): i64
+    return x + 1
+end
+
+export function framed(x: i64): i64
+    local y = x
+    return y
+end
+]]
+
+const PLAIN = [[
+export function plain(x: i64): i64
+    local y = half(x)
+    return y
+end]]
+
+const GUARDED = [[
+export function guarded(x: i64): i64
+    local t = 0
+    if x >= 0 then
+        if x < 100 then
+            local y = half(x)
+            t = y
+        end
+    end
+    return t
+end]]
+
+-- A plain call to a function of one argument that can fail: the caller
+-- tests the callee's status, and a call that proves the precondition goes
+-- to the copy.
+local function unary(): nil
+    local d = source.parse(PLAIN)[1]
+    local failing: ir.Signatures = {half = control.FAILING_UNARY}
+    local graph = sourcegraph.lower(d, failing)
+    control.verify(graph, failing)
+    assert(assert(graph.failing).half)
+    assert.raises(function()
+        control.verify(graph, {half = 1})
+    end)
+    local leaf = sourcegraph.lower(d, {half = 1})
+    assert(leaf.failing == nil)
+    assert.raises(function()
+        control.verify(leaf, failing)
+    end)
+    local facts = bounds.analyze(graph, 8192)
+    assert(bounds.failure(graph, facts) == call(graph))
+    assert(bounds.failure(graph, facts, {half = true}) == nil)
+    assert(bounds.failure(leaf, bounds.analyze(leaf, 8192)) == nil)
+    assert(assert(bounds.reduce(graph, facts).failing).half)
+    boundscheck.check(graph, facts)
+
+    local why = "possible failure in @noraise function "
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local revision = session.compile(HALF .. PLAIN .. "\n" .. GUARDED, name as any, store.new(), nil, true, 1)
+        assert(assert(revision.effects.half) & session.FAILS ~= 0)
+        assert(assert(revision.effects["half@proved"]) & session.FAILS == 0)
+        assert(assert(revision.effects["bump@proved"]) & session.FAILS ~= 0)
+        assert(assert(revision.effects.plain) & session.FAILS ~= 0)
+        assert(assert(revision.effects.guarded) & session.FAILS == 0)
+        assert(size(assert(revision.proofs.guarded).met) == 1)
+
+        -- The status test costs code: the same caller of a function that
+        -- cannot fail is smaller.
+        local calm = PLAIN:gsub("half%(x%)", "framed(x)")
+        local quiet = session.compile(HALF .. calm, name as any, store.new(), nil, true, 1)
+        assert(assert(quiet.effects.plain) & session.FAILS == 0)
+        assert(#entry(quiet, "plain").code < #entry(revision, "plain").code)
+
+        assert(session.compile(HALF .. "@noraise\n" .. GUARDED, name as any, store.new(), nil, true, 1))
+        -- A proved call to a copy that can still fail is tested too.
+        local bumped = GUARDED:gsub("half%(x%)", "bump(x)")
+        local risky = session.compile(HALF .. bumped, name as any, store.new(), nil, true, 1)
+        assert(assert(risky.effects.guarded) & session.FAILS ~= 0)
+        assert(size(assert(risky.proofs.guarded).met) == 1)
+    end
+    refused(
+        HALF .. "@noraise\n" .. PLAIN,
+        why .. "plain: the call does not prove the @requires of half: argument 1 has no known bound"
+    )
+    local bumped = GUARDED:gsub("half%(x%)", "bump(x)")
+    refused(
+        HALF .. "@noraise\n" .. bumped,
+        why .. "guarded: the call proves the @requires of bump, and bump can fail after its entry tests"
+    )
+end
+
 -- The copy follows its function through edits of another module.
 local function edited(): nil
     local client = "import " .. HELP .. "\n@noraise\n" .. INSIDE:gsub("scaled%(x, y%)", HELP .. ".scaled(x, y)")
@@ -653,5 +747,6 @@ export function run(): nil
     noraise()
     lengths()
     optionals()
+    unary()
     edited()
 end

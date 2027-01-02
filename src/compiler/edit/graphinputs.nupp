@@ -63,6 +63,9 @@ export type Graph = {
     growing: {[integer]: boolean}?,
     slot: integer?,
     callMasks: {[string]: integer}?,
+    -- The one-argument callees that can fail: a plain call to one tests the
+    -- status it leaves in the task frame.
+    failing: {[string]: boolean}?,
     -- Non-escaping one-word results whose constructor stores its input unchanged.
     localRecords: {[integer]: boolean}?,
     safe: {[integer]: boolean}?,

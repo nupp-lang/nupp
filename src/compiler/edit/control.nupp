@@ -31,6 +31,8 @@ export const WORD_VALUE: integer = -69
 export const OPTIONAL_ARRAYS: integer = -70
 -- The caller's view of f(xs: Array<i64>, v: i64): i64?. Its tag is read next.
 export const OPTIONAL_WORD: integer = -71
+-- A function of one i64 that returns an i64 and can fail.
+export const FAILING_UNARY: integer = -72
 -- A function with an i64? parameter. No call passes one yet.
 export const OPTIONAL_INPUT: integer = -72
 export const BYTE_CALL: integer = -3
@@ -926,7 +928,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 staged, calls = 0, true
             elseif k == ir.CALL then
                 use(op.x)
-                assert(op.y == 1 and leaves[b.names[cursor]] == 1, "expected a unary leaf")
+                local failing = g.failing ~= nil and g.failing[b.names[cursor]] == true
+                assert(
+                    op.y == 1 and leaves[b.names[cursor]] == (failing and FAILING_UNARY or 1),
+                    "expected a unary leaf"
+                )
                 calls = true
             elseif k == flow.WORD_TEST or k == flow.SET_TEST then
                 local function input(owner: integer): nil
