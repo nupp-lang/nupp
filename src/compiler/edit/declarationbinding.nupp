@@ -691,6 +691,11 @@ export function bind(
                 bindLocal(action, added)
                 if extra and not miss then
                     bindExtra(extra)
+                    -- A bare `if v then` reads one more hidden name.
+                    local truth = action.truth
+                    if truth then
+                        bindExtra(truth)
+                    end
                 end
                 i += 1
             end

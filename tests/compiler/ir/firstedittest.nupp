@@ -1437,6 +1437,7 @@ M.optionalArrayResults = optionalarrays.results
 M.wordValueCalls = wordvalues.calls
 M.optionalParameters = optionalinputs.parameters
 M.optionalBooleanConditions = optionalflags.conditions
+M.optionalModuleBuild = optionalflags.modules
 M.optionalBooleanResults = optionalflagresults.results
 M.optionalArguments = optionalinputs.arguments
 M.optionalWordCalls = optionalwords.calls
