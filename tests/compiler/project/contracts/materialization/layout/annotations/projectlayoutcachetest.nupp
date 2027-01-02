@@ -69,8 +69,8 @@ function M.layoutTargetsSeparatePersistentComptimeResults(): nil
     local function manifest(target: any): any
         return (
             [=[
-return {include = {"src"}, build = {outDir = "out", entries = {"main"},
-   layoutTarget = %q}}
+return Manifest(edition = 1, include = {"src"}, build = {outDir = "out", entries = {"main"},
+   layoutTarget = %q})
 ]=]
         ):format(target)
     end

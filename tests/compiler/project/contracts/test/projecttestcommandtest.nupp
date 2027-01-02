@@ -82,7 +82,7 @@ function M.completedTestBuildReusesTheArtifactAndChecksItsBytes(): nil
             "package.nupp"
         ] = [[return Manifest(edition = 1, include={"src"}, build={kind="binary", stub="nupp", outDir="out",
             output="out/tests", entries={"main"}, resources={{source="fixture",output="fixture"}}})]],
-        ["src/main.lua"] = "return 17\n",
+        ["src/main.nupp"] = "return 17\n",
         ["fixture"] = "first",
     })
     local modules = loader("nupp.tools.build.modules")
@@ -156,7 +156,7 @@ function M.aCopiedTestBuildIsReusedInItsNewCheckoutAndLeavesTheOldOne(): nil
             "package.nupp"
         ] = [[return Manifest(edition = 1, include={"src"}, build={kind="binary", stub="nupp", outDir="out",
             output="out/tests", entries={"main"}})]],
-        ["src/main.lua"] = "return 17\n",
+        ["src/main.nupp"] = "return 17\n",
     }
     local first, second = tempProject(files), tempProject(files)
     local modules = loader("nupp.tools.build.modules")
@@ -198,7 +198,7 @@ function M.testBuildReuseSurvivesSeparateCliProcessesAndToolCallIds(): nil
             "package.nupp"
         ] = [[return Manifest(edition = 1, include={"src"}, build={kind="binary", stub="nupp", outDir="out",
             output="out/tests", entries={"main"}}, test={argv={"out/tests"}})]],
-        ["src/main.lua"] = "print(\"ok\")\n",
+        ["src/main.nupp"] = "print(\"ok\")\n",
     })
     local nupp = loader("tests.helpers.paths").root .. "/bin/nupp"
 

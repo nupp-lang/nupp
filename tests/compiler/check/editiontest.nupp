@@ -781,7 +781,7 @@ function M.thePackageManifestChoosesTheEdition(): nil
 
     local function codes(manifestExtra: any): any
         local dir = tempProject({
-            ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\")" .. manifestExtra .. "}\n",
+            ["package.nupp"] = "return Manifest(include = {\"src\"}" .. manifestExtra .. ")\n",
             ["src/main.nupp"] = source,
         })
         local found = {}
@@ -795,8 +795,8 @@ function M.thePackageManifestChoosesTheEdition(): nil
         return seen
     end
 
-    assert.eq(codes("")["NUPP2152"], nil, "a package with no edition is edition 1")
-    assert.eq(codes(", edition = 1")["NUPP2152"], nil, "and so is one that names 1")
+    assert.eq(codes("")["NUPP2152"], true, "a package with no edition is the newest one")
+    assert.eq(codes(", edition = 1")["NUPP2152"], nil, "one that names 1 is edition 1")
     assert.eq(codes(", edition = 2")["NUPP2152"], true, "edition 2 refuses number")
 end
 

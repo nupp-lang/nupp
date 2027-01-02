@@ -657,9 +657,7 @@ function M.editionManifestKeyIsValidated(): nil
     local edition = loader("nupp.compiler.edition")
 
     local function load(extra: any): (any, any)
-        local dir = tempProject({
-            ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\")" .. extra .. "}\n"
-        })
+        local dir = tempProject({["package.nupp"] = "return Manifest(include = {\"src\"}" .. extra .. ")\n"})
         local config, err = project.loadManifest(dir)
         remove(dir)
 
@@ -667,8 +665,7 @@ function M.editionManifestKeyIsValidated(): nil
     end
 
     local absent = assert(load(""))
-    testAssert.eq(absent.edition, nil, "an absent key stays absent")
-    testAssert.eq(edition.of(absent), 1, "and means edition 1")
+    testAssert.eq(edition.of(absent), 2, "an absent key means the newest edition")
     for _, value in ipairs({1, 2}) do
         local config = assert(load(", edition = " .. value))
         testAssert.eq(edition.of(config), value, "edition " .. value .. " is accepted")
