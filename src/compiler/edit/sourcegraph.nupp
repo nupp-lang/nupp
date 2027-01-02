@@ -311,6 +311,18 @@ export function lower(
     local function statement(s: Scope, a: statements.Action, top: boolean): nil
         local key, kind = a.key.text, a.kind
         local callee, extra = a.callee, a.unpack
+        -- An array of a 32-bit type is read and written by element only:
+        -- nothing it is handed to knows what it holds.
+        local elements = operandContext.elements
+        if elements and kind ~= "list" then
+            for _, e in ipairs(a.args) do
+                local owner = e.op == "" and not e.left.index and s.arrays[e.left.text] or nil
+                if owner and elements[owner] then
+                    local name = widths.name(assert(elements[owner]))
+                    tokens.reject(d.source, e.left.at, ("an Array<%s> stays in its function for now"):format(name))
+                end
+            end
+        end
         local bytesPair = extra ~= nil
             and callee ~= nil
             and not a.scan
@@ -385,6 +397,11 @@ export function lower(
             arrays[owner] = initial
             if (operands and operands.bytes) or kind == "list" and a.byteArray then
                 byteArrays[owner] = true
+            end
+            if a.element then
+                local elements = operandContext.elements or {}
+                operandContext.elements = elements
+                elements[owner] = assert(widths.named(a.element))
             end
             sourceoperands.arrayOp(operandContext, flow.LIST, owner, -1, -1, at)
             if a.stringResult then
@@ -838,6 +855,10 @@ export function lower(
         if result then
             local name = e and not e.left.index and not e.left.widenByte and statements.arrayName(e)
             local owner = name and s.arrays[name]
+            local held = operandContext.elements
+            if owner and held and held[owner] then
+                tokens.reject(d.source, at, "an array of a 32-bit type stays in its function for now")
+            end
             if result == "bytes" then
                 if not d.pairResult then
                     if not owner or not immutable[owner] or textOwners[owner] or borrowed[owner] or second then

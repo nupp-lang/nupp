@@ -117,6 +117,8 @@ export type Action = {
     arrayViews: integer?,
     byteView: boolean?,
     byteArray: boolean?,
+    -- The element of a local array of a 32-bit type, by name.
+    element: string?,
     immutable: boolean?,
     stringResult: boolean?,
     arrayType: tokens.Token?,
@@ -628,6 +630,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
     local scalar = false
     local width: integer? = nil
     local byteArray: boolean? = nil
+    local element: string? = nil
     local arrayType: tokens.Token? = nil
     local key = operand(c)
     if key.widenByte then
@@ -700,7 +703,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
                 c.optionalCells = known
                 return {kind = "list", key = cells, fields = {}, args = args}
             elseif c.text == "Array" then
-                byteArray = tokens.arrayType(c)
+                byteArray, element = tokens.arrayType(c)
             else
                 arrayType = typesyntax.namedType(c)
             end
@@ -727,6 +730,13 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
                     callee = {text = callee.text .. "." .. name(c).text, at = callee.at}
                 end
                 if take(c, "(") then
+                    if element then
+                        reject(
+                            c.source,
+                            callee.at,
+                            ("an Array<%s> is written as a list for now, not made by a call"):format(element)
+                        )
+                    end
                     producerArguments(c, callee, args, stringResult, immutable)
                     return {
                         kind = "arrayCall",
@@ -881,6 +891,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         methodAt = methodAt,
         assertionMessage = assertionMessage,
         byteArray = byteArray,
+        element = element,
         arrayType = arrayType
     }
     local callable = (kind == "bind" or kind == "write")

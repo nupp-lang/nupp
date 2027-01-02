@@ -52,7 +52,10 @@ export type Context = {
     counts: {[integer]: boolean},
     offsets: {integer},
     -- The typed span parameters, by name.
-    spans: {[string]: HeldSpan}?
+    spans: {[string]: HeldSpan}?,
+    -- The element of each array of a 32-bit type, by owner. Such an
+    -- array holds one word an element, as an Array<i64> does.
+    elements: {[integer]: integer}?
 }
 
 local function emit(
@@ -87,6 +90,20 @@ export function arrayOp(ctx: Context, kind: integer, owner: integer, x: integer,
     end
     if kind == flow.POP and ctx.byteArrays[owner] then
         tokens.reject(ctx.text, at, "pop requires an Array<i64>")
+    end
+    local element = ctx.elements and ctx.elements[owner]
+    if element
+        and kind ~= flow.LIST
+        and kind ~= flow.INIT
+        and kind ~= flow.STORE
+        and kind ~= flow.LOAD
+        and kind ~= flow.LENGTH
+        and kind ~= flow.BOUNDS
+        and kind ~= flow.PUSH
+        and kind ~= flow.POP
+        and kind ~= flow.CLEAR
+    then
+        tokens.reject(ctx.text, at, ("an Array<%s> stays in its function for now"):format(widths.name(element)))
     end
     if ctx.immutable[owner]
         and (kind == flow.INIT or kind == flow.STORE or kind == flow.PUSH or kind == flow.CLEAR)
@@ -590,6 +607,12 @@ local function operand(ctx: Context, origin: integer, s: Scope, t: tokens.Token)
         end
         local owner, index = subscript(ctx, origin, s, t)
         local bytes = ctx.byteArrays[owner] == true or ctx.byteSpan == true and owner == 1
+        local element = ctx.elements and ctx.elements[owner]
+        if element then
+            bounds(ctx, owner, index, bracket)
+            local item = mark(ctx, arrayOp(ctx, flow.LOAD, owner, index, -1, bracket), element)
+            return t.widenByte and convert(ctx, origin, s, widths.I64, item, t.at) or item
+        end
         if t.widenByte and not t.internal and (s.values.i64 ~= nil or s.arrays.i64 ~= nil) then
             tokens.reject(ctx.text, t.at, "i64 conversion is shadowed by a local value")
         end
@@ -933,6 +956,10 @@ export function element(ctx: Context, origin: integer, s: Scope, owner: integer,
     if not ctx.byteArrays[owner] then
         if conversion then
             tokens.reject(ctx.text, conversion, "u8 conversion requires a byte array element")
+        end
+        local kind = ctx.elements and ctx.elements[owner]
+        if kind then
+            return coerce(ctx, origin, s, evaluateTyped(ctx, origin, s, e), kind, e.left.at)
         end
         return evaluate(ctx, origin, s, e)
     end

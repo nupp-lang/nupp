@@ -1,3 +1,6 @@
+import compiler.edit.store
+import compiler.edit.session
+import compiler.edit.floatbits
 import assert
 import bench.realmodules
 import compiler.edit.allocation
@@ -492,5 +495,97 @@ export function calls(): nil
         local revision = assert(workspace.refresh(typed, files))
         assert(#revision.entries[1].code > 0)
         workspace.close(typed)
+    end
+end
+
+-- Local arrays of i32, u32 and f32.
+const SIGNED_ARRAY = [[export function f(x: i32, y: i32): i32
+    local xs: Array<i32> = {x, y, 7}
+    xs:push(math.i32.wrapadd(x, y))
+    xs[2] = xs[0] - xs[1]
+    local i = 0
+    local sum: i32 = 0
+    while i < #xs do
+        sum = math.i32.wrapadd(sum, xs[i])
+        i += 1
+    end
+    return sum
+end]]
+
+const NATURAL_ARRAY = [[export function f(x: u32, y: u32): u32
+    local xs: Array<u32> = {}
+    xs:push(x)
+    xs:push(y)
+    xs:push(4294967295)
+    xs:pop()
+    return xs[0] // xs[1] + xs[#xs - 1] >> 31
+end]]
+
+const REAL_ARRAY = [[export function f(x: f32, y: f32): f32
+    local xs: Array<f32> = {x, 0.5, 2}
+    xs:push(y)
+    xs[1] = xs[1] * xs[3]
+    return xs[0] + xs[1] / xs[2]
+end]]
+
+-- An element keeps its type: an i32 traps and wraps as an i32, a u32
+-- has no sign, and an f32 is its bits.
+export function arrays(): nil
+    check(SIGNED_ARRAY, 3, 4, 3 + 4 - 1 + 7)
+    check(SIGNED_ARRAY, I32_MAX, 1, I32_MAX - 1)
+    check(SIGNED_ARRAY, I32_MIN, 1, 0, "- xs[1]")
+    check(SIGNED_ARRAY, -5, -6, -5 - 6 + 1 - 11)
+    check(NATURAL_ARRAY, U32_MAX, 2, 1)
+    check(NATURAL_ARRAY, 9, 2147483648, 1)
+    check(NATURAL_ARRAY, 9, 0, 0, "// xs[1]")
+    check(REAL_ARRAY, floatbits.encode(1.5), floatbits.encode(3.0), floatbits.encode(1.5 + 1.5 / 2.0))
+    check(REAL_ARRAY, floatbits.encode(-0.25), floatbits.encode(0.0), floatbits.encode(-0.25))
+    local nan = 0.0 / 0.0
+    check(REAL_ARRAY, floatbits.encode(nan), floatbits.encode(1.0), floatbits.encode(nan))
+    -- An index past the end and a pop of nothing stop where they are.
+    check("export function f(x: i32, y: i64): i32\n    local xs: Array<i32> = {x}\n    return xs[y]\nend", 7, 0, 7)
+    check(
+        "export function f(x: i32, y: i64): i32\n    local xs: Array<i32> = {x}\n    return xs[y]\nend",
+        7,
+        1,
+        0,
+        "[y]"
+    )
+    check(
+        "export function f(x: i32, y: i64): i64\n    local xs: Array<i32> = {x}\n    return i64(xs[0]) + y\nend",
+        -7,
+        1,
+        -6
+    )
+end
+
+local function refusedByModule(text: string, message: string): nil
+    local compile: any = session.compile
+    local ok, problem = pcall(compile, text, "arm64", store.new(), nil, true, 1)
+    assert(not ok, "expected a refusal of " .. text)
+    assert(tostring(problem):find(message, 1, true), tostring(problem) .. " lacks " .. message)
+end
+
+export function arrayRefusals(): nil
+    local head = "export function f(x: i32, y: i64): i64\n    local xs: Array<i32> = {x}\n"
+    refusedByModule(head .. "    xs:push(y)\n    return 1\nend", "expected i32, got i64; convert it with i32(...)")
+    refusedByModule(head .. "    xs[0] = 2147483648\n    return 1\nend", "constant 2147483648 does not fit i32")
+    refusedByModule(head .. "    return xs[0] + y\nend", "cannot mix i32 and i64")
+    refusedByModule(head .. "    local ys = xs\n    return 1\nend", "an Array<i32> stays in its function for now")
+    refusedByModule(
+        "export function f(x: f32, y: f32): f32\n    local xs: Array<f32> = {x, y}\n    return xs[0] + 1\nend\nexport function g(xs: Array<f32>, i: i64): i64\n    return i\nend",
+        "an Array<f32> is a local for now, and cannot be a parameter"
+    )
+    refusedByModule(
+        "export function f(x: u32, y: i64): Array<u32>\n    local xs: Array<u32> = {x}\n    return xs\nend",
+        "an Array<u32> is a local for now, and cannot be a result"
+    )
+    -- Both targets take each of the three.
+    for _, text in ipairs({SIGNED_ARRAY, NATURAL_ARRAY, REAL_ARRAY}) do
+        for _, target in ipairs({"arm64", "x86_64"}) do
+            local name: "arm64" | "x86_64" = target == "arm64" and "arm64" or "x86_64"
+            local revision = session.compile(text, name, store.new(), nil, true, 1)
+            assert.eq(#revision.entries, 1)
+        end
     end
 end
