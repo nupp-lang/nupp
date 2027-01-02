@@ -169,7 +169,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     ins.edge = op.y + 1
                 elseif bitwise.contains(k) then
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
-                    if k == bitwise.SHL or k == bitwise.SHR then
+                    if bitwise.shifts(k) then
                         -- Dynamic counts have already passed the graph's range check.
                         local count = facts.literals[op.y]
                         assert(count == nil or count >= 0 and count < 64)
@@ -378,6 +378,7 @@ export function listing(f: Function): string
                     or ins.kind == bitwise.BOR and "or"
                     or ins.kind == bitwise.BXOR and "xor"
                     or ins.kind == bitwise.SHL and "shl"
+                    or ins.kind == bitwise.SAR and "sar"
                     or ins.kind == bitwise.DIV and "div"
                     or ins.kind == bitwise.MOD and "mod"
                     or ins.kind == bitwise.FADD and "fadd"

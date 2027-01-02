@@ -5,7 +5,8 @@ export const BOR: integer = 11
 export const BXOR: integer = 12
 export const SHL: integer = 13
 export const SHR: integer = 14
--- 15 is the arithmetic shift's.
+-- Shifts right and fills with the sign.
+export const SAR: integer = 15
 -- Floor division and its remainder. The machine forms are total: the
 -- graph checks the divisor and the one quotient that overflows before
 -- either runs, so neither has a failure site of its own.
@@ -29,6 +30,7 @@ export const operators: {[string]: integer} = {
     ["~"] = BXOR,
     ["<<"] = SHL,
     [">>"] = SHR,
+    ["~>>"] = SAR,
     ["//"] = DIV,
     ["%"] = MOD,
     -- Only `/` is written in source. The rest are the graph's names.
@@ -43,7 +45,11 @@ export const operators: {[string]: integer} = {
 }
 
 export function contains(kind: integer): boolean
-    return kind >= BAND and kind <= SHR or kind >= DIV and kind <= ITOF
+    return kind >= BAND and kind <= ITOF
+end
+
+export function shifts(kind: integer): boolean
+    return kind >= SHL and kind <= SAR
 end
 
 export function floats(kind: integer): boolean
