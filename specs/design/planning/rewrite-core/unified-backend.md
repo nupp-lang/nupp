@@ -2825,7 +2825,7 @@ the [index operand constructor](../../../../src/compiler/edit/tokenvalue.nupp).
 The capture step translates the seed's table type to a nominal record
 and `integer` to `i64`. The function body stays the same.
 
-The current constructor takes one string and one integer and returns
+The index operand constructor takes one string and one integer and returns
 both in a two-field record. One allocation holds two field words, a
 four-word string descriptor and the UTF-8 bytes. The descriptor borrows
 the trailing bytes. Only the outer record owns memory. The input can
@@ -2866,6 +2866,83 @@ copy and release. It excludes process startup. The harness checked each
 length from 0 through 4,096, overwrote the original buffer, and injected
 allocation and size failures. The pinned compiler reproduced the block
 copy bytes on both targets. These results describe one constructor.
+
+### Constructing a token arena
+
+The [arena constructor](../../../../src/compiler/edit/arenafactory.nupp)
+takes the module text and returns storage for a revision. It calls
+`tokenrows.new()` for the token columns and `names.new()` for the
+interned name pool. The capture step changes the type annotations.
+The body is the one the parser uses.
+
+The [binder](../../../../src/compiler/edit/emptyfields.nupp) checks
+each initializer against its field. A child must be a fresh record
+of the declared nominal type with empty collections and zero scalar
+fields. The array helper must return its sole empty list without
+intervening work. Binding records which constructors supplied these
+facts. Adding a push to the pool constructor invalidates the proof.
+The compiler refuses the unsupported initializer instead of discarding
+its effect.
+
+The [layout](../../../../src/compiler/edit/textlayout.nupp) uses
+word offsets until the allocation succeeds. The root occupies ten
+words. A four-word string descriptor and six empty collection
+descriptors follow. The child starts at word 38 and holds four
+pointers to its own four descriptors. The copied bytes start at
+word 58, or byte 464. The code checks the total size before allocation
+and publishes the completed record only after the copy. Only the root
+owns the allocation.
+
+The verifier checks that the text, collection and child fields do
+not overlap. The terminal also records the layout, so a change that
+moves a descriptor to a scalar slot fails verification even if the
+header size stays the same. The [tests](../../../../tests/compiler/ir/arenafactorycases.nupp)
+also exchange the first two fields, shift the constructor in its file
+and reject a child with the same fields but a different nominal type.
+
+On the M5 Pro MBP, one worker compiled 16 functions from the constructor
+and its imports with sources in memory. Exchanging the text and
+scratch field declarations selected just the arena constructor.
+Undo checked and selected zero functions.
+
+| Target | Body bytes | Constructor bytes | Fresh, ms | Edit, ms | Undo, ms | 10,000 calls, ms |
+|---|---:|---:|---:|---:|---:|---:|
+| ARM64 | 7,116 | 344 | 98.09 | 5.32 | 5.23 | 4.74 |
+| x64 via Rosetta | 8,319 | 378 | 171.60 | 7.74 | 7.12 | 11.06 |
+
+The first three times are single observations. The last column
+includes launch and gives the median of five runs after one warmup.
+Each call copies 64 bytes. The constructor is included in body bytes.
+The [tests](../../../../tests/compiler/ir/arenafactorycases.nupp)
+exercise the portable evaluator. Separate signed probes checked the
+58 header words and eight words of copied text before return.
+
+For a direct comparison a development harness linked the emitted
+constructor and a C implementation built with Apple Clang 21 at
+`-O2`, without LTO. Both use the same allocator, layout and release.
+The Nupp and Clang bodies measured 344 and 344 bytes on ARM64
+and 378 and 373 bytes on x64. The table gives nanoseconds
+per allocation, initialization, copy and release. Each cell is the
+median of 11 batches of 10,000 calls, alternating order after warmup.
+
+| Input bytes | Nupp ARM64 | Clang ARM64 | Nupp Rosetta | Clang Rosetta |
+|---:|---:|---:|---:|---:|
+| 0 | 21.46 | 20.33 | 61.29 | 55.08 |
+| 64 | 24.18 | 23.86 | 63.12 | 60.31 |
+| 1024 | 30.78 | 28.48 | 43.11 | 44.14 |
+| 4096 | 67.40 | 64.19 | 74.53 | 99.47 |
+
+The ARM64 loop clears four words per iteration with a paired vector
+store. The encoder emits up to two more stores for the last zero to
+three words. Probes exercised all four remainders. In a separate
+alternating comparison on 64-byte inputs, this change took the median
+from 35.81 to 23.28 ns and added eight bytes.
+
+Both implementations passed every length from 0 through 4,096, with
+the original buffer overwritten before comparing the copy. The harness
+also checked failure of the allocation and overflow of the header
+addition. These measurements cover construction alone. Filling
+the arena and using its string collections are separate work.
 
 ### Integer map storage
 
