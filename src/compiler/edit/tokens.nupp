@@ -583,7 +583,7 @@ local function scalarOperand(c: Cursor): Token
         if take(c, ".") then
             key ..= "." .. name(c).text
         end
-        return {text = "#" .. key, at = at}
+        return {text = nametext.lengthName(key), at = at}
     end
     local negative = c.text == "-"
     if negative then
@@ -692,11 +692,6 @@ export function takeNarrowing(c: Cursor): Token?
     return keyword
 end
 
---- The token that stands for `old(name)` or `old(#name)` in a postcondition.
-export function oldName(inner: string): string
-    return "old(" .. inner .. ")"
-end
-
 -- `old(x)` in a postcondition is the value of `x` at entry. Only a name or
 -- the length of one for now.
 local function oldOperand(c: Cursor, olds: {Token}): Token
@@ -711,7 +706,7 @@ local function oldOperand(c: Cursor, olds: {Token}): Token
     skip(c)
     olds[#olds + 1] = inner
 
-    return {text = oldName(inner.text), at = at}
+    return {text = nametext.oldName(inner.text), at = at}
 end
 
 export function operand(c: Cursor): Token

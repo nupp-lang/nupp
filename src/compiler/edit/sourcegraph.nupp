@@ -61,7 +61,7 @@ export function lower(
     end
     local g, lengthWord = graphbuilder.start(d)
     local actions, regions = d.actions, d.ranges
-    if d.textSlice then
+    if d.textSlice and not d.textJoin then
         actions, regions = textslice.expand(d.source, actions, d.body[1], regions)
     end
     local b = g.body
@@ -1261,7 +1261,7 @@ export function lower(
     if not emptiness.none(arrayFields) then
         g.arrayFields, g.arrayParams = arrayFields, borrowed
     end
-    if d.textSlice then
+    if d.textSlice and not d.textJoin then
         statement(scope, textslice.output(d.body[1].left.at), true)
     end
     local done = sequence(scope, 1, #actions + 1, true)
@@ -1333,6 +1333,10 @@ export function lower(
         at = ret.left.at
         if d.textField then
             emit(flow.TEXT_RECORD, 2, 1, assert(d.recordResult), ret.left.at, -1)
+            b.numbers[#b.operations] = 1
+            hasForward = true
+        elseif ret.op == "textJoin" then
+            emit(flow.TEXT_JOIN, -1, 1, "..", ret.left.at, -1)
             b.numbers[#b.operations] = 1
             hasForward = true
         elseif ret.op == "slice" then

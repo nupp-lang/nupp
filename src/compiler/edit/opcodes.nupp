@@ -7,6 +7,8 @@ export const MUL: integer = 9
 -- Both operands name immutable string owners. Only the predicate
 -- result is an SSA value.
 export const TEXT_TEST: integer = 51
+-- One checked allocation for the entire string expression.
+export const TEXT_JOIN: integer = 52
 
 export const NEW: integer = 66
 export const LIST: integer = 67

@@ -146,7 +146,7 @@ local function interpret(
     end
     if g.byteSpan then
         local input = assert(arguments)[1]
-        if g.textReader or g.textField then
+        if g.textReader or g.textField or g.textJoin then
             validateBytes(input)
             assert(utf8scan.invalidOffset(storage.pack(input)) == #input, "invalid UTF-8 input")
         end
@@ -400,17 +400,19 @@ local function interpret(
                 fields[3 - field] = values[op.x + 1]
                 out[1], out[2] = fields, table.clone(arrays[owner])
                 return #fields, 0, true, 0
-            elseif k == flow.SPAN_PROVIDER then
+            elseif k == flow.TEXT_JOIN or k == flow.SPAN_PROVIDER then
                 local out = assert(published)
                 local input = arrays[1]
                 validateBytes(input)
                 local ranged = g.digest and g.body.arity == 4
-                if not g.fileRead and not ranged and #input > 0xffffffff then
+                if g.digest and not ranged and #input > 0xffffffff then
                     return 0, 1, false, 0
                 end
                 local text = storage.pack(input)
                 local result: string
-                if g.fileRead then
+                if k == flow.TEXT_JOIN then
+                    result = table.concat(assert(g.textJoin), text)
+                elseif g.fileRead then
                     local loaded = seedfile.provider.read(text)
                     if loaded == nil then
                         return 0, 1, false, 0

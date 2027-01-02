@@ -401,6 +401,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     or k == ir.BRANCH
                     or k == ir.RETURN
                     or k == flow.TEXT_RECORD
+                    or k == flow.TEXT_JOIN
                     or k == flow.SPAN_PROVIDER
                     or k == flow.FORWARD_BYTES
                     or k == flow.FORWARD_UPDATE
@@ -1032,6 +1033,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(b.numbers[cursor] == 1 and b.names[cursor] == g.recordResult)
                 use(1)
                 use(2)
+                calls = true
+            elseif k == flow.TEXT_JOIN then
+                assert(g.textJoin and allocated == 1 and op.x == -1 and op.y == 1 and v == -1)
+                assert(b.numbers[cursor] == 1 and b.names[cursor] == ".." and flow.site(b, cursor) > 0)
+                use(1)
                 calls = true
             elseif k == flow.SPAN_PROVIDER then
                 assert((g.digest or g.fileRead) and allocated == 1 and op.x == -1 and op.y == 1 and v == -1)

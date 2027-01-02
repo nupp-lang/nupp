@@ -1,0 +1,97 @@
+import assert
+import compiler.edit.callabi
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.sourcegraph
+import compiler.edit.session
+import compiler.edit.textjoin
+import compiler.edit.workspace
+
+const SETTINGS = [[export const MARK: string = "é"]]
+const CHANGED = [[export const MARK: string = "π"]]
+const APP = [[import settings
+const RIGHT: string = "]"
+export function wrap(text: string): string
+    return "old(" .. text .. ")"
+end
+export function pair(text: string): string
+    return text .. "/" .. text
+end
+export function marked(text: string): string
+    return settings.MARK .. "\0[" .. text .. text .. RIGHT
+end]]
+
+-- Each gap between decoded literal runs inserts one copy of the input.
+local function check(work: workspace.Workspace, index: integer, runs: {string}, input: string, expected: string): nil
+    local d = assert(work.units.app).declarations[index]
+    assert(d.textSlice and d.structured and callabi.classify(d) == control.TEXT_UNARY)
+    local graph = sourcegraph.lower(d)
+    control.verify(graph, {})
+    assert(graph.body.operations[2].kind == flow.TEXT_JOIN and graph.resultOwner == nil)
+    local parts = assert(graph.textJoin)
+    assert(#parts == #runs)
+    for i, run in ipairs(runs) do
+        assert(parts[i] == run, d.name)
+    end
+    local result, site = evaluator.evaluateSlice(graph, input, 0, 0)
+    assert(site == 0 and result == expected, d.name)
+end
+
+export function adoption(): nil
+    local work = workspace.open("app", "arm64", 1)
+    local initial = assert(workspace.refresh(work, {app = APP, settings = SETTINGS}))
+    local operatorAt = assert(APP:find("..", 1, true))
+    local site = operatorAt - assert(work.units.app).declarations[1].first + 1
+    local failure = session.failure(initial, "app.wrap", site)
+    assert(failure:find("string concatenation failed in app.wrap", 1, true))
+    check(work, 1, {"old(", ")"}, "name", "old(name)")
+    check(work, 1, {"old(", ")"}, "", "old()")
+    check(work, 2, {"", "/", ""}, "a\0🌍", "a\0🌍/a\0🌍")
+    check(work, 2, {"", "/", ""}, "", "/")
+    check(work, 3, {"é\0[", "", "]"}, "x", "é\0[xx]")
+
+    -- A same-width change must invalidate only the function that copies it.
+    local edited = assert(workspace.edit(work, "settings", CHANGED))
+    assert(#edited.selected == 1 and edited.selected[1] == "app.marked")
+    assert(edited.entries[3].key ~= initial.entries[3].key and edited.entries[3].code ~= initial.entries[3].code)
+    check(work, 3, {"π\0[", "", "]"}, "é", "π\0[éé]")
+    local undo = assert(workspace.edit(work, "settings", SETTINGS))
+    assert(#undo.selected == 0)
+    for i, entry in ipairs(undo.entries) do
+        assert(entry.key == initial.entries[i].key and entry.code == initial.entries[i].code)
+    end
+    check(work, 3, {"é\0[", "", "]"}, "", "é\0[]")
+
+    for _, expression in ipairs({
+        "text .. missing",
+        "text .. settings.MISSING",
+        "text .. 1",
+        "text .. nil",
+        "text .. #text",
+        "text .. text(text)",
+        "text ..",
+        "text . . text",
+        string.rep("text .. ", textjoin.MAX_INPUTS) .. "text",
+        [[text .. "]] .. string.rep("a", textjoin.MAX_LITERAL_BYTES + 1) .. [["]],
+        [[text .. "\xff"]]
+    }) do
+        local bad = APP .. "\nexport function bad(text: string): string return " .. expression .. " end"
+        assert.raises(function()
+            workspace.edit(work, "app", bad)
+        end)
+        assert(work.current == undo and work.files.app == APP)
+    end
+    for _, signature in ipairs({"(text: i64): string", "(text: string): i64", "(text: string): boolean"}) do
+        local bad = "export function bad" .. signature .. [[ return "old(" .. text .. ")" end]]
+        assert.raises(function()
+            workspace.edit(work, "app", bad)
+        end)
+        assert(work.current == undo)
+    end
+    assert.raises(function()
+        workspace.edit(work, "settings", "export const MARK: i64 = 7")
+    end)
+    assert(work.current == undo and work.files.settings == SETTINGS)
+    workspace.close(work)
+end

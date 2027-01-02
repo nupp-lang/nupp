@@ -11,6 +11,8 @@ import compiler.edit.rows
 import compiler.edit.source
 import compiler.edit.tokens
 import compiler.edit.emptiness
+import compiler.edit.textjoin
+import compiler.edit.utf8scan
 
 local type FieldView = {
     parent: integer,
@@ -26,6 +28,7 @@ export type Graph = {
     digest: boolean?,
     fileRead: boolean?,
     textSlice: boolean?,
+    textJoin: {string}?,
     textReader: boolean?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
@@ -254,6 +257,23 @@ export function results(
             (owner ~= resultOwner or g.arrayResult == "bytes") and arrays[owner] == 0,
             "bytes cannot escape as a mutable array"
         )
+    end
+    if g.textJoin then
+        assert(g.textSlice and not g.textReader and not g.textField and not g.digest and not g.fileRead)
+        assert(g.byteSpan and not g.byteMask and not suspended and not g.span and not g.recordWidths)
+        assert(not g.recordResult and not g.recordSize and not g.managedResult)
+        assert(b.arity == 2 and #b.blocks == 1 and #b.operations == 2 and #b.types == 2)
+        assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.TEXT_JOIN)
+        assert(g.arrayResult == "bytes" and not resultOwner and not g.aliasResult and not g.optionalResult)
+        assert(not g.pairResult and not g.boolResult and boolMask == 0)
+        assert(#arrays == 1 and paramsByOwner[1] == 1 and not growing[1])
+        local parts, remaining = g.textJoin, textjoin.MAX_LITERAL_BYTES
+        assert(#parts >= 2 and #parts <= textjoin.MAX_INPUTS + 1)
+        for _, part in ipairs(parts) do
+            remaining -= #part
+            assert(remaining >= 0 and utf8scan.invalidOffset(part) == #part)
+        end
+        return false
     end
     if g.textField then
         assert(g.textField == 1 or g.textField == 2)
