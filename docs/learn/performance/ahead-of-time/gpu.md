@@ -123,8 +123,9 @@ Integer results are the same on the CPU and the device, bit for bit.
 an add, and its math functions have error bounds.
 
 The math functions are `abs`, `floor`, `ceil`, `fract`, `sqrt`,
-`inversesqrt`, `sin`, `cos`, `tan`, `exp`, `log`, `min`, `max`, `atan2`,
-`pow`, `step`, `clamp`, `mix` and `smoothstep` on an `f32` or a vector,
+`inversesqrt`, `sin`, `cos`, `tan`, `exp`, `log`, `min`, `max`, `atan`
+with one value or with `y` and `x`, `step`, `clamp`, `mix` and
+`smoothstep` on an `f32` or a vector, with `x ^ y` for a power,
 and `length`, `normalize`, `dot`, `cross`, `distance` and `reflect` on
 vectors. A vector has `+`, `-`, `*` and
 `/` by lane, with another vector or an `f32`, and `==` and `~=` as a
