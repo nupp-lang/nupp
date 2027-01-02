@@ -12,6 +12,7 @@ import compiler.gpu.evaluate
 import compiler.gpu.lane
 import compiler.gpu.wgsl
 import tests.compiler.ir.gpusourcecases
+import tests.helpers.paths
 
 local M = {}
 
@@ -545,6 +546,20 @@ function M.aKernelReadsAndWritesASpanOfStructs(): nil
     })
     assert.eq(table.concat(assert(out.a), " "), table.concat({3.0, 2.5}, " "))
     assert.eq(table.concat(assert(out.b), " "), "3 4")
+end
+
+-- The user document shows these cases and no kernel of its own, so what
+-- it shows is what the tests above compile.
+function M.theUserDocumentShowsCompiledCases(): nil
+    local file = assert(io.open(paths.root .. "/docs/learn/performance/ahead-of-time/gpu.md", "rb"))
+    local text = file:read("a"):gsub("\r\n", "\n")
+    file:close()
+    for _, case in ipairs({gpusourcecases.BRIGHTEN, gpusourcecases.ROOTS, gpusourcecases.STEP, gpusourcecases.QUAD}) do
+        has(text, "```nupp:fragment\n" .. case:gsub("^\n", "") .. "```\n")
+    end
+    local _, shown = text:gsub("```nupp:fragment\n", "")
+    -- Those four and the calling side.
+    assert.eq(shown, 5)
 end
 
 function M.aModuleKeepsItsKernelsApart(): nil
