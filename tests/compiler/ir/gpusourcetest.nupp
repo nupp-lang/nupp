@@ -382,6 +382,73 @@ function M.aShaderFunctionReturnsEarlyAndPicksLanes(): nil
     refused(body("    return f32x4(input.at.xyzwx)"), "f32x4 has lanes x to w, up to four at a time", "xyzwx")
 end
 
+function M.aShaderFunctionHoldsAStructAndWritesALane(): nil
+    local text = "local struct Vertex\n    @location(2) position: f32x3\n    @builtin(vertex_index) index: u32\n    tone: f32\nend\n"
+        .. "local struct Out\n    @position clip: f32x4\n    @location(4) tone: f32\n    shade: f32x3\nend\n"
+        .. "@vertex\nfunction place(input: Vertex, turn: f32x4x4): Out\n"
+        .. "    local out: Out = Out(clip = turn * f32x4(input.position, 1.0), tone = input.tone, shade = turn[3].xyz)\n"
+        .. "    if input.index > 1 then\n        out.tone = out.tone * 2\n        out.clip.y = turn[1].y + out.clip.w\n    end\n"
+        .. "    out.shade.z = f32(input.index)\n"
+        .. "    local axis = turn[0]\n    axis.w = 9.0\n"
+        .. "    out.clip = out.clip + axis\n"
+        .. "    return out\nend\n"
+    local k = kernelsource.parseAll(text)[1].lane
+    local shader = wgsl.emit(k).text
+    has(
+        shader,
+        "  @location(2) position: vec3<f32>,\n  @builtin(vertex_index) index: u32,\n  @location(3) tone: f32,\n"
+    )
+    has(shader, "  @builtin(position) clip: vec4<f32>,\n  @location(4) tone: f32,\n  @location(5) shade: vec3<f32>,\n")
+    has(shader, " = v3[3];\n")
+    -- Scale by 2, then move by (1, 2, 3), column-major.
+    local turn: {number} = {2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 1, 2, 3, 1}
+
+    local function run(index: integer): string
+        local out = evaluate.shade(k, {{1, 1, 1}, {index}, {0.5}}, {
+            integers = {},
+            floats = {[1] = turn},
+            scalars = {},
+            reals = {}
+        })
+
+        return table.concat(out[1], " ") .. " | " .. table.concat(out[2], " ") .. " | " .. table.concat(out[3], " ")
+    end
+
+    -- clip = (3, 4, 5, 1) + (2, 0, 0, 9)
+    assert.eq(run(0), table.concat({5.0, 4.0, 5.0, 10.0}, " ") .. " | 0.5 | " .. table.concat({1.0, 2.0, 0.0}, " "))
+    -- clip.y = 2 + 1 first.
+    assert.eq(run(2), table.concat({5.0, 3.0, 5.0, 10.0}, " ") .. " | 1.0 | " .. table.concat({1.0, 2.0, 2.0}, " "))
+
+    local function body(lines: string): string
+        return "local struct Out\n    @position clip: f32x4\n    uv: f32x2\nend\n@vertex\nfunction f(input: Out, m: f32x4x4): Out\n"
+            .. lines
+            .. "\nend\n"
+    end
+
+    refused(
+        body("    return Out(clip = m[4], uv = input.uv)"),
+        "a matrix column is read by a number from 0 to 3",
+        "[4]"
+    )
+    refused(body("    local out = Out(clip = m[0])\n    return out"), "the result has no value for uv", "Out(clip")
+    refused(
+        body("    local out = Out(clip = m[0], uv = input.uv)\n    out.uv.z = 1.0\n    return out"),
+        "one lane of f32x2 is written at a time",
+        "z = 1.0"
+    )
+    refused(
+        body("    local out = Out(clip = m[0], uv = input.uv)\n    out.st = 1.0\n    return out"),
+        "out has no field st here",
+        "st = 1.0"
+    )
+    refused(
+        "local struct Out\n    @position clip: f32x4\n    @location(1) a: f32\n    @location(1) b: f32\nend\n"
+        .. "@vertex\nfunction f(input: Out): Out\n    return Out(clip = input.clip, a = 1.0, b = 2.0)\nend\n",
+        "two fields share location 1",
+        "f(input"
+    )
+end
+
 function M.aModuleKeepsItsKernelsApart(): nil
     local unit = source.parseModule(
         gpusourcecases.BRIGHTEN
