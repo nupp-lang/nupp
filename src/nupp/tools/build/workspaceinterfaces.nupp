@@ -318,7 +318,7 @@ export function bindings(localBindings: {[string]: any}, producers: {[string]: I
     local result: {[string]: any} = {}
     local paths: {[string]: string} = {}
     local handled: {[string]: boolean} = {}
-    local windows = loading.library.config:sub(1, 1) == "\\"
+    local windows = loading.library().config:sub(1, 1) == "\\"
 
     local function add(bindings: {[string]: any}, root: string?): nil
         for name, binding in pairs(bindings) do

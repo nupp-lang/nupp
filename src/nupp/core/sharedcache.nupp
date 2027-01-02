@@ -29,7 +29,7 @@ end
 
 -- The VM sets package.config from its build target; OS is the backstop.
 -- Windows' shell is cmd, so the store asks the shell nothing there.
-local windows = loading.library.config:sub(1, 1) == "\\" or os.getenv("OS") == "Windows_NT"
+local windows = loading.library().config:sub(1, 1) == "\\" or os.getenv("OS") == "Windows_NT"
 
 local made: {[string]: boolean} = {}
 

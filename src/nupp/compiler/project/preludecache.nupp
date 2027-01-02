@@ -242,7 +242,7 @@ const _DYNAMIC_REQUIRES = "@requires-dynamically nothing"
 local function ownedByModules(): {[any]: {string}}
     local owned: {[any]: {string}} = {}
     local moduleNames: {string} = {}
-    for name in pairs(loading.library.loaded) do
+    for name in pairs(loading.library().loaded) do
         if type(name) == "string" and name:match("^nupp%.") then
             moduleNames[#moduleNames + 1] = name
         end
@@ -267,7 +267,7 @@ local function ownedByModules(): {[any]: {string}}
     end
 
     for _, moduleName in ipairs(moduleNames) do
-        claim(loading.library.loaded[moduleName], moduleName, "", 0)
+        claim(loading.library().loaded[moduleName], moduleName, "", 0)
     end
 
     return owned
@@ -278,7 +278,7 @@ local function resolveOwned(entry: any): any
     if type(entry) ~= "table" or type(entry[1]) ~= "string" or type(entry[2]) ~= "string" then
         return nil
     end
-    local loaded = loading.library.loaded[entry[1] as string]
+    local loaded = loading.library().loaded[entry[1] as string]
     if loaded == nil then
         local ok, required = pcall(loading.program, entry[1] as string)
         if not ok then

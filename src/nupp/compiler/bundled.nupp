@@ -219,7 +219,7 @@ end
 --- @return the source, or nil when this compiler carries no file by that name
 export function source(relative: string): string?
     if embedded == nil then
-        local preloaded = loading.library.preload["nupp.embedded"]
+        local preloaded = loading.library().preload["nupp.embedded"]
         embedded = preloaded and preloaded() or false
     end
     if embedded then

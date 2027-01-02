@@ -13,7 +13,7 @@ const SIGNAL_MASK = 0x7f
 const FAILED = 1
 
 -- Windows starts a command with a shell that has no `pwd`.
-const WINDOWS = loading.library.config:sub(1, 1) == "\\"
+const WINDOWS = loading.library().config:sub(1, 1) == "\\"
 
 local function quote(value: string): string
     return "'" .. value:gsub("'", "'\\''") .. "'"

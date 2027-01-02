@@ -23,7 +23,7 @@ local function numberCalls(): nil
         calls[name] = tonumber(number) as integer as uint64
     end
     file:close()
-    local loaded: any = loading.library.loaded
+    local loaded: any = loading.library().loaded
     loaded["nupp.runtime.core.librarycalls"] = calls
 end
 
@@ -864,7 +864,7 @@ end
 
 -- Windows starts a command with a shell of its own, so there the text goes to sh in a
 -- file.
-const WINDOWS = loading.library.config:sub(1, 1) == "\\"
+const WINDOWS = loading.library().config:sub(1, 1) == "\\"
 local COMMAND: any = WINDOWS and os.tmpname():gsub("\\", "/") or nil
 
 local function shell(command: any): ...any

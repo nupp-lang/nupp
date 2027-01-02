@@ -127,7 +127,7 @@ end
 
 -- Windows starts a command with a shell of its own, so there the text goes to sh in a
 -- file.
-const WINDOWS = loading.library.config:sub(1, 1) == "\\"
+const WINDOWS = loading.library().config:sub(1, 1) == "\\"
 const COMMAND = WINDOWS and os.tmpname():gsub("\\", "/") or ""
 
 -- What `command` prints, with its standard error, and its exit status.

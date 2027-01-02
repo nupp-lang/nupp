@@ -64,7 +64,7 @@ export function default(): string
     if chosen == nil then
         local path = os.getenv("PATH") or ""
         local pathext = os.getenv("PATHEXT") or DEFAULT_PATHEXT
-        local windows = loading.library.config:sub(1, 1) == "\\"
+        local windows = loading.library().config:sub(1, 1) == "\\"
         chosen = choose(windows, function(name: string): boolean
             return onWindowsPath(name, path, pathext, isFile)
         end)

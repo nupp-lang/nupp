@@ -55,4 +55,6 @@ end
 --- The program's module registry: what is loaded by name (`loaded`), what stands in
 --- for a module before it loads (`preload`), and the host's path settings (`config`,
 --- `path`). It is the table the runtime keeps for the program, not a copy.
-export const library: any = package
+export function library(): any
+    return package
+end

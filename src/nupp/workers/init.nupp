@@ -51,8 +51,8 @@ const _LOADED_REQUIRES = [[
 local provider: contracts.Provider = workersprovider.provider ?? do
     if target.host == "native" then
         assert(
-            loading.library.preload["nupp.workers.native"] ~= nil
-            or loading.library.loaded["nupp.workers.native"] ~= nil,
+            loading.library().preload["nupp.workers.native"] ~= nil
+            or loading.library().loaded["nupp.workers.native"] ~= nil,
             "nupp.workers: no worker provider is available"
         )
         yield loading.image("nupp.runtime.provider.workers") as contracts.Provider

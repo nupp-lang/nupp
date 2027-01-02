@@ -72,7 +72,7 @@ end
 
 --- Returns the runner's host calls keyed by the C names it uses.
 export function calls(): {[string]: any}
-    if loading.library.config:sub(1, 1) == "\\" then
+    if loading.library().config:sub(1, 1) == "\\" then
         return windowsCalls()
     end
 

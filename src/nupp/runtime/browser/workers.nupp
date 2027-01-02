@@ -77,7 +77,7 @@ workers.describesendable = describeSendable
 local scannedAddresses: {[any]: {string}} = metatable.weak("k") as {[any]: {string}}
 
 local function callableAddress(fn: any): (string?, string?)
-    return support.callableAddress(fn, sendableDescriptors, scannedAddresses, loading.library.loaded)
+    return support.callableAddress(fn, sendableDescriptors, scannedAddresses, loading.library().loaded)
 end
 
 --- The runtime state of a child computation.

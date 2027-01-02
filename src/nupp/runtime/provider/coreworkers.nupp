@@ -261,7 +261,7 @@ local function address(fn: any): (string?, string?, support.Packed, any)
     if type(fn) ~= "function" then
         return nil, nil, support.pack(), nil
     end
-    local moduleName, member = support.callableAddress(fn, {}, scanned, loading.library.loaded)
+    local moduleName, member = support.callableAddress(fn, {}, scanned, loading.library().loaded)
 
     return moduleName, member, support.pack(), nil
 end

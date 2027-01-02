@@ -18,7 +18,7 @@ import nupp.runtime.provider.wgpumemory
 import nupp.vm.storagebinding
 import nupp.internal.loading
 
-const WINDOWS = loading.library.config:sub(1, 1) == "\\"
+const WINDOWS = loading.library().config:sub(1, 1) == "\\"
 
 cdef function dlopen(path: voidptr?, mode: int32): voidptr?
 cdef function dlsym(borrows library: voidptr?, name: string): voidptr?

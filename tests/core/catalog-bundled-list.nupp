@@ -16,7 +16,7 @@ local function check(ok: boolean): nil
     bit = bit << 1
 end
 
-loading.library.preload["nupp.embedded"] = function(): any
+loading.library().preload["nupp.embedded"] = function(): any
     return nil
 end
 local listed, found = pcall(bundledlist.list, "/prelude")

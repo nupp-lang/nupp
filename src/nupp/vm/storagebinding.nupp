@@ -2,7 +2,7 @@
 import nupp.runtime.contracts.{CstorageProvider}
 import nupp.internal.loading
 
-local binding: any = loading.library.loaded["nupp.runtime.provider.nativestorage"]
+local binding: any = loading.library().loaded["nupp.runtime.provider.nativestorage"]
 assert(type(binding) == "table", "the frozen VM storage provider is unavailable")
 
 -- Canonical contract keys retain the existing frozen operation handles.

@@ -2,7 +2,7 @@
 import nupp.runtime.contracts.{SystemProvider}
 import nupp.internal.loading
 
-local binding: any = loading.library.loaded["nupp.runtime.provider.nativesystem"]
+local binding: any = loading.library().loaded["nupp.runtime.provider.nativesystem"]
 assert(type(binding) == "table", "the frozen VM nativesystem provider is unavailable")
 
 if binding.pointerbits == nil then

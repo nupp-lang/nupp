@@ -9,7 +9,7 @@ import nupp.vm.files
 import nupp.internal.loading
 
 export function sep(): string
-    return loading.library.config:sub(1, 1)
+    return loading.library().config:sub(1, 1)
 end
 
 export function cwd(): (string?, string?)

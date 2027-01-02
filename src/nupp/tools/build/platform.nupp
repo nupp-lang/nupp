@@ -51,7 +51,7 @@ end
 export function hostSystem(): string
     local key = targetlayout.hostKey()
     if key == nil then
-        return loading.library.config:sub(1, 1) == "\\" and "windows" or "linux"
+        return loading.library().config:sub(1, 1) == "\\" and "windows" or "linux"
     end
     if key:find("darwin", 1, true) then
         return "darwin"

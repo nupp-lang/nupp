@@ -46,7 +46,7 @@ handed.load = sourceLoader.functions.require
 handed.raw = legacymetatables
 handed.chunk = loading.chunk
 handed.file = loading.file
-handed.library = loading.library
+handed.library = loading.library()
 
 const HOOKS: {[string]: boolean} = {beforeAll = true, afterAll = true, beforeEach = true, afterEach = true}
 

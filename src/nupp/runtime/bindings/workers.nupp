@@ -9,8 +9,8 @@ const _DYNAMIC_REQUIRES_2 = "@requires-dynamically nupp.runtime.browser.workers"
 
 export const provider: contracts.Provider? = do
     if target.host == "native" then
-        if loading.library.preload["nupp.workers.native"] ~= nil
-            or loading.library.loaded["nupp.workers.native"] ~= nil
+        if loading.library().preload["nupp.workers.native"] ~= nil
+            or loading.library().loaded["nupp.workers.native"] ~= nil
         then
             yield optional.load("nupp.runtime.provider.workers")
         end

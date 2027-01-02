@@ -145,7 +145,7 @@ export function open(
     for item in environment:gmatch("([^%z]+)") do
         if not item:match("^NUPP_BUILTIN_FIXTURE=") then
             local name, cwd = item:match("^(PWD)=(.+)$")
-            if name == nil and loading.library.config:sub(1, 1) == "\\" then
+            if name == nil and loading.library().config:sub(1, 1) == "\\" then
                 -- MSYS also exports the current directory for each drive.
                 name, cwd = item:match("^([!=]%a:)=(.+)$")
             end

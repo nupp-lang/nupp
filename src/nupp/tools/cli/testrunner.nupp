@@ -53,7 +53,7 @@ export function run(args: {string}): integer
     rawset(_G, "__NUPP_TEST_RUNNER_COMMAND", workerCommand(program))
 
     -- A suite that requires the assertion module reaches this instance.
-    loading.library.loaded["assert"] = assert
+    loading.library().loaded["assert"] = assert
 
     local status = runner.run(TESTS, args)
     -- The run is over whatever its cases left waiting or registered.

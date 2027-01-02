@@ -47,7 +47,7 @@ export function poll(_: any, child: any): types.Exit?
     local code, killed, signal = process.poll(child)
     if code ~= nil then
         -- The frozen Unix host encodes a signal as 128 plus its number.
-        if signal == nil and killed and loading.library.config:sub(1, 1) ~= "\\" and code >= SIGNAL_BASE then
+        if signal == nil and killed and loading.library().config:sub(1, 1) ~= "\\" and code >= SIGNAL_BASE then
             signal = code - SIGNAL_BASE
         end
         return {exitcode = code, killed = killed, timedout = false, signal = signal}

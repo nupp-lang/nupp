@@ -32,9 +32,9 @@ do
     local tasks: any = load("coroutine")
     check(tasks == coroutine)
     check(
-        loading.library.loaded.coroutine == coroutine
-        and loading.library.loaded.math == math
-        and loading.library.loaded.string == string
+        loading.library().loaded.coroutine == coroutine
+        and loading.library().loaded.math == math
+        and loading.library().loaded.string == string
     )
 end
 

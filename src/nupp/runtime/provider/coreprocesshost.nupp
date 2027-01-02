@@ -52,7 +52,7 @@ const MODES: {
 -- COMMAND` (io.internal.process): cmd parses COMMAND itself, so it crosses
 -- verbatim rather than quoted as one argument (processes.shellCommand).
 local function windowsShell(args: {string}): boolean
-    return loading.library.config:sub(1, 1) == "\\"
+    return loading.library().config:sub(1, 1) == "\\"
         and #args == 5
         and args[2]:lower() == "/d"
         and args[3]:lower() == "/s"

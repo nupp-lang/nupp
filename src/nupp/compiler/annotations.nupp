@@ -11,7 +11,7 @@ import nupp.internal.loading
 
 local function sameSource(left, right)
     if type(left) == "string" and type(right) == "string" then
-        local windows = loading.library.config:sub(1, 1) == "\\"
+        local windows = loading.library().config:sub(1, 1) == "\\"
         return pathtext.normalize(left, windows) == pathtext.normalize(right, windows)
     end
 

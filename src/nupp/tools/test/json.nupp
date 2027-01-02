@@ -144,7 +144,7 @@ end
 --- Makes `require("testjson")` answer the codec under the names suites use.
 export function preload(): nil
     local library: any = values
-    loading.library.preload.testjson = loading.library.preload.testjson or function(): any
+    loading.library().preload.testjson = loading.library().preload.testjson or function(): any
         return {
             NULL = library.NULL,
             EMPTY_ARRAY = library.EMPTY_ARRAY,

@@ -21,7 +21,7 @@ local function rootDirectory(): string?
     if configured ~= nil and configured ~= "" then
         return configured
     end
-    if loading.library.config:sub(1, 1) ~= "\\" then
+    if loading.library().config:sub(1, 1) ~= "\\" then
         return "/tmp"
     end
     local template = nupptemporarytemplate()
