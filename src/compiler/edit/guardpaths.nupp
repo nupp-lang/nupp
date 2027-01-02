@@ -50,12 +50,19 @@ export function grouped(c: tokens.Cursor): boolean
     end
     local peek = tokens.lookahead(c)
     local depth: integer = 0
+    local branches: integer = 0
     repeat
         if peek.text == "(" then
             depth += 1
         elseif peek.text == ")" then
             depth -= 1
-        elseif peek.text == "" or peek.text == "then" or peek.text == "do" or peek.text == "end" then
+        elseif peek.text == "if" then
+            branches += 1
+        elseif peek.text == "end" and branches > 0 then
+            branches -= 1
+        elseif peek.text == ""
+            or branches == 0 and (peek.text == "then" or peek.text == "do" or peek.text == "end")
+        then
             tokens.reject(c.source, peek.at, "expected ')'")
         end
         tokens.skip(peek)
@@ -68,7 +75,8 @@ local type Input = {
     cursor: tokens.Cursor,
     edges: Paths,
     limit: integer,
-    read: function(integer): nil
+    read: function(integer): nil,
+    structured: (function(): boolean)?
 }
 
 local function expression(input: Input, minimum: integer, depth: integer, started: boolean): nil
@@ -87,11 +95,12 @@ local function expression(input: Input, minimum: integer, depth: integer, starte
         end
         first += 1
         local negate = negations(c)
+        local structured = input.structured
         if grouped(c) then
             tokens.skip(c)
             expression(input, 1, depth + 1, false)
             tokens.expect(c, ")")
-        else
+        elseif not structured or not structured() then
             input.read(negate)
             append(paths)
         end
@@ -100,6 +109,7 @@ local function expression(input: Input, minimum: integer, depth: integer, starte
         end
     end
     while true do
+        tokens.rejectTernary(c)
         local op = c.text
         local precedence = op == "and" and 2 or op == "or" and 1 or 0
         if precedence < minimum then
@@ -123,7 +133,8 @@ export function parse(
     paths: Paths,
     limit: integer,
     started: boolean,
-    read: function(integer): nil
+    read: function(integer): nil,
+    structured: (function(): boolean)?
 ): nil
-    expression({cursor = c, edges = paths, limit = limit, read = read}, 1, 0, started)
+    expression({cursor = c, edges = paths, limit = limit, read = read, structured = structured}, 1, 0, started)
 end

@@ -32,10 +32,15 @@ export type Term = {
     bracket: integer?,
     index: Index?
 }
+export type GuardEdges = {
+    yes: {integer},
+    no: {integer}
+}
 export record Syntax
     words: {string}
     nodes: postorder.Nodes
     operands: {[integer]: Term}
+    guards: {[integer]: GuardEdges}?
 end
 export record Range
     syntax: Syntax
@@ -75,6 +80,9 @@ end
 export function rewind(syntax: Syntax, count: integer): nil
     for i = #syntax.nodes.tokens, count + 1, -1 do
         syntax.operands[i] = nil
+        if syntax.guards then
+            syntax.guards[i] = nil
+        end
         table.remove(syntax.words)
     end
     postorder.truncate(syntax.nodes, count)
@@ -208,6 +216,16 @@ export function take(c: Cursor, text: string): boolean
     skip(c)
 
     return true
+end
+
+export function rejectTernary(c: Cursor): nil
+    if c.text == "?" then
+        local look = lookahead(c)
+        skip(look)
+        if look.text ~= "." and look.text ~= "?" then
+            reject(c.source, c.at, "the ternary `c ? a : b` does not exist in Nupp: write `if c then a else b end`")
+        end
+    end
 end
 
 local function expected(c: Cursor, text: string): never

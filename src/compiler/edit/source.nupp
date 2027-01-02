@@ -938,7 +938,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local typed = scalarMask ~= nil or scalarResult ~= nil or c.typedScalars == true
         local children = c.syntax.nodes.children
         for i = firstNode + 1, #children do
-            typed = typed or children[i] == 1
+            typed = typed or children[i] == 1 or children[i] == 3
         end
         c.typedScalars = nil
         structured = structured
