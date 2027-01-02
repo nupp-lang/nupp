@@ -116,6 +116,7 @@ import tests.compiler.ir.floatcases
 import tests.compiler.ir.kernelnativecases
 import tests.compiler.ir.kernelroutinecases
 import tests.compiler.ir.kernelstagecases
+import tests.compiler.ir.valuetypecases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
@@ -1520,6 +1521,10 @@ M.divisionValues = divisioncases.values
 M.divisionTyped = divisioncases.typed
 M.divisionTraps = divisioncases.traps
 M.divisionEncoded = divisioncases.encoded
+M.valueTypesParameters = valuetypecases.parametersAreNamed
+M.valueTypesLocals = valuetypecases.localsAreNamed
+M.valueTypesReduced = valuetypecases.reducingKeepsTheNames
+M.valueTypesRefusals = valuetypecases.wrongNamesAreRefused
 M.widthSigned = widthcases.signed
 M.widthUnsigned = widthcases.unsigned
 M.widthShifts = widthcases.shifts

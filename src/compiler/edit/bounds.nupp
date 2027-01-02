@@ -1027,6 +1027,8 @@ export function reduce(g: graphinputs.Graph, facts: Facts): graphinputs.Graph
         blocks = {},
         types = b.types,
         scalars = b.scalars,
+        lanes = b.lanes,
+        spans = b.spans,
         operations = {},
         numbers = {},
         positions = {},

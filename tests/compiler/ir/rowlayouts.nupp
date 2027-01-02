@@ -212,9 +212,9 @@ export function realRowLayouts(): nil
     checkLayout(
         layouts[4],
         "Body",
-        "arity blocks types operations positions numbers names edges framed first widths scalars cleanup literalProofs",
+        "arity blocks types operations positions numbers names edges framed first widths scalars lanes spans cleanup literalProofs",
         "i64 Array<Block> Array<i64> Array<Operation> Array<i64> Array<i64> Array<string> Array<i64>"
-        .. " boolean? i64? Map<i64,i64>? Map<i64,i64>? Map<i64,Array<i64>>? Map<i64,LiteralProof>?"
+        .. " boolean? i64? Map<i64,i64>? Map<i64,i64>? Map<i64,i64>? Map<i64,i64>? Map<i64,Array<i64>>? Map<i64,LiteralProof>?"
     )
     local operation, block = assert(bound.Operation), assert(bound.Block)
     local proof, bodyLayout = assert(bound.LiteralProof), assert(bound.Body)
@@ -222,7 +222,7 @@ export function realRowLayouts(): nil
     assert(block.words == 2 and table.concat(block.offsets, ",") == "0,1")
     assert(proof.words == 4 and table.concat(proof.offsets, ",") == "0,1,2,3")
     assert(
-        bodyLayout.words == 15 and table.concat(bodyLayout.offsets, ",") == "0,1,2,3,4,5,6,7,8,9,11,12,13,14",
+        bodyLayout.words == 17 and table.concat(bodyLayout.offsets, ",") == "0,1,2,3,4,5,6,7,8,9,11,12,13,14,15,16",
         table.concat(bodyLayout.offsets, ",")
     )
 

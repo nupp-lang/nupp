@@ -827,7 +827,7 @@ export function exportedFromASession(): nil
     for name, why in pairs(assert(revision.undispatched)) do
         refused[#refused + 1] = name .. ": " .. why
     end
-    assert.eq(table.concat(refused, "; "), "orbit: dispatch cannot pass turn")
+    assert.eq(table.concat(refused, "; "), "orbit: dispatch cannot bind a span of vectors, out")
     for _, case in ipairs({gpusourcecases.BRIGHTEN, gpusourcecases.ROOTS}) do
         local kernel = kernelsource.parseAll(case)[1]
         local alone = assert(kernelvalue.specify(kernel))

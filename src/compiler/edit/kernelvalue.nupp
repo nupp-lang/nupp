@@ -97,6 +97,10 @@ export function specify(kernel: kernelsource.Kernel): (Specification?, string?)
                 return nil, "dispatch cannot pass " .. p.name
             end
             uniforms[#uniforms + 1] = {kind = kind, word = slot.word - prefix + 1}
+        elseif lane.lanes(p.type) > 0 or p.type == lane.F32X4X4 then
+            -- A buffer counts scalars, and a span of vectors counts one
+            -- element for every four of them.
+            return nil, "dispatch cannot bind a span of vectors, " .. p.name
         elseif p.writable then
             writable[#writable + 1] = assert(places[position])
         else

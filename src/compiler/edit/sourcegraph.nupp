@@ -21,6 +21,7 @@ import compiler.edit.ifvalue
 import compiler.edit.textslice
 import compiler.edit.tokens
 import compiler.edit.postorder
+import compiler.edit.valuetypes
 import compiler.edit.widths
 import compiler.edit.widecall
 import compiler.edit.frame
@@ -1209,14 +1210,14 @@ export function lower(
         for _, p in ipairs(framed) do
             local element = p.element
             if element then
-                frameSpans[
-                    p.name
-                ] = {
+                local held: FrameSpan = {
                     data = next(widths.I64, p.at),
                     length = next(widths.I64, p.at),
                     element = element,
                     exclusive = p.exclusive
                 }
+                frameSpans[p.name] = held
+                valuetypes.setSpan(b, held.data, valuetypes.numbered(element))
             end
         end
         for _, p in ipairs(framed) do
@@ -1225,6 +1226,7 @@ export function lower(
                 local lanes: {integer} = {}
                 for l = 1, assert(p.lanes) do
                     lanes[l] = next(widths.I64, p.at)
+                    valuetypes.setLane(b, lanes[l], valuetypes.numbered(wide), l - 1)
                 end
                 frameVectors[p.name] = {type = wide, words = lanes}
             elseif not p.element then
