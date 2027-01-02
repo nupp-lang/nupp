@@ -144,7 +144,11 @@ seed_compiler() (
     view="$output/.seed-layout"
     mkdir "$view"
     trap 'rm -rf "$view"' EXIT
-    cp -R "$ROOT/src" "$ROOT/vm" "$ROOT/nupp.lua" "$ROOT/package.nupp" "$view/"
+    cp -R "$ROOT/src" "$ROOT/vm" "$ROOT/package.nupp" "$view/"
+    # The pinned seed lists a Lua manifest among the files a compiler carries, and
+    # reads package.nupp. It gets a copy under the old name; remove this with the
+    # next pin.
+    cp "$ROOT/package.nupp" "$view/nupp.lua"
     mkdir -p "$view/out" "$view/src/nupp/compiler/decls" "$view/tests" "$view/scripts"
     if [ -d "$ROOT/tests/core" ]; then
         cp -R "$ROOT/tests/core" "$view/tests/"

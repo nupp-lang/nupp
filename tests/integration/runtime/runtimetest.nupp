@@ -53,7 +53,7 @@ end
 function M.cliRunChecksCycleModulesAgainInEitherRequireOrder(): nil
     withProject(
         {
-            ["nupp.lua"] = "return {include = {\"src\"}}\n",
+            ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
             [
                 "src/m.nupp"
             ] = [[
@@ -98,7 +98,7 @@ end
 function M.cliRunPrintsFunctionsAsTheirIdentity(): nil
     withProject(
         {
-            ["nupp.lua"] = "return { include = { \"src\" } }\n",
+            ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
             [
                 "main.lua"
             ] = [[
@@ -126,7 +126,7 @@ end
 function M.cliRunCompilesAModuleClaimingAnInterfaceItDeclares(): nil
     withProject(
         {
-            ["nupp.lua"] = "return { include = { \"src\" } }\n",
+            ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
             ["main.nupp"] = [[
 import runtimeclaims
 print(runtimeclaims.make():label())
@@ -168,7 +168,7 @@ end
 function M.cliRunLoadsCrossModuleDeriveDependencies(): nil
     withProject(
         {
-            ["nupp.lua"] = "return { include = { \"src\" } }\n",
+            ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
             [
                 "main.nupp"
             ] = [[

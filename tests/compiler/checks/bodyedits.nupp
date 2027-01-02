@@ -15,7 +15,7 @@ local args: any = {...}
 local incremental: any = loader("nupp.compiler.project.incremental")
 local stable: any = loader("nupp.compiler.stable")
 local target = args[1] as string
-local config: any = chunks.run("nupp.lua")
+local config: any = assert(loader("nupp.compiler.packagemanifest").read("package.nupp")).config
 
 local function session(bodies: any): any
     return incremental.new(".", {config = config, cache = false, bodies = bodies})

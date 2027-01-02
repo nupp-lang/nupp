@@ -95,7 +95,7 @@ end
 -- The core names a chunk for the source it was built from, which every compiler shares.
 -- Stamped with that file, or with its absence, one compiler read another's records.
 function M.aCompilerIsNotStampedWithASourceFile(): nil
-    local dir = tempProject({["fingerprint.nupp"] = "return 1\n", ["nupp.lua"] = "return 1\n"})
+    local dir = tempProject({["fingerprint.nupp"] = "return 1\n", ["compiler.bundle"] = "return 1\n"})
     local digest: any = loader("nupp.compiler.hash").digest
 
     local function stamp(source: string?): string
@@ -106,10 +106,10 @@ function M.aCompilerIsNotStampedWithASourceFile(): nil
         assert(stamp(source) ~= stamp(source), source .. " names no compiler, and two were stamped alike")
     end
     assert(stamp(nil) ~= stamp(nil), "two compilers that cannot name themselves were stamped alike")
-    local bundle = "@" .. dir .. "/nupp.lua"
+    local bundle = "@" .. dir .. "/compiler.bundle"
     local before = stamp(bundle)
     assert(before == stamp(bundle), "one bundle was stamped two ways")
-    local file = assert(io.open(dir .. "/nupp.lua", "wb"))
+    local file = assert(io.open(dir .. "/compiler.bundle", "wb"))
     file:write("return 2\n")
     file:close()
     assert(before ~= stamp(bundle), "a changed bundle kept its stamp")
@@ -229,7 +229,7 @@ end
 function M.aCheckWithADamagedCacheSaysWhatAColdOneSays(): nil
     local fs = loader("nupp.compiler.fs")
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
         [
             "src/base.nupp"
         ] = table.concat(
@@ -479,11 +479,7 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges(): nil
         end
         assert(prefix == "", "the carried tree was listed under " .. tostring(prefix))
 
-        return {
-            "/serde/json/init.nupp",
-            "/nupp/test/carried.lua",
-            "/templates/app/src/main.nupp",
-        }
+        return {"/serde/json/init.nupp", "/nupp/test/carried.lua", "/templates/app/src/main.nupp",}
     end
 
     local function reader(json: any, runner: any, template: any): ...any
@@ -510,10 +506,7 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges(): nil
         "an edited carried library module left the module stamp where it was"
     )
     -- Nothing is checked against a carried template or a carried Lua file.
-    assert(
-        stamped == stamp("module serde.json", "return 0", "print(\"edited\")"),
-        "a carried template moved the stamp"
-    )
+    assert(stamped == stamp("module serde.json", "return 0", "print(\"edited\")"), "a carried template moved the stamp")
     assert(
         stamped == stamp("module serde.json", "return 1", "print(\"hello\")"),
         "carried Lua that nothing is checked against moved the stamp"
@@ -558,7 +551,7 @@ function M.aRecordNamesTheLibraryItsCheckRead(): nil
     local bundled: any = loader("nupp.compiler.bundled")
     local incremental: any = loader("nupp.compiler.project.incremental")
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\"src\"}}",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})",
         ["src/plain.nupp"] = "export function up(n: number): number\n    return math.floor(n)\nend\n",
         ["src/reads.nupp"] = "import region\n\nexport const said = region\n",
     })
@@ -613,7 +606,7 @@ function M.aReaderOfTheLibraryStandsUntilAnInterfaceItReadMoves(): nil
         .. "export function part(): Part\n    return Part(size = step())\nend\n"
     const outer = "local inner = require(\"utf8\")\n\nexport function made(): inner.Part\n    return inner.part()\nend\n"
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\"src\"}}",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})",
         ["src/reads.nupp"] = "import region\n\nexport function size(): integer\n    return region.made().size\nend\n",
     })
     local source = bundled.source
@@ -678,7 +671,7 @@ function M.aReaderOfALibraryTypeThroughAnotherModuleRecordsIt(): nil
     const part = "export record Part\n    size: integer\nend\n\n"
         .. "export function part(): Part\n    return Part(size = 1)\nend\n"
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\"src\"}}",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})",
         ["src/middle.nupp"] = "import region\n\nexport function made(): region.Part\n    return region.part()\nend\n",
         ["src/reads.nupp"] = "import middle\n\nexport function size(): integer\n    return middle.made().size\nend\n",
     })
@@ -721,7 +714,7 @@ end
 function M.aLibraryTypeIsNotLookedUpInAProjectFileOfItsName(): nil
     local incremental: any = loader("nupp.compiler.project.incremental")
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\"src\"}}",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})",
         ["src/nupp/host/internal/ffi.nupp"] = "export const OWN = 1\n",
         ["src/holds.nupp"] = "export const ffi = require(\"ffi\")\n",
         [
@@ -749,7 +742,7 @@ end
 -- Keyed on the roots, that made every header a build stored a header a check missed.
 function M.twoEnvironmentsAgreeOnAHeaderKeyWhenTheModuleNameAgrees(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         ["src/m.nupp"] = "local m = {}\nreturn m\n",
     })
     local plain = envMod.new(dir)
@@ -768,7 +761,7 @@ end
 -- case in the suites that check fragments -- read and index every file in the project.
 function M.makingAnEnvironmentDoesNotReadTheProject(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         ["src/m.nupp"] = "local m = {}\nreturn m\n",
     })
     local env = envMod.new(dir)
@@ -785,7 +778,7 @@ end
 -- second one reads the edit, and an unchanged one is not parsed a second time.
 function M.environmentsInOneProcessShareHeadersByContent(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         ["src/m.nupp"] = "export function before(): integer return 1 end\n",
         ["src/other.nupp"] = "export function unchanged(): integer return 2 end\n",
     })
@@ -816,7 +809,7 @@ end
 -- type one of them handed another was not the receiver's `io.File`. Each still
 -- declares into maps of its own.
 function M.environmentsThatKeepNoStoresShareOnePrelude(): nil
-    local dir = tempProject({["nupp.lua"] = "return { include = { \"src\" } }\n"})
+    local dir = tempProject({["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n"})
     local first = envMod.new(dir, {cache = false})
     local second = envMod.new(dir, {cache = false})
     assert(first.globalTypes["io.File"] ~= nil, "the prelude declares no io.File")
@@ -836,7 +829,7 @@ end
 -- family, so the module is checked again and answers with the edit.
 function M.environmentsThatKeepNoStoresShareCheckedModules(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         ["src/dep.nupp"] = "export function value(): integer return 1 end\n",
     })
     local checkMod = loader("nupp.compiler.check")
@@ -938,7 +931,7 @@ end
 -- another's, and a warm emit wrote different bytes for it.
 function M.aSharedModuleHoldsTheReceivingEnvironmentsPreludeTypes(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         [
             "src/handles.nupp"
         ] = [[
@@ -970,7 +963,7 @@ end
 -- checks the module itself; the record each member holds is its own to write.
 function M.aSharedCheckLendsItsInterfaceButNotItsTree(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         ["src/dep.nupp"] = "export function value(): integer return 1 end\n",
     })
     local first = envMod.new(dir, {cache = false})
@@ -1004,7 +997,7 @@ end
 -- complete is one its own environment would make again, so no other shares it.
 function M.aCheckThatReadAnIncompleteCycleIsNotShared(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         ["src/cyclea.nupp"] = [[
 import cycleb local b = cycleb
 export function value(): number return b.value() end
@@ -1033,7 +1026,7 @@ end
 -- environment that checked it, or anything that environment keeps.
 function M.aSharedInterfaceReachesNothingOfTheEnvironmentThatMadeIt(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         [
             "src/twice.nupp"
         ] = [[
@@ -1076,7 +1069,7 @@ end
 -- Content-keyed stores move; the build state does not.
 function M.namedCacheDirectoryHoldsTheStoresThatAnswerAboutContent(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" }, build = { entries = { \"m\" } } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" }, build = { entries = { \"m\" } })\n",
         ["src/m.nupp"] = "local m = {}\nreturn m\n",
     })
     local shared = tempProject({})
@@ -1107,7 +1100,7 @@ end
 -- The file is `nupp.tools.build.checkstate`'s.
 function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         ["src/one.nupp"] = "local one = {}\nreturn one\n",
         ["src/two.nupp"] = "local two = {}\nreturn two\n",
     })

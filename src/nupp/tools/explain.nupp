@@ -169,7 +169,7 @@ local ENTRIES: {any} = {
     {
         code = "NUPP0002",
         summary = "The project manifest could not be used",
-        rule = "A `package.nupp`, or a `nupp.lua`, that exists has to load and describe a project this "
+        rule = "A `package.nupp` that exists has to load and describe a project this "
         .. "compiler can build. One that raises, returns something other than a "
         .. "table, misspells a key, or asks for a combination the build cannot "
         .. "honour stops the command before any source is read, since answering "
@@ -221,7 +221,7 @@ local ENTRIES: {any} = {
         code = "NUPP0007",
         summary = "A dependency names no usable project",
         rule = "A dependency with kind \"project\" names a directory relative to its manifest. "
-        .. "That directory must hold a usable `package.nupp` or `nupp.lua`. When the dependency manifest is present but invalid, "
+        .. "That directory must hold a usable `package.nupp`. When the dependency manifest is present but invalid, "
         .. "the diagnostic also gives its validation error.",
         related = {"NUPP0002", "NUPP0008"},
         docs = "docs/reference/diagnostics.md#failures-outside-source",

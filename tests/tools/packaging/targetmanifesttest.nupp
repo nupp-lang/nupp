@@ -69,14 +69,14 @@ return {newBuffer = newBuffer, now = os.monotonic, bytes = bytes}
 ]]
     local dir = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {include = {"src"}, build = {
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, include = {"src"}, build = {
             kind = "modules", entries = {"main"}, default = "browser",
             targets = {
                 browser = {host = "browser", outDir = "out/browser"},
                 native = {host = "native", outDir = "out/native"},
             }
-        }}]],
+        })]],
         ["src/main.nupp"] = source,
     })
     local ok, why = pcall(function()
@@ -110,7 +110,9 @@ function M.aBinaryBuildWithoutACoreRuntimeIsRefused(): nil
     -- which the runner's isolated lane is (PROCESS_ISOLATED in nupp.tools.test.lanes).
     assert(legacy.rawget(_G, "__NUPP_TEST_CAPTURE") == nil, "this suite shares its process, so the case cannot run")
     local dir = tempProject({
-        ["nupp.lua"] = [[return {build = {kind = "binary", stub = "nupp", entries = {"main"}}}]],
+        [
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, build = {kind = "binary", stub = "nupp", entries = {"main"}})]],
         ["main.nupp"] = "print(\"built\")\n",
     })
     local runtime = os.getenv("NUPP_CORE_RUNTIME")

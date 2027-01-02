@@ -212,8 +212,7 @@ local function checkingEnvironment(moduleInstance: boolean?): any
             -- by the C-header service: the VM's libclang on the host, the
             -- core's corecdecl over the same library on the core.
             compilerServices = {cheader = cheader},
-            -- The checkout's nupp.lua configures its projects, not a chunk;
-            -- reading it would load Lua text from within `load`.
+            -- The checkout's manifest configures its projects, not a chunk.
             config = {include = roots}
         }
         found = environment.new(root, options)

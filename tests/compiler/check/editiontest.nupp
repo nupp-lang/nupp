@@ -430,7 +430,7 @@ end
 -- Run a source as a module of a package of `edition`, through the compiler `nupp
 -- run` uses, which checks it again by that package's edition.
 local function run(src: any, edition: any): ...any
-    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}, edition = " .. edition .. "}\n"})
+    local dir = tempProject({["package.nupp"] = "return Manifest(include = {\".\"}, edition = " .. edition .. ")\n"})
     local path = filepath.join(dir, "main.nupp")
     local result = parser.parse(src, path)
     assert.eq(#result.errors, 0, "syntax errors in test source")
@@ -781,7 +781,7 @@ function M.thePackageManifestChoosesTheEdition(): nil
 
     local function codes(manifestExtra: any): any
         local dir = tempProject({
-            ["nupp.lua"] = "return {include = {\"src\"}" .. manifestExtra .. "}\n",
+            ["package.nupp"] = "return Manifest(include = {\"src\"}" .. manifestExtra .. ")\n",
             ["src/main.nupp"] = source,
         })
         local found = {}
@@ -795,14 +795,14 @@ function M.thePackageManifestChoosesTheEdition(): nil
         return seen
     end
 
-    assert.eq(codes("")["NUPP2152"], nil, "a package with no edition is edition 1")
-    assert.eq(codes(", edition = 1")["NUPP2152"], nil, "and so is one that names 1")
+    assert.eq(codes("")["NUPP2152"], true, "a package with no edition is the newest one")
+    assert.eq(codes(", edition = 1")["NUPP2152"], nil, "one that names 1 is edition 1")
     assert.eq(codes(", edition = 2")["NUPP2152"], true, "edition 2 refuses number")
 end
 
 function M.onlyThePackagesOwnModulesTakeItsEdition(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\"src\"}, edition = 2}\n",
+        ["package.nupp"] = "return Manifest(include = {\"src\"}, edition = 2)\n",
         ["src/main.nupp"] = "return 1\n"
     })
     local env = envMod.new(dir, {config = {include = {"src"}, edition = 2}})

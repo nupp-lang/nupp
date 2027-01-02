@@ -205,11 +205,11 @@ jobs:
             mkdir -p smoke/src
             cd smoke
             cat > src/main.nupp <<'PROGRAM'
-          local snapshot = require("nupp.snapshot")
+          import nupp.snapshot
           print(snapshot.loadData(snapshot.saveData({answer = 42})).answer)
           PROGRAM
-            cat > nupp.lua <<'MANIFEST'
-          return {include = {"src"}, build = {kind = "binary", stub = "nupp", entries = {"main"}, output = "build/smoke"}}
+            cat > package.nupp <<'MANIFEST'
+          return Manifest(edition = 1, include = {"src"}, build = {kind = "binary", stub = "nupp", entries = {"main"}, output = "build/smoke"})
           MANIFEST
             "../$executable" check src/main.nupp
             test "$("../$executable" run src/main.nupp)" = 42

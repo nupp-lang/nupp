@@ -78,7 +78,7 @@ function M.cliWatchCommitsAndKeepsTheLastGoodGeneration(): nil
     local structural = string.format("%q", "local marker: integer = 1\n" .. watched("return 3"))
     withProject(
         {
-            ["nupp.lua"] = "return { include = { \"src\" } }\n",
+            ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
             ["writer.nupp"] = WRITER,
             ["src/watched.nupp"] = watched("return 1"),
             [
@@ -209,7 +209,7 @@ print(restored.lookup)
 ]]
     withProject(
         {
-            ["nupp.lua"] = "return {include = {\"src\"}}\n",
+            ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
             ["writer.nupp"] = WRITER,
             ["src/watched.nupp"] = generation(1),
             ["main.nupp"] = program:format(string.format("%q", generation(2)), string.format("%q", generation(3))),
@@ -254,7 +254,7 @@ end
 print(watched.withLiteral(2))
 ]]
     local files: any = {
-        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
         ["writer.nupp"] = WRITER,
         ["src/dependency.nupp"] = "export function value(): integer return 5 end\n",
         ["src/watched.nupp"] = generation(1),
@@ -294,7 +294,7 @@ function M.cliSourceEntryCopiesAWorkerOutline(): nil
     end
     withProject(
         {
-            ["nupp.lua"] = "return {}\n",
+            ["package.nupp"] = "return Manifest(edition = 1)\n",
             [
                 "main.nupp"
             ] = [[
@@ -355,8 +355,8 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement(): nil
                 "compile replacement library"
             )
             hotreload.write(
-                dir .. "/nupp.lua",
-                ("return { hotreload = { libraries = { mini = %q } } }\n"):format(current)
+                dir .. "/package.nupp",
+                ("return Manifest(edition = 1, hotreload = { libraries = { mini = %q } })\n"):format(current)
             )
             hotreload.write(
                 dir .. "/main.nupp",

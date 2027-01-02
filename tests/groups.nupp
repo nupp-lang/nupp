@@ -488,7 +488,7 @@ local scopeGlobs = {["pe*test"] = "component", ["conformance*test"] = "component
 local repositoryInputs = {
     "tests/helpers",
     "tests/fixtures",
-    "nupp.lua",
+    "package.nupp",
     "bin",
     "scripts",
     "templates",

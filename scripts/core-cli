@@ -37,7 +37,7 @@ CLI="$ROOT/.nupp/core-cli"
 FORMAT=nupp-core-cli-1
 LOCK="$CLI/build.lock"
 # What a core compiler is built from, beside the compiler that builds it.
-SOURCES='src templates nupp.lua package.nupp vm native/corebridge native/corec native/program native/httpcurl native/crc native/markdown
+SOURCES='src templates package.nupp vm native/corebridge native/corec native/program native/httpcurl native/crc native/markdown
 scripts/core-cli scripts/core-self-build scripts/core-runtime-store scripts/shared-cache scripts/available-memory
 scripts/core-owned
 scripts/core-bridge scripts/core-bridge-builtins scripts/core-bridge-windows.sh

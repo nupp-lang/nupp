@@ -16,9 +16,10 @@ local M = {}
 function M.cDependencyLinksAStaticClosureIntoItsSharedLibrary(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    dependencies = {
       base = {kind = "c", linkage = "static", sources = {"native/base.c"}},
@@ -27,8 +28,8 @@ return {
       tiny = {kind = "c", dependencies = {"core"}, sources = {"native/tiny.c"},
          bindings = {header = "native/tiny.h"}},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
-}
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
+)
 ]],
         ["src/main.nupp"] = "import tiny\nreturn tiny.tiny_add(2, 3)\n",
         ["native/tiny.h"] = "int tiny_add(int a, int b);\n",
@@ -84,15 +85,16 @@ end
 function M.aPreexistingLibraryKeepsTheNameItWasGiven(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    dependencies = {
       tiny = {kind = "c", load = "m", bindings = {header = "native/tiny.h"}},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
-}
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
+)
 ]],
         ["src/main.nupp"] = "return true\n",
         ["native/tiny.h"] = "double tiny_scale(double value);\n",
@@ -106,9 +108,10 @@ end
 function M.cDependencyBuildsHeaderOnlyBridges(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    dependencies = {
       tiny = {kind = "c", cppflags = {"-DTINY_SCALE=3"}, bindings = {
@@ -121,8 +124,8 @@ return {
          },
       }},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
-}
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
+)
 ]],
         [
             "src/main.nupp"
@@ -169,9 +172,10 @@ end
 function M.cDependencyRejectsInvalidMacroBridgeRecipes(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    dependencies = {
       tiny = {kind = "c", bindings = {
@@ -181,8 +185,8 @@ return {
          },
       }},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
-}
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
+)
 ]],
         ["src/main.nupp"] = "return true\n",
         ["native/tiny.h"] = "#define TINY_ADD(a, b) ((a) + (b))\n",

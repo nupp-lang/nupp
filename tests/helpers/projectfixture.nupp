@@ -87,8 +87,10 @@ end
 -- run accepted a call a cold one refused, and the artifact kept the old cdef.
 export function cheaderProject(): ...any
     return tempProject({
-        ["nupp.lua"] = [[
-return {include = {"src"}, build = {outDir = "out", entries = {"m"}}}
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(edition = 1, include = {"src"}, build = {outDir = "out", entries = {"m"}})
 ]],
         ["src/m.nupp"] = [[
 const C = cheader("probe.h")
@@ -106,16 +108,17 @@ end
 export function callingProject(): ...any
     return tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    dependencies = {
       tiny = {kind = "c", sources = {"native/tiny.c"},
          bindings = {header = "native/tiny.h"}},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
-}
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
+)
 ]],
         ["src/main.nupp"] = "import tiny\nreturn tiny.tiny_add(2, 3)\n",
         ["native/tiny.h"] = "int tiny_add(int a, int b);\n",

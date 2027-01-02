@@ -205,7 +205,7 @@ function M.discoversNestedLuaAndNuppSuitesWithoutRunningFixtures(): nil
     assert(fs.mkdir(dir .. "/tests/stdlib/table"))
     assert(fs.mkdir(dir .. "/tests/compiler/check"))
     assert(fs.mkdir(dir .. "/src"))
-    write(dir .. "/nupp.lua", "return {include = {\"src\"}, build = {entries = {\"main\"}}}\n")
+    write(dir .. "/package.nupp", "return Manifest(edition = 1, include = {\"src\"}, build = {entries = {\"main\"}})\n")
     write(dir .. "/src/main.nupp", "return true\n")
     write(dir .. "/tests/roottest.lua", "return {root = function() assert(1 + 1 == 2) end}\n")
     write(dir .. "/tests/stdlib/table/nestedluatest.lua", "return {nested = function() assert(2 + 2 == 4) end}\n")
@@ -301,7 +301,7 @@ function M.bundledRunnerCarriesStructuredCasesFixturesAndExactReruns(): nil
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
-    write(dir .. "/nupp.lua", "return {include = {\"src\"}, build = {entries = {\"main\"}}}\n")
+    write(dir .. "/package.nupp", "return Manifest(edition = 1, include = {\"src\"}, build = {entries = {\"main\"}})\n")
     write(dir .. "/src/main.nupp", "return true\n")
     local fixtureKey = "runner-" .. (dir:match("([^/\\]+)$") or "fixture"):gsub("[^A-Za-z0-9._-]", "-")
     write(
@@ -1200,7 +1200,7 @@ end
 function M.aNuppSuiteLoadsCarriedAndCheckedProjectModules(): nil
     local dir = temporaryProject()
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
-    write(dir .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    write(dir .. "/package.nupp", "return Manifest(edition = 1, include = {\"src\"})\n")
     write(
         dir .. "/src/createvalue.nupp",
         [[
@@ -1614,7 +1614,7 @@ function M.internalNuppSuitesKeepTheirPackageNamespace(): nil
     local fs = loader("nupp.compiler.fs")
     assert(fs.mkdir(dir .. "/src/nupp"))
     assert(fs.mkdir(dir .. "/tests/nupp/test"))
-    write(dir .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    write(dir .. "/package.nupp", "return Manifest(edition = 1, include = {\"src\"})\n")
     write(dir .. "/src/nupp/fixture.nupp", "@!internal\nexport const answer: integer = 42\n")
     write(
         dir .. "/tests/nupp/test/ownedtest.nupp",

@@ -20,7 +20,7 @@ fails because of the environment returns nil or false with an [](io.Error), and
 a malformed argument raises at the call site.
 
 ```nupp:fragment
-local kind, size, modified, readonly, err = os.stat("nupp.lua")
+local kind, size, modified, readonly, err = os.stat("package.nupp")
 assert(kind, err)
 print(kind, size, modified, readonly)
 ```
@@ -222,7 +222,7 @@ end
 --- Symbolic links are followed unless `nofollow` is true.
 ---
 --- ```nupp:fragment
---- local kind, size, modified, readonly, err = os.stat("nupp.lua")
+--- local kind, size, modified, readonly, err = os.stat("package.nupp")
 --- assert(kind == "file", err)
 --- ```
 --- @param pathValue the path to describe

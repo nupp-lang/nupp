@@ -14,13 +14,14 @@ local M = {}
 function M.testCommandBuildsThenRunsArgv(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    build = {outDir = "out", entries = {"main"}},
-   test = {argv = {"sh", "test.sh"}},
-}
+   test = {argv = {"sh", "test.sh"}}
+)
 ]],
         ["src/main.nupp"] = "return true\n",
         ["test.sh"] = "test \"$NUPP_TEST_BUILD\" = out || exit 1\nprintf yes > test-ran\n",
@@ -34,16 +35,17 @@ end
 function M.testCommandDefaultsToBundledRunner(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    build = {
       default = "app",
       targets = {app = {outDir = "out", entries = {"main"}}},
    },
-   test = {build = "app"},
-}
+   test = {build = "app"}
+)
 ]],
         ["src/main.nupp"] = "return true\n",
     })
@@ -77,9 +79,9 @@ end
 function M.completedTestBuildReusesTheArtifactAndChecksItsBytes(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {include={"src"}, build={kind="binary", stub="nupp", outDir="out",
-            output="out/tests", entries={"main"}, resources={{source="fixture",output="fixture"}}}}]],
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, include={"src"}, build={kind="binary", stub="nupp", outDir="out",
+            output="out/tests", entries={"main"}, resources={{source="fixture",output="fixture"}}})]],
         ["src/main.nupp"] = "return 17\n",
         ["fixture"] = "first",
     })
@@ -151,9 +153,9 @@ end
 function M.aCopiedTestBuildIsReusedInItsNewCheckoutAndLeavesTheOldOne(): nil
     local files = {
         [
-            "nupp.lua"
-        ] = [[return {include={"src"}, build={kind="binary", stub="nupp", outDir="out",
-            output="out/tests", entries={"main"}}}]],
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, include={"src"}, build={kind="binary", stub="nupp", outDir="out",
+            output="out/tests", entries={"main"}})]],
         ["src/main.nupp"] = "return 17\n",
     }
     local first, second = tempProject(files), tempProject(files)
@@ -193,9 +195,9 @@ end
 function M.testBuildReuseSurvivesSeparateCliProcessesAndToolCallIds(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {include={"src"}, build={kind="binary", stub="nupp", outDir="out",
-            output="out/tests", entries={"main"}}, test={argv={"out/tests"}}}]],
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, include={"src"}, build={kind="binary", stub="nupp", outDir="out",
+            output="out/tests", entries={"main"}}, test={argv={"out/tests"}})]],
         ["src/main.nupp"] = "print(\"ok\")\n",
     })
     local nupp = loader("tests.helpers.paths").root .. "/bin/nupp"

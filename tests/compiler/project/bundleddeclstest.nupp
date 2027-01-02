@@ -1,6 +1,7 @@
 import assert
 import tests.helpers.byname
 import tests.helpers.registry
+import tests.helpers.manifestof
 
 local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
@@ -324,7 +325,7 @@ function M.retiredVmServicesHaveNoCheckedExports(): nil
 end
 
 local function carriedSources(): any
-    local manifest = assert(loadfile(ROOT .. "/nupp.lua"))()
+    local manifest = manifestof.config(ROOT)
     local resources = {}
     for _, resource in ipairs(manifest.build.targets.dist.resources) do
         if type(resource) == "table" then
@@ -499,7 +500,7 @@ function M.reIsNotACompilerProvidedModule(): nil
     assert(not env.bundled.re, "re must not have a bundled declaration")
     assert.eq(env.bundledImplementation("re"), nil)
     assert.eq(env.resolveModuleExports(env, "re"), nil)
-    local manifest = assert(loadfile(ROOT .. "/nupp.lua"))()
+    local manifest = manifestof.config(ROOT)
     for _, resource in ipairs(manifest.build.targets.dist.resources) do
         if type(resource) == "table" then
             assert.ne(resource.source, "src/re.nupp")

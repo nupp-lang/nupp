@@ -14,8 +14,10 @@ local M = {}
 
 function M.annotationChangesInvalidateReflectedMaterializations(): nil
     local dir = tempProject({
-        ["nupp.lua"] = [[
-return {include = {"src"}, build = {outDir = "out", entries = {"main"}}}
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(edition = 1, include = {"src"}, build = {outDir = "out", entries = {"main"}})
 ]],
         [
             "src/main.nupp"
@@ -67,14 +69,14 @@ function M.layoutTargetsSeparatePersistentComptimeResults(): nil
     local function manifest(target: any): any
         return (
             [=[
-return {include = {"src"}, build = {outDir = "out", entries = {"main"},
-   layoutTarget = %q}}
+return Manifest(edition = 1, include = {"src"}, build = {outDir = "out", entries = {"main"},
+   layoutTarget = %q})
 ]=]
         ):format(target)
     end
 
     local dir = tempProject({
-        ["nupp.lua"] = manifest("x86_64-unknown-linux-gnu"),
+        ["package.nupp"] = manifest("x86_64-unknown-linux-gnu"),
         [
             "src/main.nupp"
         ] = [[
@@ -95,7 +97,7 @@ return comptime do return types.sizeof(PointerSized) end
     testAssert.eq(project.build(dir, {stats = warm}), 0)
     testAssert.eq(warm.checkedModules, 0, "the same target reuses its result")
 
-    write(dir .. "/nupp.lua", manifest("i686-unknown-linux-gnu"))
+    write(dir .. "/package.nupp", manifest("i686-unknown-linux-gnu"))
     local ilp32 = {}
     testAssert.eq(project.build(dir, {stats = ilp32}), 0)
     testAssert.eq(compiledRuntimeSources(dir, {"main"}), runtime)

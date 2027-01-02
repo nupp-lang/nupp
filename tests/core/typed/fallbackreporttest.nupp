@@ -77,7 +77,10 @@ const STARTS: {[string]: integer} = {returned = 11, joined = 21, batch = 33, add
 
 -- The report of SOURCE: each function's lines and reasons.
 local function reported(): {[string]: string}
-    local dir = scratchdir.holding({["nupp.lua"] = "return {include = {\".\"}}\n", ["sample.nupp"] = SOURCE})
+    local dir = scratchdir.holding({
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
+        ["sample.nupp"] = SOURCE
+    })
     local ok, found, problem = pcall(coreinspect.fallbacks, dir, dir .. "/sample.nupp")
     scratchdir.remove(dir)
     assert(ok, tostring(found))

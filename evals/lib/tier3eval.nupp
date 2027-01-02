@@ -57,14 +57,15 @@ done
 const CHECK_SECONDS = 60
 
 -- The manifest of every task's project.
-const MANIFEST = [[return {
+const MANIFEST = [[return Manifest(
+    edition = 1,
     include = {"."},
     build = {
         outDir = "build",
         default = "app",
         targets = {app = {kind = "modules", entries = {"main"}}},
-    },
-}
+    }
+)
 ]]
 
 --- The names of the tasks in folder `tasks`, in order.
@@ -85,7 +86,7 @@ end
 function tier3.workspace(tasks: string, name: string, at: string, repaired: boolean): string
     local workspace = harness.join(at, "workspace")
     harness.copyTree(harness.join(tasks, name, "project"), workspace)
-    harness.write(harness.join(workspace, "nupp.lua"), MANIFEST)
+    harness.write(harness.join(workspace, "package.nupp"), MANIFEST)
     if repaired then
         harness.copyTree(harness.join(tasks, name, "fix"), workspace)
     end
@@ -111,7 +112,7 @@ local function graded(tasks: string, name: string, workspace: string, at: string
     local folder = harness.join(at, "graded")
     harness.remove(folder)
     harness.copyTree(workspace, folder)
-    harness.write(harness.join(folder, "nupp.lua"), MANIFEST)
+    harness.write(harness.join(folder, "package.nupp"), MANIFEST)
     harness.write(harness.join(folder, "main.nupp"), harness.read(harness.join(tasks, name, "project", "main.nupp")))
     harness.write(harness.join(folder, "check.nupp"), harness.read(harness.join(tasks, name, "check.nupp")))
 

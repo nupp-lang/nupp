@@ -83,7 +83,7 @@ end
 
 function M.catalogKernelKeyIncludesTheCheckedPreludeAndProviderModules(): nil
     local inputs = assert(compilerWorkflow():match("env: &catalog%-key%-inputs(.-)run: &catalog%-key%-script"))
-    for _, path in ipairs({"vm/prelude/**", "src/nupp/runtime/vm/**", "tests/core/units/nupp.lua"}) do
+    for _, path in ipairs({"vm/prelude/**", "src/nupp/runtime/vm/**", "tests/core/units/package.nupp"}) do
         assert.contains(inputs, "'" .. path .. "'", "catalog kernel cache misses " .. path)
     end
 end
@@ -226,7 +226,7 @@ function M.fastChecksKeyTheCacheByTheSelectedCompiler(): nil
     local restore = assert(job:match("Restore the content%-validated compiler cache(.-)\n      %- name:"))
     local key = assert(restore:match("\n          key: (.-)\n          restore%-keys:"))
     assert.contains(key, "'.nupp/core-cli/current'", "a new compiler can refresh stale entries on trunk")
-    for _, input in ipairs({"src/**", "evals/lib/**", "nupp.lua"}) do
+    for _, input in ipairs({"src/**", "evals/lib/**", "package.nupp"}) do
         assert.contains(key, "'" .. input .. "'", "fast checks cover " .. input)
     end
     local id = assert(restore:match("id: ([%w%-]+)"))
@@ -243,7 +243,7 @@ end
 function M.windowsChecksAreKeyedByEverythingTheyRead(): nil
     local gate = assert(compilerWorkflow():match("id: windows%-check\n(.-)\n      %- name: Run the native platform"))
     local key = assert(gate:match("key: &windows%-check%-key (.-)\n          restore%-keys:"))
-    for _, input in ipairs({".nupp/core-cli/current", "nupp.lua", "src/**", "evals/lib/**"}) do
+    for _, input in ipairs({".nupp/core-cli/current", "package.nupp", "src/**", "evals/lib/**"}) do
         assert.contains(key, "'" .. input .. "'", "Windows checks cover " .. input)
     end
     assert.contains(gate, "key: *windows-check-key")
@@ -710,7 +710,7 @@ function M.balancedShellCasesExcludeTheSameSuitesFromTheShellLane(): nil
 end
 
 function M.packagingChangeSelectsEveryPlatform(): nil
-    selects("templates/library/nupp.lua", {"linux-integration", "macos-integration", "windows-integration"})
+    selects("templates/library/package.nupp", {"linux-integration", "macos-integration", "windows-integration"})
 end
 
 function M.testHarnessChangeSelectsEveryPlatform(): nil
@@ -730,7 +730,7 @@ function M.toolchainAndWorkflowChangesSelectEverything(): nil
         "scripts/toolchain",
         "scripts/toolchain.pins",
         ".github/workflows/compiler.yml",
-        "nupp.lua",
+        "package.nupp",
         "package.nupp"
     }) do
         selects(path, broadJobs())

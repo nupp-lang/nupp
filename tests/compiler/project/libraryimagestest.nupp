@@ -32,7 +32,7 @@ end
 -- A module that cannot be read back is checked from source and nothing says so, which
 -- is right for a program and would hide a writer that saves what no one can load.
 function M.everySavedModuleReadsBackAsItsCheckLeftIt(): nil
-    local dir = fixture.tempProject({["nupp.lua"] = "return {}"})
+    local dir = fixture.tempProject({["package.nupp"] = "return Manifest(edition = 1)"})
     local path = saved(dir)
     local inc = incremental.new(dir, {cache = false})
     local library = libraryimages.open(path, envMod.libraryIdentity(inc.env), envMod.preludeNominals(inc.env))
@@ -54,7 +54,7 @@ function M.everySavedModuleReadsBackAsItsCheckLeftIt(): nil
 end
 
 function M.aFileFromAnotherCompilerIsNotRead(): nil
-    local dir = fixture.tempProject({["nupp.lua"] = "return {}"})
+    local dir = fixture.tempProject({["package.nupp"] = "return Manifest(edition = 1)"})
     local path = saved(dir)
     assert.eq(libraryimages.open(path, "another compiler", {}), nil)
     assert.eq(libraryimages.open(dir .. "/missing", "", {}), nil)
@@ -66,7 +66,7 @@ end
 -- One changed module takes every module that needs it back to source, so a program
 -- never holds two of one declaration.
 function M.aChangedModuleTakesItsReadersWithIt(): nil
-    local dir = fixture.tempProject({["nupp.lua"] = "return {}"})
+    local dir = fixture.tempProject({["package.nupp"] = "return Manifest(edition = 1)"})
     local path = saved(dir)
     local inc = incremental.new(dir, {cache = false})
     local library = libraryimages.open(path, envMod.libraryIdentity(inc.env), envMod.preludeNominals(inc.env))

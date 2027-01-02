@@ -55,22 +55,27 @@ end
 function M.workspaceBinaryUsesItsTransitiveDependencyAndPicksUpPrivateEdits(): nil
     local root = tempProject({
         [
-            "app/nupp.lua"
-        ] = [[return {
+            "app/package.nupp"
+        ] = [[return Manifest(
+    edition = 1,
     include = {"src"},
     build = {kind = "binary", stub = "nupp", entries = {"main"}},
-    dependencies = {bridge = {kind = "project", path = "../bridge"}},
-}]],
+    dependencies = {bridge = {kind = "project", path = "../bridge"}}
+)]],
         [
-            "bridge/nupp.lua"
-        ] = [[return {
+            "bridge/package.nupp"
+        ] = [[return Manifest(
+    edition = 1,
     include = {"src"},
-    dependencies = {model = {kind = "project", path = "../model"}},
-}]],
-        ["model/nupp.lua"] = [[return {
+    dependencies = {model = {kind = "project", path = "../model"}}
+)]],
+        [
+            "model/package.nupp"
+        ] = [[return Manifest(
+    edition = 1,
     include = {"src"},
-    libraries = {physics = {search = {"native"}}},
-}]],
+    libraries = {physics = {search = {"native"}}}
+)]],
         ["model/native/physics.c"] = "",
         ["app/src/main.nupp"] = [[
 import bridge
@@ -124,12 +129,13 @@ end
 function M.logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {
+            "package.nupp"
+        ] = [[return Manifest(
+    edition = 1,
     include = {"src"},
     libraries = {physics = {search = {"native"}}, unused = {search = {"not-built"}}},
-    build = {kind = "binary", stub = "nupp", entries = {"main"}, outDir = "out", output = "dist/app"},
-}]],
+    build = {kind = "binary", stub = "nupp", entries = {"main"}, outDir = "out", output = "dist/app"}
+)]],
         [
             "src/binding.nupp"
         ] = [[
@@ -337,9 +343,9 @@ end
 function M.missingLogicalFilesAllowCheckingButRefuseNativeEmission(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {include = {"src"}, libraries = {physics = {search = {"not-built"}}},
-build = {kind = "binary", stub = "nupp", entries = {"main"}, outDir = "out"}}]],
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, include = {"src"}, libraries = {physics = {search = {"not-built"}}},
+build = {kind = "binary", stub = "nupp", entries = {"main"}, outDir = "out"})]],
         ["src/main.nupp"] = "cdef function step(): int32 from \"physics\"\nprint(tonumber(step()))\n",
     })
     local checked = {}

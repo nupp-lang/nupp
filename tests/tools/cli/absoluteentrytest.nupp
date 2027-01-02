@@ -34,7 +34,7 @@ end
 -- base-passes: moved from `absoluteentrytest.lua`, with this suite's helpers.
 function M.runKeepsEntryModuleIdentityForAnAbsolutePath(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
         ["src/example/main.nupp"] = "import example.internal.value\nprint(value)\n",
         ["src/example/internal/value.nupp"] = "return \"inside\"\n",
     })
@@ -53,7 +53,7 @@ end
 -- base-passes: moved from `absoluteentrytest.lua`, with this suite's helpers.
 function M.runPassesEveryArgumentToTheEntry(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
         ["src/main.nupp"] = "print(select(\"#\", ...), ...)\nprint(io.cli.args[0], io.cli.args[1])\n",
     })
     local actual = capture(dir, {"run", "src/main.nupp", "one", "two words", ""})

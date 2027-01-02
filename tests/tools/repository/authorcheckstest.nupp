@@ -10,7 +10,6 @@ import scripts.authorchecks.docexamples
 import scripts.authorchecks.doors
 import scripts.authorchecks.duplicates
 import scripts.authorchecks.json
-import scripts.authorchecks.manifests
 import scripts.authorchecks.markdown
 import scripts.authorchecks.moduleexports
 import scripts.authorchecks.reservedwords
@@ -261,31 +260,6 @@ function M.runtimeConstantsAreNumbersTheGeneratedCCanHold(): nil
     end
     assert.eq(#(check(c, context({{"git grep", table.concat(out, "\n", 1, 4) .. "\n"}})) as any).problems, 0)
     assert.eq(runner.result(check(c, context({{"git grep", "", false}}))), "fail")
-end
-
-function M.aChangedManifestIsWhatItsPackageGenerates(): nil
-    local package = "const NAME = \"app\"\nreturn Manifest(\n    edition = 1,\n    name = NAME\n)\n"
-    local generated = manifests.generated(package, "app/package.nupp")
-    assert.contains(generated, "\nlocal NAME = \"app\"\nreturn {\n")
-    assert(generated:find("edition = 1", 1, true) == nil, generated)
-
-    local function check(base: any, head: any): string
-        return joined(manifests.check(fixture(base, head)))
-    end
-
-    local pair = {["app/package.nupp"] = package, ["app/nupp.lua"] = generated}
-    assert.eq(check({}, pair), "")
-    assert.contains(
-        check(pair, {
-            ["app/package.nupp"] = package:gsub("app", "tool"),
-            ["app/nupp.lua"] = generated
-        }),
-        "app/nupp.lua is not what package.nupp generates"
-    )
-    assert.contains(check(pair, {["app/package.nupp"] = package}), "app/nupp.lua is not what package.nupp generates")
-    assert.contains(check({}, {["nupp.lua"] = "return {}\n"}), "nupp.lua has no package.nupp to be generated from")
-    -- A module may be named `package`, and a template has no pinned compiler to feed.
-    assert.eq(check({}, {["src/package.nupp"] = "module package\n", ["templates/app/nupp.lua"] = "return {}\n"}), "")
 end
 
 function M.aDiffNamesAddedAndRemovedLinesAtTheirOwnNumbers(): nil

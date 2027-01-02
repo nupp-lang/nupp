@@ -14,12 +14,12 @@ local M = {}
 function M.aBinarySelectsOneProviderForItsMixedNativeClosure(): nil
     local dir = fixture.tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {include = {"src"}, build = {default = "app", targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {default = "app", targets = {app = {
    kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
    nativeFeatures = {net = true, http = true},
-}}}}
+}}})
 ]],
         [
             "src/main.nupp"

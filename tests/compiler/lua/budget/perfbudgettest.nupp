@@ -237,7 +237,7 @@ local function moduleGraph(dir: any, count: any): any
         lines[#lines + 1] = "    return total\nend\n"
         writeFile(("%s/src/m%d.nupp"):format(dir, i), table.concat(lines, "\n"))
     end
-    writeFile(dir .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    writeFile(dir .. "/package.nupp", "return Manifest(edition = 1, include = {\"src\"})\n")
 end
 
 --- Bytes the checker allocates checking every module of a `count`-module graph, with
@@ -346,9 +346,9 @@ local STAMPED_BINARY_BYTES = 6 * 1024 * 1024
 function M.aStampedHelloWorldStaysSmall(): nil
     local dir = temporary()
     writeFile(
-        dir .. "/nupp.lua",
-        "return {include = {\"src\"}, build = {default = \"app\", targets = {app = {\n"
-        .. "   kind = \"binary\", stub = \"nupp\", entries = {\"main\"}, outDir = \"build\",\n}}}}\n"
+        dir .. "/package.nupp",
+        "return Manifest(edition = 1, include = {\"src\"}, build = {default = \"app\", targets = {app = {\n"
+        .. "   kind = \"binary\", stub = \"nupp\", entries = {\"main\"}, outDir = \"build\",\n}}})\n"
     )
     writeFile(dir .. "/src/main.nupp", "print(\"hello\")\n")
     local out = buildOutput(dir, "build")
@@ -367,9 +367,9 @@ end
 function M.aVectorProgramRunsFromItsBinary(): nil
     local dir = temporary()
     writeFile(
-        dir .. "/nupp.lua",
-        "return {include = {\"src\"}, build = {default = \"app\", targets = {app = {\n"
-        .. "   kind = \"binary\", stub = \"nupp\", entries = {\"main\"}, outDir = \"build\",\n}}}}\n"
+        dir .. "/package.nupp",
+        "return Manifest(edition = 1, include = {\"src\"}, build = {default = \"app\", targets = {app = {\n"
+        .. "   kind = \"binary\", stub = \"nupp\", entries = {\"main\"}, outDir = \"build\",\n}}})\n"
     )
     writeFile(
         dir .. "/src/main.nupp",

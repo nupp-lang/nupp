@@ -257,8 +257,8 @@ end
 function M.theRepositoryManifestStripsNothing(): nil
     -- The pinned stage-zero image validates this manifest and does not know the
     -- key until the pin moves past it.
-    local text = assert(read(ROOT .. "/nupp.lua"))
-    assert(not text:find("%f[%w_]without%s*="), "nupp.lua uses `without`, which the stage-zero pin cannot read")
+    local text = assert(read(ROOT .. "/package.nupp"))
+    assert(not text:find("%f[%w_]without%s*="), "package.nupp uses `without`, which the stage-zero pin cannot read")
 end
 
 return M

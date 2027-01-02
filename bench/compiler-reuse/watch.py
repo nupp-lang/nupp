@@ -7,9 +7,13 @@ base = Path(__file__).resolve().parent
 root = base.parent.parent
 project = base / "watch"
 (project / "src").mkdir(parents=True, exist_ok=True)
-(project / "nupp.lua").write_text('return {include = {"src"}}\n')
-(project / "writer.lua").write_text(
-    'return function(path, text) local f = assert(io.open(path, "wb")) f:write(text) f:close() end\n'
+(project / "package.nupp").write_text('return Manifest(edition = 1, include = {"src"})\n')
+(project / "src/writer.nupp").write_text(
+    'export function write(path: string, text: string): nil\n'
+    '    local f = assert(io.open(path, "wb"))\n'
+    "    f:write(text)\n"
+    "    f:close()\n"
+    "end\n"
 )
 
 
@@ -24,15 +28,15 @@ layout = "local marker: integer = 1\n" + version("return 3")
 path = "src/watched.nupp"
 (project / path).write_text(first)
 rows = [
-    'local watched = require("watched")',
-    'local write = require("writer")',
+    "import watched",
+    "import writer",
     "debug.reload.poll()",
     "print(watched.value())",
 ]
 for updated in [second, version('return "bad"'), layout]:
     rows.extend(
         [
-            f'write("{path}", {json.dumps(updated)})',
+            f'writer.write("{path}", {json.dumps(updated)})',
             "print(debug.reload.poll().kind, watched.value())",
         ]
     )

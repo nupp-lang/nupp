@@ -21,16 +21,17 @@ local M = {}
 function M.aDocsTaskReportsWhereTheGeneratorWillWrite(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    build = {targets = {
       site = {kind = "docs", sources = {"src"}},
       api = {kind = "docs", sources = {"src"}, format = "markdown"},
       chosen = {kind = "docs", sources = {"src"}, outDir = "elsewhere"},
-   }},
-}
+   }}
+)
 ]],
     })
     local site = assert(project.describeTasks(dir, "site"))
@@ -47,14 +48,15 @@ end
 function M.docsTaskReportsItsPrivacySetting(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    build = {targets = {site = {
       kind = "docs", sources = {"src"}, includePrivate = true,
-   }}},
-}
+   }}}
+)
 ]],
     })
     local task = assert(project.describeTasks(dir, "site"))
@@ -65,8 +67,8 @@ end
 
 function M.anUnknownNameFailsTheProjectsCheck(): nil
     local dir = tempProject({
-        ["nupp.lua"] = [[
-return {include = {"src"}, build = {entries = {"main"}}}
+        ["package.nupp"] = [[
+return Manifest(edition = 1, include = {"src"}, build = {entries = {"main"}})
 ]],
         ["src/main.nupp"] = "return unknown_project_value\n",
     })
@@ -87,14 +89,15 @@ end
 function M.manifestBuildDiscoversModulesAndPreservesPaths(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    build = {outDir = "out", entries = {"app.main"},
       resources = {"src/app/*.json",
-         {source = "src/schema.nupp", output = "app/data/schema.nupp"}}},
-}
+         {source = "src/schema.nupp", output = "app/data/schema.nupp"}}}
+)
 ]],
         ["src/app/main.nupp"] = "import lib.util local lib = util\nreturn lib\n",
         ["src/lib/util.nupp"] = "return { answer = 42 }\n",
@@ -131,11 +134,14 @@ end
 -- and fails the build.
 function M.onlyAnErrorStopsAManifestBuild(): nil
     local dir = tempProject({
-        ["nupp.lua"] = [[
-return {
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(
+   edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"app.main"}},
-}
+   build = {outDir = "out", entries = {"app.main"}}
+)
 ]],
         [
             "src/app/main.nupp"
@@ -157,13 +163,14 @@ return {
 
     -- the same lint, turned up by the project, does stop it
     write(
-        dir .. "/nupp.lua",
+        dir .. "/package.nupp",
         [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    lints = {["exhaustiveness"] = "error"},
-   build = {outDir = "out", entries = {"app.main"}},
-}
+   build = {outDir = "out", entries = {"app.main"}}
+)
 ]]
     )
     remove(dir .. "/out")
@@ -174,7 +181,7 @@ end
 
 function M.warmBuildReusesReadersOfCheckOnlyRuntimeModules(): nil
     local dir = tempProject({
-        ["nupp.lua"] = [[return {include = {"src"}}]],
+        ["package.nupp"] = [[return Manifest(edition = 1, include = {"src"})]],
         ["src/main.nupp"] = [[
 local file = io.open("data.txt", "rb")
 if file then file:close() end
@@ -196,11 +203,14 @@ function M.moduleBuildCacheUsesDependencyInterfaces(): nil
         "\n"
     )
     local dir = tempProject({
-        ["nupp.lua"] = [[
-return {
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(
+   edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
-}
+   build = {outDir = "out", entries = {"main"}}
+)
 ]],
         ["src/main.nupp"] = table.concat({"import lib", "local value: number = lib.answer()", "return value",}, "\n"),
         ["src/lib.nupp"] = depV1,
@@ -252,11 +262,14 @@ end
 function M.moduleBuildCacheIncludesDeprecationMetadata(): nil
     local lib = table.concat({"local M = {}", "function M.answer(): number", "   return 42", "end", "return M",}, "\n")
     local dir = tempProject({
-        ["nupp.lua"] = [[
-return {
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(
+   edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
-}
+   build = {outDir = "out", entries = {"main"}}
+)
 ]],
         ["src/main.nupp"] = table.concat({"import lib", "return lib.answer()",}, "\n"),
         ["src/lib.nupp"] = lib,
@@ -291,11 +304,14 @@ function M.warmBuildInvalidatesOnlyReadersOfAChangedProjectType(): nil
         "\n"
     )
     local dir = tempProject({
-        ["nupp.lua"] = [[
-return {
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(
+   edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
-}
+   build = {outDir = "out", entries = {"main"}}
+)
 ]],
         ["src/model.nupp"] = model,
         ["src/unrelated.nupp"] = unrelated,
@@ -339,7 +355,7 @@ end
 
 function M.checkingKeepsARecursiveEntryInItsPendingModule(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
         [
             "src/example/api.nupp"
         ] = [[
@@ -383,16 +399,17 @@ function M.manifestValidatesPrebuiltArtifacts(): nil
     local host = loader("nupp.compiler.targetlayout").hostKey()
     local valid = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = (
             [=[
-return {
+return Manifest(
+   edition = 1,
    dependencies = {native = {kind = "c", linkage = "static", artifacts = {
       [%q] = {static = {path = "native.a", sha256 = %q, size = 8}},
    }}},
    build = {kind = "binary", stub = "nupp",
-      entries = {"main"}, dependencies = {"native"}},
-}
+      entries = {"main"}, dependencies = {"native"}}
+)
 ]=]
         ):format(host, ("0"):rep(64))
     })

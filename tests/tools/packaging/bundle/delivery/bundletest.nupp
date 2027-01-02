@@ -88,7 +88,7 @@ end
 -- a failure says which directory to open as well as which claim broke.
 function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone(): nil
     local dir = tempProject({
-        ["nupp.lua"] = MANIFEST,
+        ["package.nupp"] = MANIFEST,
         ["src/app/main.nupp"] = MAIN,
         ["src/app/greet.nupp"] = GREET,
         ["src/app/data/note.txt"] = "carried along\n",
@@ -150,7 +150,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone(): nil
     -- output directory goes again: this report is one a build makes from nothing
     -- rather than one an incremental build happened to keep.
     local reaching = MANIFEST:gsub("\"src/app/data/%*%.txt\"", "\"src/app/data/*.txt\", \"extra/*.txt\"")
-    local rewritten = assert(io.open(dir .. "/nupp.lua", "wb"))
+    local rewritten = assert(io.open(dir .. "/package.nupp", "wb"))
     rewritten:write(reaching)
     rewritten:close()
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/extra"))
@@ -186,11 +186,11 @@ end
 function M.aCoroutineOnlyTaskBundleDoesNotAcquireWorkersOrTime(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {include = {"src"}, build = {default = "app", targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {default = "app", targets = {app = {
    kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
-}}}}
+}}})
 ]],
         [
             "src/main.nupp"
@@ -274,7 +274,7 @@ end
 -- without the rows that name variables.
 function M.anOrdinaryBuildCarriesNothingOfTheDebugger(): nil
     local dir = tempProject({
-        ["nupp.lua"] = MANIFEST:gsub("app%.main", "main"):gsub("resources = [^\n]*\n", ""),
+        ["package.nupp"] = MANIFEST:gsub("app%.main", "main"):gsub("resources = [^\n]*\n", ""),
         [
             "src/main.nupp"
         ] = [[
@@ -392,11 +392,11 @@ end
 local function snapshotProject(program: any): any
     return tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {include = {"src"}, build = {default = "app", targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"nupp.internal.snapshotapp"}, outDir = "build",
-}}}}
+}}})
 ]],
         [SNAPSHOT_PATH] = program or SNAPSHOT_PROGRAM
     })
@@ -1634,7 +1634,7 @@ end
 
 function M.theStandardLibrarySurfaceIsTypedAndOwnedOutsideThisTree(): nil
     local dir = tempProject({
-        ["nupp.lua"] = STD_MANIFEST,
+        ["package.nupp"] = STD_MANIFEST,
         ["input.txt"] = "hello\n",
         -- The library is typed, not `any`.
         ["typed.nupp"] = [[
@@ -1727,7 +1727,7 @@ end
 -- modules below the project, the one that carries its resources included.
 function M.aProjectReachedByAnotherNameIsNotNamedInItsProgram(): nil
     local dir = tempProject({
-        ["real/nupp.lua"] = MANIFEST,
+        ["real/package.nupp"] = MANIFEST,
         ["real/src/app/main.nupp"] = MAIN,
         ["real/src/app/greet.nupp"] = GREET,
         ["real/src/app/data/note.txt"] = "carried along\n",
@@ -1755,14 +1755,15 @@ end
 function M.anEntryInARequireCycleHasOneOfEachType(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    build = {default = "app", targets = {app = {
       kind = "binary", stub = "nupp", entries = {"app.main"}, outDir = "build",
-   }}},
-}
+   }}}
+)
 ]],
         [
             "src/app/main.nupp"
@@ -1805,14 +1806,15 @@ end
 function M.aProgramEndsWhateverItsEntryReturns(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    build = {default = "app", targets = {app = {
       kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
-   }}},
-}
+   }}}
+)
 ]],
     })
     for name, source in pairs({
@@ -1835,14 +1837,15 @@ end
 function M.aBinaryNamesTheNuppRuntimeAsItsStub(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    build = {default = "app", targets = {app = {
       kind = "binary", entries = {"main"}, stub = "third-party-host",
-   }}},
-}
+   }}}
+)
 ]],
         ["src/main.nupp"] = "return 42\n",
     })
@@ -1856,15 +1859,15 @@ end
 function M.aBuiltProgramKeepsItsProjectsEdition(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
    edition = 2,
    include = {"src"},
    build = {default = "app", targets = {app = {
       kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
-   }}},
-}
+   }}}
+)
 ]],
         ["src/picks.nupp"] = [[
 export function second(xs: Array<i64>): i64

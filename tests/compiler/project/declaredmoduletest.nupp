@@ -832,7 +832,7 @@ function M.anotherProjectsStagedSourcesStayOutsideTheProjectIndex(): nil
     withProject(
         {
             ["src/lib/thing.nupp"] = "export const value: integer = 1\n",
-            ["bench/nupp.lua"] = "return {include = {\"src\"}}\n",
+            ["bench/package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
             ["bench/build/cache/runtime-source/lib/thing.nupp"] = "export const value: integer = 2\n",
         },
         function(dir)
@@ -852,7 +852,7 @@ function M.nestedManifestsBoundTheSourceWalk(): nil
     withProject(
         {
             ["main.nupp"] = "export const value: integer = 1\n",
-            ["spike/nupp.lua"] = "return {}\n",
+            ["spike/package.nupp"] = "return Manifest(edition = 1)\n",
             ["spike/spike.nupp"] = "export const value: integer = 2\n",
         },
         function(dir)
@@ -865,7 +865,7 @@ function M.nestedManifestsBoundTheSourceWalk(): nil
     withProject(
         {
             ["src/lib/thing.nupp"] = "export const value: integer = 1\n",
-            ["src/lib/spike/nupp.lua"] = "return {}\n",
+            ["src/lib/spike/package.nupp"] = "return Manifest(edition = 1)\n",
             ["src/lib/spike/spike.nupp"] = "export const value: integer = 2\n",
         },
         function(dir)
@@ -884,9 +884,9 @@ end
 function M.anIncludeRootInsideAnotherProjectIsStillWalked(): nil
     withProject(
         {
-            ["model/nupp.lua"] = "return {include = {\"src\"}}\n",
+            ["model/package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
             ["model/src/shape.nupp"] = "export const value: integer = 1\n",
-            ["app/nupp.lua"] = "return {include = {\"../model/src\"}}\n",
+            ["app/package.nupp"] = "return Manifest(edition = 1, include = {\"../model/src\"})\n",
             ["app/main.nupp"] = "export const value: integer = 2\n",
         },
         function(dir)

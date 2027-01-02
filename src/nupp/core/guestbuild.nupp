@@ -598,7 +598,7 @@ local CASES: {[string]: {
         modules = {"catalog-load-helper", "src/nupp/compiler/project/libraries"},
         follow = true
     },
-    -- The packaged test runner (nupp.lua build.targets.testRunner): the
+    -- The packaged test runner (package.nupp build.targets.testRunner): the
     -- delivery path runs it on the core.
     -- It carries the chunk compiler, which compiles on the core what its
     -- image does not carry: Lua text, and a required module's source; and

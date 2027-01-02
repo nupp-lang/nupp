@@ -23,7 +23,7 @@ local function project(): ...any
         file:close()
     end
 
-    write("nupp.lua", "return {include = {\"src\"}, outDir = \"build\"}\n")
+    write("package.nupp", "return Manifest(edition = 1, include = {\"src\"}, outDir = \"build\")\n")
     write("src/first.nupp", source("first"))
     write("src/second.nupp", source("second"))
     write("build/third.nupp", source("third"))

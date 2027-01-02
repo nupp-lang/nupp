@@ -244,7 +244,7 @@ end
 function M.sessionPinsAndObservesMappedNativeArtifacts(): nil
     local dir = hotreload.temporaryProject({
         ["libmini.bin"] = "generation one",
-        ["nupp.lua"] = "return { hotreload = { libraries = { mini = \"libmini.bin\" } } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, hotreload = { libraries = { mini = \"libmini.bin\" } })\n",
         [
             "main.nupp"
         ] = table.concat(
@@ -303,7 +303,7 @@ function M.sessionPinsLogicalLibrariesWithoutASeparateReloadMapping(): nil
     local library = loader("nupp.compiler.project.libraries").filename("mini")
     local dir = hotreload.temporaryProject({
         ["native/" .. library] = "generation one",
-        ["nupp.lua"] = "return {libraries = {mini = {search = {\"native\"}}}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, libraries = {mini = {search = {\"native\"}}})\n",
         [
             "main.nupp"
         ] = "cdef function hot_mini_value(): int32 from \"mini\"\n"
@@ -336,8 +336,8 @@ function M.projectLogicalLibrariesPinAndObserveTheirCompanions(): nil
     for _, edited in ipairs({physics, companion}) do
         local dir = hotreload.temporaryProject({
             [
-                "nupp.lua"
-            ] = "return { libraries = { physics = { search = {\".\"}, dependencies = {\"companion\"} }, companion = { search = {\".\"} } } }",
+                "package.nupp"
+            ] = "return Manifest(edition = 1, libraries = { physics = { search = {\".\"}, dependencies = {\"companion\"} }, companion = { search = {\".\"} } })",
             [physics] = "physics generation one",
             [companion] = "companion generation one",
             -- The authored name is an escaped literal, decoded as the checker decodes
@@ -372,7 +372,9 @@ end
 
 function M.rawDefaultLibraryNameCanBePinned(): nil
     local dir = hotreload.temporaryProject({
-        ["nupp.lua"] = "return { hotreload = { libraries = { [\"<default>\"] = \"pinned.bin\" } } }",
+        [
+            "package.nupp"
+        ] = "return Manifest(edition = 1, hotreload = { libraries = { [\"<default>\"] = \"pinned.bin\" } })",
         ["pinned.bin"] = "native bytes",
         [
             "main.nupp"
@@ -391,7 +393,9 @@ function M.aDefaultPinFollowsTheDeclarationACallResolvesTo(): nil
     -- A direct call names its library and symbol in one constant.
     for _, second in ipairs({"from \"<default>\"", ""}) do
         local dir = hotreload.temporaryProject({
-            ["nupp.lua"] = "return { hotreload = { libraries = { [\"<default>\"] = \"pinned.bin\" } } }",
+            [
+                "package.nupp"
+            ] = "return Manifest(edition = 1, hotreload = { libraries = { [\"<default>\"] = \"pinned.bin\" } })",
             ["pinned.bin"] = "native bytes",
             [
                 "main.nupp"
@@ -419,8 +423,8 @@ function M.explicitHotLibraryPinsOverrideLogicalResolutionIncludingMissingFiles(
     for _, missing in ipairs({false, true}) do
         local files: any = {
             [
-                "nupp.lua"
-            ] = "return { libraries = { physics = {search = {\".\"}} }, hotreload = { libraries = {physics = \"pinned.bin\"} } }",
+                "package.nupp"
+            ] = "return Manifest(edition = 1, libraries = { physics = {search = {\".\"}} }, hotreload = { libraries = {physics = \"pinned.bin\"} })",
             ["pinned.bin"] = "explicit development artifact",
             [
                 "main.nupp"
@@ -517,7 +521,7 @@ function M.mappedNativeSymlinkRetargetRequiresRestart(): nil
     local dir = hotreload.temporaryProject({
         ["one.bin"] = "identical bytes",
         ["two.bin"] = "identical bytes",
-        ["nupp.lua"] = "return { hotreload = { libraries = { mini = \"current.bin\" } } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, hotreload = { libraries = { mini = \"current.bin\" } })\n",
         ["main.nupp"] = "cdef function hot_symlink(): int32 from \"mini\"\nreturn hot_symlink\n",
     })
     assert.eq(os.symlink(dir .. "/one.bin", dir .. "/current.bin"), true)

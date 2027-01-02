@@ -11,7 +11,7 @@ Json and Richards.
 | Directory | What it holds |
 | --- | --- |
 | `java/` | The suite's Java versions and harness, copied unchanged |
-| `nupp/` | Ports to typed Nupp: records and structural interfaces for the classes, typed collections for the arrays, and the suite's `som` library as `awfy.som`; `nupp.lua` and `tests/` make `bench/awfy` their project |
+| `nupp/` | Ports to typed Nupp: records and structural interfaces for the classes, typed collections for the arrays, and the suite's `som` library as `awfy.som`; `package.nupp` and `tests/` make `bench/awfy` their project |
 | `rust/` | Ports to safe Rust (`#![forbid(unsafe_code)]`), with no dependencies |
 | `notices/` | The suite's MIT license and authors |
 | `sizes` | Each benchmark's default, smallest and quick inner iterations |

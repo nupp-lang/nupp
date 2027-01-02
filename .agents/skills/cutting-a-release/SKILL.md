@@ -83,7 +83,7 @@ URL and SHA-256 in its `STAGE0_CORE_URL_*` and `STAGE0_CORE_SHA256_*` entries:
 ./bin/nupp fixpoint
 ```
 
-Compiler sources, the standard library and `nupp.lua` may use only language
+Compiler sources, the standard library and `package.nupp` may use only language
 features and manifest keys that the pinned seed understands. Publish an
 accepting seed before compiler sources adopt the feature it accepts.
 

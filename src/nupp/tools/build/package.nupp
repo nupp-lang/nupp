@@ -718,13 +718,17 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
                 librariesValue[join("sources", join(relative, name))] = source
             end
         end
-        for _, name in ipairs({"nupp.lua", "package.nupp"}) do
+        for _, name in ipairs({"package.nupp"}) do
             librariesValue["sources/" .. name] = join(root, name)
         end
         if windows then
             -- Children run this copy with the explicit bundle arguments. The
             -- top-level .exe takes its bundle from the package selector.
             librariesValue["runtime.exe"] = host
+            -- A launcher built before the manifest was `package.nupp` knows a
+            -- compiler package by the old name, and the pinned seed carries one.
+            -- It is a marker nothing reads; remove it with the next pin.
+            librariesValue["sources/nupp.lua"] = join(root, "package.nupp")
         end
     end
     local contentByPath: {[string]: string} = {}

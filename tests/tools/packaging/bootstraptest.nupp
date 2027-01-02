@@ -7,8 +7,8 @@
 -- cases ask the toolchain for it rather than reading a file.
 import assert
 import tests.helpers.byname
-import tests.helpers.chunks
 import tests.helpers.registry
+import tests.helpers.manifestof
 
 local loader: any = byname.load
 local HERE: any = loader("tests.helpers.paths").absoluteTests
@@ -118,7 +118,7 @@ end
 -- `.gitattributes` has to name every embedded resource, so this asks git the
 -- same question the checkout will.
 function M.embeddedResourcesHaveOneCheckoutSpelling(): nil
-    local manifest = assert(chunks.file(ROOT .. "/nupp.lua"))()
+    local manifest = manifestof.config(ROOT)
     local resources = manifest.build.targets[manifest.selfHost.target].resources
     local tracked = {}
     local listing = assert(io.popen(("git -C '%s' ls-files"):format(ROOT)))
@@ -166,7 +166,7 @@ end
 -- bundle without a word, and leaves the completed test build's key unreadable:
 -- three retired declarations kept every `nupp test` from reusing its runner.
 function M.everyNamedResourceIsInTheTree(): nil
-    local targets = assert(chunks.file(ROOT .. "/nupp.lua"))().build.targets
+    local targets = manifestof.config(ROOT).build.targets
     local missing = {}
     for name, target in pairs(targets) do
         for _, resource in ipairs(target.resources or {}) do
@@ -188,7 +188,7 @@ end
 -- A packaged compiler has no checkout to fall back on: a library module it can't
 -- read becomes an unknown type in every program that reaches it.
 function M.aPackagedCompilerCarriesEveryLibraryModule(): nil
-    local targets = assert(chunks.file(ROOT .. "/nupp.lua"))().build.targets
+    local targets = manifestof.config(ROOT).build.targets
     local carried: any = loader("nupp.compiler.project.carried")
     for _, name in ipairs({"dist", "testRunner"}) do
         local outputs: {[string]: boolean} = {}
@@ -220,7 +220,7 @@ local SHARED_CORE = {
 function M.theTestRunnerCarriesEverySourceButTheNativeCore(): nil
     local glob = loader("nupp.compiler.shellsyntax").glob
     local matchers = {}
-    for _, source in ipairs(assert(chunks.file(ROOT .. "/nupp.lua"))().build.targets.testRunner.sources) do
+    for _, source in ipairs(manifestof.config(ROOT).build.targets.testRunner.sources) do
         matchers[#matchers + 1] = glob(source)
     end
     local listing = assert(io.popen("git -C '" .. ROOT .. "' ls-files src"))

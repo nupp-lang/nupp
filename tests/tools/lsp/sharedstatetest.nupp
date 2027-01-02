@@ -43,7 +43,7 @@ local MAIN = table.concat({"import lib", "local answer = lib.double(21)", "print
 
 local function project(extra: any): any
     local files = {
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         ["shapes.nupp"] = SHAPES,
         ["lib.nupp"] = LIB,
         ["main.nupp"] = MAIN
@@ -230,7 +230,7 @@ function M.manifestAndExternalInputChangesMatchAFreshRun(): nil
     local agent = connect("lines")
     local before = codes(agrees(dir, agent, "colors.nupp", nil, nil, "default lints"))
 
-    write(dir, "nupp.lua", "return {include = {\".\"}, lints = {exhaustiveness = \"off\"}}\n")
+    write(dir, "package.nupp", "return Manifest(edition = 1, include = {\".\"}, lints = {exhaustiveness = \"off\"})\n")
     local after = codes(agrees(dir, agent, "colors.nupp", nil, nil, "lint turned off"))
     assert(before ~= after, "the manifest's lint level reaches the answer: " .. before .. " / " .. after)
 

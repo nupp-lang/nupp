@@ -56,7 +56,7 @@ local type Project = {
 
 local function project(): Project
     local dir: string = tempproject.create({
-        ["nupp.lua"] = "return {include = {\".\"}}",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})",
         ["game/settings.nupp"] = "return {}\n"
     })
     local path = dir .. "/game/settings.nupp"

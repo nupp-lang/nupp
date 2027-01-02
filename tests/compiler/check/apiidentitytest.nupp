@@ -139,7 +139,7 @@ export function aim(hud: Hud): integer
 end
 ]]
     local dir = projects.create({
-        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
         [
             "src/region.nupp"
         ] = [[
@@ -191,7 +191,7 @@ export function count(value: integer?): integer
 end
 ]]
     local dir = projects.create({
-        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
         ["src/assert.nupp"] = [[
 export function that(value: any): nil
 end
@@ -225,7 +225,7 @@ end
 -- Checks `src/main.nupp` of a project of `files`, and answers its errors and the
 -- project's environment to `ask`, both as a build checks it and as an editor does.
 local function inProject(files: any, ask: function(string, any): nil): nil
-    files["nupp.lua"] = "return {include = {\"src\"}}\n"
+    files["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n"
     local dir = projects.create(files)
     local path = dir .. "/src/main.nupp"
 
@@ -382,15 +382,11 @@ export type Names = List(string)
     )
 end
 
--- A search for the module `nupp` finds a project's `nupp.lua`, which is not the
--- program's module of that name. A program that uses the library's types is checked
--- without checking its manifest, whichever one it has.
+-- A project's manifest is not the program's module named `package`. A program that
+-- uses the library's types is checked without checking its manifest.
 function M.aManifestIsNotAModuleOfTheProgram(): nil
-    local lua = "return {include = {\"src\"}}\n"
     local typed = "return Manifest(name = \"game\", include = {\"src\"})\n"
-    local manifests: {
-        {[string]: string}
-    } = {{["nupp.lua"] = lua}, {["package.nupp"] = typed}, {["nupp.lua"] = lua, ["package.nupp"] = typed},}
+    local manifests: {{[string]: string}} = {{["package.nupp"] = typed}}
     for index, files in ipairs(manifests) do
         files[
             "src/main.nupp"

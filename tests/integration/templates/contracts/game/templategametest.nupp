@@ -21,7 +21,7 @@ end
 function M.aGameShapedManifestNeedsNoFieldsTheBuildDoesNotHave(): nil
     -- The claim the whole Tecs case rests on: a template that wants a graphics
     -- host, a native dependency, assets and a run task asks for it in fields
-    -- `nupp.lua` already validates. The Tecs template itself belongs in the Tecs
+    -- `package.nupp` already validates. The Tecs template itself belongs in the Tecs
     -- repository; what belongs here is the evidence that it will not need a
     -- build change, checked by the validator rather than by reading.
     --
@@ -31,9 +31,10 @@ function M.aGameShapedManifestNeedsNoFieldsTheBuildDoesNotHave(): nil
     local dir: string = fixture.templateDirectory({
         ["template.nupp"] = [[return {description = "a game", raw = {"assets/**"}}]],
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-         return {
+         return Manifest(
+            edition = 1,
             include = {"src"},
             dependencies = {
                host = {kind = "c", path = "host"},
@@ -52,8 +53,8 @@ function M.aGameShapedManifestNeedsNoFieldsTheBuildDoesNotHave(): nil
                   },
                },
             },
-            tasks = {play = {description = "Run it", argv = {"nupp", "run", "src/main.nupp"}}},
-         }
+            tasks = {play = {description = "Run it", argv = {"nupp", "run", "src/main.nupp"}}}
+         )
       ]],
         ["src/main.nupp"] = "return {}",
         ["host/host.c"] = "int host(void) { return 0; }\n",

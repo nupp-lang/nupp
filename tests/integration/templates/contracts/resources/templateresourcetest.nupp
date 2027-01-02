@@ -4,6 +4,7 @@
 import assert
 import tests.helpers.byname
 import tests.helpers.chunks
+import tests.helpers.manifestof
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.templatefixture")
@@ -14,7 +15,7 @@ local M = {}
 -- The template sources the repository manifest stages as resources.
 local function staged(): {[string]: boolean}
     local read: any = chunks.file
-    local manifest: any = assert(read(ROOT .. "/nupp.lua"))()
+    local manifest: any = manifestof.config(ROOT)
     local sources: {[string]: boolean} = {}
     for _, target in pairs(manifest.build.targets) do
         for _, resource in ipairs(target.resources or {}) do
@@ -29,7 +30,7 @@ end
 
 -- base-passes: moved from `templateresourcetest.lua`, with this suite's helpers.
 function M.everyBuiltInTemplateFileIsStagedByTheManifest(): nil
-    -- The resource list in nupp.lua is written by hand, and a template file added
+    -- The resource list in package.nupp is written by hand, and a template file added
     -- without a line there is one every released binary quietly lacks. This is
     -- the check that turns that into a failure here instead.
     local sources = staged()
@@ -52,7 +53,7 @@ function M.everyBuiltInTemplateFileIsStagedByTheManifest(): nil
     assert.eq(
         #missing,
         0,
-        "template files missing from the resource list in nupp.lua:\n  " .. table.concat(missing, "\n  ")
+        "template files missing from the resource list in package.nupp:\n  " .. table.concat(missing, "\n  ")
     )
 end
 

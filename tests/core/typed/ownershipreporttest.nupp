@@ -193,7 +193,7 @@ end
 -- storage.
 function M.anImportedCallReportsWhatItsCalleeAnswers(): nil
     local dir = scratchdir.holding({
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         [
             "points.nupp"
         ] = [[

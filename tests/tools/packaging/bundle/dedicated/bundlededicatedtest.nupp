@@ -14,12 +14,12 @@ local M = {}
 function M.aStampedDedicatedWorkerExchangesChannelsBeforeReturning(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {include = {"src"}, build = {default = "app", targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"nupp.internal.serviceapp"}, outDir = "build",
     payloadOutput = "build/app.payload.lua",
-}}}}
+}}})
 ]],
         [
             "src/nupp/internal/servicejobs.nupp"
@@ -300,11 +300,11 @@ end
 function M.aCoordinatedCheckpointRestoresDedicatedWorkers(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {include = {"src"}, build = {default = "app", targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"nupp.internal.checkpointapp"}, outDir = "build",
-}}}}
+}}})
 ]],
         [
             "src/nupp/internal/checkpointjobs.nupp"

@@ -26,9 +26,9 @@ export const tempDir: any = temporary.directory
 export function tempProject(): ...any
     return temporary.create({
         [
-            "nupp.lua"
-        ] = "return {include = {\".\"}, build = {targets = {app = {"
-        .. "entries = {\"main\"}, outDir = \"out\"}}, default = \"app\"}}\n",
+            "package.nupp"
+        ] = "return Manifest(edition = 1, include = {\".\"}, build = {targets = {app = {"
+        .. "entries = {\"main\"}, outDir = \"out\"}}, default = \"app\"})\n",
         ["lib.nupp"] = "local m = {}\nfunction m.double(n: number): number\n" .. "    return n * 2\nend\nreturn m\n",
         ["main.nupp"] = "import lib\nprint(lib.double(21))\n",
     })

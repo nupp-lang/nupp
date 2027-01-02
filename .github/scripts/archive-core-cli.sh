@@ -27,7 +27,6 @@ fi
 
 cd .nupp
 dir=core-cli/chunks/$generation
-for file in "$dir/nupp.lua.chunk" "$dir/tests_groups.nupp.chunk"; do
-    [[ -f $file && -s $file && ! -L $file ]] || exit 0
-done
-tar -rf "$archive" "$dir/nupp.lua.chunk" "$dir/tests_groups.nupp.chunk"
+file=$dir/tests_groups.nupp.chunk
+[[ -f $file && -s $file && ! -L $file ]] || exit 0
+tar -rf "$archive" "$file"

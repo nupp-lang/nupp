@@ -84,7 +84,7 @@ end
 local function plan(limit: number?): nil
     local roots: {string} = {}
     for _, manifest in ipairs(tracked("nupp%.lua$")) do
-        roots[#roots + 1] = manifest == "nupp.lua" and "." or (manifest:gsub("/nupp%.lua$", ""))
+        roots[#roots + 1] = manifest == "package.nupp" and "." or (manifest:gsub("/nupp%.lua$", ""))
     end
     local envs: {[string]: any} = {}
     local out = assert(io.open(RECORDS, "wb"))

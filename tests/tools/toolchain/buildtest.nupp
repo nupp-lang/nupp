@@ -60,8 +60,8 @@ end
 -- `build/`, with `fields` spliced into the target.
 local function binaryManifest(fields: any): any
     return (
-        "return {include = {\".\"}, build = {default = \"app\", targets = {app = {\n"
-        .. "   kind = \"binary\", stub = \"nupp\", entries = {\"main\"}, %s\n}}}}\n"
+        "return Manifest(edition = 1, include = {\".\"}, build = {default = \"app\", targets = {app = {\n"
+        .. "   kind = \"binary\", stub = \"nupp\", entries = {\"main\"}, %s\n}}})\n"
     ):format(fields or "")
 end
 
@@ -78,7 +78,7 @@ function M.bundleResourcesPreserveEveryByte(): nil
     local payloads = {"\r\n\n\r\r\0" .. table.concat(bytes), "\0\n[[binary]]\255", "before\026after"}
     local files = {
         [
-            "nupp.lua"
+            "package.nupp"
         ] = binaryManifest(
             "resources = {{source = \"1.bin\", output = \"1.bin\"}, {source = \"2.bin\", output = \"2.bin\"},"
             .. " {source = \"3.bin\", output = \"3.bin\"}},"
@@ -113,7 +113,7 @@ local LIB = table.concat(
 local APP = table.concat({"import lib", "print(lib.double(21))",}, "\n")
 
 function M.buildEmitsTheDependencyClosure(): nil
-    local dir = tempProject({["nupp.lua"] = binaryManifest(), ["lib.nupp"] = LIB, ["main.nupp"] = APP,})
+    local dir = tempProject({["package.nupp"] = binaryManifest(), ["lib.nupp"] = LIB, ["main.nupp"] = APP,})
     local out = nupp(dir, "build")
     assert.eq(out, "", "build is quiet on success: " .. out)
     assert(exists(dir .. "/build/" .. APP_FILE), "the program is stamped")
@@ -126,7 +126,7 @@ end
 
 function M.buildCarriesThePublicTestModule(): nil
     local dir = tempProject({
-        ["nupp.lua"] = binaryManifest(),
+        ["package.nupp"] = binaryManifest(),
         ["main.nupp"] = [[
 import assert local test = assert
 test.eq(42, 42)
@@ -142,9 +142,10 @@ end
 function M.projectOutDirOverrideBundlesResourcesFromTheOverride(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    build = {
       targets = {
@@ -158,8 +159,8 @@ return {
          },
       },
       default = "app",
-   },
-}
+   }
+)
 ]],
         ["asset.txt"] = "resource from overridden output",
         [
@@ -178,7 +179,11 @@ print(embedded["/asset.txt"])
 end
 
 function M.runLoadsModulesFromSource(): nil
-    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n", ["lib.nupp"] = LIB, ["main.nupp"] = APP,})
+    local dir = tempProject({
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
+        ["lib.nupp"] = LIB,
+        ["main.nupp"] = APP,
+    })
     -- no build step: the runtime loader compiles requires on demand
     local ran = nupp(dir, "run main.nupp")
     assert.eq(ran, "42\n", "multi-file program runs straight from source")
@@ -191,7 +196,7 @@ end
 -- importer names it by, as a function export and as a member of a module table.
 function M.runDropsThroughATerminalAnotherModuleExports(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         [
             "handles.nupp"
         ] = [[
@@ -248,7 +253,7 @@ end
 
 function M.buildReportsErrorsInDependencies(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         [
             "lib.nupp"
         ] = "local function double(n: number): string\n"
@@ -264,7 +269,7 @@ end
 
 function M.sourceInterfacesPreservePropertyCapabilities(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         [
             "cell.nupp"
         ] = table.concat(
@@ -307,7 +312,7 @@ end
 function M.importCWritesAModule(): nil
     -- import-c output carries cdef statements, which generate bindings at
     -- runtime, so it is a module and must be built like one
-    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n"})
+    local dir = tempProject({["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n"})
     local out = nupp(dir, ("import-c '%s/fixtures/mini.h' --lib mini"):format(HERE))
     assert.contains(out, "mini.nupp", "names the module it wrote: " .. out)
     assert(exists(dir .. "/mini.nupp"), "output is a module, not a .d.nupp")
@@ -320,11 +325,12 @@ end
 function M.buildTakesNoPositionalArguments(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {
+            "package.nupp"
+        ] = [[return Manifest(
+   edition = 1,
    include = {"src"},
-   build = {targets = {docs = {kind = "docs", sources = {"src"}, outDir = "site"}}},
-}]],
+   build = {targets = {docs = {kind = "docs", sources = {"src"}, outDir = "site"}}}
+)]],
         ["src/mini.nupp"] = "function value(): number return 1 end\n",
         ["docs/home.md"] = "# Home\n",
     })
@@ -368,7 +374,7 @@ end
 -- key and the report field are all gone rather than kept with one legal value.
 function M.theLoweringDialectIsNotAnOptionAKeyOrAField(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\".\"}, build = {entries = {\"main\"}}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"}, build = {entries = {\"main\"}})\n",
         ["main.nupp"] = "return 42\n",
     })
     local built = loader("testjson").decode(nuppJson(dir, "build --json"))
@@ -382,7 +388,9 @@ function M.theLoweringDialectIsNotAnOptionAKeyOrAField(): nil
         assert(refused:find("unknown option --dialect", 1, true), command .. ": " .. refused)
     end
     local keyed = tempProject({
-        ["nupp.lua"] = "return {include = {\".\"}, build = {entries = {\"main\"}, dialect = \"luajit\"}}\n",
+        [
+            "package.nupp"
+        ] = "return Manifest(edition = 1, include = {\".\"}, build = {entries = {\"main\"}, dialect = \"luajit\"})\n",
         ["main.nupp"] = "return 42\n",
     })
     local refused = nupp(keyed, "check")
@@ -407,7 +415,7 @@ end
 -- by decoding both and comparing what they describe rather than by matching text.
 function M.astCommandDumpsJsonSyntaxTreesCompactOrPretty(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         -- The string literal carries a quote, a brace and a comma, which is what
         -- says the indenter steps over strings instead of punctuating inside them.
         ["sample.nupp"] = "local answer: string = \"a {brace}, a quote \\\" and more\" .. 20 + 22\nreturn answer\n",
@@ -468,7 +476,10 @@ function M.astCommandDumpsJsonSyntaxTreesCompactOrPretty(): nil
 end
 
 function M.astCommandDumpsRecoveredTreesOnParseErrors(): nil
-    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n", ["broken.nupp"] = "local = 1\nreturn 2\n",})
+    local dir = tempProject({
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
+        ["broken.nupp"] = "local = 1\nreturn 2\n",
+    })
     local decoded = loader("testjson").decode(nuppJson(dir, "ast broken.nupp"))
     assert.eq(decoded.root.kind, "chunk", "recovered tree is printed")
     assert(#decoded.diagnostics > 0, "parse diagnostics are reported")
@@ -481,9 +492,10 @@ end
 function M.cleanRemovesConfiguredOutputsSafely(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    build = {
       default = "app",
       targets = {
@@ -493,8 +505,8 @@ return {
    },
    test = {build = "app", argv = {"luajit", "tests/run.lua"},
       env = {MODE = "test"}},
-   selfHost = {target = "app", bootstrap = "scripts/find-stage0"},
-}
+   selfHost = {target = "app", bootstrap = "scripts/find-stage0"}
+)
 ]],
         ["out/app/main.lua"] = "return true\n",
         ["site/index.html"] = "<h1>API</h1>\n",
@@ -515,9 +527,11 @@ return {
 end
 
 function M.cleanRefusesPathsOutsideTheProject(): nil
-    local dir = tempProject({["nupp.lua"] = [[
-return {build = {entries = {"main"}, outDir = "../outside"}}
-]],})
+    local dir = tempProject({
+        ["package.nupp"] = [[
+return Manifest(edition = 1, build = {entries = {"main"}, outDir = "../outside"})
+]],
+    })
     local out = nupp(dir, "clean")
     assert.contains(out, "refusing to clean unsafe build output path", "clean rejects parent traversal: " .. out)
     loader("tests.helpers.scratchdir").remove(dir)
@@ -526,9 +540,10 @@ end
 function M.cliListsAndDescribesBuildTasks(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    build = {
       outDir = "out",
@@ -545,8 +560,8 @@ return {
       description = "Run the release tool", cwd = "tools",
       argv = {"nupp", "run", "release.nupp"},
    }},
-   selfHost = {target = "app", bootstrap = "scripts/find-stage0"},
-}
+   selfHost = {target = "app", bootstrap = "scripts/find-stage0"}
+)
 ]],
     })
     local listed = nupp(dir, "task -l")
@@ -622,11 +637,12 @@ end
 
 function M.cliListsTheDefaultTestAction(): nil
     local dir = tempProject({
-        ["nupp.lua"] = [[
-return {
+        ["package.nupp"] = [[
+return Manifest(
+   edition = 1,
    include = {"src"},
-   build = {entries = {"main"}},
-}
+   build = {entries = {"main"}}
+)
 ]],
         ["src/main.nupp"] = "return true\n",
     })
@@ -642,14 +658,15 @@ end
 function M.cliReportsManifestValidationErrorsWhenListingTasks(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    build = {
       default = "missing",
       targets = {app = {entries = {"app.main"}}},
-   },
-}
+   }
+)
 ]],
     })
     local out = nupp(dir, "task --list")
@@ -667,20 +684,21 @@ end
 -- `require` is still in the build for it to find.
 
 local SOURCE_SET_MANIFEST = [[
-return {
+return Manifest(
+   edition = 1,
    include = { "src" },
    build = {
       outDir = "build",
       default = "app",
       targets = { app = {kind = "binary", stub = "nupp", entries = {"app.main"}} },
-   },
-}
+   }
+)
 ]]
 
 -- The one that used to fail in front of a user rather than at build time.
 function M.aComputedRequireFindsItsModule(): nil
     local dir = tempProject({
-        ["nupp.lua"] = SOURCE_SET_MANIFEST,
+        ["package.nupp"] = SOURCE_SET_MANIFEST,
         -- A computed name resolves to no module the checker can see, so the
         -- result is `unknown` until the program says what it expects.
         [
@@ -705,7 +723,7 @@ end
 -- error. This is the half that makes `nupp check` mean what it says.
 function M.checksModulesNothingRequires(): nil
     local dir = tempProject({
-        ["nupp.lua"] = SOURCE_SET_MANIFEST,
+        ["package.nupp"] = SOURCE_SET_MANIFEST,
         ["src/app/main.nupp"] = "print(\"main\")\n",
         [
             "src/app/orphan.nupp"
@@ -720,14 +738,15 @@ end
 function M.targetSourcesSelectARecursiveModuleSet(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    build = {targets = {app = {
       kind = "binary", stub = "nupp", entries = {"app.main"}, sources = {"src/app"},
-   }}},
-}
+   }}}
+)
 ]],
         ["src/app/main.nupp"] = "return require(\"shared.answer\")\n",
         ["src/app/plugin.nupp"] = "return {name = \"selected\"}\n",
@@ -743,9 +762,11 @@ end
 
 function M.targetSourcesRejectEmptyAndEscapingSelections(): nil
     local missing = tempProject({
-        ["nupp.lua"] = [[return {include = {"src"}, build = {
+        [
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, include = {"src"}, build = {
    entries = {"main"}, sources = {"src/missing"},
-}}]],
+})]],
         ["src/main.nupp"] = "return 1\n",
     })
     local missingOut = nupp(missing, "build")
@@ -756,9 +777,11 @@ function M.targetSourcesRejectEmptyAndEscapingSelections(): nil
     loader("tests.helpers.scratchdir").remove(missing)
 
     local escaping = tempProject({
-        ["nupp.lua"] = [[return {include = {"src"}, build = {
+        [
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, include = {"src"}, build = {
    entries = {"main"}, sources = {"../outside"},
-}}]],
+})]],
         ["src/main.nupp"] = "return 1\n",
     })
     local escapingOut = nupp(escaping, "build")
@@ -771,7 +794,7 @@ end
 
 function M.jsonBuildReportsColdAndWarmDeriveObservations(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         ["model.nupp"] = [[
 @derive(types.debug)
 local record Model

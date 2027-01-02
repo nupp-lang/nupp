@@ -32,8 +32,8 @@ local function server(): any
     os.remove(root)
     assert(fs.mkdir(root))
     root = (root:gsub("\\", "/"))
-    local manifest = assert(io.open(root .. "/nupp.lua", "wb"))
-    manifest:write("return {include = {\".\"}}\n")
+    local manifest = assert(io.open(root .. "/package.nupp", "wb"))
+    manifest:write("return Manifest(edition = 1, include = {\".\"})\n")
     manifest:close()
     local answers: {[integer]: any} = {}
     local s: any = {uri = "file://" .. (root:match("^%a:") and "/" or "") .. root .. "/point.nupp"}

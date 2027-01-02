@@ -80,7 +80,7 @@ local function checkout(): (string, any)
         "src/bytes/a.nupp",
         "vm/prelude/a.nupp",
         "native/a.c",
-        "nupp.lua",
+        "package.nupp",
         "package.nupp"
     }) do
         write(dir .. "/checkout/" .. path, "one\n")

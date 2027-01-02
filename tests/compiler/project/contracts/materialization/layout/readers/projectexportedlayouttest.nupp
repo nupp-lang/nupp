@@ -31,10 +31,10 @@ function M.exportedLayoutChangesInvalidateOnlyTheirReaders(): nil
     local dir = tostring(
         fixture.tempProject({
             [
-                "nupp.lua"
+                "package.nupp"
             ] = [[
-return {include = {"src"}, build = {outDir = "out", entries = {"main"},
-   layoutTarget = "x86_64-unknown-linux-gnu"}}
+return Manifest(edition = 1, include = {"src"}, build = {outDir = "out", entries = {"main"},
+   layoutTarget = "x86_64-unknown-linux-gnu"})
 ]],
             ["src/main.nupp"] = [[
 import models

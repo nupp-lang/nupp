@@ -15,8 +15,10 @@ local M = {}
 
 function M.persistsVersionedMaterializationProductsAndObservations(): nil
     local dir = tempProject({
-        ["nupp.lua"] = [[
-return {include = {"src"}, build = {outDir = "out", entries = {"main"}}}
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(edition = 1, include = {"src"}, build = {outDir = "out", entries = {"main"}})
 ]],
         [
             "src/main.nupp"
@@ -98,7 +100,7 @@ end
 
 function M.cachedProducersRetainNestedRuntimeTypeWitnesses(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include={\"src\"},build={outDir=\"out\",entries={\"main\"}}}",
+        ["package.nupp"] = "return Manifest(edition = 1, include={\"src\"},build={outDir=\"out\",entries={\"main\"}})",
         -- Reaches the reflection modules from the start, so the edit below changes
         -- only the consumer and not what the build has to link.
         [
@@ -148,7 +150,7 @@ end
 
 function M.foreignWitnessesSurviveCollectionBetweenModuleLoads(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include={\"src\"},build={outDir=\"out\",entries={\"main\"}}}",
+        ["package.nupp"] = "return Manifest(edition = 1, include={\"src\"},build={outDir=\"out\",entries={\"main\"}})",
         ["src/childmodels.nupp"] = [[
 local models = {}
 record models.Child

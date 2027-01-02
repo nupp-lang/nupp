@@ -13,6 +13,7 @@
 -- is unknown, down to which of its values need closing.
 import tests.helpers.byname
 import tests.helpers.chunks
+import tests.helpers.manifestof
 local loader: any = byname.load
 local lexer: any = loader("nupp.compiler.syntax.lexer")
 local namedmodules: any = loader("nupp.compiler.syntax.namedmodules")
@@ -51,7 +52,7 @@ local function standardLists(root: any): any
     for name in mapText:gmatch("%[\"([%w_%.]+)\"%]%s*=%s*\"/") do
         pathMap[name] = true
     end
-    local manifest = assert(chunks.file(root .. "/nupp.lua"))()
+    local manifest = manifestof.config(root)
     local pack = {}
     for _, resource in ipairs(manifest.build.targets.dist.resources) do
         if type(resource) == "table" and type(resource.source) == "string" then
@@ -69,7 +70,7 @@ local function standardLists(root: any): any
 
     return {
         {label = "the carried.nupp module path map", names = pathMap},
-        {label = "the nupp.lua compiler pack", names = pack},
+        {label = "the package.nupp compiler pack", names = pack},
         {label = "standardsurface.nupp", names = classified},
     }
 end
@@ -378,7 +379,7 @@ function M.theListCheckReportsWhatIsMissing(): nil
     local text = table.concat(problems, "\n")
     assert(text:find("seededbuiltin is missing from the carried.nupp module path map", 1, true), text)
     assert(text:find("seededbuiltin.reader is missing from standardsurface.nupp", 1, true), text)
-    assert(text:find("nupp.runtime.provider.seeded is missing from the nupp.lua compiler pack", 1, true), text)
+    assert(text:find("nupp.runtime.provider.seeded is missing from the package.nupp compiler pack", 1, true), text)
     assert(text:find("library nuppseeded is file seeded in libraries.STANDARD, not nupp_seeded", 1, true), text)
     local missing = listProblems(SEEDED, FIXTURES, {})
     assert(table.concat(missing, "\n"):find("library nuppseeded is missing from libraries.STANDARD", 1, true))

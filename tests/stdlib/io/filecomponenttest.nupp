@@ -37,9 +37,12 @@ end
 
 function M.buildsFilesAndLineReadersInAColdProject(): nil
     local directory = scratch()
-    write(directory .. "/nupp.lua", [[
-return {include = {"src"}, build = {outDir = "build", entries = {"fixture"}}}
-]])
+    write(
+        directory .. "/package.nupp",
+        [[
+return Manifest(edition = 1, include = {"src"}, build = {outDir = "build", entries = {"fixture"}})
+]]
+    )
     write(
         directory .. "/src/fixture.nupp",
         [[

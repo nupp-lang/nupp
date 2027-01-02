@@ -76,7 +76,11 @@ local LIB = table.concat(
 local MAIN = table.concat({"import lib", "local answer = lib.double(21)", "print(answer)", "",}, "\n")
 
 local function project(): any
-    return tempProject({["nupp.lua"] = "return {include = {\".\"}}\n", ["lib.nupp"] = LIB, ["main.nupp"] = MAIN,})
+    return tempProject({
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
+        ["lib.nupp"] = LIB,
+        ["main.nupp"] = MAIN,
+    })
 end
 
 local M = {}
@@ -124,7 +128,7 @@ end
 
 function M.aNameFindsWhatNuppGrepFinds(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         [
             "pool.nupp"
         ] = table.concat(
@@ -209,7 +213,7 @@ end
 
 function M.inspectCarriesTheAutomaticCleanupBoundary(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         [
             "owner.nupp"
         ] = table.concat(
@@ -283,14 +287,15 @@ end
 function M.actionsAndJsonDiagnosticsAreMachineReadable(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {
+            "package.nupp"
+        ] = [[return Manifest(
+   edition = 1,
    include = {"."},
    build = {
       default = "app",
       targets = {app = {kind = "modules", entries = {"point"}}},
-   },
-}
+   }
+)
 ]],
         ["point.nupp"] = "local shapes = {}\nrecord Point\n" .. "    x: number\nend\nreturn shapes\n",
     })
@@ -334,7 +339,7 @@ end
 
 function M.refinementAndSpellingFixesReachLanguageActions(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         ["main.nupp"] = "local wide: integer = 5\n" .. "local small: int32 = wide\n",
         ["field.nupp"] = "local p: {horizontal: number} = {horizontal = 1}\n" .. "print(p.horizonal)\n",
     })
@@ -364,7 +369,7 @@ end
 -- a request with no command-line face is a request only one client can use.
 
 local ARTIFACT_PROJECT = {
-    ["nupp.lua"] = "return {include = {\".\"}}\n",
+    ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
     [
         "sample.nupp"
     ] = table.concat(
@@ -465,7 +470,7 @@ end
 
 function M.artifactSaysWhyItCouldNotResolveOne(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         ["broken.nupp"] = "local value: integer = \n",
     })
     local text = capture(dir, "lsp artifact --kind bytecode broken.nupp; echo \"__exit__:$?\"")

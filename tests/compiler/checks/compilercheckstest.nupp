@@ -209,7 +209,7 @@ function M.aCheckIsALegOfItsOwnByAddingItsFileAlone(): nil
         assert(not selection.jobs["compiler-checks"], path .. " should not select the example check")
         assert.eq(#selection.checks, 0)
     end
-    assert(not ci.classify({"nupp.lua"}, nil, {}).jobs["compiler-checks"], "no check file means no legs")
+    assert(not ci.classify({"package.nupp"}, nil, {}).jobs["compiler-checks"], "no check file means no legs")
 end
 
 function M.aCheckFileSaysWhatSelectsIt(): nil

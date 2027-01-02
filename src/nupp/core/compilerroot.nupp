@@ -34,7 +34,7 @@ local function drive(path: string): string?
     if slashed:find("//", 1, true) ~= nil then
         return nil
     end
-    local manifest = io.open(slashed .. "/nupp.lua", "rb")
+    local manifest = io.open(slashed .. "/package.nupp", "rb")
     if manifest == nil then
         return nil
     end

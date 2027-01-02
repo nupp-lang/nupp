@@ -6,7 +6,7 @@
 -- of the score.
 import nupp.tools.vm.root
 
--- A project's nupp.lua is a text chunk, which the core compiles with the
+-- A project's manifest is data, which the core compiles with the
 -- compiler the program carries.
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[
@@ -42,17 +42,17 @@ end
 write("main.nupp", "local total: integer = 1 + 2\nprint(total)\n")
 
 -- A library: no target, so the build checks and records its modules.
-write("nupp.lua", "return {include = {\".\"}}\n")
+write("package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
 check(root.main({"build"}) == 0)
 check(exists("build/.nupp-state.json") and exists("build/.nupp-complete"))
 
 -- A program package contains the compiled bundle and the runtime that
 -- runs it. Ask the build to write the bundle where the fixture can read it.
 write(
-    "nupp.lua",
-    "return {include = {\".\"}, build = {default = \"app\", targets = {app = "
+    "package.nupp",
+    "return Manifest(edition = 1, include = {\".\"}, build = {default = \"app\", targets = {app = "
     .. "{kind = \"binary\", entries = {\"main\"}, stub = \"nupp\", output = \"build/app\", "
-    .. "payloadOutput = \"build/app.bundle\"}}}}\n"
+    .. "payloadOutput = \"build/app.bundle\"}}})\n"
 )
 check(root.main({"build"}) == 0)
 check(exists("build/app"))

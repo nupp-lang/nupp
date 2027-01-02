@@ -22,16 +22,17 @@ local M = {}
 function M.cDependencyBuildsSharedLibraryAndBindings(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    dependencies = {
       tiny = {kind = "c", sources = {"native/tiny.c"},
          bindings = {header = "native/tiny.h"}},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
-}
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
+)
 ]],
         ["src/main.nupp"] = "return true\n",
         ["native/tiny.h"] = "int tiny_add(int a, int b);\n",
@@ -61,15 +62,16 @@ end
 function M.cDependencyBuildsStaticArchive(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    dependencies = {
       tiny = {kind = "c", linkage = "static", sources = {"native/tiny.c"}},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
-}
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
+)
 ]],
         ["src/main.nupp"] = "return true\n",
         ["native/tiny.c"] = "int tiny_add(int a, int b) { return a + b; }\n",
@@ -104,16 +106,17 @@ end
 function M.cDependencyBuildsSharedAndStaticArtifactsTogether(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    dependencies = {
       tiny = {kind = "c", linkage = "both", sources = {"native/tiny.c"},
          bindings = {header = "native/tiny.h"}},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
-}
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
+)
 ]],
         ["src/main.nupp"] = "import tiny\nreturn tiny.tiny_add(2, 3)\n",
         ["native/tiny.h"] = "int tiny_add(int a, int b);\n",
@@ -135,9 +138,9 @@ end
 function M.cDependencyUsesTargetIndexedPrebuiltStaticArtifact(): nil
     local producer = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {dependencies = {tiny = {kind = "c", linkage = "static",
-         sources = {"tiny.c"}}}, build = {entries = {"main"}, dependencies = {"tiny"}}}]],
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, dependencies = {tiny = {kind = "c", linkage = "static",
+         sources = {"tiny.c"}}}, build = {entries = {"main"}, dependencies = {"tiny"}})]],
         ["main.nupp"] = "return true\n",
         ["tiny.c"] = "int tiny_add(int a, int b) { return a + b; }\n",
     })
@@ -147,17 +150,18 @@ function M.cDependencyUsesTargetIndexedPrebuiltStaticArtifact(): nil
     local host = assert(loader("nupp.compiler.targetlayout").hostKey())
     local consumer = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = (
             [=[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    dependencies = {tiny = {kind = "c", linkage = "static",
       bindings = {header = "native/tiny.h"}, artifacts = {
          [%q] = {static = {path = %q, sha256 = %q, size = %d}},
       }}},
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
-}
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
+)
 ]=]
         ):format(host, archive, hash.sha256(bytes), #bytes),
         ["src/main.nupp"] = "import tiny\nreturn tiny.tiny_add\n",

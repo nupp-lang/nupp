@@ -32,7 +32,7 @@ end
 
 local function projectFiles(withErrors: any): any
     local files = {
-        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
         [
             "src/box.nupp"
         ] = [[
@@ -748,7 +748,7 @@ end
 function M.deprecationDiagnosticsKeepTheDeclarationLocation(): nil
     local directory = os.tmpname()
     os.remove(directory)
-    write(directory .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    write(directory .. "/package.nupp", "return Manifest(edition = 1, include = {\"src\"})\n")
     write(
         directory .. "/src/library.nupp",
         [[
@@ -963,7 +963,7 @@ end
 function M.documentedRaiseTypesOrderTheirDeclaringModules(): nil
     local directory = os.tmpname()
     os.remove(directory)
-    write(directory .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    write(directory .. "/package.nupp", "return Manifest(edition = 1, include = {\"src\"})\n")
     write(directory .. "/src/documented/errors.nupp", [[
 export record Problem
     message: string
@@ -1000,7 +1000,7 @@ end
 function M.recordsNamingStagedStandardModulesAreReused(): nil
     local directory = os.tmpname()
     os.remove(directory)
-    write(directory .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    write(directory .. "/package.nupp", "return Manifest(edition = 1, include = {\"src\"})\n")
     write(
         directory .. "/src/clock.nupp",
         [[
@@ -1060,7 +1060,7 @@ end
 function M.aStandardGenericFillsAFieldInEitherSchedule(): nil
     local directory = os.tmpname()
     os.remove(directory)
-    write(directory .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    write(directory .. "/package.nupp", "return Manifest(edition = 1, include = {\"src\"})\n")
     write(
         directory .. "/src/world.nupp",
         [[
@@ -1124,7 +1124,7 @@ end
 function M.projectAnnotationsReachEveryWorker(): nil
     local directory = os.tmpname()
     os.remove(directory)
-    write(directory .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    write(directory .. "/package.nupp", "return Manifest(edition = 1, include = {\"src\"})\n")
     write(
         directory .. "/src/lib/ann.nupp",
         [[
@@ -1389,7 +1389,10 @@ function M.aWorkerChecksAgainWhatItCheckedBefore(): nil
     local directory = os.tmpname()
     os.remove(directory)
     -- The files reach each other by full module path, which the lint would report.
-    write(directory .. "/nupp.lua", "return {include = {\"src\"}, lints = {[\"inline-module-path\"] = \"off\"}}\n")
+    write(
+        directory .. "/package.nupp",
+        "return Manifest(edition = 1, include = {\"src\"}, lints = {[\"inline-module-path\"] = \"off\"})\n"
+    )
     local sources: {[string]: {string}} = {}
     local into: {string} = {}
     for line in CYCLES:gmatch("[^\n]+") do
@@ -1439,7 +1442,7 @@ end
 function M.typeFunctionResultsWorkersFindAreSaved(): nil
     local directory = os.tmpname()
     os.remove(directory)
-    write(directory .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    write(directory .. "/package.nupp", "return Manifest(edition = 1, include = {\"src\"})\n")
     write(
         directory .. "/src/gen.nupp",
         [[
@@ -1627,7 +1630,7 @@ end
 -- `none` builds the second of them first when its module is checked first.
 function M.theOrderModulesAreCheckedInChangesNothingWritten(): nil
     local directory = loader("tests.helpers.tempproject").directory()
-    write(directory .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    write(directory .. "/package.nupp", "return Manifest(edition = 1, include = {\"src\"})\n")
     write(
         directory .. "/src/order/alpha.nupp",
         [[
@@ -1669,7 +1672,7 @@ function M.anotherModulesOverloadIsReadFromItsInterface(): nil
     local incremental: any = loader("nupp.compiler.project.incremental")
     local interfaceimage: any = loader("nupp.compiler.project.interfaceimage")
     local directory = loader("tests.helpers.tempproject").directory()
-    write(directory .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    write(directory .. "/package.nupp", "return Manifest(edition = 1, include = {\"src\"})\n")
     write(
         directory .. "/src/split/counter.nupp",
         [[

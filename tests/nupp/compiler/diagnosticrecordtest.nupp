@@ -75,7 +75,7 @@ end
 function M.aPlaceInALibraryModuleHasItsLine(): nil
     -- Another project does not have the module's file. In the compiler's own checkout
     -- it is a source like the others, and is named by its path.
-    local dir = fixture.tempProject({["nupp.lua"] = "return {include = {\"src\"}}\n"})
+    local dir = fixture.tempProject({["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n"})
     local found = coded(checked("return os.randombytes(1, 2, 3)\n", envMod.new(dir)), "NUPP2007")
     fixture.remove(dir)
     local span = found.related[1].span
@@ -269,7 +269,9 @@ end
 
 function M.aCachedDiagnosticIsReadBackUnchanged(): nil
     local dir = fixture.tempProject({
-        ["nupp.lua"] = "return {include = {\"src\"}, build = {outDir = \"out\", entries = {\"main\"}}}\n",
+        [
+            "package.nupp"
+        ] = "return Manifest(edition = 1, include = {\"src\"}, build = {outDir = \"out\", entries = {\"main\"}})\n",
         [
             "src/main.nupp"
         ] = "local p: {horizontal: number} = {horizontal = 1}\nlocal function one(n: number): number\n"

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Builds the docs site, then serves it at /.
 //
-// Run as `nupp task docs-serve` (nupp.lua's tasks.docs-serve names this
+// Run as `nupp task docs-serve` (package.nupp's tasks.docs-serve names this
 // script); invoking it directly works the same, just without nupp's own
 // argument handling in front of it.
 //

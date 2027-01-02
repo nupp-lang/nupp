@@ -17,7 +17,7 @@ ln -s "$PWD/bin/nupp" /usr/local/bin/nupp    # or anywhere on PATH
 ```
 
 The server is started as `nupp lsp serve` with the workspace as its working
-directory, so it takes the project root from there and reads `nupp.lua` for the
+directory, so it takes the project root from there and reads `package.nupp` for the
 `include` roots. Nothing else is configured.
 
 ## What Claude Code gets

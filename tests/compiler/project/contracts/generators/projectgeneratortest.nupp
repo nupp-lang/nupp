@@ -49,9 +49,11 @@ end
 
 function M.generatorDeclarationsAreClosedAndPlainData(): nil
     local unknown = tempProject({
-        ["nupp.lua"] = [[
-return {generators = {api = {using = "missing/codegen"}},
- build = {entries = {"main"}}}
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(edition = 1, generators = {api = {using = "missing/codegen"}},
+ build = {entries = {"main"}})
 ]],
         ["main.nupp"] = "return true\n",
     })
@@ -62,30 +64,11 @@ return {generators = {api = {using = "missing/codegen"}},
     )
     remove(unknown)
 
-    local cyclic = tempProject({
-        [
-            "nupp.lua"
-        ] = [[
-local options = {}
-options.self = options
-return {
- dependencies = {provider = {kind = "c", sources = {"provider.c"}}},
- generators = {api = {using = "provider/codegen", options = options}},
- build = {entries = {"main"}},
-}
-]],
-        ["main.nupp"] = "return true\n",
-    })
-    local _, cyclicErr = project.loadManifest(cyclic)
-    assert(
-        tostring(cyclicErr):find("must not contain cycles", 1, true),
-        "generator options must be serializable plain data: " .. tostring(cyclicErr)
-    )
-    remove(cyclic)
-
     local compile = tempProject({
-        ["nupp.lua"] = [[
-return {build = {entries = {"main"}, compileDependencies = {"missing"}}}
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(edition = 1, build = {entries = {"main"}, compileDependencies = {"missing"}})
 ]],
         ["main.nupp"] = "return true\n",
     })
