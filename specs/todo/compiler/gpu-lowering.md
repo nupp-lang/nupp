@@ -223,7 +223,11 @@ device between steps.
 The library gives `scan` (an inclusive or exclusive prefix combination),
 `compact` (keep the flagged elements, in order) and `sort` (by a `u32`
 key, stable), each written as kernels and a driver, each with the same CPU
-definition rule as any kernel. They are what a parallel lexer or a
+definition rule as any kernel. A `@gpu` function that takes values and
+gives one is a helper: a lane of its own, which a kernel that applies it
+carries and the emitter prints as a function beside the entry point.
+`scan` applies one to each element and the one a distance before it, the
+earlier value first. They are what a parallel lexer or a
 parallel tree pass is built from.
 
 ### Buffers, dispatch and readback
@@ -327,7 +331,7 @@ Each of the old emitter's device cases has this answer.
 ### Where this stands
 
 Read on 2 January 2027, with spans of structs counted. No phase below has every one of its conditions
-met, so none is ticked. Of the 37 conditions, 15 are met as written.
+met, so none is ticked. Of the 37 conditions, 16 are met as written.
 
 A `@gpu`, `@vertex`
 or `@fragment` function is parsed from source straight into a lane
@@ -344,7 +348,7 @@ only and import nothing from the old compiler.
 | `gpu-wgsl-emitter` | 6 of 7 | A lane parsed from source that keeps its regions, in a module of its own. The verifier holds the regions to the edges before it trusts a read proof (`gpulanetest/regionsAgreeWithTheEdges`). Positioned refusals with a test each, explicit bind groups, one named loop depth limit, and 13 device cases in `gpukerneltest`, which is in the `gpu` test group | A compiled module that exports its kernels: `kernelvalue.specify` makes the value `io.gpu` binds, and nothing installs it in a module |
 | `gpu-cpu-route` | 2 of 6 | The evaluator against a plain loop for every case in `gpusourcecases`, in `gpusourcetest`. A refusal that names the wrapping or saturating form for each trapping operation. A device compared with the evaluator, element by element, in `gpukerneltest` | The native call of a `@gpu` function. The edge cases (`EDGES`) and the counted loops (`COUNTED`) through the device harness: both run on the evaluator only |
 | `gpu-gather-kernels` | 2 of 4 | Reads by a computed index with a proof the verifier re-derives, an unproved read refused at the index, lengths in the uniform block and checked at bind | The million-node tree test: the device case walks 5,300 nodes. A test in the new path that one allocation bound for reading and writing is refused |
-| `gpu-routines` | 2 of 4 | `scan` (wrapping add and exclusive or over `u32` and `i32`), `compact` and a stable `sort` on a `u32` key as plans of dispatches, on the evaluator and on a device, with buffers resident and only the results read back. A tokenizer of two gather kernels and `compact`, against one pass over the bytes (`gpuroutinestest/aTokenizerIsKernelsAndCompact`) | `scan` over a caller's function. Length 0 on a device and a million anywhere |
+| `gpu-routines` | 3 of 4 | `scan` (wrapping add, exclusive or, or a caller's `@gpu` function of two values, over `u32` and `i32`; `gpuroutinestest/scanAppliesACallersFunctionInOrder`), `compact` and a stable `sort` on a `u32` key as plans of dispatches, on the evaluator and on a device, with buffers resident and only the results read back. A tokenizer of two gather kernels and `compact`, against one pass over the bytes (`gpuroutinestest/aTokenizerIsKernelsAndCompact`) | Length 0 on a device and a million anywhere |
 | `gpu-shader-entry-points` | 1 of 6 | `@vertex` and `@fragment` from source in an ordinary module, with stage structs, built-ins, `@location(n)`, a uniform block, textures, samplers and `sample`, and the math functions by name. `lane.joined` refuses a pair whose fields differ, naming the field | Read-only storage spans in a shader function. The host-side packer and bind group layout from a struct, with its device test. A texel load. The render test on a device in the repository: it has run only on a software adapter from outside it. The CPU call |
 | `gpu-retire-old-emitter` | 0 of 3 | The list of what goes, above | The deletion, which waits for a compiled module to hold its kernels, buffer views with an offset, the browser provider, vector arguments at dispatch and the CPU call |
 

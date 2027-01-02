@@ -326,6 +326,28 @@ local function body(k: lane.Lane, values: Values, data: Data): integer
                 else
                     ints[to] = ints[chosen + 1]
                 end
+            elseif kind == lane.APPLY then
+                -- The helper runs on the values it is given, as a
+                -- lane of its own.
+                local helper = assert(k.helpers)[assert(math.tointeger(k.numbers[i]))] as lane.Lane
+                local given: Data = {integers = {}, floats = {}, scalars = {}, reals = {}}
+                for j, v in ipairs(assert(k.operands[i])) do
+                    local held = k.types[v + 1]
+                    if held == lane.F32 then
+                        given.reals[j] = assert(floats[v + 1])[1]
+                    elseif lane.float(held) then
+                        given.floats[j] = assert(floats[v + 1])
+                    else
+                        given.scalars[j] = ints[v + 1]
+                    end
+                end
+                local inner: Values = {integers = {}, floats = {}}
+                local result: integer = assert(helper.operands[body(helper, inner, given)])[1]
+                if lane.float(t) then
+                    floats[to] = assert(inner.floats[result + 1])
+                else
+                    ints[to] = inner.integers[result + 1]
+                end
             elseif kind == lane.CALL then
                 local arguments: {{number}} = {}
                 for j, v in ipairs(assert(k.operands[i])) do
