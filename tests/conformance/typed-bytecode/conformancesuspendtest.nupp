@@ -610,7 +610,7 @@ conformance.case("typed-bytecode#suspension", "AWAIT.V parks a task until its dr
         conformance.runCode(
             {{"ENTER", 0, 0, 0, 0, 0}, {"AWAIT.V", 1}, {"Ret", 1}},
             [[
-const taskcalls = require("nupp.runtime.taskcalls")
+import nupp.runtime.taskcalls
 local task = taskcalls.new(body, {[0] = 1, 7})
 local parked = taskcalls.run(task, nil)
 local returned = taskcalls.run(task, 9)

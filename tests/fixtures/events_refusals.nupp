@@ -1,4 +1,4 @@
-local events = require("events")
+import events
 
 -- several constructors: no single construction contract
 @derive(events.event)

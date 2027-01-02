@@ -80,29 +80,29 @@ end
 
 --- What a loop over a `HashSet` steps. The loop may take elements out.
 export record Elements<T> is Steps<T>
-    @private slots: Slots
-    @private at: integer
-    @private used: integer
+    _slots: Slots
+    _at: integer
+    _used: integer
 end
 
 function Elements.__next(self): T?
-    local at = hashentries.following(self.slots, self.at, self.used)
+    local at = hashentries.following(self._slots, self._at, self._used)
     if at == nil then
         return nil
     end
-    self.at = at
+    self._at = at
 
-    return self.slots.keys[at] as T
+    return self._slots.keys[at] as T
 end
 
 --- A set that keeps its elements in the order they were first added.
 export record HashSet<T> is Set<T>, Ordered
-    @private slots: Slots
+    _slots: Slots
 end
 
 --- An empty set.
 function HashSet.__literal<T>(count: integer): HashSet<T>
-    return HashSet<T>(slots = hashentries.empty())
+    return HashSet<T>(_slots = hashentries.empty())
 end
 
 function HashSet.__push(self, element: T): nil
@@ -110,20 +110,20 @@ function HashSet.__push(self, element: T): nil
 end
 
 function HashSet.__contains(self, element: T): boolean
-    return hashentries.place(self.slots, element) ~= nil
+    return hashentries.place(self._slots, element) ~= nil
 end
 
 function HashSet.__len(self): integer
-    return self.slots.count
+    return self._slots.count
 end
 
 function HashSet.__iter(self): Steps<T>
-    return Elements<T>(slots = self.slots, at = 0, used = self.slots.used)
+    return Elements<T>(_slots = self._slots, _at = 0, _used = self._slots.used)
 end
 
 -- How the operators and an edition 1 loop walk a set.
 function HashSet.__pairs(self): (function(any, any): ((T, true) | (nil)), nil, nil)
-    local slots = self.slots
+    local slots = self._slots
     local used = slots.used
     local at: integer? = 0
 
@@ -140,11 +140,11 @@ function HashSet.__pairs(self): (function(any, any): ((T, true) | (nil)), nil, n
 end
 
 function HashSet.contains(self, element: T): boolean
-    return hashentries.place(self.slots, element) ~= nil
+    return hashentries.place(self._slots, element) ~= nil
 end
 
 function HashSet.add(self, element: T): boolean
-    local slots = self.slots
+    local slots = self._slots
     local before = slots.count
     hashentries.put(slots, element, true, "a set element")
 
@@ -152,11 +152,11 @@ function HashSet.add(self, element: T): boolean
 end
 
 function HashSet.remove(self, element: T): boolean
-    return hashentries.take(self.slots, element) ~= nil
+    return hashentries.take(self._slots, element) ~= nil
 end
 
 function HashSet.clear(self): nil
-    hashentries.clear(self.slots)
+    hashentries.clear(self._slots)
 end
 
 --- Always `"insertion"`.
@@ -166,7 +166,7 @@ end
 
 --- The elements of either set, this one's first.
 function HashSet.union(self, other: HashSet<T>): HashSet<T>
-    local result = HashSet<T>(slots = hashentries.empty())
+    local result = HashSet<T>(_slots = hashentries.empty())
     copyInto(result, self)
     copyInto(result, other)
 
@@ -179,7 +179,7 @@ end
 
 --- The elements both sets hold.
 function HashSet.intersection(self, other: HashSet<T>): HashSet<T>
-    local result = HashSet<T>(slots = hashentries.empty())
+    local result = HashSet<T>(_slots = hashentries.empty())
     copyWhere(result, self, other, true)
 
     return result
@@ -191,7 +191,7 @@ end
 
 --- The elements `other` doesn't hold.
 function HashSet.difference(self, other: HashSet<T>): HashSet<T>
-    local result = HashSet<T>(slots = hashentries.empty())
+    local result = HashSet<T>(_slots = hashentries.empty())
     copyWhere(result, self, other, false)
 
     return result
@@ -203,7 +203,7 @@ end
 
 --- The elements only one of the sets holds.
 function HashSet.__bxor(self, other: HashSet<T>): HashSet<T>
-    local result = HashSet<T>(slots = hashentries.empty())
+    local result = HashSet<T>(_slots = hashentries.empty())
     copyWhere(result, self, other, false)
     copyWhere(result, other, self, false)
 
@@ -236,5 +236,5 @@ export function of(list: {any}, count: integer): any
         hashentries.put(slots, list[at], true, "a set element")
     end
 
-    return HashSet<any>(slots = slots)
+    return HashSet<any>(_slots = slots)
 end

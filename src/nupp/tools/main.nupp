@@ -10,6 +10,7 @@ import nupp.internal.loading
 import nupp.compiler.syntax.triviaarena
 import nupp.compiler.bundled
 import io.cli
+const _LOADS_NUPP_TOOLS_CLI = "@requires-dynamically nupp.tools.cli"
 
 const _LOADS_TRIVIATABLE = "@requires-dynamically nupp.compiler.syntax.triviaarena.table"
 
@@ -38,5 +39,6 @@ if carriesResources and type(resources) == "table" then
 end
 
 local arguments = cli.args
-local code = require("nupp.tools.cli").main(arguments)
+local commands = loading.image("nupp.tools.cli") as {main: function(argv: {string}): integer}
+local code = commands.main(arguments)
 os.exit(code)

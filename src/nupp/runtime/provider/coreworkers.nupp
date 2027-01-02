@@ -299,7 +299,7 @@ end
 -- Has `task` run on worker `id`, which is live from here.
 local function begin(task: any, id: integer): nil
     task.id = id
-    const observationms = task.owner._observationms
+    const observationms = task.owner.observationms
     if observationms ~= nil then
         workerlanes.configureProgress(id, observationms)
     end
@@ -325,7 +325,7 @@ local function submit(self: any, dedicated: boolean, fn: any, ...: any): any
             if not open then
                 error("nupp: invalid, closed, or moved channel endpoint", 2)
             end
-            if owner ~= self and owner ~= self._channelOwner then
+            if owner ~= self and owner ~= self.channelOwner then
                 error("nupp: channel endpoint belongs to another scope", 2)
             end
         end
@@ -366,7 +366,7 @@ local function submit(self: any, dedicated: boolean, fn: any, ...: any): any
         end
         error(id, 0)
     end
-    if self._inspectTimes then
+    if self.inspectTimes then
         task.times = inspection.begin(true)
     end
     begin(task, id as integer)
@@ -447,7 +447,7 @@ export function openscope(deadline: number?, observer: any): any
         tasks = {},
         deadline = deadline
     }
-    scope._inspect = function(self: any, snapshot: inspection.ScopeSnapshot, parent: integer): nil
+    scope.inspect = function(self: any, snapshot: inspection.ScopeSnapshot, parent: integer): nil
         for _, task in ipairs(self.tasks) do
             const view = describe(task, snapshot.captured)
             view.scope = parent
@@ -459,7 +459,7 @@ export function openscope(deadline: number?, observer: any): any
     scope.raw.fork = function(_: any, fn: any, ...: any): any
         return submit(scope, false, fn, ...)
     end
-    scope._submit = function(self: any, dedicated: boolean, fn: any, ...: any): any
+    scope.submit = function(self: any, dedicated: boolean, fn: any, ...: any): any
         if dedicated then
             return submit(self, true, fn, ...)
         end
@@ -470,7 +470,7 @@ export function openscope(deadline: number?, observer: any): any
     -- A start that fails cleans up the owners its arguments hold, as the
     -- VM's does.
     local function started(self: any, dedicated: boolean, fn: any, ...: any): any
-        local ok, task = pcall(self._submit, self, dedicated, fn, ...)
+        local ok, task = pcall(self.submit, self, dedicated, fn, ...)
         if not ok then
             cleanuparguments(...)
             error(task, 0)
@@ -488,7 +488,7 @@ export function openscope(deadline: number?, observer: any): any
         return started(self, true, fn, ...)
     end
     -- A task settled by a cancellation leaves the list: walk a copy.
-    scope._cancelAll = function(self: any, reason: string?): nil
+    scope.cancelAll = function(self: any, reason: string?): nil
         local tasks: {any} = {}
         for index, task in ipairs(self.tasks) do
             tasks[index] = task
@@ -510,7 +510,7 @@ export function openscope(deadline: number?, observer: any): any
 
         return true
     end
-    scope._settleOldest = function(self: any): boolean
+    scope.settleOldest = function(self: any): boolean
         refresh()
         for _, task in ipairs(self.tasks) do
             if not final(task.state) then
@@ -722,7 +722,7 @@ export function pauseAll(tasks: {any}, recording: ("changes" | "full")?): nil
         -- The channels between its workers, which may hold none of the
         -- parent's endpoints, as they stand with every worker stopped.
         local owner = task.owner
-        task.channels = corechannels.captureScope(owner._channelOwner or owner)
+        task.channels = corechannels.captureScope(owner.channelOwner or owner)
     end
     corewakes.release()
 end

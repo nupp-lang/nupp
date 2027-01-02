@@ -463,7 +463,7 @@ function M.recordAndInterfaceOverviewsShowOnlyDeclarationHeaders(): nil
     local module, errors = doc.extract(
         [[
 export record Box<T is Value> is Named where true
-    @private _hidden: T
+    _hidden: T
 
     --- The stored value.
     @readonly value: T
@@ -2056,12 +2056,12 @@ function Point.origin(): Point
 end
 
 export record Timer
-    @private reset: function(self: Timer): nil
+    _reset: function(self: Timer): nil
 end
 function Timer.stop(self): nil
 end
 
-function Timer:reset(): nil
+function Timer:_reset(): nil
 end
 
 local record Hidden
@@ -2204,7 +2204,7 @@ function M.directlyExportedRecordsKeepOutOfLineMethodDocumentation(): nil
             [[
 export record Worker
     stop: function(exclusive self: Worker): nil
-    @private retire: function(exclusive self: Worker): nil
+    _retire: function(exclusive self: Worker): nil
 end
 
 --- Stops it.
@@ -2213,7 +2213,7 @@ function Worker.stop(exclusive self): nil
 end
 
 --- Private implementation.
-function Worker.retire(exclusive self: Worker): nil
+function Worker._retire(exclusive self: Worker): nil
 end
 
 local Internal = {}
@@ -2233,7 +2233,7 @@ end
     for _, member in ipairs(worker.members) do
         methods[member.name] = member
     end
-    assert(not methods.retire)
+    assert(not methods._retire)
     local stop = assert(methods.stop)
     assert(stop.text == "Stops it.", "missing out-of-line method text")
     assert(#stop.raises == 1)
@@ -2582,7 +2582,7 @@ function M.constModuleMembersProjectTheirOriginalAliasContracts(): nil
         [
             "src/facade.nupp"
         ] = [[
-local implementation = require("private.implementation")
+import private.implementation
 local api = {}
 const api.make = implementation.make
 const api._secret = implementation.make
@@ -3683,7 +3683,7 @@ end
 -- into the declaration's callable-first order. The reference prints the call.
 function M.literalComptimeShapesDocumentTheirActualMemberTypes(): nil
     local source = [[
-const types = require("types")
+import types
 @comptime
 local function Handle(F: type): type
     if types.kind(F) ~= "function" then
@@ -3713,7 +3713,7 @@ export type Task<G> = Handle(G)
 
     for _, unknown in ipairs({
         source:gsub("types.shape%({", "types.shape(descriptors or {", 1),
-        source:gsub("require%(\"types\"%)", "require(\"other\")", 1),
+        source:gsub("import types\n", "import other\nlocal types = other\n", 1),
         source:gsub("local function Handle%(F: type%)", "local function Handle(F: type, types: table)", 1),
         source:gsub("return types.shape", "F = types.integer\n    return types.shape", 1),
         source:gsub("return types.shape", "local F = types.integer\n    return types.shape", 1),
@@ -4375,10 +4375,8 @@ end
 
 function M.privateExportTablesDoNotPublishTypesOnMatchingPublicRoots(): nil
     local byName = aliasModel({
-        [
-            "src/widget/init.nupp"
-        ] = [[
-local model = require("widget.internal.model")
+        ["src/widget/init.nupp"] = [[
+import widget.internal.model
 --- A visible value.
 export type Value = model.Value
 ]],
@@ -4418,7 +4416,7 @@ function M.aModuleAliasNamesATargetTheSiteAlreadyDocuments(): nil
             "src/game/init.nupp"
         ] = table.concat(
             {
-                "local phasevalues = require(\"game.phasevalues\")",
+                "import game.phasevalues",
                 "",
                 "--- The ordered frame phase constants.",
                 "export const phases = phasevalues",
@@ -6312,8 +6310,7 @@ function M.builtinNavigationKeepsEveryDeclaredGlobalAndLibrary(): nil
         "loadfile",
         "dofile",
         "_G",
-        "_VERSION",
-        "warn"
+        "_VERSION"
     }) do
         assert(globals[name], "lost a callable, array, value or function global: " .. name)
     end
@@ -6559,7 +6556,7 @@ return zone
     local stringPage = readFile(dir .. "/site/modules/string/index.html")
     assert.contains(stringPage, "id=\"string.format\"")
     assert(not stringPage:find("Nothing is required by this name", 1, true), "builtin kept a namespace placeholder")
-    for _, name in ipairs({"assert", "warn"}) do
+    for _, name in ipairs({"assert"}) do
         local text = readFile(dir .. "/site/modules/" .. name .. "/llms.txt")
         assert.contains(text, "<a id=\"" .. name .. "\"></a>", "missing global declaration on " .. name)
         local _, anchors = text:gsub("<a id=\"" .. name .. "\"></a>", "")
@@ -6725,7 +6722,7 @@ export type Message = implementation.Message
 export record Message
     --- The message text.
     text: string
-    @private token: integer
+    _token: integer
 end
 ]],
     })
@@ -6751,8 +6748,8 @@ function M.publicAliasesRenameTheDeclarationHoweverItWasSpelled(): nil
         [
             "src/package/init.nupp"
         ] = [[
-const model = require("package.internal.model")
-const declared = require("package.internal.declared")
+import package.internal.model
+import package.internal.declared
 --- The transform recorded last frame.
 export const PreviousTransform2D = model.PreviousTransform2DComponent
 --- One typed range.
@@ -6761,7 +6758,7 @@ export type Buffer = declared.Range
         [
             "src/package/internal/model.nupp"
         ] = [[
-const components = require("package.components")
+import package.components
 --- A transform.
 export record PreviousTransform2D
     --- Horizontal offset.
@@ -6858,7 +6855,7 @@ function M.publicAliasSignaturesUseTheirExportedTypeProvenance(): nil
         [
             "src/package/init.nupp"
         ] = [[
-const model = require("package.internal.model")
+import package.internal.model
 const {type Reader} = require("package.internal.messages")
 export type Stream<T> = Reader<T>
 export type Envelope = model.Request
@@ -6867,13 +6864,13 @@ export const read = model.read
 export const submitted = model.Submitted
 ]],
         ["src/client.nupp"] = [[
-const model = require("package.internal.model")
+import package.internal.model
 export const fetch = model.read
 ]],
         [
             "src/package/internal/model.nupp"
         ] = [[
-const messages = require("package.internal.messages")
+import package.internal.messages
 const {type Reader} = require("package.internal.messages")
 export record Envelope
     value: string
@@ -6948,7 +6945,7 @@ function M.indexedProviderAliasesKeepTheirDeclaredFunctionContracts(): nil
         [
             "src/api/init.nupp"
         ] = [[
-const contract = require("api.contract")
+import api.contract
 const implementation = require("api.internal.selected")
 export type Resource = contract.Resource
 export function direct(): contract.Resource
@@ -7217,11 +7214,11 @@ end
         [
             "src/implementation.nupp"
         ] = [[@!internal
-local shared = require("shared")
+import shared
 local implementation = {}
 record implementation.Reader
-    @private state: integer
-    @private hiddenMethod: function(self: implementation.Reader): nil
+    _state: integer
+    _hiddenMethod: function(self: implementation.Reader): nil
 end
 
 --- Whether input has ended.
@@ -7242,7 +7239,7 @@ record implementation.Process
     --- Holds captured output.
     type Result = shared.Result
 end
-function implementation.Reader.hiddenMethod(self): nil
+function implementation.Reader._hiddenMethod(self): nil
 end
 
 return implementation
@@ -7250,9 +7247,9 @@ return implementation
         [
             "src/api.nupp"
         ] = [[
-local implementation = require("implementation")
-local shared = require("shared")
-local errors = require("errors")
+import implementation
+import shared
+import errors
 --- An I/O failure.
 export type Error = errors.Error
 --- A recursive alias.
@@ -7549,11 +7546,8 @@ function M.doesNotInventConstructorsForSealedOrUnknownRecords(): nil
         doc.extract(
             [[
 export record Sealed
-    @private hidden: string?
+    _hidden: string?
     name: string
-end
-export record PrivateConstructor
-    @private constructor(self) end
 end
 export record Derived is Missing
     name: string
@@ -7582,10 +7576,8 @@ end
 
 function M.generatedConstructorsUsePublicAliasPaths(): nil
     local dir = tempProject({
-        [
-            "src/package/init.nupp"
-        ] = [[
-const model = require("package.internal.model")
+        ["src/package/init.nupp"] = [[
+import package.internal.model
 export type Options = model.Settings
 ]],
         ["src/package/internal/model.nupp"] = [[
@@ -7680,7 +7672,7 @@ end
         [
             "src/http/internal/facade.nupp"
         ] = [[
-local contracts = require("http.internal.contracts")
+import http.internal.contracts
 export type Client = contracts.Client
 export type Options = contracts.Options
 ]],

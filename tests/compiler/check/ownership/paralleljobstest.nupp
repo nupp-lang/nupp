@@ -22,7 +22,7 @@ local M = {}
 --- that write one region and read shared ones.
 const PRELUDE = [[
 local spans = require("bytes.span")
-local jobs = require("coroutine.internal.jobs")
+import coroutine.internal.jobs
 cdef struct Body
     x: float
     y: float

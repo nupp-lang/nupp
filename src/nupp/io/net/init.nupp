@@ -443,12 +443,12 @@ export record DirectionView is io.Reader, io.Writer
     --- The same platform and handle the connection has. Not the connection
     --- itself: a view that held one would own it, and closing the view would
     --- release a socket somebody else is still using.
-    @private @readonly _provider: contracts.Provider
+    @readonly _provider: contracts.Provider
 
-    @private @readonly _handle: any
-    @private @readonly _writing: boolean
-    @private _ended: boolean
-    @private _highWater: integer
+    @readonly _handle: any
+    @readonly _writing: boolean
+    _ended: boolean
+    _highWater: integer
 end
 
 --- Takes both directions as one owned scalar stream.
@@ -559,11 +559,11 @@ end
 --- @export
 export record Stream is io.Reader, io.Writer
 
-    @private _provider: contracts.Provider
-    @private _handle: any
-    @private _closed: boolean
-    @private _shutdown: boolean
-    @private _highWater: integer
+    _provider: contracts.Provider
+    _handle: any
+    _closed: boolean
+    _shutdown: boolean
+    _highWater: integer
 end
 
 --- Takes both directions as one owned scalar stream.
@@ -842,10 +842,10 @@ end
 --- A listening socket.
 --- @export
 export record Listener is own.Closeable
-    @private _provider: contracts.Provider
-    @private _handle: any
-    @private _closed: boolean
-    @private _highWater: integer
+    _provider: contracts.Provider
+    _handle: any
+    _closed: boolean
+    _highWater: integer
 end
 
 --- The port this listener actually bound, which is what a caller who asked
@@ -923,9 +923,9 @@ end
 --- into a run, because the boundaries between them are the protocol.
 --- @export
 export record Datagram is own.Closeable
-    @private _provider: contracts.Provider
-    @private _handle: any
-    @private _closed: boolean
+    _provider: contracts.Provider
+    _handle: any
+    _closed: boolean
 end
 
 --- The port this socket actually bound.

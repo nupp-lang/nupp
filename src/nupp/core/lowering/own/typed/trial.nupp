@@ -20,8 +20,9 @@ import nupp.core.ir.module
 import nupp.core.ir.unit
 import nupp.core.ir.verify
 import nupp.core.ir.graph.{Defined, Graph, Passed, Signature, Types}
+import nupp.core.ir.memory
 
-const memories = require("nupp.core.ir.memory")
+const memories = memory
 
 -- Refuses a run of the function `name` that gave `got` and not `wanted`.
 local function same(got: any, wanted: any, name: string): nil
@@ -171,7 +172,7 @@ export type Answer = {
 
 --- What answers the calls a function makes, by the function's name: it is given what
 --- follows the context and answers the results and an error, or 0.
-export type Callee = function(arguments: {integer}, memory: oracle.Memory): (integer, integer)
+export type Callee = function(arguments: {integer}, memoryValue: oracle.Memory): (integer, integer)
 
 --- `size` bytes of 0, with the stack after them.
 export function zeros(size: integer): oracle.Memory
@@ -185,10 +186,10 @@ end
 
 --- Leaves `words` where a function looks for the frame it goes on with
 --- (`Layout.resuming`).
-export function resuming(memory: oracle.Memory, words: {integer}): nil
+export function resuming(memoryValue: oracle.Memory, words: {integer}): nil
     for index, word in ipairs(words) do
         for at = 0, 7 do
-            memory.bytes[CONTEXT + LAYOUT.resuming + (index - 1) * 8 + at + 1] = word >> at * 8 & 255
+            memoryValue.bytes[CONTEXT + LAYOUT.resuming + (index - 1) * 8 + at + 1] = word >> at * 8 & 255
         end
     end
 end
@@ -209,10 +210,10 @@ export function answer(
     g: Graph,
     arguments: {integer},
     callees: {[string]: Callee},
-    memory: oracle.Memory,
+    memoryValue: oracle.Memory,
     types: Types
 ): Answer
-    local bytes = memory.bytes
+    local bytes = memoryValue.bytes
     bytes[CONTEXT + LAYOUT.scope + 1] = SCOPE
     local given: {integer} = {CONTEXT}
     for index, value in ipairs(arguments) do
@@ -235,11 +236,11 @@ export function answer(
             return oracle.OK, args[2], 0
         end
         local callee = assert(callees[name], name)
-        local first, second = callee({table.unpack(args, 2)}, memory)
+        local first, second = callee({table.unpack(args, 2)}, memoryValue)
 
         return oracle.OK, first, second
     end)
-    local made = oracle.run(f, given, memory, hooks, FUEL)
+    local made = oracle.run(f, given, memoryValue, hooks, FUEL)
     same(made.status, oracle.OK, g.name)
     local count: integer = 0
     for _, result in ipairs(g.signature.results) do

@@ -136,14 +136,14 @@ end
 ]==]
 
 local APP = [==[
-local lanes = require("nupp.runtime.workerlanes")
-local jobs = require("nupp.internal.workerjobs")
+import nupp.runtime.workerlanes
+import nupp.internal.workerjobs
 
 local JOBS = "nupp.internal.workerjobs"
 
 local function started(member: string, ...: any): integer
     local packed = table.pack(...)
-    return lanes.start(lanes.request(JOBS, member, {values = packed as {any}, count = packed.n as integer}))
+    return workerlanes.start(workerlanes.request(JOBS, member, {values = packed as {any}, count = packed.n as integer}))
 end
 
 local square = started("square", 7)
@@ -161,9 +161,9 @@ end
 local sent = "\0\0\1\1\2" .. table.concat(everybyte) .. "\1\0"
 local echoed = started("echo", sent)
 
-local result = lanes.finish(square)
+local result = workerlanes.finish(square)
 print("square", result.ok, result.values.count, result.values.values[1])
-result = lanes.finish(described)
+result = workerlanes.finish(described)
 local summary = result.values.values[3] as {[string]: any}
 local nested = summary.nested as {[string]: any}
 print(
@@ -176,14 +176,14 @@ print(
     nested.flag,
     nested.label == "x\0y"
 )
-result = lanes.finish(offset)
+result = workerlanes.finish(offset)
 print("offset", result.ok, result.values.values[1])
-jobs.calls_seen()
-result = lanes.finish(fresh)
+workerjobs.calls_seen()
+result = workerlanes.finish(fresh)
 print("fresh", result.ok, result.values.values[1])
-result = lanes.finish(empty)
+result = workerlanes.finish(empty)
 print("nothing", result.ok, result.values.count, result.values.values[1])
-result = lanes.finish(failed)
+result = workerlanes.finish(failed)
 local failure = result.failure as string
 print(
     "fail",
@@ -192,13 +192,13 @@ print(
     failure:find("stack traceback:", 1, true) ~= nil,
     failure:find("[nupp-worker]", 1, true) ~= nil
 )
-result = lanes.finish(missing)
+result = workerlanes.finish(missing)
 print("missing", result.ok, (result.failure as string):find("has no function absent", 1, true) ~= nil)
-result = lanes.finish(refused)
+result = workerlanes.finish(refused)
 print("refused", result.ok, (result.failure as string):find("cannot copy worker results", 1, true) ~= nil)
-result = lanes.finish(echoed)
+result = workerlanes.finish(echoed)
 print("echo", result.ok, result.values.values[1] == sent, result.values.values[2])
-local copied, why = pcall(lanes.request, JOBS, "square", {values = {function(): nil end}, count = 1})
+local copied, why = pcall(workerlanes.request, JOBS, "square", {values = {function(): nil end}, count = 1})
 print("request", copied, tostring(why):find("cannot copy task arguments", 1, true) ~= nil)
 ]==]
 
@@ -277,7 +277,7 @@ end
 ]==]
 
 local CLOSURES_MAIN = [==[
-const closures = require("closures")
+import closures
 
 local scalar, text, counted, deep = closures.run(40, "lane", {3, 5, 7}, {name = "x", inner = {flag = true}})
 print(scalar, text, counted, deep)

@@ -33,7 +33,7 @@ end
         [
             "src/main.nupp"
         ] = [[
-const jobs = require("jobs")
+import jobs
 const tasks = require("coroutine")
 
 local paths: {[string]: string} = {}

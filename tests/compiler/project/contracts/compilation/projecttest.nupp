@@ -212,9 +212,7 @@ return {
    build = {outDir = "out", entries = {"main"}},
 }
 ]],
-        [
-            "src/main.nupp"
-        ] = table.concat({"local lib = require(\"lib\")", "local value: number = lib.answer()", "return value",}, "\n"),
+        ["src/main.nupp"] = table.concat({"import lib", "local value: number = lib.answer()", "return value",}, "\n"),
         ["src/lib.nupp"] = depV1,
     })
 
@@ -270,7 +268,7 @@ return {
    build = {outDir = "out", entries = {"main"}},
 }
 ]],
-        ["src/main.nupp"] = table.concat({"local lib = require(\"lib\")", "return lib.answer()",}, "\n"),
+        ["src/main.nupp"] = table.concat({"import lib", "return lib.answer()",}, "\n"),
         ["src/lib.nupp"] = lib,
     })
 
@@ -315,7 +313,7 @@ return {
             "src/main.nupp"
         ] = table.concat(
             {
-                "local model = require(\"model\")",
+                "import model",
                 "const SUMMARY = comptime do",
                 "   local info = types.reflect(model.ReflectedModel)",
                 "   return info.fields[1].name",
@@ -364,7 +362,7 @@ return api
         [
             "src/example/entry.nupp"
         ] = [[
-local api = require("example.api")
+import example.api
 local record Entry is api.Runnable
 end
 
@@ -375,10 +373,8 @@ end
 
 return {commandType = Entry}
 ]],
-        [
-            "src/example/root.nupp"
-        ] = [[
-local entry = require("example.entry")
+        ["src/example/root.nupp"] = [[
+import example.entry
 return {commandType = entry.commandType, ready = true}
 ]],
     })

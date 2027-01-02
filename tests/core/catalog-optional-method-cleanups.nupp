@@ -1,4 +1,4 @@
-local own = require("own")
+import own
 local closed = 0
 local interface Closer is own.Affine<self.close>
     close: function(takes self: Closer): nil

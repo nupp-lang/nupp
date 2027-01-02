@@ -12,9 +12,10 @@ for (native/corec/nativelinked.h).
 import nupp.core.native.section
 import nupp.core.lowering.own.stubs
 import nupp.core.lowering.own.piece.{Piece}
+import nupp.core.lowering.own.piece
 
 -- Named by its whole path: the folder's own module is not loaded for it.
-const ownPiece = require("nupp.core.lowering.own.piece")
+const ownPiece = piece
 
 const WORD: integer = 8
 
@@ -40,10 +41,10 @@ local function data(text: string): string
 end
 
 --- `piece` for the assembler of `platform`: linux, macos or windows.
-export function text(piece: Piece, platform: string): string
+export function text(pieceValue: Piece, platform: string): string
     local prefix = PREFIXES[platform] or ""
     local symbol = prefix .. section.LINKED
-    local machine = piece.target.machine
+    local machine = pieceValue.target.machine
     local out: {
         string
     } = {
@@ -52,19 +53,19 @@ export function text(piece: Piece, platform: string): string
         "\n",
         symbol,
         ":\n  .quad ",
-        tostring(ownPiece.identity(piece)),
+        tostring(ownPiece.identity(pieceValue)),
         ",0\n",
-        data(piece.code:sub(1, piece.stubs[1] or piece.slots))
+        data(pieceValue.code:sub(1, pieceValue.stubs[1] or pieceValue.slots))
     }
-    for index, name in ipairs(piece.names) do
+    for index, name in ipairs(pieceValue.names) do
         local cell = ("%s%s+%d"):format(prefix, section.LINKED_SLOTS, (index - 1) * WORD)
-        out[#out + 1] = stubs.linked(machine, platform, cell, piece.booleans[name] == true)
+        out[#out + 1] = stubs.linked(machine, platform, cell, pieceValue.booleans[name] == true)
         out[#out + 1] = ".p2align 4\n"
     end
     local slots = prefix .. section.LINKED_SLOTS
     out[
         #out + 1
-    ] = (".data\n.p2align 3\n.globl %s\n%s:\n  .space %d\n"):format(slots, slots, #piece.names * WORD + WORD)
+    ] = (".data\n.p2align 3\n.globl %s\n%s:\n  .space %d\n"):format(slots, slots, #pieceValue.names * WORD + WORD)
     out[#out + 1] = FOOTERS[platform] or ""
 
     return table.concat(out)

@@ -169,19 +169,19 @@ local record Entry
     value: unknown
 end
 local record Scope
-    @private entries: {[unknown]: Entry} = {}
-    @private count: integer = 0
-    @private active: integer = 0
+    _entries: {[unknown]: Entry} = {}
+    _count: integer = 0
+    _active: integer = 0
 end
 
 function Scope.clear(self): nil
-    assert(self.active == 0, "parameter extensions are initializing")
-    self.entries = {}
-    self.count = 0
+    assert(self._active == 0, "parameter extensions are initializing")
+    self._entries = {}
+    self._count = 0
 end
 
 function Scope.resolve<T, M is serde.Member>(self, adapter: serde.Adapter<T, M>, factory: Factory): Selection<M>
-    local entry = self.entries[adapter]
+    local entry = self._entries[adapter]
     if entry ~= nil then
         assert(entry.state ~= "initializing", "recursive parameter extension")
         if entry.state == "failed" then
@@ -191,11 +191,11 @@ function Scope.resolve<T, M is serde.Member>(self, adapter: serde.Adapter<T, M>,
         end
         return entry.value as Selection<M>
     end
-    assert(self.count < 256, "parameter extension cache is full")
+    assert(self._count < 256, "parameter extension cache is full")
     entry = Entry()
-    self.entries[adapter] = entry
-    self.count += 1
-    self.active += 1
+    self._entries[adapter] = entry
+    self._count += 1
+    self._active += 1
     local ok, value = pcall(function(): Selection<M>
         local description = adapter:describe("write")
         assert(description.kind == "structure", "parameters require a structure")
@@ -235,7 +235,7 @@ function Scope.resolve<T, M is serde.Member>(self, adapter: serde.Adapter<T, M>,
 
         return Selection<M>(routes = routes)
     end)
-    self.active -= 1
+    self._active -= 1
     entry.state = ok and "ready" or "failed"
     entry.value = value
     if not ok then

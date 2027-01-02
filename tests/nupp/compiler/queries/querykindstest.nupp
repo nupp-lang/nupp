@@ -75,7 +75,7 @@ const CASES: {[string]: function()} = {
 }
 
 const KIND = [[
-const engine = require("nupp.compiler.queries.engine")
+import nupp.compiler.queries.engine
 const numbers = require("nupp.compiler.queries.kindnumbers")
 const {type Engine} = require("nupp.compiler.queries.engine")
 

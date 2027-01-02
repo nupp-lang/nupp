@@ -147,8 +147,8 @@ record http.Response is contracts.Response
     version: http.Version?
     url: uri.URI
     body: io.Reader
-    @private _headers: {[string]: {string}}
-    @private _closed: boolean
+    _headers: {[string]: {string}}
+    _closed: boolean
 end
 
 function http.Response.ok(self): boolean
@@ -198,9 +198,9 @@ local function makeResponse(
 end
 
 record http.Client is contracts.Client
-    @private _options: http.Options
-    @private _closed: boolean
-    @private _pending: integer
+    _options: http.Options
+    _closed: boolean
+    _pending: integer
 end
 
 function http.Client.constructor(self, options: http.Options?): http.Client

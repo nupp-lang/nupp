@@ -354,12 +354,12 @@ function StderrSink.close(takes self: StderrSink): nil
 end
 
 local record CallbackSink is Sink
-    @private callback: SinkCallback
+    _callback: SinkCallback
     close: @nosuspend function(takes self: CallbackSink): nil
 end
 
 function CallbackSink.emit(exclusive self, severity: Severity, module: string, line: integer, message: string): nil
-    self.callback(severity, module, line, message)
+    self._callback(severity, module, line, message)
 end
 
 function CallbackSink.close(takes self: CallbackSink): nil
@@ -367,17 +367,17 @@ function CallbackSink.close(takes self: CallbackSink): nil
 end
 
 local record WriterSink is Sink
-    @private destination: affine(io.Writer)
-    @private formatter: Formatter?
+    _destination: affine(io.Writer)
+    _formatter: Formatter?
     close: @nosuspend function(takes self: WriterSink): nil
 end
 
 function WriterSink.emit(exclusive self, severity: Severity, module: string, line: integer, message: string): nil
-    local _ = self.destination:write(renderline(severity, module, line, message, self.formatter))
+    local _ = self._destination:write(renderline(severity, module, line, message, self._formatter))
 end
 
 function WriterSink.close(takes self: WriterSink): nil
-    self.destination:close()
+    self._destination:close()
 end
 
 target = @unsafe own.release(StderrSink())
@@ -646,7 +646,7 @@ export function callback(handler: SinkCallback): affine(Sink)
     if type(handler) ~= "function" then
         error("nupp: log callback must be a function", 2)
     end
-    return CallbackSink(callback = handler)
+    return CallbackSink(_callback = handler)
 end
 
 --- Creates a sink that renders messages to an owned writer.
@@ -657,7 +657,7 @@ export function writersink(takes destination: io.Writer, formatter: Formatter?):
     if formatter ~= nil and type(formatter) ~= "function" then
         error("nupp: log formatter must be a function", 2)
     end
-    return WriterSink(destination = destination, formatter = formatter)
+    return WriterSink(_destination = destination, _formatter = formatter)
 end
 
 --- Replaces the sink, transferring ownership of both sinks.
@@ -748,9 +748,8 @@ local function warning(message: string, ...: string): nil
     end
 end
 
-rawset(_G, "warn", warning)
-
---- Lua's `warn`, which the `warn` module publishes.
+--- Joins its arguments into one warning; a single "@off" or "@on" turns warnings off or
+--- on.
 --- @internal
 export const warner = warning
 

@@ -35,7 +35,7 @@ end
 
 local function maxDepth(depth: any): ...any
     local lines: any = {
-        "local span = require(\"bytes.span\")",
+        "import bytes.span",
         "@gpu",
         "local function runKernel(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>, last: int32): nil",
         "    assert(#output == #input)",
@@ -83,7 +83,7 @@ end
 export function refusals(): nil
     local kernels: any = loader("nupp.compiler.gpu.kernels")
     local template = [[
-local span = require("bytes.span")
+import bytes.span
 @gpu
 local function runKernel(exclusive output: span.WriteSpan<uint32>%s): nil
     for index = 1, #output do
@@ -192,8 +192,8 @@ end
 export function elements(open: any, check: any, upload: any, readdownload: any, dispatch: any): nil
     local storage: any = loader("nupp.runtime.storage")
     local template = [[
-local simd = require("simd")
-local span = require("bytes.span")
+import simd
+import bytes.span
 local type Element = %s
 @gpu
 local function runKernel(exclusive output: span.WriteSpan<Element>, borrows input: span.Span<Element>): nil
@@ -262,7 +262,7 @@ export function geometryProjection(open: any, check: any, upload: any, readdownl
     -- The GPU profile supports i32 arithmetic. These values fit in i32 and are
     -- also exact in the scalar binary32 reference.
     local source = [[
-local span = require("bytes.span")
+import bytes.span
 @gpu
 local function projectKernel(exclusive output: span.WriteSpan<int32>, borrows x: span.Span<int32>,
     borrows y: span.Span<int32>, borrows z: span.Span<int32>): nil
@@ -364,7 +364,7 @@ end
 local function publicSpec(element: any, extra: any, value: any, uniforms: any): ...any
     local internal: any = loader("nupp.gpu.internal")
     local template = [[
-local span = require("bytes.span")
+import bytes.span
 @gpu
 local function runKernel(exclusive output: span.WriteSpan<%s>, borrows input: span.Span<%s>%s): nil
     assert(#output == #input)

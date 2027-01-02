@@ -315,7 +315,7 @@ end
 function M.aSliceOfAByteSpanStartsAtItsFirstByte(): nil
     same(
         [[
-const span = require("bytes.span")
+import bytes.span
 ]]
         .. MEMORY
         .. [[
@@ -349,7 +349,7 @@ end
 function M.aSliceOfWiderElementsStartsAtItsFirstElement(): nil
     same(
         [[
-const span = require("bytes.span")
+import bytes.span
 ]]
         .. STRUCTS
         .. [[
@@ -391,7 +391,7 @@ end
 -- given.
 function M.aSliceOfElementsOfUnknownSizeStops(): nil
     const WRAPPED = [[
-const span = require("bytes.span")
+import bytes.span
 ]]
         .. MEMORY
         .. [[

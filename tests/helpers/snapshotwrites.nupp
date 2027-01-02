@@ -12,10 +12,28 @@ const MARK_ON = 1
 const TAKE = 2
 
 const REQUEST = [[
-local hostcalls = require("nupp.runtime.hostcalls")
+import nupp.runtime.hostcalls
 return function(op, text) return hostcalls.snapshotwrites(op, text) end
 ]]
-local request: any = (assert(load(REQUEST)) as any)()
+
+local function compiled(): any
+    -- Checked as a module of the runtime's package, whose host calls are internal to
+    -- it.
+    local corechunk: any = loader("nupp.compiler.vm.corechunk")
+    local bytes = assert(
+        corechunk.compileProgram(
+            REQUEST,
+            "snapshotrequest.nupp",
+            "@snapshotrequest.nupp",
+            "nupp.runtime.snapshotrequest"
+        )
+    )
+    local value, problem = load(bytes, "@snapshotrequest.nupp", "b")
+
+    return assert(value, problem)
+end
+
+local request: any = compiled()
 
 --- Has stores mark the cards of what they change, or stop.
 export function mark(on: boolean): nil

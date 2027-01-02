@@ -83,7 +83,7 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch(): 
     source:write(
         table.concat(
             {
-                "local bench = require(\"debug.bench\")",
+                "import debug.bench",
                 "",
                 "bench.case(\"stamped\", function(b: bench.Case): nil",
                 "    local total = 0",

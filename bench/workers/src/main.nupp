@@ -3,8 +3,6 @@ import ffi
 import assert
 import bytes.{SharedBytes}
 
-const coroutine = require("coroutine")
-
 ffi.declare([[uint64_t nuppNativeMonotonicNs(void);]])
 const C = ffi.C
 

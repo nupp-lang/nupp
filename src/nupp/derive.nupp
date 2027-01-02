@@ -4,6 +4,8 @@
 The private declaration registry and runtime helpers used by derive recipes.
 ]]
 import nupp.internal.metatable
+import nupp.internal.loading
+const _LOADS_SERDE_DEBUG = "@requires-dynamically serde.debug"
 
 export record Entry
     key: string?
@@ -65,7 +67,10 @@ end
 --- @param target the declaration witness
 --- @param value the borrowed value to render
 export function debug(target: unknown, borrows value: unknown): string
-    return require("serde.debug").derived(target as Type<unknown>, value)
+    local rendering = loading.image(
+        "serde.debug"
+    ) as {derived: function(target: Type<unknown>, borrows value: unknown): string}
+    return rendering.derived(target as Type<unknown>, value)
 end
 
 --- Installs the runtime called by generated derive members.

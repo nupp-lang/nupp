@@ -74,8 +74,9 @@ import serde.yaml.internal.writer
 import nupp.serde.internal.document
 import nupp.serde.internal.documentwriter
 import nupp.serde.internal.value.{Binding}
+import serde.yaml.internal
 
-const construction = require("serde.yaml.internal.binding")
+const construction = internal.binding
 
 --- The bounds on one decode. An unset bound takes its default.
 export type DecodeOptions = {

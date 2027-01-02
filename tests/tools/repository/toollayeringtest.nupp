@@ -144,7 +144,7 @@ function M.theReadingFindsEachShapeOfEdge(): nil
         return #reaches(text, "src/nupp/compiler/example.nupp")
     end
 
-    assert(count("local cli = require(\"nupp.tools.cli\")") > 0, "a literal require")
+    assert(count("import nupp.tools.cli") > 0, "a literal require")
     assert(count("local ok = pcall(require, \"nupp.tools.fmt\")") > 0, "a protected require")
     assert(count("return loading.program(\"nupp.\" .. name)") > 0, "a load by name that could reach them")
     assert(count("return pcall(loading.program, name)") > 0, "a protected load of any name")
@@ -155,7 +155,7 @@ function M.theReadingFindsEachShapeOfEdge(): nil
     assert(count("return require(name)") > 0, "a name with no literal at all")
     assert(count("local stamp = {\"nupp.tools.fmt\"}") > 0, "a module named as data")
     assert(count("return require(\"nupp.compiler.\" .. name)") == 0, "a computed name inside the compiler")
-    assert(count("local check = require(\"nupp.compiler.check\")") == 0, "an edge inside the compiler")
+    assert(count("import nupp.compiler.check") == 0, "an edge inside the compiler")
     assert(count("local worker = \"/build/nupp/tools/main.lua\"") == 0, "a path is not a module")
 end
 
@@ -229,8 +229,8 @@ function M.theCoreBoundaryReadingRejectsFrozenImports(): nil
     assert(count("const {type Tool} = require(\"nupp.compiler.vm.legacylower\")") > 0, "type-only require")
     assert(count("import nupp.compiler.vm.legacylower") == 1, "import")
     assert(count("export nupp.compiler.vm.legacylower.{Tool}") == 1, "published names")
-    assert(count("const graph = require(\"nupp.compiler.vm.graph\")") == 0, "shared graph")
-    assert(count("local arm = require(\"nupp.compiler.backend.arm64.encode\")") == 0, "owned backend")
+    assert(count("import nupp.compiler.vm.graph") == 0, "shared graph")
+    assert(count("import nupp.compiler.backend.arm64.encode") == 0, "owned backend")
     assert(count("-- require(\"nupp.compiler.vm.legacylower\")") == 0, "comments are not imports")
 end
 

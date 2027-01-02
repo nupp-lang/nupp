@@ -5,8 +5,8 @@ import nupp.workers.contracts
 -- private. Result tags preserve nil messages and ownership of unsent values.
 
 export record Sender<T> is own.Closeable
-    @private _state: any
-    @private _close: @nosuspend function(any): nil
+    _state: any
+    _close: @nosuspend function(any): nil
 
     --- Sends one message, waiting for channel capacity.
     ---
@@ -42,8 +42,8 @@ function Sender.close(takes self): nil
 end
 
 export record Receiver<T> is own.Closeable
-    @private _state: any
-    @private _close: @nosuspend function(any): nil
+    _state: any
+    _close: @nosuspend function(any): nil
 
     --- Waits for a message or for the sender to close.
     ---

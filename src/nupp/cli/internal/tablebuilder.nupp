@@ -125,19 +125,19 @@ local function laid(
 end
 
 local record Builder is Table
-    @private _stream: io.File
-    @private _styles: Style
-    @private _columns: {any}
-    @private _cells: {any}
-    @private _parts: {string}
-    @private _columncount: integer = 0
-    @private _rowcount: integer = 0
-    @private _rowcells: integer = 0
-    @private _showheading: boolean = true
-    @private _headingpaint: Paint?
-    @private _gap: string = "  "
-    @private _indent: string = ""
-    @private _width: integer?
+    _stream: io.File
+    _styles: Style
+    _columns: {any}
+    _cells: {any}
+    _parts: {string}
+    _columncount: integer = 0
+    _rowcount: integer = 0
+    _rowcells: integer = 0
+    _showheading: boolean = true
+    _headingpaint: Paint?
+    _gap: string = "  "
+    _indent: string = ""
+    _width: integer?
 end
 
 function Builder.column(self, heading: string, align: ("left" | "right")?, paint: Paint?, minimumwidth: integer?): Table

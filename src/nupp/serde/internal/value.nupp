@@ -557,7 +557,8 @@ end
 export interface Binding<T> is Discard<T>
     --- A phantom invariance witness, never present at runtime. It mentions `T`
     --- in both positions so that a binding is invariant in `T`.
-    @readonly _valueType: (function(value: T?): T?)?
+    --- @internal
+    @readonly valueType: (function(value: T?): T?)?
 
     --- Passes the erased adapter and `state` to `consumer`, recovering the
     --- member type.
@@ -587,7 +588,8 @@ end
 --- ```
 export record Bound<T is own.Copyable, M is Member> is Binding<T>
     --- A phantom invariance witness, never present at runtime.
-    @readonly _valueType: (function(value: T?): T?)?
+    --- @internal
+    @readonly valueType: (function(value: T?): T?)?
 
     --- The adapter the binding erases.
     @readonly adapter: Adapter<T, M>
@@ -618,7 +620,8 @@ end
 --- decode does not leak what it built.
 export record OwnedBound<T, M is Member> is Binding<T>
     --- A phantom invariance witness, never present at runtime.
-    @readonly _valueType: (function(value: T?): T?)?
+    --- @internal
+    @readonly valueType: (function(value: T?): T?)?
 
     --- The adapter the binding erases.
     @readonly adapter: Adapter<T, M>

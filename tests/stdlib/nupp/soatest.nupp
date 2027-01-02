@@ -57,9 +57,9 @@ end
 
 local PRELUDE = [[
 local soa = table.Array
-local span = require("bytes.span")
+import bytes.span
 local array = table.Array
-local simd = require("simd")
+import simd
 
 local struct Particle
     x: float32
@@ -276,7 +276,7 @@ function M.nestedStructsAndFixedArraysRemainSingleColumns(): nil
     local facts = runs(
         [[
 local soa = table.Array
-local span = require("bytes.span")
+import bytes.span
 local struct Position
     x: float32
     y: float32
@@ -373,7 +373,7 @@ function M.literalBracketsReachColumnsThatCollideWithViewMembers(): nil
     local value = runs(
         [[
 local soa = table.Array
-local span = require("bytes.span")
+import bytes.span
 local struct Collision
     slice: float32
 end
@@ -728,13 +728,11 @@ end
 
 function M.nonStructElementsAreRejectedAtTheCall(): nil
     assert.eq(
-        codes(
-            [[
+        codes([[
 local soa = table.Array
-local span = require("bytes.span")
+import bytes.span
 local rows = soa.alloc(ffi.typeof<int32>(), 4, "columnar")
-]]
-        ),
+]]),
         "NUPP2403",
         "only reified structs are eligible"
     )
@@ -889,7 +887,7 @@ function M.managedAndOwnedArraysShareOneTypeAndSpanBrand(): nil
     local value = runs(
         [[
 local Array = table.Array
-local span = require("bytes.span")
+import bytes.span
 local function sum(borrows values: table.Array<int32>): integer
     const rows = values:read()
     local total: integer = 0
@@ -934,7 +932,7 @@ end
 function M.layoutGenericIndexingRequiresAConcreteRepresentation(): nil
     local errors = compile(
         [[
-local span = require("bytes.span")
+import bytes.span
 local function first<T, const L: string>(borrows rows: span.Span<T, L>): T
     return rows[1]
 end

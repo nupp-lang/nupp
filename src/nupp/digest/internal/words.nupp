@@ -56,12 +56,12 @@ local function sigma(h: integer, l: integer, a: integer, b: integer, c: integer,
 end
 
 local record Engine is streaming.Hasher
-    @private name: string
-    @private state: {integer}
-    @private schedule: {integer}
-    @private tail: string
-    @private low: integer
-    @private high: integer
+    _name: string
+    _state: {integer}
+    _schedule: {integer}
+    _tail: string
+    _low: integer
+    _high: integer
 end
 
 local function readWord(bytes: string, at: integer, little: boolean): integer
@@ -74,7 +74,7 @@ local function readWord(bytes: string, at: integer, little: boolean): integer
 end
 
 local function md5(self: Engine): nil
-    local state, words = self.state, self.schedule
+    local state, words = self._state, self._schedule
     local a, b, c, d = state[1], state[2], state[3], state[4]
     local shifts = constants.md5Shifts
     for round = 0, 63 do
@@ -97,7 +97,7 @@ local function md5(self: Engine): nil
 end
 
 local function sha1(self: Engine): nil
-    local state, words = self.state, self.schedule
+    local state, words = self._state, self._schedule
     for i = 17, 80 do
         words[i] = bitops.rol(bitops.bxor(words[i - 3], words[i - 8], words[i - 14], words[i - 16]), 1)
     end
@@ -122,7 +122,7 @@ local function sha1(self: Engine): nil
 end
 
 local function sha512(self: Engine): nil
-    local s, w, k = self.state, self.schedule, constants.sha512
+    local s, w, k = self._state, self._schedule, constants.sha512
     for i = 17, 80 do
         local at = i * 2 - 1
         local xh, xl = sigma(w[at - 30], w[at - 29], 1, 8, 7, true)
@@ -168,13 +168,13 @@ local function sha512(self: Engine): nil
 end
 
 local function compress(self: Engine, bytes: string, offset: integer): nil
-    local count = self.name == "sha512" and 32 or 16
+    local count = self._name == "sha512" and 32 or 16
     for i = 1, count do
-        self.schedule[i] = readWord(bytes, offset + (i - 1) * 4, self.name == "md5")
+        self._schedule[i] = readWord(bytes, offset + (i - 1) * 4, self._name == "md5")
     end
-    if self.name == "md5" then
+    if self._name == "md5" then
         md5(self)
-    elseif self.name == "sha1" then
+    elseif self._name == "sha1" then
         sha1(self)
     else
         sha512(self)
@@ -182,19 +182,19 @@ local function compress(self: Engine, bytes: string, offset: integer): nil
 end
 
 function Engine.update(self, bytes: string): streaming.Hasher
-    local block = self.name == "sha512" and 128 or 64
-    local length = self.low + #bytes
-    self.low = length % 4294967296
-    self.high = (self.high + (length // 4294967296)) % 4294967296
+    local block = self._name == "sha512" and 128 or 64
+    local length = self._low + #bytes
+    self._low = length % 4294967296
+    self._high = (self._high + (length // 4294967296)) % 4294967296
     local offset: integer = 1
-    if #self.tail > 0 then
-        local needed = block - #self.tail
+    if #self._tail > 0 then
+        local needed = block - #self._tail
         if #bytes < needed then
-            self.tail = self.tail .. bytes;
+            self._tail = self._tail .. bytes;
             return self
         end
-        compress(self, self.tail .. bytes:sub(1, needed), 1)
-        self.tail = ""
+        compress(self, self._tail .. bytes:sub(1, needed), 1)
+        self._tail = ""
         offset = needed + 1
     end
     while offset + block - 1 <= #bytes do
@@ -202,7 +202,7 @@ function Engine.update(self, bytes: string): streaming.Hasher
         offset = offset + block
     end
     if offset <= #bytes then
-        self.tail = bytes:sub(offset)
+        self._tail = bytes:sub(offset)
     end
 
     return self
@@ -219,30 +219,30 @@ local function encodedWord(value: integer, little: boolean): string
 end
 
 local function finish(self: Engine): nil
-    local block = self.name == "sha512" and 128 or 64
-    local lengthSize = self.name == "sha512" and 16 or 8
-    local little = self.name == "md5"
-    local low = bitops.tobit(self.low * 8)
-    local high = bitops.tobit(self.high * 8 + (self.low // 536870912))
+    local block = self._name == "sha512" and 128 or 64
+    local lengthSize = self._name == "sha512" and 16 or 8
+    local little = self._name == "md5"
+    local low = bitops.tobit(self._low * 8)
+    local high = bitops.tobit(self._high * 8 + (self._low // 536870912))
     local length = little and (encodedWord(low, true) .. encodedWord(high, true))
         or (encodedWord(high, false) .. encodedWord(low, false))
     if lengthSize == 16 then
         -- A 64-bit byte counter can carry three bits into the 128-bit bit length.
-        length = encodedWord(0, false) .. encodedWord((self.high // 536870912), false) .. length
+        length = encodedWord(0, false) .. encodedWord((self._high // 536870912), false) .. length
     end
-    local tail = self.tail .. "\128"
+    local tail = self._tail .. "\128"
     tail = tail .. string.rep("\0", (block - lengthSize - #tail % block) % block) .. length
     for offset = 1, #tail, block do
         compress(self, tail, offset)
     end
-    self.tail = ""
+    self._tail = ""
 end
 
 function Engine.writeDigest(self, exclusive destination: span.ByteWriteSpan): nil
     finish(self)
-    local little = self.name == "md5"
-    for word = 1, #self.state do
-        local value = unsigned(self.state[word])
+    local little = self._name == "md5"
+    for word = 1, #self._state do
+        local value = unsigned(self._state[word])
         for byte = 0, 3 do
             local shift = little and byte * 8 or 24 - byte * 8
             destination[(word - 1) * 4 + byte + 1] = (value >> shift) & 255
@@ -253,8 +253,8 @@ end
 function Engine.digest(self): string
     finish(self)
     local bytes: {string} = {}
-    for _, word in ipairs(self.state) do
-        bytes[#bytes + 1] = encodedWord(word, self.name == "md5")
+    for _, word in ipairs(self._state) do
+        bytes[#bytes + 1] = encodedWord(word, self._name == "md5")
     end
 
     return table.concat(bytes)
@@ -274,5 +274,5 @@ export function create(name: string): streaming.Hasher
         state[5] = bitops.tobit(0xc3d2e1f0)
     end
 
-    return Engine(name = name, state = state, schedule = {}, tail = "", low = 0, high = 0)
+    return Engine(_name = name, _state = state, _schedule = {}, _tail = "", _low = 0, _high = 0)
 end

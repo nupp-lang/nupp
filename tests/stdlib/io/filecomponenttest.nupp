@@ -71,7 +71,7 @@ end
     write(
         directory .. "/read.nupp",
         [[
-local fixture = require("fixture")
+import fixture
 assert(fixture.read("lines.txt") == string.rep("x", 70000) .. "\n\nlast\n")
 ]]
     )

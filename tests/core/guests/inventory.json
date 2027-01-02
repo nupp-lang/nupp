@@ -165,8 +165,6 @@
     {"id": "guest:gcoptions:spill", "status": "pass", "source": "ba5d66d0433bbc9c57e6526bdc33d89bca384d1cbf74613177fad468bf1dd8d8"},
     {"id": "guest:gcraise:normal", "status": "pass", "source": "932183cbb75085ceb64ffd64487a476adfb178f5f905fbe5836a2f24cf283f58"},
     {"id": "guest:gcraise:spill", "status": "pass", "source": "932183cbb75085ceb64ffd64487a476adfb178f5f905fbe5836a2f24cf283f58"},
-    {"id": "guest:gcwarn:normal", "status": "pass", "source": "5ed5ab5415ff385de43ac2ccd56d6dd714e3c108acb543f108c96f83e03509b8"},
-    {"id": "guest:gcwarn:spill", "status": "pass", "source": "5ed5ab5415ff385de43ac2ccd56d6dd714e3c108acb543f108c96f83e03509b8"},
     {"id": "guest:gcweak:normal", "status": "pass", "source": "bfa1e80af118662d5d227cb30dcb1e1959c9180e358a29d1c74a21a0389b1847"},
     {"id": "guest:gcweak:spill", "status": "pass", "source": "bfa1e80af118662d5d227cb30dcb1e1959c9180e358a29d1c74a21a0389b1847"},
     {"id": "guest:gotocontinue:normal", "status": "pass", "source": "93474bf3adfc133e9a515baa51bd1111d7cebdee50f3f4862ac64993711e2c04"},

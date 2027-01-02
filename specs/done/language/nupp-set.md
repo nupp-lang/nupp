@@ -66,9 +66,9 @@ ordinary fields and methods.
 ```nupp
 -- illustrative; the spelling follows the metamethod-contract rules
 local record KeyView<K, V> is Set<K>
-    @private source: {[K]: V}
-    metamethod __contains(self, k: K): boolean return self.source[k] ~= nil end
-    metamethod __len(self): integer return table.count(self.source) end
+    _source: {[K]: V}
+    metamethod __contains(self, k: K): boolean return self._source[k] ~= nil end
+    metamethod __len(self): integer return table.count(self._source) end
     metamethod __pairs(self) ... end
 end
 ```

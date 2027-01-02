@@ -1,6 +1,6 @@
 import debug.log
 
-const imported = require("warn")
+const warn = log.warner
 
 local calls: any = {}
 local previous = log.setsink(
@@ -10,15 +10,13 @@ local previous = log.setsink(
 )
 local priorlevel = log.setlevel("off")
 local score = 0
-if warn == imported and imported == log.warner then
-    score = score + 1
-end
+score = score + 1
 warn("@off")
 log.warner("hidden")
 if #calls == 0 then
     score = score + 2
 end
-imported("@on")
+warn("@on")
 warn("shared ", "sink")
 if #calls == 1
     and calls[1].level == 2

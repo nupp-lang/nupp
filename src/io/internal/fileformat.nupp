@@ -2,7 +2,7 @@
 import io.internal.argumenterror
 
 local function opened(child: any): nil
-    if child.state.reaped then
+    if child._state.reaped then
         error("attempt to use a closed file", 3)
     end
 end
@@ -12,7 +12,7 @@ local function textreader(child: any, input: any): any
     local consumedMarker = false
     local view: any = {}
     view.read = function(_self: any, count: integer): (string?, string?)
-        if child.state.filetexteof then
+        if child._state.filetexteof then
             return ""
         end
         local raw, reason = input:read(count)
@@ -26,20 +26,20 @@ local function textreader(child: any, input: any): any
         end
         local marker = string.find(raw, "\026", 1, true)
         if marker ~= nil then
-            input:unread(string.sub(raw, marker + 1))
+            input:_unread(string.sub(raw, marker + 1))
             raw = string.sub(raw, 1, marker - 1)
-            child.state.filetexteof = true
+            child._state.filetexteof = true
             consumedMarker = true
         elseif string.sub(raw, -1) == "\r" then
             local following, problem = input:read(1)
             if following == nil then
-                input:unread(raw)
+                input:_unread(raw)
                 return nil, problem
             end
             if following == "\n" then
                 raw = raw .. following
             else
-                input:unread(following)
+                input:_unread(following)
             end
         end
         history[#history + 1] = raw
@@ -47,7 +47,7 @@ local function textreader(child: any, input: any): any
 
         return translated
     end
-    view.unread = function(_self: any, bytes: string): nil
+    view._unread = function(_self: any, bytes: string): nil
         if #bytes == 0 and not consumedMarker then
             history = {}
             return
@@ -79,10 +79,10 @@ local function textreader(child: any, input: any): any
         end
         if consumedMarker then
             restored[#restored + 1] = "\026"
-            child.state.filetexteof = false
+            child._state.filetexteof = false
             consumedMarker = false
         end
-        input:unread(table.concat(restored))
+        input:_unread(table.concat(restored))
         history = {}
     end
 
@@ -95,7 +95,7 @@ local function reader(child: any): (any, string?)
         return nil, "the file is not readable"
     end
 
-    if child.state.filetext then
+    if child._state.filetext then
         return textreader(child, child.stdout)
     end
 
@@ -110,7 +110,7 @@ local function counted(input: any, count: integer): (string?, string?)
         elseif byte == "" then
             return nil
         end
-        input:unread(byte)
+        input:_unread(byte)
         return ""
     end
     local chunks: {string} = {}
@@ -159,7 +159,7 @@ local function line(input: any, keepnewline: boolean): (string?, string?)
         end
         local newline = string.find(chunk, "\n", 1, true)
         if newline ~= nil then
-            input:unread(string.sub(chunk, newline + 1))
+            input:_unread(string.sub(chunk, newline + 1))
             chunks[#chunks + 1] = string.sub(chunk, 1, keepnewline and newline or newline - 1)
             return table.concat(chunks)
         end
@@ -223,7 +223,7 @@ local function number(input: any): (number?, string?)
         end
     end
     if current == nil then
-        input:unread(table.concat(token))
+        input:_unread(table.concat(token))
         return nil, reason
     end
     local text = table.concat(token)
@@ -254,7 +254,7 @@ local function number(input: any): (number?, string?)
     if value == nil then
         prefix = ""
     end
-    input:unread(string.sub(text, #prefix + 1) .. current)
+    input:_unread(string.sub(text, #prefix + 1) .. current)
 
     return value
 end
@@ -267,7 +267,7 @@ export function read(child: any, ...: any): ...any
     local count = select("#", ...)
     local results: {any} = {}
     for index = 1, math.max(count, 1) do
-        if index > 1 and child.state.filetext then
+        if index > 1 and child._state.filetext then
             input = textreader(child, child.stdout)
         end
         local format: any = count == 0 and "*l" or select(index, ...)
@@ -324,14 +324,14 @@ export function lines(child: any, ...: any): function(): ...any
 end
 
 local function drain(output: any, count: integer): (boolean, string?)
-    local bytes: string = output.filepending or ""
+    local bytes: string = output._filepending or ""
     local prefix = string.sub(bytes, 1, count)
     local remainder = string.sub(bytes, count + 1)
     -- Writer:write flushes pending file data before direct byte writes. Clear it
     -- while sending this prefix so the adapter's buffer is not sent twice.
-    output.filepending = ""
+    output._filepending = ""
     local ok, reason = output:write(prefix)
-    output.filepending = remainder .. (output.filepending or "")
+    output._filepending = remainder .. (output._filepending or "")
 
     return ok, reason
 end
@@ -342,10 +342,10 @@ export function write(child: any, ...: any): ...any
         return nil, "the file is not writable"
     end
     local output = child.stdin
-    if output.closed then
+    if output._closed then
         return nil, "the process writer is closed"
     end
-    if output.gone then
+    if output._gone then
         return nil, "the child is no longer reading this stream"
     end
     for index = 1, select("#", ...) do
@@ -354,12 +354,12 @@ export function write(child: any, ...: any): ...any
             error("bad argument #" .. tostring(index) .. " to 'write' (string or number expected)", 2)
         end
         local bytes = tostring(value)
-        if child.state.filetext then
+        if child._state.filetext then
             bytes = string.gsub(bytes, "\n", "\r\n")
         end
-        local pending: string = (output.filepending or "") .. bytes
-        output.filepending = pending
-        local mode: string = output.filemode or "full"
+        local pending: string = (output._filepending or "") .. bytes
+        output._filepending = pending
+        local mode: string = output._filemode or "full"
         local count: integer = 0
         if mode == "no" then
             count = #pending
@@ -370,7 +370,7 @@ export function write(child: any, ...: any): ...any
                 at = string.find(pending, "\n", at + 1, true)
             end
         end
-        if count == 0 and #pending >= (output.filesize or 8192) then
+        if count == 0 and #pending >= (output._filesize or 8192) then
             count = #pending
         end
         if count > 0 then
@@ -423,8 +423,8 @@ export function setvbuf(child: any, mode: string, size: number?): (boolean?, str
         return nil, reason
     end
     if child.stdin ~= nil then
-        child.stdin.filemode = mode
-        child.stdin.filesize = math.max(1, math.floor(size or 8192))
+        child.stdin._filemode = mode
+        child.stdin._filesize = math.max(1, math.floor(size or 8192))
     end
 
     return true

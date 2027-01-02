@@ -218,7 +218,7 @@ function M.sessionRestartsBeforeAChangedSoALayoutCanReachLiveStorage(): nil
     local before = table.concat(
         {
             "local soa = table.Array",
-            "local ffi = require(\"ffi\")",
+            "import ffi",
             "local struct Particle",
             "   x: float",
             "   y: float",
@@ -248,7 +248,7 @@ function M.sessionRechecksLoadedModulesAfterDeclarationChanges(): nil
             "main.nupp"
         ] = table.concat(
             {
-                "local model = require(\"model\")",
+                "import model",
                 "local function add(value: model.Watched): number",
                 "   return value + 1",
                 "end",
@@ -275,7 +275,7 @@ function M.sessionRejectsSemanticSignatureChangesWithTheSameSpelling(): nil
             "main.nupp"
         ] = table.concat(
             {
-                "local model = require(\"model\")",
+                "import model",
                 "local function identity(value: model.Watched): model.Watched",
                 "   return value",
                 "end",
@@ -313,9 +313,7 @@ function M.sessionRechecksCallableFactsWithoutTreatingThemAsAbi(): nil
             ] = "local M = {}\nfunction M.identity(value: integer): integer return value end\nreturn M",
             [
                 "main.nupp"
-            ] = "local dependency = require(\"dependency\")\nlocal function work(value: integer): integer "
-            .. body
-            .. " end\nreturn work",
+            ] = "import dependency\nlocal function work(value: integer): integer " .. body .. " end\nreturn work",
         })
         local path = dir .. "/dependency.nupp"
         local session = hotreload.loadedCompilerSession(dir, dir .. "/main.nupp")
@@ -344,7 +342,7 @@ function M.sessionNamesTheImportedModuleWhoseInterfaceChanged(): nil
             {"local M = {}", "function M.identity(value: int32): int32 return value end", "return M",},
             "\n"
         ),
-        ["main.nupp"] = "local dependency = require(\"dependency\")\nreturn dependency.identity\n",
+        ["main.nupp"] = "import dependency\nreturn dependency.identity\n",
     })
     local mainPath = dir .. "/main.nupp"
     local dependencyPath = dir .. "/dependency.nupp"
@@ -370,7 +368,7 @@ function M.sessionRejectsChangedCLayoutsBeforePatching(): nil
         [
             "native.nupp"
         ] = table.concat({"cdef struct hot_point", "   value: int32", "end", "return {hot_point = hot_point}",}, "\n"),
-        ["main.nupp"] = table.concat({"local native = require(\"native\")", "return native.hot_point",}, "\n"),
+        ["main.nupp"] = table.concat({"import native", "return native.hot_point",}, "\n"),
     })
     local mainPath = dir .. "/main.nupp"
     local nativePath = dir .. "/native.nupp"
@@ -480,7 +478,7 @@ end
 function M.sessionKeepsRawFfiDeclarationsOnTheConservativeFallback(): nil
     local before = table.concat(
         {
-            "local ffi = require(\"ffi\")",
+            "import ffi",
             "local function declare(): nil",
             "   ffi.declare(\"int hot_raw(int value);\")",
             "end",

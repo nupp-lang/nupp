@@ -14,9 +14,11 @@ import io.internal
 import nupp.io.internal.scalars
 import nupp
 import nupp.runtime.temporaryhooks
+import io.internal.files.path
+import nupp.io.internal.bytes
 
-const byteio = require("nupp.io.internal.bytes")
-const appPaths = require("io.internal.files.path")
+const byteio = bytes
+const appPaths = path
 
 export type FileKind = messages.FileKind
 export type Mode = messages.Mode
@@ -84,8 +86,8 @@ end
 
 export record File is io.Reader, io.Writer
 
-    @private _handle: integer
-    @private _closed: boolean
+    _handle: integer
+    _closed: boolean
     close: @nosuspend function(takes self: File): nil
 end
 
@@ -124,22 +126,22 @@ end
 
 --- Writes bytes at the cursor.
 --- @param self this file
---- @param bytes the bytes to write
+--- @param bytesValue the bytes to write
 --- @return whether they were written
 --- @return why they were not, when unsuccessful
 --- @raises string when bytes is not a string
-function File.write(exclusive self, bytes: string): (boolean, string?)
+function File.write(exclusive self, bytesValue: string): (boolean, string?)
     if self._closed then
         return false, "the file is closed"
     end
-    if type(bytes) ~= "string" then
+    if type(bytesValue) ~= "string" then
         error("nupp: io File:write needs a string", 2)
     end
-    local wrote, failure = files.fileWrite(self._handle, bytes)
+    local wrote, failure = files.fileWrite(self._handle, bytesValue)
     if wrote == nil then
         return false, failure
     end
-    if wrote ~= #bytes then
+    if wrote ~= #bytesValue then
         return false, "the native files provider performed a short write"
     end
 
@@ -165,12 +167,12 @@ function File.size(borrows self): (integer?, io.Error?)
     if self._closed then
         error("nupp: io File is closed", 2)
     end
-    local bytes, failure = files.fileSize(self._handle)
-    if bytes == nil then
+    local bytesValue, failure = files.fileSize(self._handle)
+    if bytesValue == nil then
         return nil, nupp.io.toError(failure)
     end
 
-    return bytes, nil
+    return bytesValue, nil
 end
 
 --- Moves the cursor relative to an origin and returns its new position.
@@ -244,9 +246,9 @@ export const fileRestore = restorepolicies.policy<File, FileState>({
 })
 
 export record TemporaryPath is own.Closeable
-    @private _text: string
-    @private _directory: boolean
-    @private _closed: boolean
+    _text: string
+    _directory: boolean
+    _closed: boolean
 
     metamethod __tostring: function(borrows self: TemporaryPath): string
     close: @nosuspend function(takes self: TemporaryPath): nil
@@ -298,10 +300,10 @@ end
 --- Describes a path: its kind, byte size, modification time in milliseconds since
 --- the Unix epoch, and whether the platform refuses writes to it.
 export function stat(
-    path: string | internal.path.Path,
+    pathValue: string | internal.path.Path,
     follow: boolean
 ): (FileKind?, integer?, number?, boolean?, string?)
-    local found, reason = files.info(named(path, "path", 2), follow)
+    local found, reason = files.info(named(pathValue, "path", 2), follow)
     if found == nil then
         return nil, nil, nil, nil, reason
     end
@@ -311,8 +313,8 @@ end
 
 --- Whether a path resolves, following symbolic links. A lookup that cannot tell,
 --- such as a refused permission, is a reason rather than `false`.
-export function exists(path: string | internal.path.Path): (boolean?, string?)
-    local found, reason = files.info(named(path, "path", 2), true)
+export function exists(pathValue: string | internal.path.Path): (boolean?, string?)
+    local found, reason = files.info(named(pathValue, "path", 2), true)
     if found ~= nil then
         return true, nil
     end
@@ -327,8 +329,8 @@ export function exists(path: string | internal.path.Path): (boolean?, string?)
 end
 
 --- Returns what a symbolic link points to.
-export function readLink(path: string | internal.path.Path): (internal.path.Path?, string?)
-    local target, reason = files.readLink(named(path, "path", 2))
+export function readLink(pathValue: string | internal.path.Path): (internal.path.Path?, string?)
+    local target, reason = files.readLink(named(pathValue, "path", 2))
     if target == nil then
         return nil, reason
     end
@@ -352,13 +354,13 @@ export function createSymlink(
 end
 
 --- Creates a directory and every missing parent.
-export function createDirectory(path: string | internal.path.Path): (boolean, string?)
-    return files.createDirectory(named(path, "path", 2))
+export function createDirectory(pathValue: string | internal.path.Path): (boolean, string?)
+    return files.createDirectory(named(pathValue, "path", 2))
 end
 
 --- Removes a name; a directory with contents only when recursive.
-export function remove(path: string | internal.path.Path, recursive: boolean?): (boolean, string?)
-    local at = named(path, "path", 2)
+export function remove(pathValue: string | internal.path.Path, recursive: boolean?): (boolean, string?)
+    local at = named(pathValue, "path", 2)
     if recursive ~= nil and type(recursive) ~= "boolean" then
         error("nupp: os recursive must be a boolean", 2)
     end
@@ -376,8 +378,8 @@ export type Entries = function(): (string?, FileKind)
 
 --- Lists a directory's children by name and kind. The VM host reads the whole
 --- directory in one call, so the iterator walks an answer already in hand.
-export function list(path: string | internal.path.Path): (Entries?, string?)
-    local found, reason = files.list(named(path, "path", 2))
+export function list(pathValue: string | internal.path.Path): (Entries?, string?)
+    local found, reason = files.list(named(pathValue, "path", 2))
     if found == nil then
         return nil, reason
     end
@@ -412,26 +414,32 @@ export function glob(pattern: string): ({internal.path.Path}?, string?)
 end
 
 --- Reads a whole file.
-export function read(path: string | internal.path.Path): (string?, string?)
-    return files.read(named(path, "path", 2))
+export function read(pathValue: string | internal.path.Path): (string?, string?)
+    return files.read(named(pathValue, "path", 2))
 end
 
 --- Replaces a whole file.
-export function write(path: string | internal.path.Path, borrows bytes: string | span.Span<uint8>): (boolean, string?)
-    return files.write(named(path, "path", 2), payload(bytes))
+export function write(
+    pathValue: string | internal.path.Path,
+    borrows bytesValue: string | span.Span<uint8>
+): (boolean, string?)
+    return files.write(named(pathValue, "path", 2), payload(bytesValue))
 end
 
 --- Appends to a file, creating it when missing.
-export function append(path: string | internal.path.Path, borrows bytes: string | span.Span<uint8>): (boolean, string?)
-    return files.append(named(path, "path", 2), payload(bytes))
+export function append(
+    pathValue: string | internal.path.Path,
+    borrows bytesValue: string | span.Span<uint8>
+): (boolean, string?)
+    return files.append(named(pathValue, "path", 2), payload(bytesValue))
 end
 
 --- Replaces a whole file so a reader sees the old contents or the new.
 export function writeAtomic(
-    path: string | internal.path.Path,
-    borrows bytes: string | span.Span<uint8>
+    pathValue: string | internal.path.Path,
+    borrows bytesValue: string | span.Span<uint8>
 ): (boolean, string?)
-    return files.writeAtomic(named(path, "path", 2), payload(bytes))
+    return files.writeAtomic(named(pathValue, "path", 2), payload(bytesValue))
 end
 
 --- Copies a file.
@@ -446,8 +454,8 @@ end
 
 --- Opens a file in a C mode.
 --- @raises string when mode names no file mode
-export function open(path: string | internal.path.Path, mode: Mode?): (affine(File?), string?)
-    local text = named(path, "path", 2)
+export function open(pathValue: string | internal.path.Path, mode: Mode?): (affine(File?), string?)
+    local text = named(pathValue, "path", 2)
     local selected = mode or "r"
     if not MODES[selected] then
         error("nupp: io has no mode named " .. tostring(mode), 2)

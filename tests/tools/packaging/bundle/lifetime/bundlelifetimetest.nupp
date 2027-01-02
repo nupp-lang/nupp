@@ -42,7 +42,7 @@ end
             "src/nupp/internal/scopeobserver.nupp"
         ] = [[
 const heap = table.Array
-const jobs = require("jobs")
+import jobs
 const tasks = require("coroutine")
 
 const lifecycle = rawget(require("nupp.tasks"), "__lifecycle") as function(borrows scope: tasks.Scope): {workers: integer}
