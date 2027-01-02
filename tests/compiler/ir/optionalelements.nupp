@@ -1,5 +1,10 @@
 -- A local Array<i64?>: nil in the literal, ipairs over every index,
 -- an indexed read and a store, against a model in the test.
+import compiler.edit.callabi
+import compiler.edit.control
+import compiler.edit.ir
+import compiler.edit.session
+import compiler.edit.sourcegraph
 import compiler.edit.evaluator
 import compiler.edit.graphinputs
 import compiler.edit.modules
@@ -7,7 +12,6 @@ import compiler.edit.native
 import compiler.edit.workspace
 import bench.realmodules
 import tests.compiler.ir.optionalmaps
-import tests.compiler.ir.mapgraphs
 
 export const ROOT = "optionalelements"
 const RUNTIME = "compiler.edit.wordmap"
@@ -61,6 +65,37 @@ export function empty(a: i64, b: i64): i64
     end
     local n = #xs
     return total + n + b
+end
+
+export function count(xs: Array<i64?>, skip: i64): i64
+    local total = 0
+    for _, v in ipairs(xs) do
+        if v then
+            total += v
+        else
+            total += skip
+        end
+    end
+    return total
+end
+
+export function shared(a: i64, b: i64): i64
+    local xs: Array<i64?> = {a, nil, b}
+    local r = count(xs, 10)
+    return r
+end
+
+export function drop(xs: Array<i64?>, i: i64): i64
+    xs[i] = nil
+    local n = #xs
+    return n
+end
+
+export function mutate(a: i64, i: i64): i64
+    local xs: Array<i64?> = {a, 2, 3}
+    local n = drop(xs, i)
+    local r = count(xs, 100)
+    return r + n
 end]]
 
 export function sources(): modules.Sources
@@ -103,17 +138,55 @@ export function expectedFill(i: integer, a: integer): integer
     return total
 end
 
+export function expectedMutate(a: integer, i: integer): integer
+    local xs: {integer} = {a, 2, 3}
+    xs[i + 1] = 100
+
+    return xs[1] + xs[2] + xs[3] + 3
+end
+
 local function build(target: native.Target): nil
     local work = workspace.open(ROOT, target, 1)
     assert(workspace.refresh(work, sources()))
     workspace.close(work)
 end
 
+-- Lower each function as the session does. A call that passes an array
+-- and one i64 is a word call there.
+local function graphs(files: modules.Sources, revision: session.Revision): {[string]: graphinputs.Graph}
+    local declarations = modules.resolve(ROOT, files)
+    local leaves: ir.Signatures = {}
+    local masks: {[string]: integer} = {}
+    for _, d in ipairs(declarations) do
+        local signature = callabi.classify(d)
+        masks[d.name] = callabi.parameterMask(d)
+        leaves[d.name] = signature == 2 and masks[d.name] == 1 and control.WORD_VALUE or signature
+    end
+    local plans: {[string]: graphinputs.Graph} = {}
+    for slot, d in ipairs(declarations) do
+        local graph = sourcegraph.lower(d, leaves, nil, masks, {})
+        assert(graph.slot == slot and revision.entries[slot].name == d.name)
+        control.verify(graph, leaves)
+        plans[d.name] = graph
+    end
+
+    return plans
+end
+
+-- The session checks a call against its callee, so build the module.
+local function mismatch(files: modules.Sources, expected: string): nil
+    local work = workspace.open(ROOT, "arm64", 1)
+    local ok, first, second = pcall(workspace.refresh, work, files)
+    workspace.close(work)
+    local message = tostring(ok and second or first)
+    assert(not (ok and first) and message:find(expected, 1, true), expected .. " <= " .. message)
+end
+
 export function adoption(): nil
     local files = sources()
     local work = workspace.open(ROOT, "arm64", 1)
     local revision = assert(workspace.refresh(work, files))
-    local plans = mapgraphs.resolve(ROOT, files, revision)
+    local plans = graphs(files, revision)
 
     local function check(name: string, x: integer, y: integer, expected: integer): nil
         local graph: graphinputs.Graph = assert(plans[ROOT .. "." .. name])
@@ -128,10 +201,12 @@ export function adoption(): nil
         for _, b in ipairs({-2, 0, 3}) do
             check("holes", a, b, expectedHoles(a, b))
             check("empty", a, b, a + b)
+            check("shared", a, b, a + b + 10)
         end
         for i = 0, 2 do
             check("pick", i, a, expectedPick(i, a))
             check("fill", i, a, expectedFill(i, a))
+            check("mutate", a, i, expectedMutate(a, i))
         end
     end
     workspace.close(work)
@@ -163,6 +238,16 @@ export function adoption(): nil
         end
     end
     assert(#misses == 0, table.concat(misses, "\n"))
+    -- An Array<i64?> and an Array<i64> do not stand in for each other.
+    local taker = "export function g(xs: Array<i64?>, i: i64): i64 local n = #xs return n + i end\n"
+    local giver = "export function f(i: i64): i64 local ys: Array<i64> = {1, 2} local r = g(ys, i) return r end"
+    local mixed = sources()
+    mixed[ROOT] = taker .. giver
+    mismatch(mixed, "g takes an Array<i64?> here")
+    taker = "export function g(xs: Array<i64>, i: i64): i64 local n = #xs return n + i end\n"
+    giver = "export function f(i: i64): i64 local ys: Array<i64?> = {1, nil} local r = g(ys, i) return r end"
+    mixed[ROOT] = taker .. giver
+    mismatch(mixed, "g takes an Array<i64>, not an Array<i64?>")
     local plain = sources()
     plain[ROOT] = "export function f(i: i64): i64 local xs: Array<i64> = {1, nil} return i end"
     assert(not pcall(modules.resolve, ROOT, plain), "nil in an Array<i64>")

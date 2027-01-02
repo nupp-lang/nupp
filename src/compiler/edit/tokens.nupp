@@ -425,6 +425,17 @@ export function wordMapType(c: Cursor): nil
     signature(c, signaturetypes.MAP)
 end
 
+-- Reads `Array<i64?>` if it is next.
+export function optionalArrayType(c: Cursor): boolean
+    local look = lookahead(c)
+    if not (take(look, "Array") and take(look, "<") and take(look, "i64") and take(look, "?") and take(look, ">")) then
+        return false
+    end
+    accept(c, look)
+
+    return true
+end
+
 export function arrayType(c: Cursor): boolean
     local _, bytes = signature(c, signaturetypes.ARRAY)
     return bytes

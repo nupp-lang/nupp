@@ -12,6 +12,7 @@ import compiler.edit.callabi
 import compiler.edit.calltargets
 import compiler.edit.bounds
 import compiler.edit.proofreport
+import compiler.edit.proofreplay
 import compiler.edit.capacity
 import compiler.edit.control
 import compiler.edit.flow
@@ -86,6 +87,8 @@ local type Index = {
     addresses: {integer},
     masks: {[string]: integer},
     nonIntegerResults: {[string]: boolean},
+    -- The positions of each function's Array<i64?> parameters.
+    cells: {[string]: integer?},
     arrayResults: {[string]: string},
     structResults: {[string]: string},
     recordInputs: {[string]: string},
@@ -302,6 +305,9 @@ local function identity(
     end
     if d.wordMapMask then
         parts[#parts + 1] = "word-map-v1:" .. tostring(d.wordMapMask)
+    end
+    if d.cellMask then
+        parts[#parts + 1] = "optional-cells-v1:" .. tostring(d.cellMask)
     end
     if d.recordWidths then
         parts[#parts + 1] = "borrowed-record-v2"
@@ -529,6 +535,12 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                     "a call to a function with i32 or u32 in its signature is not supported yet"
                 )
             end
+            local wanted, passed = index.cells[callee.text] or 0, action.cellArguments or 0
+            if wanted ~= passed and not action.mapHelper then
+                local message = wanted & ~passed ~= 0 and callee.text .. " takes an Array<i64?> here"
+                    or callee.text .. " takes an Array<i64>, not an Array<i64?>"
+                tokens.reject(d.source, callee.at, message)
+            end
             local takesFlag = signature == control.OPTIONAL_FLAG
             local takesOptional = signature == control.OPTIONAL_INPUT or takesFlag
             if takesOptional
@@ -752,6 +764,7 @@ local function newIndex(): Index
         slots = {},
         masks = {},
         nonIntegerResults = {},
+        cells = {},
         arrayResults = {},
         structResults = {},
         recordInputs = {},
@@ -924,7 +937,11 @@ local function compileBodies(
         local i = plan and #revision.entries + 1 or position
         if reuse then
             local slot = index.byName[d.name]
-            if not slot or known[d.name] ~= signature or masks[d.name] ~= callabi.parameterMask(d) then
+            if not slot
+                or known[d.name] ~= signature
+                or masks[d.name] ~= callabi.parameterMask(d)
+                or index.cells[d.name] ~= d.cellMask
+            then
                 return nil
             end
             i = slot
@@ -1038,6 +1055,7 @@ local function compileBodies(
         end
         if not reuse then
             masks[d.name] = callabi.parameterMask(d)
+            index.cells[d.name] = d.cellMask
             if demand then
                 index.demands[d.name] = demand
             end
@@ -1292,6 +1310,41 @@ export function obligations(revision: Revision, declarations: {source.Declaratio
     end
 
     return out
+end
+
+--- Replay the evidence of a compiled module: every function is lowered
+--- again and its facts are checked by `proofreplay`, which shares no code
+--- with the analysis, against the graphs of the functions it calls. It
+--- raises at the first fact that does not hold. `declarations` are the
+--- ones the revision was compiled from. Not for an ordinary build.
+--- Returns the count of functions whose facts were replayed.
+export function replay(revision: Revision, declarations: {source.Declaration}): integer
+    local index = assert(revision.index, "the revision keeps no index")
+    local graphs: proofreplay.Graphs = {}
+    local checked: {source.Declaration} = {}
+    for _, d in ipairs(withProvedEntries(declarations, index)) do
+        if d.structured and not d.kernel then
+            local facts = revision.proofs[d.name]
+            local g = sourcegraph.lower(
+                d,
+                callees(d, index),
+                index.structures,
+                index.masks,
+                index.recordInputs,
+                index.kernels
+            )
+            if facts then
+                retarget(g, facts, index)
+                checked[#checked + 1] = d
+            end
+            graphs[d.name] = g
+        end
+    end
+    for _, d in ipairs(checked) do
+        proofreplay.check(assert(graphs[d.name]), assert(revision.proofs[d.name]), nil, graphs)
+    end
+
+    return #checked
 end
 
 export function compileEdit(
