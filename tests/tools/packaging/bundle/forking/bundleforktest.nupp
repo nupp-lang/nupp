@@ -1,4 +1,5 @@
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 local fixture: any = loader("tests.helpers.bundlefixture")
 local NUPP: any = fixture.NUPP
 local tempProject: any = fixture.tempProject

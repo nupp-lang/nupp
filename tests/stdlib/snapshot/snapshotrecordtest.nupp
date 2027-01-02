@@ -1,8 +1,9 @@
 import nupp.snapshot
 import tests.stdlib.snapshot.channelpolicy
+import tests.helpers.byname
 
 -- Metatables exist only for `.lua` input, whose graphs the codec still saves.
-local legacy: any = require("tests.helpers.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local M = {}
 
 cdef function crc32_z(seed: uint64, bytes: string, count: uint64): uint32 from"nuppzlib"
@@ -138,7 +139,7 @@ end
 -- The compiler loads compile-time code only when no earlier run stored its
 -- answer, so what it loads changes neither what a save holds nor what it means.
 function M.compileTimeCodeIsNoPartOfAProgramsSaves(): nil
-    local loader: any = require
+    local loader: any = byname.load
     local chunks = loader("nupp.compiler.vm.corechunk")
     local vm = loader("nupp.vm.snapshot")
     local before = assert(load("return function() return 'before' end", "=before", "t"))() as any
@@ -201,7 +202,7 @@ end
 --- Code loaded from source holds the globals. A stopped coroutine's save names
 --- them, so it takes nothing a program put there and restores to the same table.
 function M.aStoppedCoroutinesSaveNamesTheGlobals(): nil
-    local loader: any = require
+    local loader: any = byname.load
     local snapshots = loader("nupp.runtime.provider.coresnapshot")
     local source = [[
         local function step(name)
@@ -255,7 +256,7 @@ end
 
 function M.aSaveThatNamesADeclarationByItsKeyAloneLoads(): nil
     local one, two = minims()
-    local loader: any = require
+    local loader: any = byname.load
     local compactsave = loader("nupp.runtime.compactsave")
     local graph: string = compactsave.unpack(snapshot.save({one, two}))
     local payload, count = graph:sub(22):gsub("declared:Mi%z", "declaration:")
@@ -484,7 +485,7 @@ function M.invalidSlotsFailBeforeAnyRestore(): nil
             end
         }
     }
-    local loader: any = require
+    local loader: any = byname.load
     local compactsave = loader("nupp.runtime.compactsave")
     local original: string = compactsave.unpack(
         snapshot.save({resource, Voice(name = "alto")}, {
@@ -718,7 +719,7 @@ end
 -- A game's instance hasn't loaded the program's modules, and learns of their policies
 -- from the checkpoint it restores.
 function M.aCheckpointsPoliciesLoadWhenAValueNeedsThem(): nil
-    local loader: any = require
+    local loader: any = byname.load
     local restorepolicies: any = loader("nupp.runtime.restorepolicies")
     local module = "tests.stdlib.snapshot.latepolicy"
     local key, name = module .. "\0runtime\0" .. "1", module .. ":Late"
@@ -738,7 +739,7 @@ end
 -- A save names a record's type by its declaration, and a restore loads the declaring
 -- module from the program's image alone.
 function M.aDeclarationsKeySaysWhichModuleMakesIt(): nil
-    local loader: any = require
+    local loader: any = byname.load
     local reflection: any = loader("nupp.runtime.provider.corereflection")
     local libraries: any = loader("nupp.runtime.libraryvalues")
     assert(reflection.declaringModule("app.world\0runtime\0" .. "2") == "app.world")

@@ -1,4 +1,5 @@
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local program: any = loader("tests.program")

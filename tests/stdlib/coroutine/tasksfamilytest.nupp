@@ -14,11 +14,12 @@
 import tests.helpers.taskscopes
 
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 loader("nupp.runtime.standardcoroutine")
-local tasks: any = require("coroutine")
-local time: any = require("coroutine")
+local tasks: any = byname.load("coroutine")
+local time: any = byname.load("coroutine")
 local suspension: any = loader("nupp.runtime.standardcoroutine").value
 local suspensionHost: any = loader("coroutine.host")
 

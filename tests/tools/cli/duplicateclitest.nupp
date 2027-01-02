@@ -1,4 +1,5 @@
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 local json: any = loader("testjson")
 local fs: any = loader("nupp.compiler.fs")
 local text: any = loader("nupp.tools.lsp.text")

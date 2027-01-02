@@ -1,5 +1,6 @@
-local loader: any = require
-local planner = dofile("tests/core/guests/shardplan.nupp")
+import tests.helpers.byname
+local loader: any = byname.load
+local planner = loader("tests.core.guests.shardplan")
 local deal = loader("nupp.tools.test.deal")
 
 local function names(count: any): any

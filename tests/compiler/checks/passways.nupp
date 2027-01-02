@@ -13,8 +13,9 @@ code is made but not run, since the runtime calls in it would need the runtime.
 ]]
 import tests.compiler.checks.passgraphs
 import tests.compiler.checks.passgraphs.{Graph, Random}
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local allocationcheck: any = loader("nupp.compiler.backend.allocationcheck")
 local allocate: any = loader("nupp.compiler.backend.allocate")
 local flat: any = loader("nupp.compiler.vm.graphflat")

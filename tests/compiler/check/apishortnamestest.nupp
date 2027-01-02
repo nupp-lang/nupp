@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -46,8 +47,8 @@ end
 function M.soaAllocKeepsTheExistingAllocationOperation(): nil
     local env = envMod.new(ROOT)
     local source = [[
-local soa = table.Array
 import bytes.span
+local soa = table.Array
 local struct Row
     x: int32
 end

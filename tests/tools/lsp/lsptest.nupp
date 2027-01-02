@@ -1,7 +1,8 @@
 -- Exercises framed JSON-RPC against LSP sessions and the stdio server.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
 local json: any = loader("testjson")
@@ -2854,13 +2855,13 @@ end
 
 function M.completionOffersCdefMembersAndRequirePaths(): nil
     local projectDir = makeDir()
-    writeInto(projectDir, "lib/math.nupp", "return {}\n")
+    writeInto(projectDir, "lib/math.nupp", "export const PI = 3\n")
     local source = table.concat(
         {"cdef function magnitude(value: int32): int32", "local value = ffi.C.magnitude(1)", "import lib.math",},
         "\n"
     ) .. "\n"
     local cTyping = source:gsub("ffi%.C%.magnitude%(1%)", "ffi.C.")
-    local requireTyping = source:gsub("require%(\"lib%.math\"%)", "require(\"lib.")
+    local requireTyping = source:gsub("import lib%.math", "import lib.")
     local uri = fileUri(projectDir .. "/main.nupp")
     local out = runSession(
         {
@@ -2890,7 +2891,7 @@ function M.completionOffersCdefMembersAndRequirePaths(): nil
                 jsonrpc = "2.0",
                 id = 11,
                 method = "textDocument/completion",
-                params = {textDocument = {uri = uri}, position = {line = 2, character = 26}}
+                params = {textDocument = {uri = uri}, position = {line = 2, character = 11}}
             },
             {jsonrpc = "2.0", id = 2, method = "shutdown"},
             {jsonrpc = "2.0", method = "exit"},
@@ -2909,7 +2910,7 @@ function M.completionOffersCdefMembersAndRequirePaths(): nil
     for _, item in ipairs(responseWithId(out, 11).result) do
         modules[item.label] = item
     end
-    assert(modules["lib.math"], "require string did not offer the project module")
+    assert(modules.math, "the import did not offer the project module")
 end
 
 -- A type annotation is a place only a type can stand, so only types are offered
@@ -4260,7 +4261,7 @@ function M.generatedMembersHaveEditorIdentityAndProvenance(): nil
     providerFile:close()
     writeFile(projectDir .. "/deriveeditor.nupp", providerSource)
     local source = [[
-local provider = require("deriveeditor")
+import deriveeditor local provider = deriveeditor
 @derive(types.debug, provider.derive)
 local record Model
     value: integer = 0
@@ -4665,8 +4666,8 @@ function M.codeActionAddsTheMissingRequire(): nil
         .. "function mathutil.double(v: number): number return v * 2 end\n"
         .. "return mathutil\n"
     )
-    local source = "--- Uses the math helpers.\nlocal helper = require(\"lib.mathutil\")\n\n"
-        .. "local a: number = mathutil.double(21)\nreturn a, helper\n"
+    local source = "--- Uses the math helpers.\nimport serde.json\n\n"
+        .. "local a: number = mathutil.double(21)\nreturn a, json\n"
     local actions, _, rewritten, diagnostics = codeActionSession(
         projectDir,
         "use.nupp",
@@ -4680,8 +4681,8 @@ function M.codeActionAddsTheMissingRequire(): nil
     assert(actions[1].diagnostics[1].code == "NUPP2120", "the fix carries the diagnostic it discharges")
     assertContains(
         rewritten,
-        "import lib.mathutil\n\nlocal helper = require(\"lib.mathutil\")",
-        "the import stands above the statements already there"
+        "import serde.json\nimport lib.mathutil\n\nlocal a",
+        "the import stands with the imports already there"
     )
     assert(rewritten:match("^%-%-%- Uses the math helpers%."), "the header comment still opens the file")
     assert(diagnostics and #diagnostics == 0, "the rewritten file checks clean")
@@ -4695,19 +4696,19 @@ function M.codeActionQualifiesATypeThroughItsModule(): nil
         projectDir .. "/shapes.nupp",
         "local shapes = {}\n\nrecord shapes.Point\n    x: number\nend\n\n" .. "return shapes\n"
     )
-    local source = "local geometry = require(\"shapes\")\n\n" .. "local p: Point?\nreturn geometry, p\n"
+    local source = "import shapes\n\nlocal p: Point?\nreturn shapes, p\n"
     local actions, _, rewritten, diagnostics = codeActionSession(
         projectDir,
         "use.nupp",
         source,
         {line = 2, character = 10},
-        "use geometry.Point"
+        "use shapes.Point"
     )
     loader("tests.helpers.scratchdir").remove(projectDir)
 
     assert(#actions == 1, "the module is already required, so there is one fix")
     assert(actions[1].diagnostics[1].code == "NUPP2101", "the fix carries the diagnostic it discharges")
-    assertContains(rewritten, "local p: geometry.Point", "the type is reached through the local that holds the module")
+    assertContains(rewritten, "local p: shapes.Point", "the type is reached through the import that names the module")
     assert(diagnostics and #diagnostics == 0, "the rewritten file checks clean")
 end
 

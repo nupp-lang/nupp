@@ -4,8 +4,9 @@ every width and where a float has no neighbor to round to. The answers are writt
 they rest on neither the interpreter nor a backend.
 ]]
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local scalars: any = loader("nupp.core.ir.scalars")
 local errors: any = loader("nupp.core.ir.errors")
 

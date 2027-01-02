@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local incremental: any = loader("nupp.compiler.project.incremental")
 local revisions: any = loader("nupp.compiler.types.revisions")
 
@@ -125,7 +126,7 @@ local function first(edit: integer): string
         edit % 7
     ) .. table.concat(
         {
-            "const {type Second} = require(\"second\")",
+            "import second.{Second}",
             "export record First",
             "    value: " .. field,
             "    others: {[string]: Second}?",
@@ -145,7 +146,7 @@ local function first(edit: integer): string
 end
 
 const SECOND = [[
-const {type First} = require("first")
+import first.{First}
 export record Second
     value: integer
     from: First?
@@ -164,7 +165,7 @@ end
 
 const READER = [[
 import first
-const {type First} = require("first")
+import first.{First}
 
 export function read(it: First): integer
     local all = first.listed(it)

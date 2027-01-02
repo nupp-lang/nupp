@@ -4,8 +4,9 @@ Modules of a program in the typed IR that require each other
 ]]
 import tests.helpers.typedir
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local checker: any = loader("nupp.core.ir.verify")
 local dynamic: any = loader("nupp.core.ir.dynamic")
 local interpret: any = loader("nupp.core.ir.interpret")

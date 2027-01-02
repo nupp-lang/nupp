@@ -29,9 +29,10 @@
 -- keeps an edit cheap, the allocation budget keeps a check linear in the project, and
 -- the bytecode budget keeps the benchmarks' kernels what was measured.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local json: any = loader("testjson")
 
 local HERE: any = loader("tests.helpers.paths").absoluteTests
@@ -372,9 +373,9 @@ function M.aVectorProgramRunsFromItsBinary(): nil
     writeFile(
         dir .. "/src/main.nupp",
         [[
-local array = table.Array
 import bytes.span
 import simd
+local array = table.Array
 
 local function count(borrows text: span.Span<uint8>, needle: uint32): uint32
     local found: uint32 = 0

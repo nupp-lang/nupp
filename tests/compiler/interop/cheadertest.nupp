@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 -- Typing a pinned C header at compile time: a C parser reads it, and the
 -- types are read back out of its declarations rather than translated by us.
 local cheaderMod: any = loader("nupp.compiler.cinterop.cheader")

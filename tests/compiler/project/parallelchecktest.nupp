@@ -1,7 +1,8 @@
 import compiler.filepath
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local cache: any = loader("nupp.tools.build.cache")
 local checkstate: any = loader("nupp.tools.build.checkstate")
 local fingerprint: any = loader("nupp.compiler.project.fingerprint")
@@ -693,9 +694,9 @@ function M.builtinReadsOrderTheirImplementations(): nil
     local moduleobject = loader("nupp.tools.build.moduleobject")
     local path = "builtins.nupp"
     local parsed = parser.parse([[
+import os
 local checked = assert(true)
 local values: table.Array<integer>?
-import os
 ]], path)
     assert(#parsed.errors == 0)
     local supported = {["nupp.runtime.standardos"] = false}
@@ -1002,7 +1003,7 @@ function M.recordsNamingStagedStandardModulesAreReused(): nil
     write(
         directory .. "/src/clock.nupp",
         [[
-local files = require("io.http")
+import io.http local files = http
 local time = require("coroutine")
 
 local function stamp(path: string): number
@@ -1021,7 +1022,7 @@ return {stamp = stamp}
             (
                 [[
 import clock
-local files = require("io.http")
+import io.http local files = http
 local time = require("coroutine")
 
 local function value(path: string): number
@@ -1062,9 +1063,9 @@ function M.aStandardGenericFillsAFieldInEitherSchedule(): nil
     write(
         directory .. "/src/world.nupp",
         [[
-const {type MessageBus} = require("events")
-local events = require("events")
-local files = require("io.http")
+import events.{MessageBus}
+import events
+import io.http local files = http
 
 local record World
     bus: MessageBus<integer>
@@ -1093,7 +1094,7 @@ return {count = count}
             (
                 [[
 import world
-local files = require("io.http")
+import io.http local files = http
 
 local function value(path: string): integer
     return world.count(path) + (files.file(path) ~= nil and %d or 0)
@@ -1174,7 +1175,7 @@ end
     write(
         directory .. "/src/useview.nupp",
         [[
-const View = require("lib.view")
+import lib.view const View = view
 export function read(): number
     return View.value()
 end
@@ -1509,7 +1510,7 @@ function M.aLibraryAModuleMayLoadIsReadOnceForEveryModuleThatReachesIt(): nil
     write(directory .. "/src/lib/shared.nupp", "import lib.good\nreturn {}\n")
     write(
         directory .. "/src/lib/bad.nupp",
-        "import lib.shared\nlocal host = require(\"nupp.vm.nohostanswersthis\")\nreturn {}\n"
+        "import lib.shared\nimport nupp.vm.nohostanswersthis local host = nohostanswersthis\nreturn {}\n"
     )
     write(directory .. "/src/lib/viabad.nupp", "import lib.bad\nreturn {}\n")
     write(directory .. "/src/lib/other.nupp", "import lib.shared\nreturn {}\n")

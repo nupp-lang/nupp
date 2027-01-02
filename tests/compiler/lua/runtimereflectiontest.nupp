@@ -1,7 +1,8 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 -- First-class record type witnesses and lazy runtime descriptors.
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")

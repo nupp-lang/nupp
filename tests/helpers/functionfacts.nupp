@@ -1,5 +1,6 @@
 -- Checks a module for what its functions' summaries say (nupp.compiler.analysis).
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 local parser = loader("nupp.compiler.syntax.parser")
 local check = loader("tests.helpers.fragment")
 local testAssert = loader("assert")
@@ -8,10 +9,18 @@ local HERE: string = loader("tests.helpers.paths").tests
 local environment: any
 
 local function env(): any
-    environment = environment or loader("nupp.compiler.project.env").new(HERE .. "/..", {
-        cache = false,
-        memoryOnly = true
-    })
+    if environment == nil then
+        local created: any = loader("nupp.compiler.project.env").new(HERE .. "/..", {cache = false, memoryOnly = true})
+        -- A program here may import one of the compiler's modules, which only the
+        -- compiler's own sources name.
+        local find = created.findModulePath
+        created.findModulePath = function(self: any, name: string): string?
+            return find(self, name)
+                or name:find("^nupp%.compiler%.") and HERE .. "/../src/" .. name:gsub("%.", "/") .. ".nupp"
+                or nil
+        end
+        environment = created
+    end
 
     return environment
 end

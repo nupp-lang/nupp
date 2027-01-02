@@ -3,9 +3,10 @@
 import tests.helpers.fakeprocess
 
 import assert
+import tests.helpers.byname
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 loader("nupp.runtime.standardcoroutine")
 local suspensionHost: any = loader("coroutine.host")
 

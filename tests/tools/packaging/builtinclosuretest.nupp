@@ -4,8 +4,9 @@
 --
 -- Set NUPP_BUILTIN_CLOSURE_RECORD to a path to keep the run's package sizes.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local closure: any = loader("tests.tools.packaging.builtinclosure")
 
 local FIXTURES: any = loader("tests.helpers.paths").absoluteTests .. "/tools/packaging/fixtures/builtinclosure"

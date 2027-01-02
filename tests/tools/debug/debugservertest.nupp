@@ -4,8 +4,9 @@ import compiler.filepath
 import tests.helpers.failurereports
 
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local fs: any = loader("nupp.compiler.fs")
 local json: any = loader("serde.json")
 local launch: any = loader("nupp.tools.debug.launch")

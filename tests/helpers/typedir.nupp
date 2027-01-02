@@ -1,5 +1,7 @@
 --- Writes functions of the portable typed IR for tests, and the types they use.
-local loader: any = require
+import tests.helpers.byname
+
+local loader: any = byname.load
 
 local ir: any = loader("nupp.core.ir.graph")
 local units: any = loader("nupp.core.ir.unit")

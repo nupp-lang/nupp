@@ -1,8 +1,9 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
-local legacy: any = require("tests.helpers.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -470,7 +471,7 @@ function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
     consumerEnv.loaded.structsized = {type = loader("nupp.compiler.types").any, exports = iface.moduleExports}
     local source = table.concat(
         {
-            "local {type Sized} = require(\"structsized\")",
+            "import structsized.{Sized}",
             "local struct Box is Sized",
             "   w: float64",
             "   h: float64",

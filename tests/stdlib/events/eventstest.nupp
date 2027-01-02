@@ -2,7 +2,7 @@
 import assert
 
 import events
-local {type Pool} = require("table")
+
 const Pool = table.Pool
 
 local M = {}
@@ -70,7 +70,7 @@ end
 
 --- An allocator that counts what the bus asks of it, over a pool of its own.
 local record Counting is events.Allocator<Damage>
-    inner: Pool<Damage>
+    inner: table.Pool<Damage>
     acquires: integer
     releases: integer
     live: integer
@@ -94,7 +94,7 @@ end
 
 --- An arena-backed allocator that records what a row held when it was leased.
 local record Rows is events.Allocator<Contact>
-    inner: Pool<Contact>
+    inner: table.Pool<Contact>
     acquires: integer
     seenA: {number}
     seenB: {number}

@@ -43,10 +43,10 @@ import nupp.io.internal.bytes.{Buffer}
 import io.internal.files.path.{Path}
 import nupp.internal.loading
 
-const _LOADED_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativenet"
+const _LOADED_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativenet, nupp.io.net.internal"
 
 -- Its own modules, whose names this file uses for something else.
-local internalModule = require("nupp.io.net.internal")
+local internalModule = loading.image("nupp.io.net.internal") as {[string]: any}
 
 local valueType: function(borrows value: any): string = type as any
 

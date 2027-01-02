@@ -1,10 +1,10 @@
 @!internal
 import nupp.io.internal.portablebuffer
-import nupp.io.internal.nativebuffer
+import nupp.runtime.provider.bufferfallback
 import bytes.internal.allocatorcontract
 
 export function create(bytes: string, advertisedCapacity: integer, allocator: allocatorcontract.Allocator?): any
-    return portablebuffer.create(bytes, advertisedCapacity, allocator, nativebuffer)
+    return portablebuffer.create(bytes, advertisedCapacity, allocator, bufferfallback)
 end
 
 -- The Core substitutes this module's exports as a unit. These functions keep
@@ -76,8 +76,8 @@ export function commitwrite(
 end
 
 export function bindput(state: any): any
-    return portablebuffer.bindput(state, nativebuffer)
+    return portablebuffer.bindput(state, bufferfallback)
 end
 
-export const textbuilder: any = nativebuffer.new
-export const textfinish: any = nativebuffer.finish
+export const textbuilder: any = bufferfallback.new
+export const textfinish: any = bufferfallback.finish

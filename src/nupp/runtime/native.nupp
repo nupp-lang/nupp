@@ -4,8 +4,9 @@
 The loader for the versioned Rust-native provider.
 ]]
 import nupp.internal.metatable
+import nupp.internal.loading
 
-export const ffi = require("ffi")
+export const ffi: any = loading.program("ffi")
 
 ffi.declare(
     [[

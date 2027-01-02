@@ -23,7 +23,8 @@
 -- unchanged rebuild also holds a bundle selected from kept kernels to the one
 -- selected afresh. Every build pays the runtime's session; the first pays its
 -- selection too, a few minutes on the VM and several more on the core.
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io
 local tonumber: any = tonumber
@@ -109,7 +110,7 @@ end
 
 local PLAN: any = [[
 import incrementalcase.shapes
-const {type Count} = require("incrementalcase.units")
+import incrementalcase.units.{Count}
 
 export function floor(rooms: Count): integer
     return rooms * shapes.area(3, 4)
@@ -119,7 +120,7 @@ end
 -- The same plan, now reading the counts module as well.
 local PLAN_COUNTING: any = [[
 import incrementalcase.shapes
-const {type Count} = require("incrementalcase.units")
+import incrementalcase.units.{Count}
 import incrementalcase.counts
 
 export function floor(rooms: Count): integer
@@ -171,7 +172,7 @@ end
 ]]
 
 local FAR: any = [[
-const {type Step} = require("incrementalcase.near")
+import incrementalcase.near.{Step}
 
 export function stride(steps: Step): integer
     return steps * 2
@@ -180,7 +181,7 @@ end
 
 -- The same function with its operands the other way round.
 local FAR_EDITED: any = [[
-const {type Step} = require("incrementalcase.near")
+import incrementalcase.near.{Step}
 
 export function stride(steps: Step): integer
     return 2 * steps
@@ -189,7 +190,7 @@ end
 
 -- The same function with another name beside it, which changes the interface.
 local FAR_WIDER: any = [[
-const {type Step} = require("incrementalcase.near")
+import incrementalcase.near.{Step}
 
 export function stride(steps: Step): integer
     return 2 * steps

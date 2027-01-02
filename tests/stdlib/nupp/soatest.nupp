@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")
 local program: any = loader("tests.program")
 local check: any = loader("tests.helpers.fragment")
@@ -56,10 +57,10 @@ local function codes(source: any)
 end
 
 local PRELUDE = [[
-local soa = table.Array
 import bytes.span
-local array = table.Array
 import simd
+local soa = table.Array
+local array = table.Array
 
 local struct Particle
     x: float32
@@ -153,7 +154,7 @@ function M.aCommonRangeRelatesSoAAndContiguousViews(): nil
     local value, parsed, name, path = runs(
         PRELUDE
         .. [[
-local indexed = require("bytes.span")
+local indexed = span
 const storage = carray(Particle, 3)
 storage[0].x = 2
 storage[1].x = 4
@@ -275,8 +276,8 @@ end
 function M.nestedStructsAndFixedArraysRemainSingleColumns(): nil
     local facts = runs(
         [[
-local soa = table.Array
 import bytes.span
+local soa = table.Array
 local struct Position
     x: float32
     y: float32
@@ -372,8 +373,8 @@ end
 function M.literalBracketsReachColumnsThatCollideWithViewMembers(): nil
     local value = runs(
         [[
-local soa = table.Array
 import bytes.span
+local soa = table.Array
 local struct Collision
     slice: float32
 end
@@ -729,8 +730,8 @@ end
 function M.nonStructElementsAreRejectedAtTheCall(): nil
     assert.eq(
         codes([[
-local soa = table.Array
 import bytes.span
+local soa = table.Array
 local rows = soa.alloc(ffi.typeof<int32>(), 4, "columnar")
 ]]),
         "NUPP2403",
@@ -886,8 +887,8 @@ end
 function M.managedAndOwnedArraysShareOneTypeAndSpanBrand(): nil
     local value = runs(
         [[
-local Array = table.Array
 import bytes.span
+local Array = table.Array
 local function sum(borrows values: table.Array<int32>): integer
     const rows = values:read()
     local total: integer = 0

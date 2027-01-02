@@ -1,15 +1,14 @@
 @!internal
 
+import nupp.internal.loading
+
 -- `os.time` is NYI in LuaJIT and stitches the trace it stands on, so the second
 -- is read through the FFI there. The drift check is what keeps a resolved-but-wrong-
 -- width `time` from answering nonsense: some Windows CRTs inline it to `_time64`
 -- or give it a 32-bit `time_t`, and neither fails to resolve. The VM has no `ffi`
 -- module, and its `os.time` is an ordinary builtin, so it keeps that.
 local clock: function(): number = os.time
--- A literal require, so the module graph still names every module this loads.
-local hasffi, ffi = pcall(function(): any
-    return require("ffi")
-end)
+local hasffi, ffi = pcall(loading.program, "ffi")
 if hasffi then
     pcall(ffi.declare, "typedef int64_t nupp_time_t; nupp_time_t time(nupp_time_t *t);")
     local resolved, fn = pcall(function(): any

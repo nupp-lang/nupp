@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 -- S1: `@sendable function(...)`.
 --
 -- The guarantee that another isolated Lua state can reproduce a callable. Asserted

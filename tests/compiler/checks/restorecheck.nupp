@@ -14,8 +14,9 @@
 -- difference. Without it the check takes what modules it can in 60 s, in an order the
 -- seed gives. The seed is fixed. Set NUPP_RESTORE_CHECK_SEED to explore.
 import tests.compiler.checks.budget
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local incremental: any = loader("nupp.compiler.project.incremental")
 local interfacehash: any = loader("nupp.compiler.project.interfacehash")
 local stable: any = loader("nupp.compiler.stable")

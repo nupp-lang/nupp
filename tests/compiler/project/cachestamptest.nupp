@@ -7,9 +7,10 @@
 -- itself on every command. These are the tests that notice.
 import compiler.filepath
 import assert
+import tests.helpers.byname
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local cache: any = loader("nupp.tools.build.cache")
 local envMod: any = loader("nupp.compiler.project.env")
 local stable: any = loader("nupp.compiler.stable")
@@ -480,18 +481,15 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges(): nil
 
         return {
             "/serde/json/init.nupp",
-            "/nupp/serde/internal/binarycodec.lua",
             "/nupp/test/carried.lua",
             "/templates/app/src/main.nupp",
         }
     end
 
-    local function reader(json: any, codec: any, runner: any, template: any): ...any
+    local function reader(json: any, runner: any, template: any): ...any
         return function(path)
             if path == "/serde/json/init.nupp" then
                 return json
-            elseif path == "/nupp/serde/internal/binarycodec.lua" then
-                return codec
             elseif path == "/nupp/test/carried.lua" then
                 return runner
             elseif path == "/templates/app/src/main.nupp" then
@@ -502,27 +500,22 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges(): nil
         end
     end
 
-    local function stamp(json: any, codec: any, runner: any, template: any): ...any
-        return cache.moduleCompilerFingerprint(nil, nil, list, reader(json, codec, runner, template))
+    local function stamp(json: any, runner: any, template: any): ...any
+        return cache.moduleCompilerFingerprint(nil, nil, list, reader(json, runner, template))
     end
 
-    local stamped = stamp("module serde.json", "return {}", "return 0", "print(\"hello\")")
+    local stamped = stamp("module serde.json", "return 0", "print(\"hello\")")
     assert(
-        stamped ~= stamp("module serde.json -- edited", "return {}", "return 0", "print(\"hello\")"),
+        stamped ~= stamp("module serde.json -- edited", "return 0", "print(\"hello\")"),
         "an edited carried library module left the module stamp where it was"
     )
-    -- A carried Lua module is checked when a carried module requires it.
+    -- Nothing is checked against a carried template or a carried Lua file.
     assert(
-        stamped ~= stamp("module serde.json", "return {1}", "return 0", "print(\"hello\")"),
-        "an edited carried Lua module left the module stamp where it was"
-    )
-    -- Nothing is checked against a carried template or the rest of the carried Lua.
-    assert(
-        stamped == stamp("module serde.json", "return {}", "return 0", "print(\"edited\")"),
+        stamped == stamp("module serde.json", "return 0", "print(\"edited\")"),
         "a carried template moved the stamp"
     )
     assert(
-        stamped == stamp("module serde.json", "return {}", "return 1", "print(\"hello\")"),
+        stamped == stamp("module serde.json", "return 1", "print(\"hello\")"),
         "carried Lua that nothing is checked against moved the stamp"
     )
 end
@@ -567,13 +560,13 @@ function M.aRecordNamesTheLibraryItsCheckRead(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return {include = {\"src\"}}",
         ["src/plain.nupp"] = "export function up(n: number): number\n    return math.floor(n)\nend\n",
-        ["src/reads.nupp"] = "import warn\n\nexport const said = warn\n",
+        ["src/reads.nupp"] = "import region\n\nexport const said = region\n",
     })
     local source = bundled.source
 
     local function named(path: string, answers: any): any
         bundled.source = function(relative: any): any
-            if answers ~= nil and relative:match("^/warn") then
+            if answers ~= nil and relative:match("^/region") then
                 return answers.text
             end
             return source(relative)
@@ -598,11 +591,11 @@ function M.aRecordNamesTheLibraryItsCheckRead(): nil
     for name in pairs(named("plain.nupp", nil)) do
         assert(not name:match("^carriedModule"), "a check that read no library module names " .. name)
     end
-    local whole = named("reads.nupp", nil)["carriedModule warn"]
+    local whole = named("reads.nupp", nil)["carriedModule region"]
     assert(whole ~= nil, "a check that read a library module does not name it")
-    local missing = named("reads.nupp", {})["carriedModule warn"]
+    local missing = named("reads.nupp", {})["carriedModule region"]
     assert(missing ~= nil and missing ~= whole, "a library module that was not found is not named, or not as missing")
-    local edited = named("reads.nupp", {text = "local warn = 1\nreturn warn\n"})["carriedModule warn"]
+    local edited = named("reads.nupp", {text = "local region = 1\nreturn region\n"})["carriedModule region"]
     assert(
         edited ~= nil and edited ~= whole and edited ~= missing,
         "an edited library module left the record as it was"
@@ -621,13 +614,13 @@ function M.aReaderOfTheLibraryStandsUntilAnInterfaceItReadMoves(): nil
     const outer = "local inner = require(\"utf8\")\n\nexport function made(): inner.Part\n    return inner.part()\nend\n"
     local dir = tempProject({
         ["nupp.lua"] = "return {include = {\"src\"}}",
-        ["src/reads.nupp"] = "import warn\n\nexport function size(): integer\n    return warn.made().size\nend\n",
+        ["src/reads.nupp"] = "import region\n\nexport function size(): integer\n    return region.made().size\nend\n",
     })
     local source = bundled.source
 
     local function session(outerText: string, innerText: string, step: function(any): any): any
         bundled.source = function(relative: any): any
-            if relative:match("^/warn") then
+            if relative:match("^/region") then
                 return outerText
             elseif relative:match("^/utf8") then
                 return innerText
@@ -673,7 +666,7 @@ function M.aReaderOfTheLibraryStandsUntilAnInterfaceItReadMoves(): nil
         "utf8",
         "a field, one module down"
     )
-    assert.eq(moved(outer .. "\nexport function more(): nil\nend\n", inner), "warn", "an export")
+    assert.eq(moved(outer .. "\nexport function more(): nil\nend\n", inner), "region", "an export")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -686,14 +679,14 @@ function M.aReaderOfALibraryTypeThroughAnotherModuleRecordsIt(): nil
         .. "export function part(): Part\n    return Part(size = 1)\nend\n"
     local dir = tempProject({
         ["nupp.lua"] = "return {include = {\"src\"}}",
-        ["src/middle.nupp"] = "import warn\n\nexport function made(): warn.Part\n    return warn.part()\nend\n",
+        ["src/middle.nupp"] = "import region\n\nexport function made(): region.Part\n    return region.part()\nend\n",
         ["src/reads.nupp"] = "import middle\n\nexport function size(): integer\n    return middle.made().size\nend\n",
     })
     local source = bundled.source
 
     local function session(text: string, step: function(any): any): any
         bundled.source = function(relative: any): any
-            return relative:match("^/warn") and text or source(relative)
+            return relative:match("^/region") and text or source(relative)
         end
         local ok, answer = pcall(function(): any
             return step(incremental.new(dir, {cache = false, bodies = true}))
@@ -718,7 +711,7 @@ function M.aReaderOfALibraryTypeThroughAnotherModuleRecordsIt(): nil
 
         return "nothing"
     end)
-    assert.eq(moved, "warn", "what the reader recorded that no longer holds")
+    assert.eq(moved, "region", "what the reader recorded that no longer holds")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -750,26 +743,6 @@ function M.aLibraryTypeIsNotLookedUpInAProjectFileOfItsName(): nil
     assert.eq(#inc.checkFile(dir .. "/src/reads.nupp").diags, 0, "the reader checks")
     assert.eq(table.concat(checked, " "), "reads.nupp holds.nupp", "the files checked")
     loader("tests.helpers.scratchdir").remove(dir)
-end
-
--- The stamp covers every carried `.nupp` source by its suffix, and the checked
--- Lua modules by the spelling the carried map gives them. A `.nupp` entry may name
--- `init.nupp` where the tree holds the flat file, but a Lua entry has no second
--- spelling, so it has to be in the carried tree exactly as written.
-function M.theCarriedTreeHoldsEveryCheckedLuaModuleTheStampCovers(): nil
-    local present = {}
-    for _, relative in ipairs(loader("nupp.compiler.bundledlist").list("")) do
-        present[relative] = true
-    end
-    assert(present["/serde/json/init.nupp"], "the carried tree has no /serde/json/init.nupp")
-    local lua = 0
-    for _, file in ipairs(loader("nupp.compiler.project.carried").files()) do
-        if file:match("%.lua$") then
-            lua = lua + 1
-            assert(present[file], "the carried tree has no " .. file)
-        end
-    end
-    assert(lua > 0, "the carried map names no Lua module")
 end
 
 -- A build adds its generated directory to the include roots and nothing else does.
@@ -1033,13 +1006,13 @@ function M.aCheckThatReadAnIncompleteCycleIsNotShared(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return { include = { \"src\" } }\n",
         ["src/cyclea.nupp"] = [[
-local b = require("cycleb")
+import cycleb local b = cycleb
 export function value(): number return b.value() end
 ]],
         [
             "src/cycleb.nupp"
         ] = [[
-local a = require("cyclea")
+import cyclea local a = cyclea
 export function value(): number return 1 end
 export function again(): number return a.value() end
 ]],

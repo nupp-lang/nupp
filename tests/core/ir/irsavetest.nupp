@@ -5,8 +5,9 @@ compared with the same task when nobody saves it.
 ]]
 import tests.helpers.typedir
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local dynamic: any = loader("nupp.core.ir.dynamic")
 local modules: any = loader("nupp.core.ir.module")
 local memory: any = loader("nupp.core.ir.memory")

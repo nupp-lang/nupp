@@ -1,8 +1,9 @@
 -- The verifier of the portable typed IR (nupp.core.ir.verify): what it lets through,
 -- and each rule of ownership and structure it refuses a function by.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local ir: any = loader("nupp.core.ir.graph")
 local operations: any = loader("nupp.core.ir.operations")
 local checker: any = loader("nupp.core.ir.verify")

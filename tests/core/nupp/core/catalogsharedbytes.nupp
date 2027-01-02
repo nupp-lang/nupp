@@ -2,6 +2,7 @@ import bytes
 import bytes.allocator
 import ffi
 import nupp.runtime.storagecalls
+import tests.helpers.byname
 
 local SharedBytes = bytes.SharedBytes
 assert(bytes == bytes, "the bytes require shares its canonical table")
@@ -129,7 +130,7 @@ alignedBlocks(arena)
 arena:close()
 
 local function deferred(name: string): any
-    return require(name)
+    return byname.load(name)
 end
 
 local implementation = deferred("bytes.internal.sharedbytes")

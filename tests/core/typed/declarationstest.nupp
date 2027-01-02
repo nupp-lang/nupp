@@ -2,10 +2,11 @@
 -- refusals, and the tables it writes from the repository's own families.
 import compiler.filepath
 import assert
+import tests.helpers.byname
 
 -- The generator is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
-local loader: any = require
+local loader: any = byname.load
 local declarations: any = loader("nupp.build.declarations")
 local numbering: any = loader("nupp.build.declarations.numbering")
 local families: any = loader("nupp.build.declarations.families")
@@ -17,8 +18,8 @@ local HEADER = "format 1 sealed 0 digest -\n"
 
 local FAMILY = [[
 import nupp.runtime.typed.declare
-const native = require("nupp.runtime.vm.intrinsics")
-local {nextWord} = require("nupp.runtime.typed.handlers.fields")
+import nupp.runtime.vm.intrinsics
+import nupp.runtime.typed.handlers.fields
 
 export const NOP = declare.family({
     name = "NOP",
@@ -28,7 +29,7 @@ export const NOP = declare.family({
 })
 
 export function nop(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64
-    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)
+    return intrinsics.dispatch(fields.nextWord(pc), regs, ints, floats, ctx, frame)
 end
 ]]
 
@@ -110,36 +111,11 @@ function M.generatingTwiceGivesTheSameBytes(): nil
     assert(step:find("Static<", 1, true) == nil)
 end
 
--- An import binds the last part of a module's path, so a converted family reads its
--- helpers and the intrinsics by other names. The step is the same.
-function M.aFamilyWithImportsGivesTheSameStep(): nil
-    local converted = FAMILY:gsub(
-        "^.-\n\n",
-        function(): string
-            return "import nupp.runtime.typed.declare\n"
-            .. "import nupp.runtime.vm.intrinsics\n"
-            .. "import nupp.runtime.typed.handlers.fields\n\n"
-        end,
-        1
-    )
-    converted = converted:gsub("native%.", "intrinsics."):gsub("nextWord%(", "fields.nextWord(")
-    local paths = {declarations.STEP_PATH}
-    local written = declarations.generate(
-        {list = HEADER .. "NOP\n", families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = FAMILY}},
-        paths
-    )
-    local imported = declarations.generate(
-        {list = HEADER .. "NOP\n", families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = converted}},
-        paths
-    )
-    assert.eq(imported[declarations.STEP_PATH], written[declarations.STEP_PATH])
-end
-
 -- A handler that enters native code ends there, and in compiled code it leaves for the
 -- instruction that code would run.
 function M.aHandlerMayEndByEnteringNativeCode(): nil
-    local entering = FAMILY:gsub("return native%.dispatch%(nextWord%(pc%), regs", function(): string
-        return "return native.enter(regs, nextWord(pc), regs"
+    local entering = FAMILY:gsub("return intrinsics%.dispatch%(fields%.nextWord%(pc%), regs", function(): string
+        return "return intrinsics.enter(regs, fields.nextWord(pc), regs"
     end)
     local sources: any = {list = HEADER .. "NOP\n", families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = entering}}
     local step = declarations.generate(sources, {declarations.STEP_PATH})[declarations.STEP_PATH]
@@ -150,8 +126,8 @@ end
 -- What `generate` raises when the sample handler's body is `body`, its
 -- `pc` is declared `pcType` and its family allocates when `allocates` is.
 local function handlerRefusal(body: string, pcType: string?, allocates: boolean?): string
-    local family = FAMILY:gsub("return native%.dispatch%(nextWord%(pc%), regs, ints, floats, ctx, frame%)", function(): string
-        return body .. "\n    return native.dispatch(nextWord(pc), regs, ints, floats, ctx, frame)"
+    local family = FAMILY:gsub("return intrinsics%.dispatch%(fields%.nextWord%(pc%), regs, ints, floats, ctx, frame%)", function(): string
+        return body .. "\n    return intrinsics.dispatch(fields.nextWord(pc), regs, ints, floats, ctx, frame)"
     end)
     family = family:gsub("function nop%(pc: voidptr", function(): string
         return "function nop(pc: " .. (pcType or "voidptr")
@@ -167,14 +143,14 @@ function M.handlersKeepTheBindingTimeRules(): nil
     local STATIC = "declare.Static<voidptr>"
     local refusals = {
         {"local n = 0\n    while n < 1 do\n        n = n + 1\n    end", "straight-line code"},
-        {"for i = 1, native.load(ints) do\n        native.store(regs, i)\n    end", "finite static set"},
+        {"for i = 1, intrinsics.load(ints) do\n        intrinsics.store(regs, i)\n    end", "finite static set"},
         {"step(pc, regs, ints, floats, ctx, frame)", "no handler calls another handler"},
         {"if ints == nil then\n        return 0ULL\n    end", "a slow path is a runtime call"},
         {"heap.allocate(ctx, 16)", "its family does not allocate, and it calls heap.allocate"},
-        {"slots.read(regs, 0, native.load(ints))", "slot operands are static"},
+        {"slots.read(regs, 0, intrinsics.load(ints))", "slot operands are static"},
         {"local taken = chosen(pc, true)", "a dynamic value reaches Static parameter 1 of chosen"},
         {
-            "if ints == nil then\n        do\n            local n = (1 + (2 * (native.load(heap.allocate(ctx, 16)) + 3)))\n"
+            "if ints == nil then\n        do\n            local n = (1 + (2 * (intrinsics.load(heap.allocate(ctx, 16)) + 3)))\n"
             .. "        end\n    end",
             "it calls heap.allocate"
         }
@@ -188,11 +164,11 @@ function M.handlersKeepTheBindingTimeRules(): nil
 
     -- What the instruction decides stays static through locals and pure
     -- reads, and a family that allocates may.
-    assert.eq(handlerRefusal("local at = native.offset(pc, 4)\n    local taken = chosen(at, ints == nil)", STATIC), "")
+    assert.eq(handlerRefusal("local at = intrinsics.offset(pc, 4)\n    local taken = chosen(at, ints == nil)", STATIC), "")
     assert.eq(handlerRefusal("for i = 1, 2 do\n        slots.read(regs, 0, i)\n    end", STATIC), "")
     assert.eq(handlerRefusal("heap.allocate(ctx, 16)", nil, true), "")
     assert(
-        handlerRefusal("local at = native.load(regs)\n    local taken = chosen(at, true)", STATIC)
+        handlerRefusal("local at = intrinsics.load(regs)\n    local taken = chosen(at, true)", STATIC)
             :find("Static parameter 1", 1, true) ~= nil
     )
 end

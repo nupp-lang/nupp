@@ -6,7 +6,8 @@
 -- request's JSON, a tab, and the VM's answer's JSON. The guest runner runs
 -- it before the corecdecl case (catalog-core-cdecl), in the directory that
 -- case then runs in, so the paths libclang spells in its answers agree.
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io
 local arg: any = io.cli.args

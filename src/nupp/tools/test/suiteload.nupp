@@ -9,6 +9,7 @@ import nupp.compiler.project.env
 import nupp.tools.test.options
 import nupp.tools.test.suites.{Suite}
 import nupp.internal.loading
+import nupp.tools.test.legacymetatables
 
 const _LOADS_LUALOAD = "@requires-dynamically nupp.runtime.luaload"
 
@@ -36,7 +37,13 @@ export type Loaded = {
 
 -- Loading it puts the `require` that finds a project's own modules in the globals,
 -- which have to hold it before a queue worker records what to go back to.
-loading.image("nupp.runtime.luaload")
+local sourceLoader: any = loading.image("nupp.runtime.luaload")
+
+-- What a suite cannot import, it is handed: the program's loader, for a module named as
+-- the suite runs, and raw table access. tests/helpers reads both from here.
+local handed: any = (loading.image("assert") as any).suite
+handed.load = sourceLoader.functions.require
+handed.raw = legacymetatables
 
 const HOOKS: {[string]: boolean} = {beforeAll = true, afterAll = true, beforeEach = true, afterEach = true}
 

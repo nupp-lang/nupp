@@ -6,8 +6,9 @@ out, and what some of their operations are.
 import tests.helpers.typedir
 
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local check: any = loader("nupp.compiler.check")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local across: any = loader("nupp.compiler.ir.across")

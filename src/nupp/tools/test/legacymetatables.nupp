@@ -1,0 +1,32 @@
+--[[
+Metatables and raw access, for a test of what the standard library's own records still do.
+
+A suite cannot name these functions; the test runner carries this module, and a suite takes
+it by name.
+]]
+import nupp.internal.metatable
+
+--- Sets `mt` as the metatable of `value` and answers `value`.
+export function set(value: any, mt: any): any
+    return metatable.set(value, mt)
+end
+
+--- The metatable of `value`, or nil.
+export function get(value: any): any
+    return metatable.get(value)
+end
+
+--- Field `key` of `value`, read without its metatable.
+export function read(value: any, key: any): any
+    return rawget(value, key)
+end
+
+--- Stores `item` at `key` of `value` without its metatable, and answers `value`.
+export function write(value: any, key: any, item: any): any
+    return rawset(value, key, item)
+end
+
+--- Whether `left` and `right` are the same value, asked without a metatable.
+export function same(left: any, right: any): boolean
+    return rawequal(left, right)
+end

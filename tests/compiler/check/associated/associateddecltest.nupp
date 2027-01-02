@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 -- Declaration checking for associated types.
 --
 -- Two passes over the body: the names are predeclared and their collisions refused

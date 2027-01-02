@@ -1,9 +1,9 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
-local paths: any = loader("tests.helpers.paths")
+local loader: any = byname.load
 local json: any = loader("serde.json")
-local validator = dofile(paths.absoluteTests .. "/core/guests/selfbuildoutput.nupp")
+local validator = loader("tests.core.guests.selfbuildoutput")
 local accepts: any = validator.compilerselfbuild
 local M = {}
 

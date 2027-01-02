@@ -1,8 +1,9 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
-local legacy: any = require("tests.helpers.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 -- The declarations shipped with the compiler have to survive the consumer's
 -- opinions about its own source.
 --
@@ -342,7 +343,7 @@ local function refusedClock(source: any): ...any
         env,
         "src/nupp/clockconsumer.nupp",
         [[
-const clock = require("nupp.runtime.clockcalls")
+import nupp.runtime.clockcalls const clock = clockcalls
 const now = clock.walltime
 export function read(): number
     return now()
@@ -391,7 +392,7 @@ function M.registeredOperationsCarryCheckedModules(): nil
         env,
         "src/nupp/clockreader.nupp",
         [[
-const clock = require("nupp.runtime.clockcalls")
+import nupp.runtime.clockcalls const clock = clockcalls
 const now = clock.walltime
 export function read(): (number, number)
     return now(), clock.walltime()
@@ -703,17 +704,17 @@ local server: io.net.tls.TlsServerOptions = {certificate = "certificate", privat
 local function ready(borrows session: io.net.tls.TlsSession): boolean
     return session:isready()
 end
-local {type Pool} = require("table")
-local {Pool} = require("table")
+
+local Pool = table.Pool
 local record Value
     number: integer
 end
 local bits: bytes.Bitset = bytes.Bitset(64)
-local values: Pool<Value> = Pool(Value, 4)
-local qualified: table.Pool<Value> = table.Pool(Value, 4)
+local values = Pool(Value, 4)
+local qualified = table.Pool(Value, 4)
 do
-    local bytes: string = os.randombytes(0)
-    return bits, values, qualified, bytes
+    local drawn: string = os.randombytes(0)
+    return bits, values, qualified, drawn
 end
 ]]
     local parsed = parser.parse(source, "final-namespace-homes.nupp")
@@ -734,7 +735,7 @@ end
 function M.providerContractImportErasesWithoutLoadingAnImplementation(): nil
     local parsed = parser.parse(
         [[
-local {type ClockProvider} = require("nupp.runtime.contracts")
+import nupp.runtime.contracts.{ClockProvider}
 export function now(clock: ClockProvider): number return clock.now() end
 ]],
         "provider-contract-import.nupp"

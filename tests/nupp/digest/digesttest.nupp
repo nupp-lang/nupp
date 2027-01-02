@@ -4,10 +4,11 @@
 -- padding: SHA-256's failure modes cluster at the block boundary, at the
 -- 56-byte point where the length tally stops fitting beside the message, and
 -- at the point where that forces a second padded block.
+import bytes
 import assert
 import nupp.digest.internal.sha256
 
-local data = require("bytes").digest
+local data = bytes.digest
 
 local M = {}
 
@@ -87,11 +88,11 @@ end
 -- A digest is over bytes, not over text. An embedded NUL is the case a
 -- length-terminated C string would stop at.
 function M.hashesEveryByteValueIncludingNul(): nil
-    local bytes: {string} = {}
+    local data: {string} = {}
     for value = 0, 255 do
-        bytes[value + 1] = string.char(value)
+        data[value + 1] = string.char(value)
     end
-    assert.eq(sha256.sha256(table.concat(bytes)), "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880")
+    assert.eq(sha256.sha256(table.concat(data)), "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880")
     assert.eq(sha256.sha256("a\0b"), "59b271ae1bbcb1d31d41929817f4b16fb439eb4f31520b5ad1d5ce98920a7138")
 end
 

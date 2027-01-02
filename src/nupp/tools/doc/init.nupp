@@ -29,10 +29,12 @@ import nupp.tools.doc.stdlib
 import nupp.tools.doc.internal
 import nupp.compiler.syntax.docblock
 import nupp.tools.build.manifest
+import nupp.compiler.diagnostics
+import nupp.internal.loading
+const _LOADS_DOC_DIAGNOSTICS = "@requires-dynamically nupp.tools.doc.diagnostics, serde.json"
 
 local diagnosticMod = diagnostic
 
-local diagnostics = require("nupp.compiler.diagnostics")
 local stringsMod = strings
 local filesMod = files
 local extractMod = internal.extract
@@ -48,9 +50,25 @@ local collectionMod = collection
 local sweepMod = sweep
 local homeMod = home
 local frontmatterMod = frontmatter
-local diagnosticsMod = require("nupp.tools.doc.diagnostics")
+-- The settings of the diagnostic index, as `nupp.tools.doc.diagnostics` declares them.
+local type DiagnosticSettings = {
+    path: string?,
+    prose: string?,
+    redirects: {string}?,
+    source: string?,
+    title: string?
+}
+-- `serde.json`, whose name this module gives its own `json` function.
+local jsonCodec = loading.image("serde.json") as {
+    asarray: function(values: {any}): any,
+    decodevalue: function(text: string, null: any): any,
+    encodevalue: function(value: any): string,
+    NULL: any
+}
+local diagnosticsMod = loading.image(
+    "nupp.tools.doc.diagnostics"
+) as {page: function(settings: DiagnosticSettings?, published: {[string]: boolean}?): any}
 local stdlibMod = stdlib
-local jsonCodec = require("serde.json")
 local sortedJson = sortedjson.encode
 
 local trim, htmlEscape = stringsMod.trim, stringsMod.htmlEscape
@@ -145,7 +163,7 @@ local type SearchEntry = {
 export type Settings = {
     customCss: string?,
     description: string?,
-    diagnostics: diagnosticsMod.Settings?,
+    diagnostics: DiagnosticSettings?,
     favicon: string?,
     format: string?,
     github: string?,
@@ -736,6 +754,14 @@ local function loadModules(root, config, settings, requested)
         local binding, nominal, field = item.signature:match(":%s*([%w_]+)%.([%w_]+)%.%[%s*['\"]([%w_]+)['\"]%s*%]%s*$")
         if not binding then
             binding, nominal = item.signature:match(":%s*([%w_]+)%.([%w_]+)%s*$")
+        end
+        if not binding then
+            -- The same, where the nominal was imported by name.
+            local selected, key = item.signature:match(":%s*([%w_]+)%.%[%s*['\"]([%w_]+)['\"]%s*%]%s*$")
+            local from = selected and module.importedMembers and module.importedMembers[selected]
+            if from then
+                binding, nominal, field = selected, from, key
+            end
         end
         local contract = binding and module.imports and byName[module.imports[binding]]
         local owner = contract and byPath[contract.name .. "." .. nominal]

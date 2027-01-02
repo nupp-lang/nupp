@@ -1,0 +1,34 @@
+local array = table.Array
+
+local function read(self: any): any
+    return self.data:read()
+end
+
+local function write(self: any): any
+    return self.data:write()
+end
+
+local function close(self: any): nil
+    self.counters.closed = self.counters.closed + 1
+    array.destroy(self.data)
+    self.data = nil
+end
+
+local function allocate(self: any, bytes: integer, _: integer): any
+    local data: any = array.scalar(array.uint8, bytes)
+    self.counters.allocated = self.counters.allocated + 1
+
+    return {
+        size = bytes,
+        alignment = 1,
+        data = data,
+        counters = self.counters,
+        read = read,
+        write = write,
+        close = close
+    }
+end
+
+export function new(counters: any): any
+    return {allocate = allocate, counters = counters}
+end

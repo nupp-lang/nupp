@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
 local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -72,7 +73,7 @@ end
 function M.countedPointerCallsCheckAgainstSpans(): nil
     local source = table.concat(
         {
-            "local spans = require(\"bytes.span\")",
+            "import bytes.span local spans = span",
             "cdef struct CountedPosition",
             "   x: float",
             "end",
@@ -263,13 +264,13 @@ function M.countedByteSpansCarryNulBothWays(): nil
 
     local source = table.concat(
         {
+            "import bytes.span",
             "cdef function countedbytesdigest(",
             "   borrows input: const uint8* countedBy(count), count: uint64",
             "): uint32 from\"" .. library .. "\"",
             "cdef function countedbytesfill(",
             "   borrows output: uint8* countedBy(count), count: uint64",
             "): uint64 from\"" .. library .. "\"",
-            "import bytes.span",
             "local sent = \"\\0a\\0\\0b\\1\\0\"",
             "local digest = countedbytesdigest(span.fromstring(sent))",
             "local buffer = bytes.Buffer.create()",

@@ -2,12 +2,13 @@
 -- diagnostic: tests/fixtures/evals/catalog.nupp runs on one project environment and
 -- reports that its self-test passed.
 import assert
+import tests.helpers.byname
 
 local M = {}
 
 -- base-passes: moved from `evalcatalogtest.lua`, with this suite's helpers.
 function M.keepsRunnableDiagnosticsInTheConcurrentCorpusScan(): nil
-    local loader: any = require
+    local loader: any = byname.load
     local project = loader("tests.helpers.contractproject").open(loader("tests.helpers.paths").root)
     local output = tostring(project.run("tests/fixtures/evals/catalog.nupp", true))
     assert.contains(output, "evaluation harness self-test passed")

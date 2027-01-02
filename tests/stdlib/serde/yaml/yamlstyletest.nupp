@@ -2,8 +2,9 @@
 -- is plain only when it reads back as itself under the 1.2 core schema and
 -- YAML 1.1, and a float's text is the shortest that reads back as it.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local resolve: any = loader("serde.yaml.internal.resolve")
 local style: any = loader("serde.yaml.internal.style")
 local M = {}

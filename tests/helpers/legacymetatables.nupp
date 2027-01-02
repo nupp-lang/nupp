@@ -1,0 +1,32 @@
+--[[
+Metatables and raw access, for a test of what the standard library's own records still do.
+
+A suite cannot name these functions. The test runner hands suites its own
+(nupp.tools.test.legacymetatables), and this is the one place a test reads them.
+]]
+import assert
+
+--- Sets `mt` as the metatable of `value` and answers `value`.
+export function set(value: any, mt: any): any
+    return (assert.suite as any).raw.set(value, mt)
+end
+
+--- The metatable of `value`, or nil.
+export function get(value: any): any
+    return (assert.suite as any).raw.get(value)
+end
+
+--- Field `key` of `value`, read without its metatable.
+export function rawget(value: any, key: any): any
+    return (assert.suite as any).raw.read(value, key)
+end
+
+--- Stores `item` at `key` of `value` without its metatable, and answers `value`.
+export function rawset(value: any, key: any, item: any): any
+    return (assert.suite as any).raw.write(value, key, item)
+end
+
+--- Whether `left` and `right` are the same value, asked without a metatable.
+export function rawequal(left: any, right: any): boolean
+    return (assert.suite as any).raw.same(left, right)
+end

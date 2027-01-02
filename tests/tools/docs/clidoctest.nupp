@@ -5,7 +5,8 @@
 -- bytes that invocation writes, and every command in the grammar has to have
 -- one, so a command added without a section fails here rather than going
 -- undocumented.
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 
 local cli: any = loader("nupp.tools.cli")
 

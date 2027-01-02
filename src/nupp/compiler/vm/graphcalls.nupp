@@ -1449,8 +1449,6 @@ local coremodules: {
     ["bytes.internal.sharedbytes"] = "nupp.runtime.provider.coresharedbytes",
     ["nupp.runtime.temporaryhooks"] = "nupp.runtime.provider.coretemporary",
     ["nupp.io.internal.bufferstate"] = "nupp.runtime.provider.heapbuffer",
-    ["nupp.io.internal.nativebuffer"] = "nupp.runtime.provider.bufferfallback",
-    ["nupp.array.internal.storage"] = "nupp.runtime.provider.arraystorage",
 }
 
 export function coremodule(name: string): string

@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 export const testAssert: any = assert
 export const fmt: any = loader("nupp.tools.fmt")
 export const formatter: any = fmt.new()

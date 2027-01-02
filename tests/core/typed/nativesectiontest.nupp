@@ -7,8 +7,9 @@ import tests.helpers.typedchunks
 import tests.helpers.tempproject
 
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local bytecode: any = loader("nupp.core.optimize.source")
 local commands: any = loader("tests.helpers.incli")
 local construct: any = loader("nupp.core.optimize.construct")
@@ -115,6 +116,22 @@ local function functionsOf(source: string): ({any}?, {integer})
     return functions, ids
 end
 
+-- How many of `functions` with these ids have code of their own. Functions with the
+-- same code are made once.
+local function distinctOf(functions: {any}, ids: {integer}): integer
+    local seen: {[string]: boolean} = {}
+    local count: integer = 0
+    for _, id in ipairs(ids) do
+        local code: string = functions[id].code
+        if not seen[code] then
+            seen[code] = true
+            count = count + 1
+        end
+    end
+
+    return count
+end
+
 local function build(functions: {any}, machine: string, options: any?): (string, any, any)
     local asked = options or {}
     asked.machine = machine
@@ -149,7 +166,7 @@ function M.everyTypedFunctionIsCompiledForEachMachine(): nil
         local _, report = build(functions, machine)
         assert.eq(table.concat(release.lines(report), "\n", 2), "", machine)
         assert.eq(report.compiled, #ids, machine)
-        assert.eq(report.made, #ids, machine)
+        assert.eq(report.made, distinctOf(functions, ids), machine)
     end
 end
 
@@ -163,7 +180,7 @@ function M.theCodeIsTheSameOnAnyNumberOfThreads(): nil
     assert.eq(table.concat(several.failed, "\n"), "")
     assert.eq(one.lanes, 1)
     assert.eq(several.lanes, 3)
-    assert.eq(several.made, #ids)
+    assert.eq(several.made, distinctOf(functions, ids))
     assert(together == alone, "the threads made other code")
 end
 
@@ -340,7 +357,7 @@ function M.aProgramRunsTheCodeItsImageCarries(): nil
     if functionsOf(SOURCE) == nil then
         return
     end
-    local source = "local calls = require(\"nupp.runtime.codecalls\")\n" .. SOURCE:gsub(
+    local source = "import nupp.runtime.codecalls local calls = codecalls\n" .. SOURCE:gsub(
         "return %(\"(.-)\"%)(.-)\n$",
         "print((\"%1\")%2)\n"
     ) .. "print(\"carried\", calls.compiled())\n"

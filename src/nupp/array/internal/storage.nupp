@@ -1,0 +1,156 @@
+@!internal
+
+-- Managed arrays retain storage owners instead of native malloc pointers.
+import nupp.internal.loading
+import nupp.internal.metatable
+
+const _STORAGE_REQUIRES = "@requires-dynamically nupp.runtime.storage, nupp.runtime.provider.heapstorage"
+local physical = loading.image("nupp.runtime.storage") as {
+    descriptor: function(value: any): any,
+    sizeOf: function(element: any): integer,
+    copy: function(destination: any, source: any, bytes: integer): nil,
+    castElements: function(element: any, bytes: any): any,
+    allocateArray: function(element: any, count: integer): any
+}
+local heap = loading.image(
+    "nupp.runtime.provider.heapstorage"
+) as {allocalignedbytes: function(count: integer, alignment: integer): (any, any)}
+const MAX_EXACT_INTEGER = 9007199254740991
+
+local function countOf(count: any): integer
+    assert(
+        type(count) == "number" and count >= 0 and count % 1 == 0 and count <= MAX_EXACT_INTEGER,
+        "nupp: array count must be a non-negative integer"
+    )
+
+    return count as integer
+end
+
+export function allocatebytes(count: any, alignment: integer): (any, any)
+    return heap.allocalignedbytes(countOf(count), alignment)
+end
+
+export function freebytes(_owner: any): nil
+    -- Managed backing is released after the last reference is cleared.
+end
+
+export function finalizer(close: function(any): nil): any
+    local finalized: any = {}
+
+    return metatable.set(finalized, {__gc = close} as any)
+end
+
+-- A struct instance with no fields by name (the native core's bytes) is
+-- written through its descriptor's `writefield`.
+export function row(element: any, layout: any, columns: any, index: integer): any
+    local value: any = element()
+    local write: any = type(element) == "table" and rawget(element, "writefield") or nil
+    for ordinal, field in ipairs(layout.fields as {any}) do
+        if write then
+            write(element, value, field.name, columns[ordinal][index])
+        else
+            value[field.name] = columns[ordinal][index]
+        end
+    end
+
+    return value
+end
+
+local function packedSize(element: any, count: any): integer
+    local counted = countOf(count)
+    local width = physical.sizeOf(element)
+    assert(width > 0 and counted <= MAX_EXACT_INTEGER / width, "nupp: array byte size is too large")
+
+    return width * counted
+end
+
+export function copyelements(destination: any, source: any, count: any): nil
+    local counted = countOf(count)
+    if counted == 0 then
+        return
+    end
+    local descriptor: any = physical.descriptor(source)
+    local element: any = descriptor.element or descriptor
+    local width = physical.sizeOf(element)
+    assert(width > 0 and counted <= MAX_EXACT_INTEGER / width, "nupp: array copy byte size is too large")
+    physical.copy(destination, source, counted * width)
+end
+
+export function packedPointer(element: any, bytes: any): any
+    return physical.castElements(element, bytes)
+end
+
+export function packedExtent(element: any, count: any): (integer, any)
+    return packedSize(element, count), element.alignment
+end
+
+export function packed(element: any, count: any): any
+    packedSize(element, count)
+    local pointer: any = physical.allocateArray(element, countOf(count))
+
+    return {pointer = pointer, owner = pointer, count = count}
+end
+
+local function columnTypes(element: any): {[string]: any}
+    local types: {[string]: any} = {}
+    for _, field in ipairs((element.fields or {}) as {any}) do
+        types[field.name as string] = field.type
+    end
+
+    return types
+end
+
+local function columnType(types: {[string]: any}, field: any): any
+    local descriptor: any = assert(types[field.name as string], "nupp: array column has no managed storage type")
+    assert(physical.sizeOf(descriptor) == field.elementsize, "nupp: array column storage width differs")
+
+    return descriptor
+end
+
+export function columnPointers(element: any, instance: any, base: any): {any}
+    local types = columnTypes(element)
+    local columns: {any} = {}
+    for ordinal, segment in ipairs(instance.segments as {any}) do
+        columns[ordinal] = packedPointer(columnType(types, segment.field), base + segment.offset)
+    end
+
+    return columns
+end
+
+export function columns(element: any, count: any, layout: any): any
+    local counted = countOf(count)
+    -- Validate the same reflected layout without depending on native addresses.
+    layout:forcount(count)
+    local types = columnTypes(element)
+    local made: {any} = {}
+    for ordinal, field in ipairs(layout.fields as {any}) do
+        made[ordinal] = physical.allocateArray(columnType(types, field), counted)
+    end
+
+    return {owner = made, count = count, element = element, layout = layout, columns = made}
+end
+
+export function dispose(allocation: any): nil
+    -- Dropping the final graph edge releases each managed owner through GC.
+    allocation.owner = nil
+    allocation.pointer = nil
+    allocation.columns = nil
+end
+
+-- The native worker hook transfers malloc addresses. Workers here transport the
+-- owner graph, so arrays never opt into that native pointer protocol.
+export function movable(_value: any): any
+    return nil
+end
+
+export function parts(_value: any): any
+    return nil
+end
+
+export function fromparts(_pointer: any, _count: any, _tag: any, _metatable: any): any
+    error("nupp: a native array pointer cannot be imported", 2)
+end
+
+export function freeparts(_pointer: any): nil
+    error("nupp: a native array pointer cannot be freed", 2)
+end

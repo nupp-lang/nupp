@@ -4,8 +4,9 @@
 -- is attached to the machine. Without the library the cases are skipped, and
 -- NUPP_REQUIRE_SDL3 makes that a failure.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local gamepad: any = loader("io.gamepad")
 local bindings: any = loader("nupp.runtime.bindings.gamepad")
 local sdl: any = loader("nupp.runtime.provider.sdl")

@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local globals: any = _G
 -- Files as Lua handles them, which this module opens and swaps freely.
 local io: any = io

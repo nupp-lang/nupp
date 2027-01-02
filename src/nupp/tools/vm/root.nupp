@@ -11,7 +11,7 @@ export function main(argv: {string}): integer
     package.preload["nupp.embedded"] = function(): any
         -- Required by its literal name, which is how the VM finds them.
         local found, resources = pcall(function(): any
-            return require("nupp.vm.cliResources")
+            return loading.program("nupp.vm.cliResources")
         end)
         return found and resources or nil
     end

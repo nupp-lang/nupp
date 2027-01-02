@@ -14,8 +14,9 @@ import nupp.compiler.syntax.productions
 import nupp.compiler.syntax.productions.generate
 import nupp.compiler.syntax.syntaxview
 import nupp.compiler.syntax.syntaxfields
+import tests.helpers.byname
 
-local test = require("assert")
+local test = byname.load("assert")
 
 -- Constructs the compiler's own files rarely spell, so every production is read
 -- back at least once.

@@ -3,7 +3,8 @@
 -- the program names the library after each build: "@lib" beside its bundle,
 -- "path" where this machine keeps it. Each build must reach the piece store
 -- of NUPP_CACHE_HOME as a process of its own would.
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 local guestbuild: any = loader("nupp.core.guestbuild")
 
 local case = guestbuild.declareProgram("tests/tools/packaging/fixtures/bindslibrary")

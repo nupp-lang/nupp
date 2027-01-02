@@ -873,6 +873,15 @@ return use
         docs = "docs/learn/language/modules.md#imports",
     },
     {
+        code = "NUPP2182",
+        summary = "A module calls require",
+        rule = "A file that is one of its project's modules names each module it uses in an "
+        .. "`import` at the top of the file, so that every use of a module can be found by "
+        .. "its full name. `require` is not written there. Write `import a.b.c` and use `c`.",
+        related = {"NUPP2167"},
+        docs = "docs/learn/language/modules.md#imports",
+    },
+    {
         code = "NUPP2168",
         summary = "A declaration gets a second public name",
         rule = "Every exported function, type and constant has one public name, so one search finds all its uses. An `export const` or `export type` that only names another module's declaration gives it a second one, and so does `export a.b.{x}` when `a.b` is public already. Publish an internal module's declaration with `export a.internal.b.{x}`, or delete the extra export. A function with its own body, a type alias that fixes an argument and a copied number, string or boolean are declarations of their own. It is an error in edition 2 and a warning in edition 1.",

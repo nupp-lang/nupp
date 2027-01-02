@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 -- The build steps that collect a module's numeric constants read every constant
 -- declaration. An import is one too, and an import of types has no expression.
 local parser: any = loader("nupp.compiler.syntax.parser")

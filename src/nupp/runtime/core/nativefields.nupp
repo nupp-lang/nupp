@@ -14,8 +14,10 @@ import nupp.runtime.core.tablelibrary
 import nupp.runtime.core.dynamic
 import nupp.runtime.core.claims
 import nupp.runtime.core.guesttexts
--- Loaded for what it installs.
 import nupp.runtime.core.guestscope
+
+-- Loaded for what it installs.
+local _ = guestscope
 
 --- Whether call `id` is one of those and `subject` such a record.
 export function has(id: uint64, subject: uint64): boolean

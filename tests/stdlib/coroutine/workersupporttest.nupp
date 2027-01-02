@@ -1,9 +1,10 @@
 -- Worker support: argument packing, callable addresses, sendable resolution
 -- and the registration list.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local support: any = loader("nupp.workers.internal.support")
 local M = {}
 
@@ -58,10 +59,10 @@ function M.resolutionLoadsModulesAndPrefersTheirOutlinedBodies(): nil
         definitions[support.sendableKey(name, "body")] = outlined
         return {body = public}
     end
-    local fn = support.resolve(name, "body", definitions, require)
+    local fn = support.resolve(name, "body", definitions, byname.load)
     assert.eq(fn, outlined)
-    assert.eq(support.resolve(name, "body", {}, require), public)
-    local ok, reason = pcall(support.resolve, name, "absent", definitions, require)
+    assert.eq(support.resolve(name, "body", {}, byname.load), public)
+    local ok, reason = pcall(support.resolve, name, "absent", definitions, byname.load)
     package.preload[name], package.loaded[name] = nil, nil
     assert.eq(ok, false)
     assert.matches(reason, "is not a registered sendable function")

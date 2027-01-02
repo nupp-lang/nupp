@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local globals: any = _G
 local parser: any = loader("nupp.compiler.syntax.parser")
 local cst: any = loader("nupp.compiler.syntax.cst")
@@ -1068,7 +1069,7 @@ end
 
 function M.compilerOnlyNamespaceAliasesKeepRuntimeRefusals(): nil
     oneDiagnostic(
-        "local library = require(\"types\")\nlocal leaked = library.string",
+        "import types local library = types\nlocal leaked = library.string",
         "NUPP2421",
         "compiler-only member \"string\" is available only inside comptime"
     )

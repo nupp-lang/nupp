@@ -160,7 +160,10 @@ export nupp.serde.internal.json.values.{
 local contexts = loading.image(
     "nupp.serde.internal.context"
 ) as {contextbuilder: function(codec: table, profile: table, parent: Context?): {freeze: function(self: any): Context}}
-local documentValues = require("nupp.serde.internal.document")
+local documentValues = loading.image(
+    "nupp.serde.internal.document"
+) as {policy: function(member: any, epoch: boolean): any}
+const _LOADS_DOCUMENT = "@requires-dynamically nupp.serde.internal.document"
 
 --- Identifies JSON as the codec in a [](serde.Context) it attaches, so a
 --- protocol can tell a document it read from one another codec read.
@@ -459,7 +462,7 @@ end
 --- @param epochtimestamps whether document timestamps are written as epoch seconds
 --- @return the policy, or nil
 export function documentpolicy<M is Member>(member: M, epochtimestamps: boolean): plan.Policy<M>?
-    return documentValues.policy(member, epochtimestamps)
+    return documentValues.policy(member, epochtimestamps) as plan.Policy<M>?
 end
 
 --- Makes a [](Codec).

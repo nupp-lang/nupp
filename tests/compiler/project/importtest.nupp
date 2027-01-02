@@ -1,5 +1,6 @@
-local loader: any = require
-local testAssert = require("assert")
+import tests.helpers.byname
+local loader: any = byname.load
+local testAssert = byname.load("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local cst: any = loader("nupp.compiler.syntax.cst")
 local check: any = loader("tests.helpers.fragment")
@@ -561,7 +562,7 @@ function M.aSecondPublicNameIsReported(): nil
         {"import geom.shapes\n\nexport const origin = shapes.origin\n", "geom.shapes.origin"},
         {"import geom.shapes\n\nconst go = shapes.origin\n\nexport const start = go\n", "geom.shapes.origin"},
         {"import geom.shapes\n\nexport type Spot = shapes.Point\n", "geom.shapes.Point"},
-        {"export import geom.shapes\n", "geom.shapes"},
+        {"import geom.shapes\n\nexport const forms = shapes\n", "geom.shapes"},
         {"export geom.shapes.{Point}\n", "geom.shapes"},
     }
     for _, case in ipairs(cases) do

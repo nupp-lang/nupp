@@ -4,8 +4,9 @@ imported, built from a keyed literal, nil for a missing key, in the order keys w
 added, and hashed by a key's own `__hash`.
 ]]
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
@@ -116,7 +117,7 @@ end
 function M.aKeyIsFoundByItsOwnHashAndEquality(): nil
     answers(
         [[
-local protocol = require("nupp.protocol")
+import nupp.protocol
 local record Cell
     x: i64
     y: i64
@@ -410,6 +411,7 @@ end
 function M.mapsAndSetsKeepTheirOrderInASnapshot(): nil
     answers(
         [[
+import nupp.snapshot
 local record Held
     numbers: HashMap<i64, string>
     names: HashSet<string>
@@ -439,7 +441,6 @@ for i = 1, 35 do
 end
 held.numbers[37] = "back"
 local before = told(held)
-local snapshot = require("nupp.snapshot")
 local restored = snapshot.load(snapshot.save(held as any)) as Held
 local same = told(restored) == before
 restored.numbers[1000] = "new"

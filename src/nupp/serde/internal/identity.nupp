@@ -1,0 +1,30 @@
+@!internal
+
+import nupp.internal.metatable
+
+-- Borrowed identity lookup. Keys are weak, values are numbers, and no caller
+-- can recover an object from its identity. This retains no borrowed object.
+local ids: {[any]: integer} = metatable.weak("k")
+local nextId: integer = 0
+const LIMIT = 9007199254740991
+local kindOf: function(borrows value: unknown): string = type as any
+local held: function(borrows value: unknown): any = function(value: any): any
+    return value
+end as any
+
+return function(borrows value: unknown): integer?
+    local kind = kindOf(value)
+    if kind ~= "table" and kind ~= "userdata" and kind ~= "cdata" then
+        return nil
+    end
+    local key = held(value)
+    local id = ids[key]
+    if id == nil then
+        assert(nextId < LIMIT, "identity space exhausted")
+        nextId = nextId + 1
+        id = nextId
+        ids[key] = nextId
+    end
+
+    return id
+end

@@ -1,8 +1,9 @@
 -- SIMD loads and stores over columnar and packed spans: packed column
 -- descriptors, arguments evaluated once, and fields named at run time.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -22,9 +23,9 @@ function M.columnFieldsUsePackedDescriptorsAndEvaluateArgumentsOnce(): nil
     local env: any = envMod.new(HERE .. "/..", {cache = false})
     local parsed: any = parser.parse(
         [[
-local Array = table.Array
 import bytes.span
 import simd
+local Array = table.Array
 local struct Row
     x: float32
     y: float32
@@ -86,9 +87,9 @@ function M.checkedDynamicAndPackedFieldsReadTheNamedField(): nil
     }
     for _, entry in ipairs(entries) do
         local source: string = [[
-local Array = table.Array
 import simd
 import bytes.span
+local Array = table.Array
 local struct Row
     x: float32
     y: float32

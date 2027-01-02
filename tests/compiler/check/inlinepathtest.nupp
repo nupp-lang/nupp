@@ -4,9 +4,10 @@
 -- import instead, and its fix does the spelling. Every case here checks a source,
 -- applies the fix the lint attached, and checks the result again: a fix that leaves
 -- the lint reporting, or that changes what the program means, is the failure.
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
-local legacy: any = require("tests.helpers.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local fmt: any = loader("nupp.tools.fmt")
 local envMod: any = loader("nupp.compiler.project.env")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -308,14 +309,14 @@ function M.leavesTypesReachedThroughAnExplicitBinding(): nil
 end
 
 function M.leavesAuthoredBuiltinImportsAndOtherQualifiedAccesses(): nil
-    assert(#diagnostics("local files = require(\"io.http\")\nreturn io.http.file(\"a\"), files.file(\"b\")\n") == 0)
+    assert(#diagnostics("import io.http local files = http\nreturn io.http.file(\"a\"), files.file(\"b\")\n") == 0)
 end
 
 -- A path that starts at a local binding goes through an import that is already
 -- written, however the binding was made, so there is no module path to replace.
 function M.leavesPathsThroughALocalBinding(): nil
     for _, source in ipairs({
-        "local pool = require(\"table\")\nlocal record Event\n    id: integer\nend\nreturn pool.Pool(Event, 4)\n",
+        "local pool = table\nlocal record Event\n    id: integer\nend\nreturn pool.Pool(Event, 4)\n",
         "local arena = table\nlocal struct Sample\n    value: float\nend\nreturn arena.Pool(Sample, 8)\n",
     }) do
         local found = diagnostics(source)
@@ -337,7 +338,7 @@ end
 function M.constructsTheSameRecordThroughItsBuiltinNamespace(): nil
     local source = "local function make(): io.http.FileBody\nreturn io.http.FileBody(path = \"fmt-test\")\nend\nreturn make()\n"
     assert(#diagnostics(source) == 0)
-    local baseline = "local files = require(\"io.http\")\n" .. source:gsub("io%.http%.FileBody", "files.FileBody")
+    local baseline = "import io.http local files = http\n" .. source:gsub("io%.http%.FileBody", "files.FileBody")
     local original = program.run(compile(baseline), "format", FILE)
     local qualified = program.run(compile(source), "format", FILE)
     assert(original.path == qualified.path)

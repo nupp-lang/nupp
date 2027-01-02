@@ -1,8 +1,8 @@
-local seeded = require("seededbuiltin")
-local reader = require("seededbuiltin.reader")
+import seededbuiltin
+import seededbuiltin.reader
 
 export function read(): integer
-    return seededbuiltin.reader.offset() + seeded.version() + reader.offset()
+    return seededbuiltin.version() + reader.offset()
 end
 
 const _PROVIDER = "@requires-dynamically nupp.runtime.provider.seeded"
