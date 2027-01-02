@@ -1,0 +1,70 @@
+import assert
+import compiler.edit.tokenrows
+import compiler.edit.tokenstep
+
+local function boundaries(): nil
+    local output: {integer} = {}
+    local text = "12_x<<0Xg -- tail"
+
+    local function check(at: integer, first: integer, stop: integer, kind: integer): nil
+        local start, after = tokenstep.scan(text, output, at)
+        assert(start == first and after == stop)
+        assert(tokenstep.kind(text, first, stop) == kind)
+    end
+
+    check(0, 0, 2, tokenrows.NUMBER)
+    check(2, 2, 4, tokenrows.WORD)
+    check(4, 4, 6, tokenrows.PUNCTUATION)
+    check(6, 6, 9, tokenrows.NUMBER)
+    check(9, #text, #text, tokenrows.EOF)
+    check(#text, #text, #text, tokenrows.EOF)
+
+    -- Rescan from the same boundary after changing the second operator byte.
+    text = "12_x<0Xg -- tail"
+    check(4, 4, 5, tokenrows.PUNCTUATION)
+    check(5, 5, 8, tokenrows.NUMBER)
+end
+
+local function quotes(): nil
+    local output: {integer} = {255, 255, 255, 255}
+    local text = [["\xC3\xA9\0""b"""]]
+    local first, stop = tokenstep.scan(text, output, 0)
+    assert(first == 0 and stop == 12 and tokenstep.kind(text, 0, stop) == tokenrows.QUOTED)
+    assert(#output == 3 and output[1] == 195 and output[2] == 169 and output[3] == 0)
+    first, stop = tokenstep.scan(text, output, stop)
+    assert(first == 12 and stop == 15 and #output == 1 and output[1] == 98)
+    first, stop = tokenstep.scan(text, output, stop)
+    assert(first == 15 and stop == #text and #output == 0)
+end
+
+local function faults(): nil
+    local output: {integer} = {}
+
+    local function reject(text: string, at: integer, expected: integer, kind: integer): nil
+        local first, fault = tokenstep.scan(text, output, at)
+        assert(first == nil and fault == expected, text)
+        assert(tokenstep.faultKind(text, at) == kind)
+    end
+
+    reject("--[[\"", 0, 0, tokenrows.COMMENT_ERROR)
+    reject("x --[[]] --[[\"", 1, 9, tokenrows.COMMENT_ERROR)
+    -- A truncated scalar wins over a later bad escape or missing quote.
+    local prefix = [[x "\x41]]
+    reject(prefix .. [[\xC3\x0Z"]], 1, #prefix, tokenrows.STRING_ERROR)
+    reject(prefix .. [[\xC3]], 1, #prefix, tokenrows.STRING_ERROR)
+    reject(prefix .. "\\x0Z\"--[[", 1, #prefix + 3, tokenrows.STRING_ERROR)
+    reject(prefix, 1, #prefix, tokenrows.STRING_ERROR)
+end
+
+export function run(): nil
+    boundaries()
+    quotes()
+    faults()
+    local text = "\r\t\v\f\n"
+    for first = 0, #text do
+        for stop = first, #text do
+            local hasBreak = first < stop and (first == 0 or stop == #text)
+            assert(tokenstep.lineBreak(text, first, stop) == (hasBreak and 1 or 0))
+        end
+    end
+end

@@ -42,6 +42,7 @@ local function tokenFacts(): nil
     --            a < b < c  d       e          f ( g ) h            i
     local fresh = tokenarena.new(text)
     assert(facts(fresh) == ".tt..lll.ttt.")
+    assert(facts(tokenarena.new("\r  a \nb\n  c\t d")) == "lll.")
     local c = tokens.cursor("x\n-y")
     assert(not tokens.attached(c) and not tokens.startsLine(c))
     tokens.skip(c)
