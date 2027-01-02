@@ -8,6 +8,11 @@ debug.log writersink
 errors Text:message
 errors settle
 events MessageBus:count
+grammar Cursor:__iter
+grammar Cursor:__next
+grammar Cursor:length
+grammar Cursor:next
+grammar Cursor:start
 os.host Pump:parked
 region Region:close
 serde.xml Reader:depth
