@@ -82,6 +82,37 @@ export function exact(requires: {infix.Expression}?, subject: string): bounds.Ra
     return {lo = lo, hi = hi}
 end
 
+--- The range a precondition demands of each parameter, when that is the
+--- whole of it: every comparison bounds one parameter by a literal. Nil
+--- when one does not, and when there is no precondition.
+export function demands(requires: {infix.Expression}?, parameters: {string}): {bounds.Range}?
+    if not requires or #requires == 0 then
+        return nil
+    end
+    local ranges: {bounds.Range} = {}
+    local read: integer = 0
+    for n, parameter in ipairs(parameters) do
+        local lo, hi, other = narrow(requires, parameter)
+        ranges[n] = {lo = lo, hi = hi}
+        read += #requires - other
+    end
+    if read ~= #requires then
+        return nil
+    end
+
+    return ranges
+end
+
+--- The text a caller's key holds for the ranges a callee demands.
+export function keys(ranges: {bounds.Range}?): string
+    local parts: {string} = {}
+    for n, range in ipairs(ranges or {}) do
+        parts[n] = tostring(range.lo) .. ".." .. tostring(range.hi)
+    end
+
+    return table.concat(parts, ",")
+end
+
 --- The text a caller's key holds for a callee's range.
 export function key(range: bounds.Range?): string
     return range and tostring(range.lo) .. ".." .. tostring(range.hi) or ""
