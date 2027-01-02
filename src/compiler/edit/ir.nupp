@@ -118,17 +118,18 @@ end
 local function test(text: string, d: source.Declaration, b: Body, s: tokens.Statement): (integer, boolean)
     if d.textInput then
         local literal = s.right.literal
-        if s.left.text ~= d.parameters[1] or (s.op ~= "==" and s.op ~= "~=") then
+        local input = s.left.text == d.parameters[1] and 0 or 1
+        if s.left.text ~= d.parameters[input + 1] or s.left.index or (s.op ~= "==" and s.op ~= "~=") then
             tokens.reject(text, s.left.at, "expected string equality or inequality")
         end
         if literal == nil then
-            if s.right.text ~= d.parameters[2] or s.right.index then
+            if input ~= 0 or s.right.text ~= d.parameters[2] or s.right.index then
                 tokens.reject(text, s.right.at, "expected a string constant or the second string parameter")
             end
             return emit(b, TEXT_EQ, 0, 1, s.left), s.op == "~="
         end
         b.names[#b.operations + 1] = literal
-        return emit(b, TEXT_EQ, 0, 0, s.left), s.op == "~="
+        return emit(b, TEXT_EQ, input, 0, s.left), s.op == "~="
     end
     local operand = comparisonType(d, s)
     if operand == BOOL and s.op ~= "==" and s.op ~= "~=" then
@@ -295,7 +296,8 @@ export function verify(b: Body, known: Signatures): nil
                     local ret = b.operations[nextOp + 1]
                     assert(j == 1 and block.count == 2 and ret.kind == RETURN and ret.x == op.result and ret.y == 0)
                 end
-                assert(kindOfResult == (kind == TEXT_EQ and BOOL or TEXT) and op.x == 0)
+                assert(kindOfResult == (kind == TEXT_EQ and BOOL or TEXT))
+                assert(op.x == 0 or op.x == 1 and kind == TEXT_EQ and b.arity == 2 and op.y == 0)
                 if op.y == 1 then
                     assert(kind == TEXT_EQ and stringLeaf and b.arity == 2 and literal == nil)
                 else
@@ -399,7 +401,8 @@ local function run(
                 -- indexes this body's immutable literal column.
                 values[op.result + 1] = i
             elseif op.kind == TEXT_EQ then
-                condition = text == (op.y == 1 and secondText or b.names[i])
+                local input = op.x == 1 and secondText or text
+                condition = input == (op.y == 1 and secondText or b.names[i])
             elseif op.kind == COMPARE then
                 local a, other = values[op.x + 1], values[op.y + 1]
                 condition = b.names[i] == "lt" and a < other or b.names[i] == "eq" and a == other

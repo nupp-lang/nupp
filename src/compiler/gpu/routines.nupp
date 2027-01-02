@@ -18,11 +18,12 @@ export type Step = {
     scalars: {integer}
 }
 -- `buffers` is how many the plan uses. They are numbered from 1, and
--- every one holds `count` elements.
+-- every one holds `count` elements of its type in `types`.
 export type Plan = {
     count: integer,
     buffers: integer,
-    free: {integer},
+    types: {integer},
+    free: {[integer]: {integer}},
     steps: {Step}
 }
 
@@ -34,21 +35,44 @@ local U32 = lane.U32
 export function new(count: integer): Plan
     assert(count >= 0 and count <= MAX_COUNT)
 
-    return {count = count, buffers = 0, free = {}, steps = {}}
+    return {count = count, buffers = 0, types = {}, free = {}, steps = {}}
 end
 
--- A buffer nobody holds: one given back, or a new one.
-export function buffer(p: Plan): integer
-    if #p.free > 0 then
-        return assert(table.remove(p.free))
+-- A buffer of one element type that nobody holds: one given back, or a
+-- new one. The type is i32, u32, f32 or a float vector.
+export function typed(p: Plan, t: integer): integer
+    assert(lane.numeric(t) or lane.lanes(t) > 0, "a buffer holds i32, u32, f32 or a float vector")
+    local free = p.free[t]
+    if free and #free > 0 then
+        return assert(table.remove(free))
     end
     p.buffers += 1
+    p.types[p.buffers] = t
 
     return p.buffers
 end
 
+-- A buffer of u32.
+export function buffer(p: Plan): integer
+    return typed(p, U32)
+end
+
 export function release(p: Plan, id: integer): nil
-    p.free[#p.free + 1] = id
+    local t = p.types[id]
+    local free = p.free[t]
+    if free == nil then
+        free = {}
+        p.free[t] = free
+    end
+    free[#free + 1] = id
+end
+
+-- How many bytes a device holds a buffer in: a vector of three lanes is
+-- laid out in sixteen.
+export function bytes(p: Plan, id: integer): integer
+    local size, alignment = lane.layout(p.types[id])
+
+    return p.count * ((size + alignment - 1) // alignment * alignment)
 end
 
 local function step(p: Plan, kernel: lane.Lane, buffers: {integer}, scalars: {integer}): nil
@@ -58,31 +82,31 @@ local function step(p: Plan, kernel: lane.Lane, buffers: {integer}, scalars: {in
 end
 
 -- out[i] = i >= distance ? input[i - distance] (+) input[i] : input[i]
-local function scanStep(combine: integer): lane.Lane
+local function scanStep(combine: integer, t: integer): lane.Lane
     local k = build.start(
-        "scan" .. tostring(combine),
-        {build.span("out", U32, true), build.span("input", U32, false), build.scalar("distance", U32)},
+        "scan" .. tostring(combine) .. (t == U32 and "" or "of" .. tostring(t)),
+        {build.span("out", t, true), build.span("input", t, false), build.scalar("distance", U32)},
         true
     )
     build.open(k, {})
-    local own = build.access(k, lane.LOAD, 2, U32, 0, 0)
+    local own = build.access(k, lane.LOAD, 2, t, 0, 0)
     local far = build.compare(k, "le", 1, 0)
     -- This wraps for an element nearer the start, which then reads itself.
     local back = build.emit(k, lane.WRAPSUB, U32, 0, 1)
     -- Inside: the index itself, or an earlier one when there is one.
-    local other = build.read(k, 2, U32, build.select(k, U32, far, back, 0))
-    local combined = build.emit(k, combine, U32, other, own)
-    build.access(k, lane.STORE, 1, U32, 0, build.select(k, U32, far, combined, own))
+    local other = build.read(k, 2, t, build.select(k, U32, far, back, 0))
+    local combined = build.emit(k, combine, t, other, own)
+    build.access(k, lane.STORE, 1, t, 0, build.select(k, t, far, combined, own))
     build.leave(k, lane.RETURN, 0)
 
     return k
 end
 
 -- out[i] = i == 0 ? first : input[i - 1]
-local function shift(): lane.Lane
+local function shift(t: integer): lane.Lane
     local k = build.start(
-        "shift",
-        {build.span("out", U32, true), build.span("input", U32, false), build.scalar("first", U32)},
+        "shift" .. (t == U32 and "" or "of" .. tostring(t)),
+        {build.span("out", t, true), build.span("input", t, false), build.scalar("first", t)},
         true
     )
     build.open(k, {})
@@ -91,8 +115,8 @@ local function shift(): lane.Lane
     local atStart = build.compare(k, "eq", 0, zero)
     local back = build.emit(k, lane.WRAPSUB, U32, 0, one)
     -- Inside: the index itself at the start, else the one before it.
-    local before = build.read(k, 2, U32, build.select(k, U32, atStart, 0, back))
-    build.access(k, lane.STORE, 1, U32, 0, build.select(k, U32, atStart, 1, before))
+    local before = build.read(k, 2, t, build.select(k, U32, atStart, 0, back))
+    build.access(k, lane.STORE, 1, t, 0, build.select(k, t, atStart, 1, before))
     build.leave(k, lane.RETURN, 0)
 
     return k
@@ -116,20 +140,26 @@ local function clearFlag(): lane.Lane
 end
 
 -- out[i] = index[i] < #source ? source[index[i]] : 0
-local function take(): lane.Lane
+local function take(t: integer): lane.Lane
     local k = build.start(
-        "take",
-        {build.span("out", U32, true), build.span("source", U32, false), build.span("index", U32, false)},
+        "take" .. (t == U32 and "" or "of" .. tostring(t)),
+        {build.span("out", t, true), build.span("source", t, false), build.span("index", U32, false)},
         true
     )
     build.open(k, {})
     local at = build.access(k, lane.LOAD, 3, U32, 0, 0)
     local inside = build.compare(k, "lt", at, build.access(k, lane.LENGTH, 2, U32, 0, 0))
     local zero = build.constant(k, U32, 0)
+    local none = zero
+    if lane.lanes(t) > 0 then
+        none = build.emit(k, lane.SPLAT, t, build.constant(k, lane.F32, 0), 0)
+    elseif t ~= U32 then
+        none = build.constant(k, t, 0)
+    end
     -- Inside: tested against the length, else 0, and a kernel runs only
     -- for buffers that have an element.
-    local found = build.read(k, 2, U32, build.select(k, U32, inside, at, zero))
-    build.access(k, lane.STORE, 1, U32, 0, build.select(k, U32, inside, found, zero))
+    local found = build.read(k, 2, t, build.select(k, U32, inside, at, zero))
+    build.access(k, lane.STORE, 1, t, 0, build.select(k, t, inside, found, none))
     build.leave(k, lane.RETURN, 0)
 
     return k
@@ -195,18 +225,21 @@ local function source(rest: boolean): lane.Lane
     return k
 end
 
--- The running combination of `input` under an associative operation, one
--- of the lane's wrapping or bitwise kinds. Inclusive, element i combines
--- elements 0 to i. Exclusive, it combines those before it, and element 0
--- is `identity`. Gives the buffer that holds the result, which is `input`
--- itself when there was nothing to do. Each step doubles how far an
--- element has reached, so a length takes about its logarithm in steps.
+-- The running combination of an i32 or u32 `input` under an associative operation, one
+-- of the lane's wrapping or bitwise kinds. Float addition is not associative, so a
+-- float scan would not have one answer. Inclusive, element i combines elements 0 to i.
+-- Exclusive, it combines those before it, and element 0 is `identity`. Gives the buffer
+-- that holds the result, which is `input` itself when there was nothing to do. Each
+-- step doubles how far an element has reached, so a length takes about its logarithm in
+-- steps.
 export function scan(p: Plan, input: integer, combine: integer, identity: integer, inclusive: boolean): integer
-    local kernel = scanStep(combine)
+    local t = p.types[input]
+    assert(lane.integral(t), "a scan combines i32 or u32")
+    local kernel = scanStep(combine, t)
     local from = input
     local distance: integer = 1
     while distance < p.count do
-        local to = buffer(p)
+        local to = typed(p, t)
         step(p, kernel, {to, from}, {distance})
         if from ~= input then
             release(p, from)
@@ -217,8 +250,8 @@ export function scan(p: Plan, input: integer, combine: integer, identity: intege
     if inclusive then
         return from
     end
-    local to = buffer(p)
-    step(p, shift(), {to, from}, {identity})
+    local to = typed(p, t)
+    step(p, shift(t), {to, from}, {identity})
     if from ~= input then
         release(p, from)
     end
@@ -226,7 +259,8 @@ export function scan(p: Plan, input: integer, combine: integer, identity: intege
     return to
 end
 
--- The elements of `values` whose flag is 1, in order, then zeros. Gives
+-- The elements of `values`, of any buffer type, whose u32 flag is 1, in
+-- order, then zeros. Gives
 -- the result's buffer, and the buffer of running counts: its last element
 -- is how many were kept, which is all the caller reads back to know the
 -- result's length.
@@ -234,20 +268,22 @@ export function compact(p: Plan, values: integer, flags: integer): (integer, int
     local sums = scan(p, flags, lane.WRAPADD, 0, true)
     local index = buffer(p)
     step(p, source(false), {index, sums}, {})
-    local out = buffer(p)
-    step(p, take(), {out, values, index}, {})
+    local out = typed(p, p.types[values])
+    step(p, take(p.types[values]), {out, values, index}, {})
     release(p, index)
 
     return out, sums
 end
 
--- `keys` in rising order of their low `bits` bits, and `values` moved
--- with them. Equal keys keep their order. Gives the two result buffers.
--- One pass for each bit moves the keys with that bit clear ahead of the
--- others, and each pass keeps the order the one before it left.
+-- The u32 `keys` in rising order of their low `bits` bits, and `values`, of any buffer
+-- type, moved with them. Equal keys keep their order. Gives the two result buffers. One
+-- pass for each bit moves the keys with that bit clear ahead of the others, and each
+-- pass keeps the order the one before it left.
 export function sort(p: Plan, keys: integer, values: integer, bits: integer): (integer, integer)
     assert(bits >= 0 and bits <= 32)
-    local flag, find, fetch = clearFlag(), source(true), take()
+    assert(p.types[keys] == U32, "a sort key is u32")
+    local flag, find, fetch = clearFlag(), source(true), take(U32)
+    local fetchValue = take(p.types[values])
     local fromKeys, fromValues = keys, values
     for bit = 0, bits - 1 do
         local flags = buffer(p)
@@ -255,9 +291,9 @@ export function sort(p: Plan, keys: integer, values: integer, bits: integer): (i
         local sums = scan(p, flags, lane.WRAPADD, 0, true)
         local index = buffer(p)
         step(p, find, {index, sums}, {})
-        local toKeys, toValues = buffer(p), buffer(p)
+        local toKeys, toValues = buffer(p), typed(p, p.types[values])
         step(p, fetch, {toKeys, fromKeys, index}, {})
-        step(p, fetch, {toValues, fromValues, index}, {})
+        step(p, fetchValue, {toValues, fromValues, index}, {})
         for _, id in ipairs({flags, index, fromKeys, fromValues}) do
             if id ~= keys and id ~= values then
                 release(p, id)
@@ -283,7 +319,8 @@ export function words(p: Plan, s: Step): {integer}
         list[#list + 1] = 0
     end
     for _, n in ipairs(s.scalars) do
-        list[#list + 1] = n
+        -- A negative i32 goes as its bits.
+        list[#list + 1] = n & 0xffffffff
     end
 
     return list
@@ -317,30 +354,47 @@ export function dispatch(
 end
 
 -- Runs the plan on the CPU, a kernel at a time through the evaluator.
--- `contents` holds the buffers the caller filled and gains the rest.
-export function run(p: Plan, contents: {[integer]: {integer}}): nil
+-- `contents` holds the i32 and u32 buffers the caller filled and `floats`
+-- the others, flat by lane, and both gain the rest.
+export function runTyped(p: Plan, contents: {[integer]: {integer}}, floats: {[integer]: {number}}): nil
     for _, s in ipairs(p.steps) do
-        local integers: {[integer]: {integer}} = {}
-        local scalars: {[integer]: integer} = {}
+        local data: evaluate.Data = {integers = {}, floats = {}, scalars = {}, reals = {}}
         local nextBuffer: integer, nextScalar: integer = 1, 1
         for position, parameter in ipairs(s.kernel.parameters) do
-            if parameter.span then
+            if not parameter.span then
+                data.scalars[position] = s.scalars[nextScalar]
+                nextScalar += 1
+            else
                 local id = s.buffers[nextBuffer]
                 nextBuffer += 1
-                local held = contents[id]
-                if held == nil then
-                    held = {}
-                    contents[id] = held
+                if lane.float(parameter.type) then
+                    local held = floats[id]
+                    if held == nil then
+                        held = {}
+                        floats[id] = held
+                    end
+                    for i = #held + 1, p.count * (parameter.type == lane.F32 and 1 or lane.lanes(parameter.type)) do
+                        held[i] = 0.0
+                    end
+                    data.floats[position] = held
+                else
+                    local held = contents[id]
+                    if held == nil then
+                        held = {}
+                        contents[id] = held
+                    end
+                    for i = #held + 1, p.count do
+                        held[i] = 0
+                    end
+                    data.integers[position] = held
                 end
-                for i = #held + 1, p.count do
-                    held[i] = 0
-                end
-                integers[position] = held
-            else
-                scalars[position] = s.scalars[nextScalar]
-                nextScalar += 1
             end
         end
-        evaluate.run(s.kernel, {integers = integers, floats = {}, scalars = scalars, reals = {}})
+        evaluate.run(s.kernel, data)
     end
+end
+
+-- Runs a plan whose buffers are all i32 or u32.
+export function run(p: Plan, contents: {[integer]: {integer}}): nil
+    runTyped(p, contents, {})
 end

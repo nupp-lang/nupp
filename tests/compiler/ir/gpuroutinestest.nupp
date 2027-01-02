@@ -143,6 +143,58 @@ function M.sortIsStableOnItsKey(): nil
     end
 end
 
+function M.scanWrapsSignedValues(): nil
+    local input: {integer} = {2147483647, 1, -5, -2147483648, 7}
+    local plan = routines.new(#input)
+    local contents: {[integer]: {integer}} = {[routines.typed(plan, lane.I32)] = input}
+    local result = routines.scan(plan, 1, lane.WRAPADD, -3, false)
+    routines.run(plan, contents)
+    same(assert(contents[result]), {-3, 2147483647, -2147483648, 2147483643, -5}, "a signed scan")
+    assert.eq(routines.words(plan, plan.steps[#plan.steps])[6], 0xfffffffd)
+end
+
+function M.valuesOfAnyTypeMoveWithTheirKeys(): nil
+    for _, count in ipairs({0, 1, 257}) do
+        local keys = sample(count, 4)
+        local flags = sample(count, 2)
+        local points: {number} = {}
+        for i = 1, count do
+            points[i * 3 - 2], points[i * 3 - 1], points[i * 3] = i + 0.5, 0.0 - i, i * 0.25
+        end
+        local plan = routines.new(count)
+        local keyBuffer, flagBuffer = routines.buffer(plan), routines.buffer(plan)
+        local pointBuffer = routines.typed(plan, lane.F32X3)
+        local contents: {[integer]: {integer}} = {[keyBuffer] = keys, [flagBuffer] = flags}
+        local floats: {[integer]: {number}} = {[pointBuffer] = points}
+        local kept = routines.compact(plan, pointBuffer, flagBuffer)
+        local _, sorted = routines.sort(plan, keyBuffer, pointBuffer, 2)
+        routines.runTyped(plan, contents, floats)
+        assert.eq(routines.bytes(plan, pointBuffer), count * 16)
+        local wantKept: {number}, wantSorted: {number} = {}, {}
+        for i = 1, count do
+            if flags[i] == 1 then
+                for j = 2, 0, -1 do
+                    wantKept[#wantKept + 1] = points[i * 3 - j]
+                end
+            end
+        end
+        for i = #wantKept + 1, count * 3 do
+            wantKept[i] = 0.0
+        end
+        for key = 0, 3 do
+            for i = 1, count do
+                if keys[i] == key then
+                    for j = 2, 0, -1 do
+                        wantSorted[#wantSorted + 1] = points[i * 3 - j]
+                    end
+                end
+            end
+        end
+        assert.eq(table.concat(floats[kept] or {}, " "), table.concat(wantKept, " "))
+        assert.eq(table.concat(floats[sorted] or {}, " "), table.concat(wantSorted, " "))
+    end
+end
+
 function M.theKernelsPrintWithoutABranchOnAnIndex(): nil
     local plan = routines.new(4)
     routines.buffer(plan)

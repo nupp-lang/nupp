@@ -156,7 +156,13 @@ export function parse(
     for i, term in ipairs(tree.terms) do
         statementrows.append(edges, 0, tree.paths.yes[i], tree.paths.no[i])
         if parameter then
-            tokens.textComparison(c, term, parameter)
+            -- Canonicalize a pair with the first argument on the left.
+            -- Otherwise the literal may belong to either argument.
+            local input = parameter
+            if parameters[2] and term.left.text ~= parameter and term.right.text ~= parameter then
+                input = parameters[2]
+            end
+            tokens.textComparison(c, term, input)
         end
     end
 

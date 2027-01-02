@@ -79,8 +79,8 @@ local function comparison(o: bddatoms.Order, n: Node, kind: integer): nil
         keys[#keys + 1] = bddatoms.CALL
     elseif kind == bddatoms.TEXT_EQUAL then
         keys[#keys + 1] = kind
-        -- Both the empty literal and a second input have no target bytes.
-        -- Prefix the nonzero word index so they never share a rank.
+        -- Words 1 and 3 are the literal tests' lengths. Word 2 is the
+        -- other pointer. These distinguish all three empty targets.
         keys[#keys + 1] = n.right.parameter
         for i = 1, #n.target do
             keys[#keys + 1] = n.target:byte(i) + 1
@@ -141,14 +141,14 @@ local function decode(b: rows.Body, pool: Atoms?): Plan
                 if op.kind == ir.TEXT_EQ then
                     -- The guard and all byte reads form one total predicate.
                     kind = bddatoms.TEXT_EQUAL
-                    -- The second pointer occupies word 2. Word 1 holds the
-                    -- first length, so a literal (even "") has a distinct key.
+                    -- Each borrowed input occupies a pointer and a length.
                     if op.y == 1 then
                         order = "textPair"
                         y = {parameter = 2, literal = 0}
                     else
                         order, target = "text", b.names[i]
-                        y = {parameter = 1, literal = 0}
+                        x = {parameter = op.x * 2, literal = 0}
+                        y = {parameter = x.parameter + 1, literal = 0}
                     end
                 elseif order == "eq" then
                     kind = b.types[op.x + 1] == ir.BOOL and bddatoms.BOOL_EQUAL or bddatoms.EQUAL

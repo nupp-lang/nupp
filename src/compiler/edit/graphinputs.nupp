@@ -289,10 +289,10 @@ export function results(
             if not snapshotPair then
                 if g.byteSpan then
                     assert((g.textSlice or b.arity == 3) and not g.byteMask and paramsByOwner[1] == 1)
-                elseif b.arity == 2 then
+                elseif b.arity >= 2 then
                     assert(
-                        emptiness.none(paramsByOwner) and not g.byteMask,
-                        "expected two scalar inputs to a bytes result"
+                        b.arity <= 4 and emptiness.none(paramsByOwner) and not g.byteMask,
+                        "expected scalar inputs to a bytes result"
                     )
                 else
                     assert(b.arity == 1)
@@ -472,7 +472,7 @@ export function verify(
         else
             assert(arity <= 4)
         end
-        if g.arrays and not g.byteSpan and not g.recordWidths then
+        if g.arrays and not g.byteSpan and not g.recordWidths and g.arrayResult ~= "bytes" then
             assert(
                 g.arrayParams and g.arrayParams[1] == 1 and (g.byteMask or 0) == 0,
                 "expected a leading Array<i64> in a wide frame"

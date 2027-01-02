@@ -85,19 +85,19 @@ local function compare(target: Target, n: decisions.Node): (string, string)
     return a .. b .. registerbytes.x64Compare(left, right), order
 end
 
-local function textWord(target: Target, offset: integer, value: integer): string
+local function textWord(target: Target, base: integer, offset: integer, value: integer): string
     if target == "arm64" then
-        return registerbytes.armTextWord(offset, value)
+        return registerbytes.armTextWord(offset, value, base)
     else
-        return registerbytes.x64TextWord(offset, value)
+        return registerbytes.x64TextWord(offset, value, base)
     end
 end
 
-local function textByte(target: Target, offset: integer, value: integer): string
+local function textByte(target: Target, base: integer, offset: integer, value: integer): string
     if target == "arm64" then
-        return registerbytes.armTextByte(offset, value)
+        return registerbytes.armTextByte(offset, value, base)
     else
-        return registerbytes.x64TextByte(offset, value)
+        return registerbytes.x64TextByte(offset, value, base)
     end
 end
 
@@ -405,7 +405,9 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
                 place(no)
             end
         elseif n.order == "text" then
-            assert(n.left.parameter == 0 and n.right.parameter == 1)
+            local pointer = n.left.parameter
+            assert((pointer == 0 or pointer == 2) and n.right.parameter == pointer + 1)
+            local reg = parameterRegister(target, pointer + 1)
             local length = #n.target
             assert(length <= 4096, "text comparison exceeds native byte displacement")
             tests += 1
@@ -423,13 +425,13 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
             -- A matching length makes each complete word and trailing byte safe.
             local offset: integer = 0
             while offset <= length - 4 do
-                parts[#parts + 1] = textWord(target, offset, fieldreader.little(n.target, offset))
+                parts[#parts + 1] = textWord(target, reg, offset, fieldreader.little(n.target, offset))
                 patch(no, "ne", false, "")
                 comparisons += 1
                 offset += 4
             end
             while offset < length do
-                parts[#parts + 1] = textByte(target, offset, assert(n.target:byte(offset + 1)))
+                parts[#parts + 1] = textByte(target, reg, offset, assert(n.target:byte(offset + 1)))
                 patch(no, "ne", false, "")
                 comparisons += 1
                 offset += 1

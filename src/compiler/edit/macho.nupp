@@ -229,9 +229,10 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and (not p.xs or p.x == 0)
             and not p.ys
             and (not p.xs or p.y == 0)
-            and p.z == nil
-            and p.w == nil,
-            "expected one or two integers or one array for " .. p.name
+            and (p.z == nil or not p.xs and math.type(p.z) == "integer")
+            and (p.w == nil or p.z ~= nil and math.type(p.w) == "integer")
+            and p.fifth == nil,
+            "expected one to four integers or one array for " .. p.name
         )
     end
     assert(
