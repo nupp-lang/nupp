@@ -148,3 +148,72 @@ export function run(): nil
     typedArms()
     diagnostics()
 end
+
+export const IDIOM: string = [[export function pick(a: i64, b: i64): i64
+    local t = a > 0 and a or b
+    return t
+end
+export function wide(a: i64, b: i64): i64
+    local t = a + 1 > b * 2 and a - b or b - a
+    return t + 1
+end
+export function zero(a: i64, b: i64): i64
+    local t = 7
+    t = (a + b) == 0 and 0 or t + a
+    return t
+end]]
+
+export function expectedIdiom(name: string, a: integer, b: integer): integer
+    if name == "pick" then
+        return a > 0 and a or b
+    elseif name == "wide" then
+        return (a + 1 > b * 2 and a - b or b - a) + 1
+    end
+    -- In Lua an integer is never false, so 0 is chosen.
+    if a + b == 0 then
+        return 0
+    end
+
+    return 7 + a
+end
+
+-- Lua's `c and a or b` as the value of a binding, with an i64 in the
+-- middle. A boolean or an optional there is refused.
+export function idiom(): nil
+    local ds = source.parse(IDIOM)
+    for i, name in ipairs({"pick", "wide", "zero"}) do
+        local g = sourcegraph.lower(ds[i])
+        control.verify(g, {})
+        for a = -3, 3 do
+            for b = -3, 3 do
+                local value, site = evaluator.evaluate(g, a, b, unexpected)
+                assert(site == 0 and value == expectedIdiom(name, a, b), name .. " " .. a .. " " .. b)
+            end
+        end
+    end
+    session.compile(IDIOM, "arm64", store.new(), nil, true, 1)
+    session.compile(IDIOM, "x86_64", store.new(), nil, true, 1)
+
+    local head = "export function f(a: i64, b: i64): i64 local t = "
+    local refusals: {
+        {string}
+    } = {
+        {"a > 0 and true or b return t end", "use an if for a boolean or optional middle operand"},
+        {"a > 0 and nil or b return t end", "use an if for a boolean or optional middle operand"},
+        {"a > 0 and a or nil return 0 end", "use an if for an optional value: if c then a else nil end"},
+        {
+            "a > 0 and b > 0 and a or b return t end",
+            "c and a or b takes one comparison here: write if c then a else b end"
+        }
+    }
+    for _, refusal in ipairs(refusals) do
+        local ok, message = pcall(function(): nil
+            session.compile(head .. refusal[1], "arm64", store.new(), nil, true, 1)
+        end)
+        assert(not ok and tostring(message):find(refusal[2], 1, true), refusal[2] .. " <= " .. tostring(message))
+    end
+    -- A guard that joins two comparisons is not a value.
+    local guarded = "export function f(a: i64, b: i64): i64 local t = a + b "
+        .. "if a > 0 and b > 0 then t = 1 end return t end"
+    session.compile(guarded, "arm64", store.new(), nil, true, 1)
+end

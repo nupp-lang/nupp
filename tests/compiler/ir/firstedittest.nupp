@@ -1467,6 +1467,7 @@ M.logicalGuards = logicalguards.adoption
 M.guardEdges = guardedgecases.run
 M.guardOrder = guardorder.run
 M.ifValues = ifvalues.run
+M.ternaryValues = ifvalues.idiom
 M.ifPredicates = ifpredicates.run
 M.lineFacts = linefacts.run
 M.assertionChains = assertionchains.adoption
