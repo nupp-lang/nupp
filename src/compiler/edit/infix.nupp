@@ -445,6 +445,7 @@ export function guardJoin(text: string): boolean
 end
 
 export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
+    guardpaths.typeName(c)
     local boolean = takeBooleanGuard(c)
     if boolean then
         return {left = boolean, right = boolean, op = "boolean", operatorAt = boolean.at}, nil, nil
