@@ -230,6 +230,26 @@ end
 
 -- An operation on f32 values or one that gives an f32, or why it has
 -- no native form yet.
+-- A signed word held to an i32 or a u32: a value past either end of
+-- the type gives that end.
+local function narrowed(st: State, t: integer, x: integer): integer
+    local fill = apply(st, "~>>", x, constant(st, 63))
+    -- Zero when the value fits.
+    local rest: integer
+    local limit: integer
+    if t == lane.I32 then
+        rest = apply(st, "~", apply(st, "~>>", x, constant(st, 31)), fill)
+        limit = apply(st, "~", constant(st, 2147483647), fill)
+    else
+        rest = apply(st, ">>", x, constant(st, 32))
+        limit = apply(st, "&", constant(st, 0xffffffff), apply(st, "~", fill, constant(st, -1)))
+    end
+    local past = negative(st, apply(st, "|", rest, apply(st, "w-", constant(st, 0), rest)))
+    local kept = apply(st, "&", x, apply(st, "w-", past, constant(st, 1)))
+
+    return apply(st, "|", kept, apply(st, "&", mask(st, past), limit))
+end
+
 local function float(st: State, i: integer, x: integer, y: integer): (integer?, string?)
     local k = st.k
     local op = k.operations[i]
@@ -244,7 +264,10 @@ local function float(st: State, i: integer, x: integer, y: integer): (integer?, 
         -- signed word the conversion reads.
         return from == lane.F32 and x or apply(st, "f32", x, x), nil
     elseif kind == lane.CONVERT or kind == lane.WRAPCONVERT or kind == lane.SATURATE then
-        return nil, "a conversion from f32 to an integer has no native form in a kernel yet"
+        -- The lane evaluator refuses a NaN or a value outside the type
+        -- unless the conversion saturates, so saturating is every
+        -- conversion it answers.
+        return narrowed(st, t, apply(st, "i64", x, x)), nil
     elseif kind == lane.ADD then
         return apply(st, "f+", x, y), nil
     elseif kind == lane.SUB then

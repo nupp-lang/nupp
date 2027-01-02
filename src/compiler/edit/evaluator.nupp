@@ -84,6 +84,20 @@ local function stagedInputs(g: Graph, values: {integer}, at: integer, arity: int
     return third, fourth
 end
 
+-- The signed word an f32 truncates to: 0 for a NaN, and the nearest
+-- end of a word for a value past it.
+local function truncated(x: number): integer
+    if x ~= x then
+        return 0
+    elseif x >= 9223372036854775808.0 then
+        return math.maxinteger
+    elseif x < -9223372036854775808.0 then
+        return math.mininteger
+    end
+
+    return assert(math.tointeger(x >= 0 and math.floor(x) or -math.floor(-x)))
+end
+
 local function interpret(
     g: Graph,
     x: integer,
@@ -303,6 +317,7 @@ local function interpret(
                     case "peek8" -> peek(a + c, 1)
                     case "poke32" -> poke(a, 4, c)
                     case "poke8" -> poke(a, 1, c)
+                    case "i64" -> truncated(floatbits.decode(a))
                     else -> error("invalid bit operation")
                 end
             elseif k >= arithmetic.ADD and k <= arithmetic.MUL then

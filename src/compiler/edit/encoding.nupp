@@ -263,6 +263,26 @@ local function divide(arm: boolean, remainder: boolean, left: integer, right: in
     ) .. finish .. byte(0x58, 0x5a) .. moveRegister(false, 7, dst)
 end
 
+-- The x86_64 form of FTOI. CVTTSS2SI gives the least word for a NaN and
+-- for a value past either end, so the flags of a comparison with 2^63
+-- pick the result: the greatest word unless the value is below 2^63,
+-- and 0 when the pair is unordered. rdi is scratch, and no move or
+-- conversion here changes the flags.
+local function truncate(left: integer, dst: integer): string
+    local high = dst >= 8
+    -- REX.W, with the destination as the register field of a CMOV from rdi.
+    local chosen = byte(high and 0x4c or 0x48, 0x0f)
+    local field = 0xc7 | (dst & 7) << 3
+    local limit = byte(0xbf, 0x00, 0x00, 0x00, 0x5f, 0x66, 0x0f, 0x6e, 0xcf)
+    local value = byte(0x66) .. (left >= 8 and byte(0x41) or "") .. byte(0x0f, 0x6e, 0xc0 | left & 7)
+    local converted = byte(0x0f, 0x2e, 0xc1, 0xf3, 0x48, 0x0f, 0x2c, 0xf8)
+    local most = byte(high and 0x49 or 0x48, 0xb8 | dst & 7, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f)
+    local below = chosen .. byte(0x42, field)
+    local unordered = byte(0xbf, 0x00, 0x00, 0x00, 0x00) .. chosen .. byte(0x4a, field)
+
+    return limit .. value .. converted .. most .. below .. unordered
+end
+
 -- f32 operations on the bits in two words. v0 and v1, or xmm0 and xmm1,
 -- are scratch: no value lives in a float register between instructions.
 -- Writing the 32-bit result clears the upper half of the destination.
@@ -271,6 +291,9 @@ local function float(arm: boolean, k: integer, left: integer, right: integer, ds
         local out = word(0x1e260000 | dst)
         if k == bitwise.ITOF then
             return word(0x9e220000 | (left << 5)) .. out
+        elseif k == bitwise.FTOI then
+            -- FCVTZS gives 0 for a NaN and the nearest end of a word.
+            return word(0x1e270000 | (left << 5)) .. word(0x9e380000 | dst)
         end
         local load = word(0x1e270000 | (left << 5)) .. word(0x1e270001 | (right << 5))
         if k >= bitwise.FLT then
@@ -293,6 +316,9 @@ local function float(arm: boolean, k: integer, left: integer, right: integer, ds
     local out = wide(dst, 0x7e, 0)
     if k == bitwise.ITOF then
         return byte(0xf3, left >= 8 and 0x49 or 0x48, 0x0f, 0x2a, 0xc0 | left & 7) .. out
+    end
+    if k == bitwise.FTOI then
+        return truncate(left, dst)
     end
     local load = wide(left, 0x6e, 0) .. wide(right, 0x6e, 1)
     if k >= bitwise.FLT then
