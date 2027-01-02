@@ -2,7 +2,7 @@
 -- (nupp.build.declarations.builders), and the walk that calls them
 -- (nupp.core.optimize.construct): one builder call for each instruction.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 -- The compiler's own modules are internal to the `nupp` namespace, so the
 -- suite reaches them by name when it runs.

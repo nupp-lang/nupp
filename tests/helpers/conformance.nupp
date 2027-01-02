@@ -20,7 +20,7 @@ Programs are compiled and run by the compiler the running core carries,
 reached by name so that checking a suite does not check the compiler.
 ]]
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 --- What a case may say beside its body.
 export type Options = {

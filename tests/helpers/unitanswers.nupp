@@ -9,7 +9,7 @@ distinct answer of its runs: a line `runs KEY,KEY`, or `long KEY,KEY` for
 runs that ended only within the longer budget, and the lines of the answer,
 or the one line `unended` for runs that reach no end.
 ]]
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local bytes: any = loader("bytes")

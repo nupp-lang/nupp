@@ -6,9 +6,9 @@
 -- instruction does.
 import tests.helpers.conformance
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
-local legacy: any = byname.load("nupp.tools.test.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 
 local type Code = {{any}}
 

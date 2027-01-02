@@ -1,5 +1,5 @@
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 -- `nupp build` and `nupp run` over multi-file projects, driven through the

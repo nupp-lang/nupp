@@ -3,7 +3,7 @@
 -- package.loaded holds the standard libraries, so require("coroutine") as
 -- a value is the coroutine table; and a read count with a fraction reads
 -- its whole part. Each check is a bit of the score.
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local score = 0
 local bit = 1

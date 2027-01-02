@@ -2,7 +2,7 @@ import io.http
 import bytes.span
 
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local byteapi = byname.load("bytes")
 

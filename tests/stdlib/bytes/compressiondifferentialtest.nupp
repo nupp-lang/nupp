@@ -4,7 +4,7 @@
 -- contract, and the facade bound to each provider, at partial input and
 -- output chunk sizes. Every subject and every chunking must reach the same
 -- outcome: the same bytes, or the same class of failure.
-import nupp.tools.test.byname
+import tests.helpers.byname
 local loader: any = byname.load
 local byteapi: any = loader("bytes")
 local contract: any = loader("nupp.compression.contracts")

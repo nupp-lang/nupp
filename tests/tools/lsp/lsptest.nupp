@@ -1,6 +1,6 @@
 -- Exercises framed JSON-RPC against LSP sessions and the stdio server.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.

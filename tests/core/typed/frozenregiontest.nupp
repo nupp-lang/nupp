@@ -2,7 +2,7 @@
 -- back with its identity and values, equal graphs written as equal bytes, what
 -- no region can hold, and a region that is not one refused.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.

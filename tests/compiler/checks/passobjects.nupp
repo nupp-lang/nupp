@@ -15,7 +15,7 @@ for each way a graph may leave its frame to others.
 ]]
 import tests.compiler.checks.passgraphs
 import tests.compiler.checks.passgraphs.{Graph, Random}
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local cleanup: any = loader("nupp.core.optimize.cleanup")

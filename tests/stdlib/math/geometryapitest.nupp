@@ -4,7 +4,7 @@
 -- reads back their layouts, and runs the worked examples of its conventions
 -- and exceptional inputs against their expected results.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local contractproject: any = loader("tests.helpers.contractproject")

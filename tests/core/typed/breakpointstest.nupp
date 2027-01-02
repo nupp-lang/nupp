@@ -5,7 +5,7 @@
 import tests.helpers.typedchunks
 
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local writer: any = loader("nupp.compiler.vm.coreartifact")

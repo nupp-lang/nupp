@@ -1,5 +1,5 @@
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 -- S0: the suspension effect, transported across a module boundary.

@@ -3,7 +3,7 @@
 -- every reference kind keeps exactly what the live ones reach, by the walk
 -- each kind's storage class gives it.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.

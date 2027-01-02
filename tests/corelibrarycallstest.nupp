@@ -3,9 +3,9 @@
 -- their canonical library call with the operation as its selector; a changed
 -- arity, an unknown name, an untrusted module or a same-named ordinary value
 -- acquires no such authority.
-import nupp.tools.test.byname
+import tests.helpers.byname
 local loader: any = byname.load
-local legacy: any = byname.load("nupp.tools.test.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("nupp.compiler.check")
 local environment: any = loader("nupp.compiler.project.env")

@@ -3,7 +3,7 @@ What `nupp.compiler.vm.provednumbers` answers, worked out the plain way: every b
 facts are copied along each of its edges, round after round, until nothing changes.
 `provednumberstest` compares the two on random graphs.
 ]]
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 -- The compiler's own module, which a program outside it cannot name.
 local loader: any = byname.load

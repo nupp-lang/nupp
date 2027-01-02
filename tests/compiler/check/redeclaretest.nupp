@@ -1,7 +1,7 @@
 import tests.helpers.places
 
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 -- One scope declares a name once: a second `local` of it in the same block, or one
 -- in a function's body that repeats a parameter, is refused.

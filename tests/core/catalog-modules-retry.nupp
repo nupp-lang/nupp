@@ -1,6 +1,6 @@
 -- A module whose body raised is not loaded, as Lua 5.5 leaves it: the next
 -- require runs its body again, and only a body that finished is kept.
-import nupp.tools.test.byname
+import tests.helpers.byname
 const tally = byname.load("nupp.core.catalogmodulestally")
 
 local score = 0

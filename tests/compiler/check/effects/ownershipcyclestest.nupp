@@ -1,7 +1,7 @@
 -- Which stores could make separately owned objects own each other, and which of those
 -- no bounded owner fits (nupp.compiler.ownershipcycles).
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local functionfacts: any = loader("tests.helpers.functionfacts")

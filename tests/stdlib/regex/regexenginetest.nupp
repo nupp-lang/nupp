@@ -4,7 +4,7 @@
 -- program run alone at every position. Both must report the same matches with
 -- the same groups.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local regex: any = loader("regex")

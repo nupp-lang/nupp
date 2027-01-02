@@ -7,7 +7,7 @@
 -- `package.loaded` entries other suites in the same worker are holding, and a
 -- second copy of a provider is its own source of confusion.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local NUPP: string = loader("tests.helpers.nuppcommand").command

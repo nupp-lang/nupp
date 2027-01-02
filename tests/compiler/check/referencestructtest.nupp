@@ -1,7 +1,7 @@
 -- A struct that holds references, as an edition 2 value: a copy has fields of its own,
 -- and shares the objects they refer to (nupp.compiler.check.referencestructs).
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it by name.
 local loader: any = byname.load

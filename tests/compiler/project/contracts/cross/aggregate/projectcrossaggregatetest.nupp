@@ -2,7 +2,7 @@
 -- reports every one, so the refusal of each is reported per platform and the
 -- aggregate fails without writing an output for any of them.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.projectfixture")

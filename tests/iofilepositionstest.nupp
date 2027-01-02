@@ -6,10 +6,10 @@
 -- The calls live in tests/helpers/iofilecalls.nupp, a chunk that asks for no
 -- call names itself. Below them, the same errors from a process's file methods
 -- (io.internal.fileformat), and the paths `open` takes.
-import nupp.tools.test.byname
+import tests.helpers.byname
 local loader: any = byname.load
 
-local legacy: any = byname.load("nupp.tools.test.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local calls = loader("tests.helpers.iofilecalls")
 local file = loader("io.internal.fileformat")
 local namespace = loader("nupp.runtime.standardio")

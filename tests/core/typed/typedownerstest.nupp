@@ -4,7 +4,7 @@
 -- number such an instruction leaves tagged is unboxed only once the check has passed.
 import tests.helpers.typedchunks
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.

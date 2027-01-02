@@ -1062,10 +1062,19 @@ export function install(c: Checker): ExprHandlers
                 and syntaxfields.NameExpr.token(c.view, callee)
                 or nil
             local ownModule = c.result.moduleName
+            -- The text the chunk compiler writes ahead of a module loaded from its
+            -- source finds that module's environment with a require of a joined name.
+            local joined: any = argExprs[1]
+            local opening = joined ~= nil
+                and joined.kind == "binop"
+                and joined.lhs ~= nil
+                and joined.lhs.kind == "string"
+                and joined.lhs.token.text == "\"nupp.runtime.\""
             local ownIndex = ownModule and c.env.ensureProjectIndex and c.env.ensureProjectIndex(c.env) or nil
             if writtenCallee
                 and not writtenCallee.missing
                 and not (node as any).inserted
+                and not opening
                 and ownIndex
                 and ownIndex.declaredModules
                 and ownIndex.declaredModules[ownModule]

@@ -1,8 +1,8 @@
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
-local legacy: any = byname.load("nupp.tools.test.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local query: any = loader("nupp.compiler.project.query")
 local stable: any = loader("nupp.compiler.stable")
 local incremental: any = loader("nupp.compiler.project.incremental")

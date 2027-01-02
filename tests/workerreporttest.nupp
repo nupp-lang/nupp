@@ -1,7 +1,7 @@
 -- Process report transport controls through the ordinary installed CLI.
 -- Fixtures poison a local runner so every process must use the carried source.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local M = {}

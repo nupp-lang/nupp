@@ -2,7 +2,7 @@
 -- and its negative fixtures are refused. A table of programs per case runs in
 -- this process on one project environment; the few whose answer needs a
 -- process of their own say so where they run.
-import nupp.tools.test.byname
+import tests.helpers.byname
 local loader: any = byname.load
 local contract: any = loader("tests.helpers.serdecontract")
 local call = contract.call

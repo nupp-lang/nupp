@@ -2,7 +2,7 @@
 -- refusals, and the tables it writes from the repository's own families.
 import compiler.filepath
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 -- The generator is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.

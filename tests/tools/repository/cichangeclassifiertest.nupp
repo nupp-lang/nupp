@@ -6,7 +6,7 @@
 -- They also hold the four files that describe CI to one account of it: the
 -- classifier, `.github/ci-coverage.json`, the workflow, and `tests/groups.nupp`.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.

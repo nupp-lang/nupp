@@ -2,7 +2,7 @@
 -- mistake was written, and which file names a package root.
 import compiler.filepath
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local fs: any = loader("nupp.compiler.fs")

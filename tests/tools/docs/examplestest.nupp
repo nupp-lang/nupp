@@ -19,7 +19,7 @@
 -- ```nupp:fragment
 -- ```nupp:refused
 import compiler.filepath
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local places: any = loader("tests.helpers.places")

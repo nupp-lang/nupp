@@ -5,7 +5,7 @@ as one that says so in blocks of its own.
 ]]
 import tests.helpers.typedir
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local checker: any = loader("nupp.core.ir.verify")

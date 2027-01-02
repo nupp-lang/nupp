@@ -15,7 +15,7 @@ the launcher itself. A suite whose subject is the launcher uses `path`.
 Named in pieces: this builds a command line and starts nothing, and the
 process start lint reads a spelled-out name as a start.
 ]]
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local process: any = loader("nupp.compiler." .. "process")

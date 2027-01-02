@@ -4,10 +4,10 @@
 -- import instead, and its fix does the spelling. Every case here checks a source,
 -- applies the fix the lint attached, and checks the result again: a fix that leaves
 -- the lint reporting, or that changes what the program means, is the failure.
-import nupp.tools.test.byname
+import tests.helpers.byname
 local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
-local legacy: any = byname.load("nupp.tools.test.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local fmt: any = loader("nupp.tools.fmt")
 local envMod: any = loader("nupp.compiler.project.env")
 local parser: any = loader("nupp.compiler.syntax.parser")

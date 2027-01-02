@@ -5,7 +5,7 @@
 -- score.
 import nupp.runtime.reactor
 import nupp.runtime.files
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 const tasks = byname.load("coroutine")
 const race: function(takes bodies: {function(): any}): (any, integer?) = tasks.race

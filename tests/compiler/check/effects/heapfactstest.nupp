@@ -1,6 +1,6 @@
 -- Which functions can allocate on the collected heap, as their callers and
 -- importers read it (nupp.compiler.heapfacts).
-import nupp.tools.test.byname
+import tests.helpers.byname
 local M = {}
 
 local loader: any = byname.load

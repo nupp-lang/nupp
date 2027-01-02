@@ -14,7 +14,7 @@ import nupp.compiler.syntax.productions
 import nupp.compiler.syntax.productions.generate
 import nupp.compiler.syntax.syntaxview
 import nupp.compiler.syntax.syntaxfields
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local test = byname.load("assert")
 

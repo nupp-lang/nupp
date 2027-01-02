@@ -8,7 +8,7 @@
 --
 -- NUPP_CORE_BRIDGE selects a prebuilt bridge; otherwise scripts/core-bridge
 -- builds one.
-import nupp.tools.test.byname
+import tests.helpers.byname
 local loader: any = byname.load
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io

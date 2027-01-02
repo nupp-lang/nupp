@@ -9,10 +9,10 @@
 -- normalised, and a path that is *sliced* keeps the spelling the caller wrote.
 -- Asking for a path's parent asks about that path, not about a tidier one.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
-local legacy: any = byname.load("nupp.tools.test.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local native: any = loader("nupp.compiler.native")
 local stdlib: any = loader("nupp.compiler.stdlib")
 local pathtext: any = loader("nupp.io.path.pathtext")

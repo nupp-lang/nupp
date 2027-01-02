@@ -1,5 +1,5 @@
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 -- Two modules of one last name cannot both be imported by name, so one is written

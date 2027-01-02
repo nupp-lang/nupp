@@ -5,7 +5,7 @@
 -- name, loaded once and cached as a static require of it is. Each answer
 -- that holds is a bit.
 import nupp.core.catalogmodulesgeometry
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.core.catalogmodulesgeometry"
 

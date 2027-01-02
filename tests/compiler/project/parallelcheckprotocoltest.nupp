@@ -1,5 +1,5 @@
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local protocol: any = loader("nupp.tools.build.parallelcheckprotocol")

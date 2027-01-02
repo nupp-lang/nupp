@@ -1,7 +1,7 @@
 -- A built binary freezes a buffer into engine storage and feeds readers from
 -- it. Building and running the binary is the subject, so both are processes.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.bundlefixture")

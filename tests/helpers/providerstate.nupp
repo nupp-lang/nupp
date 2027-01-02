@@ -7,10 +7,10 @@ holds its own provider state. The module's Nupp source is compiled as a module
 instance chunk (nupp.runtime.luaload.instance), whose requires call that
 `require`.
 ]]
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
-local legacy: any = loader("nupp.tools.test.legacymetatables")
+local legacy: any = loader("tests.helpers.legacymetatables")
 local instanceLoader: any = loader("nupp.runtime.luaload").instanceLoader
 
 -- The checkout this helper lives in, whose src/ holds the modules' sources.

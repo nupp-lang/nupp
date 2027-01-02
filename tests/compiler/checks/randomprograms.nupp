@@ -26,7 +26,7 @@
 import tests.compiler.checks.budget
 import tests.compiler.checks.random.numbers
 import tests.compiler.checks.random.programs
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local corechunk: any = loader("nupp.compiler.vm.corechunk")

@@ -1,4 +1,4 @@
-import nupp.tools.test.byname
+import tests.helpers.byname
 local loader: any = byname.load
 local providers: any = loader("nupp.compiler.comptime.materialize.providers")
 local derive: any = loader("nupp.compiler.comptime.materialize.derive")

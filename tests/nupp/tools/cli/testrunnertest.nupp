@@ -2,7 +2,7 @@
 -- (nupp.tools.cli.testrunner), built from a compiler root that needs quoting,
 -- and the argument table it forwards.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 -- Untyped, so loading the suite does not check the whole runner again.
 local loader: any = byname.load

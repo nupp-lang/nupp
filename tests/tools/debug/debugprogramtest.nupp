@@ -2,7 +2,7 @@
 -- is tested is what one that dies leaves behind, and how it is started and stopped.
 import compiler.filepath
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local fs: any = loader("nupp.compiler.fs")

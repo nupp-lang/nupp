@@ -7,7 +7,7 @@
 -- (shippedhandlers.nupp) up to value numbering; and its generated C leaves the
 -- frame window, the context, the calls it makes, its result and its dispatch
 -- as the shipped handler's C did, on the same frames.
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 

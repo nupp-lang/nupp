@@ -2,7 +2,7 @@
 -- VM answers them: a static and a value-form require of it fail under pcall,
 -- so the probe takes its fallback and never reaches the foreign calls behind
 -- it. Each check is a bit of the score.
-import nupp.tools.test.byname
+import tests.helpers.byname
 local score = 0
 local bit = 1
 

@@ -1,5 +1,5 @@
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local byteapi = byname.load("bytes")
 local M = {}

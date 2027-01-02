@@ -1,10 +1,10 @@
 -- Interface defaults and record methods that read the running program's
 -- globals reclaim their closure temporaries.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
-local legacy: any = byname.load("nupp.tools.test.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("tests.helpers.fragment")
 local environment: any = loader("nupp.compiler.project.env")

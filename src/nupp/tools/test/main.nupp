@@ -9,7 +9,6 @@ import io.cli
 import serde.json
 import nupp.tools.test.runner
 import nupp.tools.test.shell
-import nupp.tools.test.byname
 import nupp.tools.test.legacymetatables
 import nupp.internal.loading
 const _LOADS_BY_NAME = "@requires-dynamically assert, utf8, coroutine"
@@ -45,7 +44,6 @@ const _CARRIED: {
     os.info,
     loading.image("utf8"),
     byteapi.compress,
-    byname.load,
     legacymetatables.get,
     byteapi.Buffer,
     json,

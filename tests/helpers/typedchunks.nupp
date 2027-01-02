@@ -7,7 +7,7 @@ their chunks hold.
 
 -- The compiler is internal to the `nupp` namespace, so it is reached by name.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local corechunk: any = loader("nupp.compiler.vm.corechunk")

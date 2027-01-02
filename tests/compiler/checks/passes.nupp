@@ -40,7 +40,7 @@ import tests.compiler.checks.passsums
 import tests.compiler.checks.passways
 import tests.compiler.checks.passnative.{Call}
 import tests.compiler.checks.passgraphs.{Graph, Outcome}
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local allocationcheck: any = loader("nupp.compiler.backend.allocationcheck")

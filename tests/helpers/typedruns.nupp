@@ -6,7 +6,7 @@ with captures, methods and waits. Each takes two integers and gives one, or fail
 The interpreter runs them in the suite irprogramstest, and native code in
 tests/core/units/typed.nupp, both held to `CASES`.
 ]]
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local corelibrary: any = loader("nupp.compiler.vm.corelibrary")

@@ -1,6 +1,6 @@
-import nupp.tools.test.byname
+import tests.helpers.byname
 local loader: any = byname.load
-local legacy: any = loader("nupp.tools.test.legacymetatables")
+local legacy: any = loader("tests.helpers.legacymetatables")
 local program: any = loader("nupp.compiler.vm.programgraph")
 local checked: any = {}
 local M: any = legacy.set({}, {__index = program})

@@ -2,7 +2,7 @@
 -- messages and values, a shadowed `assert` stays a call, and a passing
 -- statement assertion reaches its failure call only past a branch.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")

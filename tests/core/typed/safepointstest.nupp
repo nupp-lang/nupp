@@ -2,7 +2,7 @@
 -- on graphs small enough to read: the slot of each reference live across a call that
 -- may collect, and a graph refused where one is in none.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 -- The compiler's own modules are internal to the `nupp` namespace, so the
 -- suite reaches them by name when it runs.

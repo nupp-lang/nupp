@@ -3,13 +3,13 @@ Loading a module by name in a test.
 
 A suite that replaces a module, or loads one only for some cases, takes it by name as it
 runs rather than by an `import`. What it names may be a file of the project or a module
-of the running compiler. The test runner carries this module, so a suite reaches the
-program's loader through it and never writes a load of its own.
+of the running compiler. The test runner hands suites the program's loader
+(nupp.tools.test.suiteload), and this is the one place a test reads it.
 ]]
-import nupp.internal.loading
+import assert
 
 --- Module `name`, loaded now if it has not been. Raises when no such module is found,
 --- or the module raises.
 export function load(name: string): any
-    return loading.program(name)
+    return (assert.suite as any).load(name)
 end

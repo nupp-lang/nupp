@@ -4,7 +4,7 @@
 -- remain the one selected provider for the whole native closure. Building and
 -- running the binary is the subject, so both are processes.
 import assert
-import nupp.tools.test.byname
+import tests.helpers.byname
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.bundlefixture")

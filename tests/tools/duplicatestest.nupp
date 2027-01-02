@@ -1,4 +1,4 @@
-import nupp.tools.test.byname
+import tests.helpers.byname
 local loader: any = byname.load
 local duplicates: any = loader("nupp.tools.duplicates")
 local M = {}
