@@ -1299,6 +1299,56 @@ undo. The [selector cases](../../../../tests/compiler/ir/machinekindcases.nupp)
 compare all 11 classifications with the seed on every input from
 −1 through 130.
 
+### Testing membership in a small set of integers
+
+The register classifier asks whether one opcode equals any of 34
+constants between 79 and 129. The BDD can share their exits, but each
+equality is a distinct predicate. Those predicates cannot all be true
+at once. The [selector](../../../../src/compiler/edit/selection.nupp)
+can exploit that fact with a single word.
+
+The [recognizer](../../../../src/compiler/edit/membership.nupp) walks
+the false edges of an equality chain. Every comparison must use the
+same parameter, every hit must return one and the final miss must
+return zero. Reject calls, optional result tags and other outcomes.
+The walk visits each test at most once and uses constant space.
+
+For a set with minimum `low`, set bit `value - low` for each constant.
+When an earlier minimum changes, shift the mask to match. The first
+implementation requires at least four tests, a minimum in 0 through
+127 and a span of at most 63. The minimum fits a signed byte in an x64
+addressing mode.
+
+The [machine code](../../../../src/compiler/edit/membershipcode.nupp)
+subtracts `low` from the input with wrapping machine arithmetic. An
+unsigned difference below 64 selects the corresponding bit. Every
+other difference gives zero, including an input below the minimum.
+This range check matters because variable shifts can ignore the high
+bits of the shift count. The compiler uses this sequence only when
+it saves bytes over the shorter of the two branch layouts.
+
+A MacBook Pro probe compiled the
+[register classifier](../../../../src/compiler/edit/machinekinds.nupp)
+as a closed function and compared its bytes with the equivalent chain
+of constant equalities in Apple Clang 21 at `-O2`.
+
+| Target | Branches | Mask | Clang | Branches ns | Mask ns | Clang ns |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | 288 B | 40 B | 44 B | 6.27 | 1.24 | 1.37 |
+| x64 under Rosetta | 276 B | 30 B | 47 B | 7.10 | 2.59 | 4.10 |
+
+Times are median nanoseconds per indirect call in one process per
+target. Each sample visited −1 through 130 in order 500 times. After
+three warmups, 12 samples rotated the three implementations. This
+measures a predictable sequence on one machine. It says little about
+opcode frequencies in a real compile or performance on an x64 CPU.
+
+Across the classifier module and its dependencies, the same 19 bodies
+went from 2,364 to 1,748 bytes on ARM64 and from 1,718 to 1,182 on x64.
+The [tests](../../../../tests/compiler/ir/membershipcases.nupp) cover
+all four argument positions, changes in the minimum, bit 63, repeated
+values and decisions that must keep their branches.
+
 ### Borrowed string input
 
 The [arithmetic classifier](../../../../src/compiler/edit/arithmetic.nupp)
