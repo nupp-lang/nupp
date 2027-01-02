@@ -304,6 +304,60 @@ local function cases(): {Case}
             }
         end
     end
+    -- An f32 to an integer: the fraction dropped, 0 for a NaN, and the
+    -- nearest end of the type for a value past it.
+    local edges: {
+        number
+    } = {
+        nan,
+        math.huge,
+        -math.huge,
+        0.0,
+        -0.0,
+        0.75,
+        -0.75,
+        1.5,
+        -1.5,
+        16777216.0,
+        -16777215.0,
+        2147483520.0,
+        2147483648.0,
+        -2147483648.0,
+        -2147483904.0,
+        4294967040.0,
+        4294967296.0,
+        1e10,
+        -1e10,
+        9223371487098961920.0,
+        9223372036854775808.0,
+        -9223372036854775808.0,
+        -9223373136366403584.0,
+        3e38,
+        -3e38
+    }
+    for i, x in ipairs(edges) do
+        edges[i] = math.f32.narrow(x)
+    end
+    for i = 1, 270 do
+        edges[#edges + 1] = math.f32.narrow(light[i] * (i % 3 == 0 and 65536.0 or 1.0))
+    end
+    local sevens = filled(#edges, function(_: integer): integer
+        return 7
+    end)
+    list[
+        #list + 1
+    ] = {
+        text = kernelnativecases.TRUNCATE,
+        data = {integers = {table.clone(sevens)}, floats = {[2] = edges}, scalars = {}, reals = {}}
+    }
+    for _, gain in ipairs({1.0, -1.0, 0.5, 3e38, nan}) do
+        list[
+            #list + 1
+        ] = {
+            text = kernelnativecases.COUNTS,
+            data = {integers = {table.clone(sevens)}, floats = {[2] = edges}, scalars = {}, reals = {[3] = gain}}
+        }
+    end
     -- Spans of f32x3 at a stride of 16 bytes, a matrix and a vector
     -- argument as one word a lane, a vector compare and a select.
     local points: {number}, weights: {number}, out: {number} = {}, {}, {}
