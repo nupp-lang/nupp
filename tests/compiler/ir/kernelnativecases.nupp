@@ -5,6 +5,7 @@ import compiler.edit.allocation
 import compiler.edit.control
 import compiler.edit.encoding
 import compiler.edit.evaluator
+import compiler.edit.floatbits
 import compiler.edit.kernelnative
 import compiler.edit.kernelsource
 import compiler.edit.locationcheck
@@ -43,6 +44,19 @@ local function get(cells: {[integer]: integer}, address: integer, size: integer)
     return value
 end
 
+-- The words of a span as its memory holds them: an f32 as its bits.
+local function elements(p: lane.Parameter, data: evaluate.Data, position: integer): {integer}
+    if p.type ~= lane.F32 then
+        return assert(data.integers[position])
+    end
+    local list: {integer} = {}
+    for i, x in ipairs(assert(data.floats[position])) do
+        list[i] = floatbits.encode(x)
+    end
+
+    return list
+end
+
 -- Lays the spans and the argument block out as the native entry takes
 -- them, and gives the memory and each span's address.
 local function layout(k: lane.Lane, data: evaluate.Data): ({[integer]: integer}, {[integer]: integer})
@@ -52,7 +66,7 @@ local function layout(k: lane.Lane, data: evaluate.Data): ({[integer]: integer},
     local free: integer = 0x10000
     for position, p in ipairs(k.parameters) do
         if p.span then
-            local list = assert(data.integers[position])
+            local list = elements(p, data, position)
             local size = p.type == lane.BOOL and 1 or 4
             addresses[position] = free
             for i, n in ipairs(list) do
@@ -67,7 +81,9 @@ local function layout(k: lane.Lane, data: evaluate.Data): ({[integer]: integer},
     end
     for position, p in ipairs(k.parameters) do
         if not p.span then
-            put(cells, BLOCK + word * 8, 8, assert(data.scalars[position]))
+            local scalar = p.type == lane.F32 and floatbits.encode(assert(data.reals[position]))
+                or data.scalars[position]
+            put(cells, BLOCK + word * 8, 8, assert(scalar))
             word += 1
         end
     end
@@ -76,9 +92,12 @@ local function layout(k: lane.Lane, data: evaluate.Data): ({[integer]: integer},
 end
 
 local function copy(data: evaluate.Data): evaluate.Data
-    local result: evaluate.Data = {integers = {}, floats = {}, scalars = data.scalars, reals = {}}
+    local result: evaluate.Data = {integers = {}, floats = {}, scalars = data.scalars, reals = data.reals}
     for position, list in pairs(data.integers) do
         result.integers[position] = table.clone(list)
+    end
+    for position, list in pairs(data.floats) do
+        result.floats[position] = table.clone(list)
     end
 
     return result
@@ -98,11 +117,12 @@ local function agrees(text: string, data: evaluate.Data): integer
     for position, p in ipairs(k.parameters) do
         if p.span then
             local size = p.type == lane.BOOL and 1 or 4
-            for i, want in ipairs(assert(twin.integers[position])) do
+            local before = elements(p, data, position)
+            for i, want in ipairs(elements(p, twin, position)) do
                 local got = get(cells, assert(addresses[position]) + (i - 1) * size, size)
                 local expected = p.type == lane.BOOL and want or want & 0xffffffff
                 if not p.writable then
-                    expected = assert(data.integers[position])[i] & (size == 1 and 0xff or 0xffffffff)
+                    expected = before[i] & (size == 1 and 0xff or 0xffffffff)
                 end
                 assert(
                     got == expected,
@@ -207,6 +227,76 @@ end
     agrees(text, {integers = {table.clone(blank), values, amounts}, floats = {}, scalars = {}, reals = {}})
 end
 
+-- f32 arithmetic, each comparison, a negation, a conversion from each
+-- integer and a select, with a scalar of each kind.
+const TONE = [[
+@gpu
+export function tone(exclusive out: Span<f32>, light: Span<f32>, marks: Span<i32>, gain: f32, steps: u32): nil
+    assert(#light == #out)
+    assert(#marks == #out)
+    for i in range(#out) do
+        local x = light[i] * gain + 0.5
+        if x > 1 then
+            x = 1.0 - f32(marks[i])
+        elseif x < 0.0 then
+            x = -x / 2
+        elseif x == 0.5 then
+            x = f32(steps) * 0.25
+        else
+            x = x * x - f32(i)
+        end
+        if x ~= light[i] and x <= gain then
+            x = x + light[i] / gain
+        end
+        out[i] = x
+    end
+end
+]]
+
+const TRUNCATE = [[
+@gpu
+export function truncate(exclusive out: Span<i32>, light: Span<f32>): nil
+    assert(#light == #out)
+    for i in range(#out) do
+        out[i] = math.i32.saturate(light[i])
+    end
+end
+]]
+
+export function floatBodies(): nil
+    local count: integer = 270
+    local nan = 0.0 / 0.0
+    local light: {number} = {}
+    local out: {number} = {}
+    for i = 1, count do
+        local n = i * 2654435761 & 0xffff
+        light[i] = i % 31 == 0 and nan
+            or i % 29 == 0 and math.huge
+            or i % 23 == 0 and -math.huge
+            or i % 19 == 0 and 0.0
+            or i % 17 == 0 and -0.0
+            or i % 13 == 0 and 1e-40
+            or (n - 32768) / (i % 7 == 0 and 3.0 or 1024.0)
+        out[i] = 7.0
+    end
+    local marks = filled(count, function(i: integer): integer
+        return i % 11 == 0 and -2147483648 or i % 5 == 0 and 2147483647 or i - 100
+    end)
+    for _, gain in ipairs({1.5, -0.25, 0.0, 3e38, nan}) do
+        for _, steps in ipairs({0, 7, 4294967295}) do
+            assert.eq(
+                agrees(TONE, {
+                    integers = {[3] = marks},
+                    floats = {table.clone(out), light},
+                    scalars = {[5] = steps},
+                    reals = {[4] = gain}
+                }),
+                3 * count
+            )
+        end
+    end
+end
+
 export function booleanSpans(): nil
     local count: integer = 131
     local seen = filled(count, function(i: integer): integer
@@ -253,14 +343,31 @@ export function entryChecks(): nil
     local value, site = evaluator.evaluate(g, BLOCK, 0, noLeaf)
     assert(value == 0 and site == 0)
 
-    local none, problem = kernelnative.lower(kernelsource.parseAll(gpusourcecases.SHADE)[1].lane)
-    assert(none == nil)
-    assert.eq(problem, "an f32 or a vector has no native form in a kernel yet")
+    -- What has no native form yet says which part it is.
+    for _, case in ipairs({
+        {gpusourcecases.SHADE, "math.sqrt has no native form in a kernel yet"},
+        {gpusourcecases.ORBIT, "a vector has no native form in a kernel yet"},
+        {gpusourcecases.STEP, "a vector has no native form in a kernel yet"},
+        {TRUNCATE, "a conversion from f32 to an integer has no native form in a kernel yet"}
+    }) do
+        local none, problem = kernelnative.lower(kernelsource.parseAll(case[1])[1].lane)
+        assert(none == nil)
+        assert.eq(problem, case[2])
+    end
+    local helper, why = kernelnative.lower(kernelsource.parseAll(gpusourcecases.LATEST)[1].lane)
+    assert(helper == nil)
+    assert.eq(why, "only a compute kernel runs as a loop")
 end
 
 -- Both targets take each graph. Nothing here runs the machine code.
 export function encoded(): nil
-    for _, text in ipairs({gpusourcecases.BRIGHTEN, gpusourcecases.ROOTS, gpusourcecases.MIX, gpusourcecases.MARK}) do
+    for _, text in ipairs({
+        gpusourcecases.BRIGHTEN,
+        gpusourcecases.ROOTS,
+        gpusourcecases.MIX,
+        gpusourcecases.MARK,
+        TONE
+    }) do
         local _, g = graph(text)
         for _, name in ipairs({"arm64", "x86_64"}) do
             local target: native.Target = name == "arm64" and "arm64" or "x86_64"

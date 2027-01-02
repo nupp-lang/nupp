@@ -11,7 +11,9 @@ import compiler.gpu.lanecheck
 import compiler.gpu.routines
 import compiler.gpu.spike.lexkernels
 import compiler.gpu.wgsl
+import compiler.gpu.evaluate
 import tests.compiler.ir.gpusourcecases
+import tests.helpers.gpulargecases
 
 local M = {}
 
@@ -331,6 +333,50 @@ function M.aScanKernelCarriesTheFunctionItApplies(): nil
     local plain = routines.new(4)
     routines.typed(plain, lane.I32)
     assert(not pcall(routines.scanWith, plain, 1, joined(gpusourcecases.LATEST), 0, true))
+end
+
+-- The plain loops a million-element device run is held to give what the
+-- evaluator gives at sizes it can run.
+function M.thePlainLoopsForLargeRunsAgreeWithTheEvaluator(): nil
+    for _, count in ipairs({0, 1, 257, 700}) do
+        local values = gpulargecases.sample(count, 1000, 7)
+        local flags = gpulargecases.sample(count, 2, 11)
+        local keys = gpulargecases.sample(count, 256, 13)
+        for _, inclusive in ipairs({true, false}) do
+            local plan = routines.new(count)
+            local contents: {[integer]: {integer}} = {[routines.buffer(plan)] = values}
+            local result = routines.scan(plan, 1, lane.WRAPADD, 0, inclusive)
+            routines.run(plan, contents)
+            same(contents[result] or {}, gpulargecases.sums(values, inclusive), "sums of " .. tostring(count))
+        end
+        local plan = routines.new(count)
+        local contents: {[integer]: {integer}} = {[routines.buffer(plan)] = values, [routines.buffer(plan)] = flags}
+        local out, counts = routines.compact(plan, 1, 2)
+        routines.run(plan, contents)
+        local want, total = gpulargecases.kept(values, flags)
+        same(contents[out] or {}, want, "kept of " .. tostring(count))
+        if count > 0 then
+            assert.eq(assert(contents[counts])[count], total)
+        end
+        local sorting = routines.new(count)
+        local held: {[integer]: {integer}} = {[routines.buffer(sorting)] = keys, [routines.buffer(sorting)] = values}
+        local sortedKeys, sortedValues = routines.sort(sorting, 1, 2, 8)
+        routines.run(sorting, held)
+        local wantKeys, wantValues = gpulargecases.ordered(keys, values, 8)
+        same(held[sortedKeys] or {}, wantKeys, "keys of " .. tostring(count))
+        same(held[sortedValues] or {}, wantValues, "values of " .. tostring(count))
+    end
+    local roots = kernelsource.parseAll(gpusourcecases.ROOTS)[1].lane
+    for _, hops in ipairs({0, 1, 20}) do
+        local list = gpulargecases.parents(500)
+        local out: {integer} = {}
+        for i = 1, 530 do
+            out[i] = 0
+        end
+        local data: evaluate.Data = {integers = {out, list}, floats = {}, scalars = {[3] = hops}, reals = {}}
+        evaluate.run(roots, data)
+        same(assert(data.integers[1]), gpulargecases.roots(list, 530, hops), "roots after " .. tostring(hops))
+    end
 end
 
 return M

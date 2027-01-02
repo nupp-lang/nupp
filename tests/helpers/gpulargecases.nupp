@@ -1,0 +1,104 @@
+--[[
+What a kernel or a routine gives at sizes the CPU evaluator is too slow
+for, worked out in plain loops, so a device run of a million elements
+has something to be held to. The routines suite holds each loop to the
+evaluator at small sizes.
+]]
+
+-- Values that repeat and do not rise, so order is visible.
+export function sample(count: integer, modulus: integer, seed: integer): {integer}
+    local values: {integer} = {}
+    local state = seed
+    for i = 1, count do
+        state = (state * 1103515245 + 12345) & 0x7fffffff
+        values[i] = (state >> 8) % modulus
+    end
+
+    return values
+end
+
+-- A forest as a parent for each node: most point back toward a root,
+-- a root points at itself, and one in 97 points past the end.
+export function parents(count: integer): {integer}
+    local list: {integer} = {}
+    for i = 1, count do
+        list[i] = i % 97 == 0 and count + i or (i - 1) // 2
+    end
+
+    return list
+end
+
+-- What `gpusourcecases.ROOTS` writes: each of `count` nodes walked
+-- `hops` parents up, staying where the parent is outside the span.
+export function roots(list: {integer}, count: integer, hops: integer): {integer}
+    local out: {integer} = {}
+    for i = 0, count - 1 do
+        local at = i
+        for _ = 1, hops do
+            if at < #list then
+                at = list[at + 1]
+            end
+        end
+        out[i + 1] = at
+    end
+
+    return out
+end
+
+-- A scan by wrapping add over u32.
+export function sums(input: {integer}, inclusive: boolean): {integer}
+    local out: {integer} = {}
+    local running: integer = 0
+    for i, n in ipairs(input) do
+        local after = (running + n) & 0xffffffff
+        out[i] = inclusive and after or running
+        running = after
+    end
+
+    return out
+end
+
+-- What `routines.compact` leaves: the flagged values in order, zeros
+-- after them, and how many were kept.
+export function kept(values: {integer}, flags: {integer}): ({integer}, integer)
+    local out: {integer} = {}
+    local count: integer = 0
+    for i, n in ipairs(values) do
+        if flags[i] == 1 then
+            count += 1
+            out[count] = n
+        end
+    end
+    for i = count + 1, #values do
+        out[i] = 0
+    end
+
+    return out, count
+end
+
+-- What `routines.sort` leaves for keys below `1 << bits`: the keys in
+-- rising order and each value with its key, equal keys in the order
+-- they came.
+export function ordered(keys: {integer}, values: {integer}, bits: integer): ({integer}, {integer})
+    local starts: {integer} = {}
+    for key = 0, (1 << bits) - 1 do
+        starts[key + 1] = 0
+    end
+    for _, key in ipairs(keys) do
+        starts[key + 1] += 1
+    end
+    local at: integer = 0
+    for key = 1, #starts do
+        local here = starts[key]
+        starts[key] = at
+        at += here
+    end
+    local outKeys: {integer}, outValues: {integer} = {}, {}
+    for i, key in ipairs(keys) do
+        starts[key + 1] += 1
+        outKeys[starts[key + 1]] = key
+        outValues[starts[key + 1]] = values[i]
+    end
+
+    return outKeys, outValues
+end

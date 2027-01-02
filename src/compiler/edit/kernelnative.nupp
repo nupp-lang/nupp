@@ -5,8 +5,10 @@
 -- 8-byte words: for each span in parameter order its data address and
 -- its length in elements, then each scalar in parameter order. An i32
 -- is sign-extended in its word and a u32 or a boolean zero-extended,
--- in the block as in the body. A span of i32 or u32 holds 4 bytes an
--- element and a span of booleans 1.
+-- in the block as in the body. An f32 is its 32 bits, zero-extended,
+-- and its arithmetic is the graph's f32 operations on those bits, one
+-- rounding an operation as the lane evaluator rounds. A span of i32,
+-- u32 or f32 holds 4 bytes an element and a span of booleans 1.
 --
 -- The body reads and writes elements with the raw memory operations.
 -- What makes that safe is what the lane already carries and what the
@@ -15,6 +17,7 @@
 -- a length class or are shorter than the lane's least.
 import compiler.edit.bitwise
 import compiler.edit.control
+import compiler.edit.floatbits
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.rows
@@ -172,6 +175,57 @@ local function integral(t: integer): boolean
     return t == lane.I32 or t == lane.U32 or t == lane.BOOL
 end
 
+-- A type a word holds here: the integers, and an f32 as its bits.
+local function held(t: integer): boolean
+    return integral(t) or t == lane.F32
+end
+
+const SIGN: integer = 0x80000000
+
+-- An f32 comparison. Nothing compares as true with a NaN but `ne`.
+local function compareFloats(st: State, name: string, x: integer, y: integer): integer
+    if name == "lt" then
+        return apply(st, "f<", x, y)
+    elseif name == "le" then
+        return apply(st, "f<=", x, y)
+    end
+    local same = apply(st, "f==", x, y)
+
+    return name == "eq" and same or apply(st, "~", same, constant(st, 1))
+end
+
+-- An operation on f32 values or one that gives an f32, or why it has
+-- no native form yet.
+local function float(st: State, i: integer, x: integer, y: integer): (integer?, string?)
+    local k = st.k
+    local op = k.operations[i]
+    local kind = op.kind
+    local t, from = k.types[op.result + 1], k.types[op.x + 1]
+    if kind == lane.CONSTANT then
+        return constant(st, floatbits.encode(assert(k.numbers[i]))), nil
+    elseif kind == lane.COMPARE then
+        return compareFloats(st, assert(k.names[i]), x, y), nil
+    elseif kind == lane.CONVERT and t == lane.F32 then
+        -- An i32 is sign-extended and a u32 is not, so either is the
+        -- signed word the conversion reads.
+        return from == lane.F32 and x or apply(st, "f32", x, x), nil
+    elseif kind == lane.CONVERT or kind == lane.WRAPCONVERT or kind == lane.SATURATE then
+        return nil, "a conversion from f32 to an integer has no native form in a kernel yet"
+    elseif kind == lane.ADD then
+        return apply(st, "f+", x, y), nil
+    elseif kind == lane.SUB then
+        return apply(st, "f-", x, y), nil
+    elseif kind == lane.MUL then
+        return apply(st, "f*", x, y), nil
+    elseif kind == lane.DIV then
+        return apply(st, "/", x, y), nil
+    elseif kind == lane.NEG then
+        return apply(st, "~", x, constant(st, SIGN)), nil
+    end
+
+    return nil, "operation " .. tostring(kind) .. " on an f32 has no native form in a kernel yet"
+end
+
 -- One lane operation that is not a terminator, or why it has no native form yet.
 local function operation(st: State, i: integer, spans: {[integer]: {integer}}): string?
     local k = st.k
@@ -184,7 +238,7 @@ local function operation(st: State, i: integer, spans: {[integer]: {integer}}): 
     if kind == lane.LOAD or kind == lane.STORE or kind == lane.LENGTH then
         local position = assert(math.tointeger(k.numbers[i]))
         local p = k.parameters[position]
-        if not integral(p.type) then
+        if not held(p.type) then
             return "a span of " .. p.name .. "'s type has no native form yet"
         end
         local span = assert(spans[position])
@@ -204,8 +258,20 @@ local function operation(st: State, i: integer, spans: {[integer]: {integer}}): 
             apply(st, "poke32", apply(st, "w+", span[1], offset), y)
             return nil
         end
-    elseif not integral(t) or kind ~= lane.CONSTANT and kind ~= lane.SELECT and not integral(k.types[op.x + 1]) then
-        return "an f32 or a vector has no native form in a kernel yet"
+    elseif kind == lane.CALL then
+        return "math." .. (k.names[i] or "") .. " has no native form in a kernel yet"
+    elseif kind == lane.APPLY then
+        return "a helper function has no native form in a kernel yet"
+    elseif kind == lane.TEXEL or kind == lane.SAMPLE then
+        return "a texture has no native form"
+    elseif not held(t) or kind ~= lane.CONSTANT and kind ~= lane.SELECT and not held(k.types[op.x + 1]) then
+        return "a vector has no native form in a kernel yet"
+    elseif kind ~= lane.SELECT and (t == lane.F32 or kind ~= lane.CONSTANT and k.types[op.x + 1] == lane.F32) then
+        local value, problem = float(st, i, x, y)
+        if value == nil then
+            return problem
+        end
+        result = value
     elseif kind == lane.CONSTANT then
         result = constant(st, assert(math.tointeger(k.numbers[i])))
     elseif kind == lane.ADD or kind == lane.WRAPADD then
@@ -272,8 +338,8 @@ export function lower(k: lane.Lane): (control.Graph?, string?)
     -- Every lane value has a native value before any block is lowered,
     -- so an edge can name one a later block defines.
     for v = 0, #k.types - 1 do
-        if not integral(k.types[v + 1]) then
-            return nil, "an f32 or a vector has no native form in a kernel yet"
+        if not held(k.types[v + 1]) then
+            return nil, "a vector has no native form in a kernel yet"
         end
     end
     local output = assert(lane.output(k))
@@ -317,12 +383,14 @@ export function lower(k: lane.Lane): (control.Graph?, string?)
     end
     -- The constants every block may use are defined here, where they
     -- reach every block.
-    for _, n in ipairs({0, 1, 2, 31, 32, 63, -1, 0xffffffff, 2147483647}) do
+    for _, n in ipairs({0, 1, 2, 31, 32, 63, -1, 0xffffffff, 2147483647, SIGN}) do
         constant(st, n)
     end
     for i, op in ipairs(k.operations) do
         if op.kind == lane.CONSTANT and integral(k.types[op.result + 1]) then
             constant(st, assert(math.tointeger(k.numbers[i])))
+        elseif op.kind == lane.CONSTANT and k.types[op.result + 1] == lane.F32 then
+            constant(st, floatbits.encode(assert(k.numbers[i])))
         end
     end
     local count = assert(spans[output])[2]
