@@ -1053,6 +1053,14 @@ export function check(g: graphinputs.Graph, facts: bounds.Facts, signatures: ir.
             leaves[b.names[at]] = control.VIEW
         end
     end
+    -- A caller that knows how each callee is called says so; the forms
+    -- above are what the graph alone shows.
+    for name in pairs(leaves) do
+        local given = signatures and signatures[name]
+        if given then
+            leaves[name] = given
+        end
+    end
     control.verify(g, leaves)
     for at in pairs(facts.removed) do
         assert(not facts.exhausted and at >= 1 and at <= #b.operations, "invalid bounds proof location")

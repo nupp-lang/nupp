@@ -180,4 +180,41 @@ export function run(): nil
     loop.met = nil
     assert(session.replay(revision, declarations) == 4)
     loop.met = met
+
+    -- The checker is told how each callee is called. From the graph alone
+    -- it cannot tell that `g` returns an optional integer or `small` an
+    -- optional boolean, and it stopped before it checked a fact.
+    local texts = {
+        [[
+export function g(x: i64): i64?
+    local y = x * 2
+    if y > 10 then return y end
+    return nil
+end
+export function f(x: i64): i64
+    local v = g(x)
+    if v == nil then return -1 end
+    return v + 1
+end]],
+        [[
+export function small(x: i64): boolean?
+    local t = x * 2
+    if t > 2 then
+        return false
+    elseif t == 2 then
+        return nil
+    end
+    return true
+end
+export function guarded(a: i64): i64
+    local v = small(a)
+    if v == nil then return -1 end
+    return 3
+end]]
+    }
+    for _, text in ipairs(texts) do
+        local optional = source.parse(text)
+        local built = session.compileDeclarations(optional, "arm64", store.new(), nil, true, 1)
+        assert(session.replay(built, optional) == 2)
+    end
 end

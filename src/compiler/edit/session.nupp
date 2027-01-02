@@ -1334,11 +1334,13 @@ end
 export function replay(revision: Revision, declarations: {source.Declaration}): integer
     local index = assert(revision.index, "the revision keeps no index")
     local graphs: proofreplay.Graphs = {}
+    local signatures: {[string]: ir.Signatures} = {}
     local checked: {source.Declaration} = {}
     for _, d in ipairs(withProvedEntries(declarations, index)) do
         if d.structured and not d.kernel then
             local facts = revision.proofs[d.name]
-            local g = lowerGraph(revision, d)
+            local g, leaves = lowerGraph(revision, d)
+            signatures[d.name] = leaves
             if facts then
                 retarget(g, facts, index)
                 checked[#checked + 1] = d
@@ -1347,7 +1349,7 @@ export function replay(revision: Revision, declarations: {source.Declaration}): 
         end
     end
     for _, d in ipairs(checked) do
-        proofreplay.check(assert(graphs[d.name]), assert(revision.proofs[d.name]), nil, graphs)
+        proofreplay.check(assert(graphs[d.name]), assert(revision.proofs[d.name]), signatures[d.name], graphs)
     end
 
     return #checked
