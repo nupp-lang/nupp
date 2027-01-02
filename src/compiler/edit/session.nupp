@@ -12,6 +12,7 @@ import compiler.edit.callabi
 import compiler.edit.calltargets
 import compiler.edit.bounds
 import compiler.edit.proofreport
+import compiler.edit.proofreplay
 import compiler.edit.capacity
 import compiler.edit.control
 import compiler.edit.flow
@@ -1309,6 +1310,41 @@ export function obligations(revision: Revision, declarations: {source.Declaratio
     end
 
     return out
+end
+
+--- Replay the evidence of a compiled module: every function is lowered
+--- again and its facts are checked by `proofreplay`, which shares no code
+--- with the analysis, against the graphs of the functions it calls. It
+--- raises at the first fact that does not hold. `declarations` are the
+--- ones the revision was compiled from. Not for an ordinary build.
+--- Returns the count of functions whose facts were replayed.
+export function replay(revision: Revision, declarations: {source.Declaration}): integer
+    local index = assert(revision.index, "the revision keeps no index")
+    local graphs: proofreplay.Graphs = {}
+    local checked: {source.Declaration} = {}
+    for _, d in ipairs(withProvedEntries(declarations, index)) do
+        if d.structured and not d.kernel then
+            local facts = revision.proofs[d.name]
+            local g = sourcegraph.lower(
+                d,
+                callees(d, index),
+                index.structures,
+                index.masks,
+                index.recordInputs,
+                index.kernels
+            )
+            if facts then
+                retarget(g, facts, index)
+                checked[#checked + 1] = d
+            end
+            graphs[d.name] = g
+        end
+    end
+    for _, d in ipairs(checked) do
+        proofreplay.check(assert(graphs[d.name]), assert(revision.proofs[d.name]), nil, graphs)
+    end
+
+    return #checked
 end
 
 export function compileEdit(
