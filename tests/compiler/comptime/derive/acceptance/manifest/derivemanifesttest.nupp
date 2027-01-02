@@ -36,8 +36,8 @@ local written = {}
 local accepted = true
 local out = byteapi.Buffer.create()
 for index, value in ipairs(corpora) do
-    local writer = typedJSON.Writer.of(out)
-    typedJSON.writevalue(serde.binding(ModuleCache), value, writer)
+    local writer = json.Writer.of(out)
+    json.writevalue(serde.binding(ModuleCache), value, writer)
     writer:close()
     written[index] = out:tostring()
     out:reset()

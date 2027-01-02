@@ -31,8 +31,8 @@ local written, debugged = {}, {}
 local accepted = true
 local out = byteapi.Buffer.create()
 for index, request in ipairs(corpus) do
-    local writer = typedJSON.Writer.of(out)
-    typedJSON.writevalue(serde.binding(TecsMCPRequest), request, writer)
+    local writer = json.Writer.of(out)
+    json.writevalue(serde.binding(TecsMCPRequest), request, writer)
     writer:close()
     written[index] = out:tostring()
     out:reset()
