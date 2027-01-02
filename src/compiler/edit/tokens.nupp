@@ -210,7 +210,51 @@ export function take(c: Cursor, text: string): boolean
     return true
 end
 
+export const TERNARY = "the ternary `c ? a : b` does not exist in Nupp: write `if c then a else b end`"
+
+const OPENERS: {[string]: integer} = {["("] = 1, ["["] = 1, ["{"] = 1, [")"] = -1, ["]"] = -1, ["}"] = -1}
+const VALUE_WORDS: {
+    [string]: boolean
+} = {["nil"] = true, ["true"] = true, ["false"] = true, ["not"] = true, ["and"] = true, ["or"] = true}
+const TERNARY_SCAN = 64
+
+-- Where a ternary's `?` stands in the rest of this expression, if it
+-- holds one. A `?` after a type is followed by no `:` before the
+-- expression ends, and one inside brackets belongs to what they enclose.
+export function ternaryAhead(c: Cursor): integer?
+    local look = lookahead(c)
+    local depth: integer = 0
+    local asked: integer? = nil
+    for _ = 1, TERNARY_SCAN do
+        local text = look.text
+        local step = OPENERS[text]
+        if step then
+            depth += step
+            if depth < 0 then
+                return nil
+            end
+        elseif depth == 0 then
+            if text == "?" then
+                asked = look.at
+            elseif text == ":" and asked then
+                return asked
+            elseif text == "" or text == "=" or text == "," or keywords.reserved(text) and not VALUE_WORDS[text] then
+                return nil
+            end
+        elseif text == "" then
+            return nil
+        end
+        skip(look)
+    end
+
+    return nil
+end
+
 local function expected(c: Cursor, text: string): never
+    local ternary = ternaryAhead(c)
+    if ternary then
+        reject(c.source, ternary, TERNARY)
+    end
     reject(c.source, c.at, "expected '" .. text .. "', got '" .. c.text .. "'")
 end
 

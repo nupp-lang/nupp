@@ -11,6 +11,7 @@ import compiler.edit.widths
 import compiler.edit.predicates
 
 export const NEGATE = "neg"
+export const IF_PLACE = "an if expression is supported only as the whole value of a local, an assignment or a return"
 const UNARY = 7
 const MAX_DEPTH = 32
 const MAX_PARTS = 127
@@ -99,6 +100,9 @@ local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth
         tokens.expect(c, ")")
         op, precedence = operator(c)
     else
+        if c.text == "if" then
+            tokens.reject(c.source, c.at, IF_PLACE)
+        end
         local ordinal, at, raw = c.ordinal, c.at, c.text
         value = tokens.operand(c)
         op, precedence = operator(c)
@@ -357,6 +361,10 @@ local function needsStatements(c: Cursor): boolean
             return true
         end
         tokens.skip(peek)
+        -- An if expression's arms are lowered as statements.
+        if text == "return" and peek.text == "if" then
+            return true
+        end
         if text == "if" or text == "while" then
             depth += 1
             guardHeader = true
@@ -370,8 +378,12 @@ local function needsStatements(c: Cursor): boolean
             return false
         end
     until depth == 0 and peek.text ~= "if"
+    if peek.text == "return" then
+        tokens.skip(peek)
+        return peek.text == "if"
+    end
 
-    return peek.text ~= "return" and peek.text ~= "end"
+    return peek.text ~= "end"
 end
 
 -- A leading tree of returns can keep the decision representation. If any
@@ -523,6 +535,9 @@ export function statement(
     local branch = continuation or tokens.take(c, "if")
     if not branch then
         tokens.expect(c, "return")
+        if c.text == "if" then
+            tokens.reject(c.source, c.at, "an if expression is not supported as this function's result yet")
+        end
     end
     if not branch and c.structReturn and c.text == "{" then
         local literal = tokens.current(c)

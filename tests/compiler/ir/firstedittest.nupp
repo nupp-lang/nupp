@@ -87,6 +87,7 @@ import tests.compiler.ir.fieldcases
 import tests.compiler.ir.bitops
 import tests.compiler.ir.infixcases
 import tests.compiler.ir.divisioncases
+import tests.compiler.ir.ifvaluecases
 import tests.compiler.ir.floatcases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
@@ -1416,6 +1417,11 @@ M.divisionValues = divisioncases.values
 M.divisionTyped = divisioncases.typed
 M.divisionTraps = divisioncases.traps
 M.divisionEncoded = divisioncases.encoded
+M.ifValues = ifvaluecases.values
+M.ifChosenArm = ifvaluecases.chosenArm
+M.ifEncoded = ifvaluecases.encoded
+M.ifRefused = ifvaluecases.refused
+M.ternaryRefused = ifvaluecases.ternary
 M.widthSigned = widthcases.signed
 M.widthUnsigned = widthcases.unsigned
 M.widthShifts = widthcases.shifts

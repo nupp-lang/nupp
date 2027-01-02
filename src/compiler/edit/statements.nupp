@@ -5,6 +5,7 @@ import compiler.edit.bitwise
 import compiler.edit.digitspan
 import compiler.edit.literals
 import compiler.edit.infix
+import compiler.edit.keywords
 import compiler.edit.guardpaths
 import compiler.edit.regionrows
 import compiler.edit.tokens
@@ -376,6 +377,27 @@ export function arrayMethod(kind: string): boolean
     return kind == "clear" or kind == "push" or kind == "pop"
 end
 
+-- A bare name followed by `(` is a call whose result is bound or written.
+local function callTail(c: Cursor, result: Action): nil
+    local first = result.args[1]
+    if first.narrowAt or first.op ~= "" or first.left.infix or not take(c, "(") then
+        return
+    end
+    if first.left.widenByte then
+        reject(c.source, first.left.at, "cannot call a converted byte")
+    end
+    result.callee = first.left
+    if take(c, ")") then
+        if result.kind ~= "bind" or result.scalar then
+            reject(c.source, result.key.at, "expected a local owned array binding for a nullary call")
+        end
+        result.kind = "arrayCall"
+        result.args = {}
+    else
+        callArguments(c, result)
+    end
+end
+
 local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}, builder: Builder): Action
     local binding = take(c, "local")
     local scalar = false
@@ -580,28 +602,99 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         byteArray = byteArray,
         arrayType = arrayType
     }
-    if (kind == "bind" or kind == "write")
-        and not args[1].narrowAt
-        and args[1].op == ""
-        and not args[1].left.infix
-        and take(c, "(")
-    then
-        if args[1].left.widenByte then
-            reject(c.source, args[1].left.at, "cannot call a converted byte")
-        end
-        result.callee = args[1].left
-        if take(c, ")") then
-            if kind ~= "bind" or scalar then
-                reject(c.source, key.at, "expected a local owned array binding for a nullary call")
-            end
-            result.kind = "arrayCall"
-            result.args = {}
-        else
-            callArguments(c, result)
-        end
+    if kind == "bind" or kind == "write" then
+        callTail(c, result)
     end
 
     return result
+end
+
+const IF_ELSE = "an if expression needs an else arm: write `else nil`"
+const IF_DO = "a do expression is not supported as an if expression's arm yet"
+
+-- An if expression becomes the statement with the same arms, each arm
+-- ending in `leaf`: a return of the arm's value or a write of it.
+local function valueIf(c: Cursor, actions: {Action}, builder: Builder, depth: integer, leaf: function(): nil): nil
+    local chain: {integer} = {}
+
+    local function arm(): nil
+        if c.text == "if" then
+            valueIf(c, actions, builder, depth + #chain, leaf)
+        elseif c.text == "do" then
+            reject(c.source, c.at, IF_DO)
+        else
+            leaf()
+        end
+    end
+
+    repeat
+        local header = advance(c)
+        if depth + #chain >= 16 then
+            reject(c.source, header.at, "control nesting exceeds 16")
+        end
+        local id = reserve(builder, #actions + 1)
+        local region, callee, args = guardRegion(c, id)
+        expect(c, "then")
+        chain[#chain + 1] = id
+        actions[
+            #actions + 1
+        ] = {kind = "if", key = header, fields = {}, args = args or {}, region = region, callee = callee}
+        arm()
+        regionrows.split(assert(builder.ranges), id, #actions + 1)
+    until c.text ~= "elseif"
+    if not take(c, "else") then
+        reject(c.source, c.at, IF_ELSE)
+    end
+    arm()
+    for _, id in ipairs(chain) do
+        regionrows.close(assert(builder.ranges), id, #actions + 1)
+    end
+    expect(c, "end")
+end
+
+-- `local x = if ... end` declares the local and writes it in each arm,
+-- so only the chosen arm is evaluated. `x = if ... end` writes the same way.
+local function valueBinding(c: Cursor, actions: {Action}, builder: Builder, depth: integer): boolean
+    local look = tokens.lookahead(c)
+    local binding = take(look, "local")
+    if not nameguards.identifier(look.text) or keywords.reserved(look.text) then
+        return false
+    end
+    local key = advance(look)
+    local scalar = false
+    local width: integer? = nil
+    if binding and take(look, ":") then
+        scalar = true
+        if not take(look, "i64") then
+            width = widths.named(look.text)
+            if not width then
+                return false
+            end
+            tokens.skip(look)
+        end
+    end
+    if not take(look, "=") or look.text ~= "if" then
+        return false
+    end
+    tokens.accept(c, look)
+    if binding then
+        if c.booleans and c.booleans[key.text] then
+            reject(c.source, key.at, "expected a local name")
+        end
+        if width then
+            c.typedScalars = true
+        end
+        local zero: tokens.Token = {text = "0", at = key.at}
+        local start: Expression = {left = zero, right = zero, op = ""}
+        actions[#actions + 1] = {kind = "bind", key = key, fields = {}, args = {start}, scalar = scalar, width = width}
+    end
+    valueIf(c, actions, builder, depth, function(): nil
+        local result: Action = {kind = "write", key = key, fields = {}, args = {expression(c)}}
+        callTail(c, result)
+        actions[#actions + 1] = result
+    end)
+
+    return true
 end
 
 -- Evaluate the start and extent once, in source order. A private
@@ -748,6 +841,63 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
     return loop, step
 end
 
+-- One returned value, as the statement `return` at `token` gives it.
+local function returned(c: Cursor, token: tokens.Token, booleanResult: boolean, actions: {Action}): nil
+    if c.nilResult then
+        take(c, "nil")
+        actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = {}}
+    elseif c.textSlice and c.literal == "" then
+        tokens.skip(c)
+        actions[#actions + 1] = {kind = "emptyText", key = token, fields = {}, args = {}}
+    elseif c.structReturn and c.text == "{" then
+        local items = infix.structLiteral(c)
+        actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = {}, structItems = items}
+    else
+        local first, second, argument, input = returnValues(c, booleanResult, true)
+        if argument then
+            local args: {Expression} = {}
+            if input then
+                args[1] = {left = input, right = input, op = ""}
+            end
+            args[#args + 1] = {left = argument, right = argument, op = ""}
+            actions[
+                #actions + 1
+            ] = {
+                kind = input and "forwardWords" or "forwardBytes",
+                key = token,
+                fields = {},
+                args = args,
+                callee = first.left
+            }
+        else
+            local args: {Expression} = {}
+            if first.left.text ~= "nil" then
+                args[1] = first
+            end
+            actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = args, second = second}
+        end
+    end
+end
+
+-- At the end of a body, `return if` is lowered as the statement is.
+-- A function whose result has its own reader keeps that reader.
+local function returnsIf(c: Cursor): boolean
+    if c.nilResult or c.textSlice then
+        return false
+    end
+    local look = tokens.lookahead(c)
+    tokens.skip(look)
+
+    return look.text == "if"
+end
+
+local function refuseTernary(c: Cursor): nil
+    local at = tokens.ternaryAhead(c)
+    if at then
+        reject(c.source, at, tokens.TERNARY)
+    end
+end
+
 export function sequence(
     c: Cursor,
     layouts: Layouts,
@@ -769,7 +919,7 @@ export function sequence(
             and #actions == 0
         if depth == 0
             and (
-                kind == "return"
+                kind == "return" and not returnsIf(c)
                 or (c.nilResult or c.forwardBytes or c.forwardWords) and kind == "end"
                 or decision and startsDecision(c)
             )
@@ -779,43 +929,20 @@ export function sequence(
         if depth > 0 and (kind == "else" or kind == "elseif" or kind == "end") then
             break
         end
-        if kind == "return" and depth > 0 then
+        if kind == "return" and (depth > 0 or returnsIf(c)) then
             local token = advance(c)
-            if c.nilResult then
-                take(c, "nil")
-                actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = {}}
-            elseif c.textSlice and c.literal == "" then
-                tokens.skip(c)
-                actions[#actions + 1] = {kind = "emptyText", key = token, fields = {}, args = {}}
-            elseif c.structReturn and c.text == "{" then
-                local items = infix.structLiteral(c)
-                actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = {}, structItems = items}
-            else
-                local first, second, argument, input = returnValues(c, booleanResult, true)
-                if argument then
-                    local args: {Expression} = {}
-                    if input then
-                        args[1] = {left = input, right = input, op = ""}
-                    end
-                    args[#args + 1] = {left = argument, right = argument, op = ""}
-                    actions[
-                        #actions + 1
-                    ] = {
-                        kind = input and "forwardWords" or "forwardBytes",
-                        key = token,
-                        fields = {},
-                        args = args,
-                        callee = first.left
-                    }
-                else
-                    local args: {Expression} = {}
-                    if first.left.text ~= "nil" then
-                        args[1] = first
-                    end
-                    actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = args, second = second}
+            if c.text == "if" then
+                if c.pairResult then
+                    reject(c.source, c.at, "an if expression gives one value")
                 end
+                valueIf(c, actions, builder, depth, function(): nil
+                    returned(c, token, booleanResult, actions)
+                end)
+            else
+                returned(c, token, booleanResult, actions)
             end
             if c.text ~= "else" and c.text ~= "elseif" and c.text ~= "end" then
+                refuseTernary(c)
                 reject(c.source, c.at, "unreachable statement after return")
             end
             return true, true
@@ -871,7 +998,12 @@ export function sequence(
                 return true, true
             end
             structured = true
+        elseif valueBinding(c, actions, builder, depth) then
+            structured = true
         else
+            if not nameguards.start(kind) then
+                refuseTernary(c)
+            end
             local a = action(c, layouts, inputs, actions, builder)
             actions[#actions + 1] = a
             structured = structured
