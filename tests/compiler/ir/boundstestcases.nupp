@@ -3,6 +3,7 @@ import assert
 -- independent certificate checker.
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.loopexamples
@@ -16,7 +17,7 @@ import tests.compiler.ir.boundscheck
 
 local M = {}
 
-local function analyze(text: string): (control.Graph, bounds.Facts, {integer})
+local function analyze(text: string): (graphinputs.Graph, bounds.Facts, {integer})
     local declarations = source.parse(text)
     local graph = sourcegraph.lower(declarations[#declarations])
     local facts = bounds.analyze(graph, 8192)
@@ -37,7 +38,7 @@ local function identity(_: string, x: integer): integer
 end
 
 local function expect(
-    graph: control.Graph,
+    graph: graphinputs.Graph,
     facts: bounds.Facts,
     argument: integer,
     expected: integer,

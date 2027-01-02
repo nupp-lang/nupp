@@ -5,6 +5,7 @@ import compiler.edit.indexfactory
 import compiler.edit.interning
 import compiler.edit.lexicalscope
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.infix
@@ -14,7 +15,7 @@ import compiler.edit.rows
 import compiler.edit.source
 import compiler.edit.tokens
 
-export function start(d: source.Declaration): (control.Graph, integer)
+export function start(d: source.Declaration): (graphinputs.Graph, integer)
     assert(d.structured)
     if not d.byteSpan
         and not d.managedResult
@@ -38,7 +39,7 @@ export function start(d: source.Declaration): (control.Graph, integer)
         framed = true,
         first = d.first
     }
-    local g: control.Graph = {
+    local g: graphinputs.Graph = {
         slot = d.slot,
         recordLinks = d.recordLinks,
         wordMapMask = d.wordMapMask,
@@ -84,7 +85,7 @@ export function value(b: rows.Body, text: string, at: integer, ty: integer): int
     return id
 end
 
-export function open(g: control.Graph, text: string, at: integer, params: {integer}): nil
+export function open(g: graphinputs.Graph, text: string, at: integer, params: {integer}): nil
     local b = g.body
     if #b.blocks >= control.BLOCKS then
         tokens.reject(text, at, "too many graph blocks")
@@ -107,7 +108,7 @@ end
 -- Emit every operand at its original short-circuit point. Branch
 -- destinations are test ordinals until each test opens its block.
 export function guard(
-    g: control.Graph,
+    g: graphinputs.Graph,
     text: string,
     at: integer,
     s: lexicalscope.Scope,
@@ -181,11 +182,11 @@ export function emit(
 end
 
 export function finish(
-    g: control.Graph,
+    g: graphinputs.Graph,
     constants: {integer},
     offsets: {integer},
     literals: {[integer]: integer}
-): control.Graph
+): graphinputs.Graph
     local b = g.body
     -- Define each exact integer once in the entry block. It dominates
     -- every use, even when the first mention was in a conditional arm.
@@ -212,7 +213,7 @@ end
 
 -- The payload owner exists only in the graph, after all initializers
 -- have been evaluated. No name in the source can borrow this owner.
-export function publishRecord(g: control.Graph, text: string, pending: integer, words: {integer}, at: integer): nil
+export function publishRecord(g: graphinputs.Graph, text: string, pending: integer, words: {integer}, at: integer): nil
     local b = g.body
     assert(not g.arrays and not g.growing and not g.resultOwner)
     g.arrays, g.growing, g.resultOwner = {0}, {[1] = true}, 1
@@ -268,7 +269,7 @@ end
 -- Equal incoming pairs share one block parameter, even when different
 -- source locals name that pair. Exhaustion keeps the remaining pairs separate.
 export function join(
-    g: control.Graph,
+    g: graphinputs.Graph,
     text: string,
     at: integer,
     s: lexicalscope.Scope,

@@ -2,6 +2,7 @@ import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
@@ -84,7 +85,7 @@ export function adoption(): nil
     local work = workspace.open(ROOT, "arm64", 1)
     local original = assert(workspace.refresh(work, edition))
     local leaves: ir.Signatures = {[INTERN] = control.WORD_PAIR_FOUR, [CLEAR] = control.WORD_PAIR_THREE}
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for slot, declaration in ipairs(modules.resolve(ROOT, edition)) do
         local graph = sourcegraph.lower(declaration, leaves)
         assert(graph.slot == slot)

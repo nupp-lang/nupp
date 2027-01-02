@@ -4,6 +4,7 @@ import compiler.edit.bounds
 import compiler.edit.session
 import tests.compiler.ir.boundscheck
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
@@ -17,7 +18,11 @@ local function unreachable(name: string, _: integer): integer
     error("unexpected scalar call " .. name)
 end
 
-local function checkMutation(inspect: control.Graph, graphs: {[string]: control.Graph}, expected: {integer}): nil
+local function checkMutation(
+    inspect: graphinputs.Graph,
+    graphs: {[string]: graphinputs.Graph},
+    expected: {integer}
+): nil
     local inputs: {{integer}} = {{}, {0}, {65, 195, 169}, {65, 255}, {255, 0}}
     for i, input in ipairs(inputs) do
         local length = #input
@@ -138,7 +143,7 @@ end]]
     local client = workspace.open(clientRoot, "arm64", 1)
     local baseline = assert(workspace.refresh(client, edition))
     local leaves: ir.Signatures = {[pack] = control.BYTES_RESULT, [invalidOffset] = control.VIEW}
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for slot, d in ipairs(modules.resolve(clientRoot, edition)) do
         local plan = sourcegraph.lower(d)
         assert(plan.slot == slot)
@@ -217,7 +222,7 @@ local function checkedPublication(): nil
         ["compiler.edit.storage.pack"] = control.BYTES_RESULT,
         ["compiler.edit.utf8scan.invalidOffset"] = control.VIEW
     }
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for slot, d in ipairs(modules.resolve(root, edition)) do
         local graph = sourcegraph.lower(d)
         assert(graph.slot == slot)
@@ -323,7 +328,7 @@ end]]
         ["compiler.edit.utf8scan.invalidOffset"] = control.VIEW,
         ["compiler.edit.literalbytes.checked"] = control.BYTES_PAIR
     }
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for slot, d in ipairs(modules.resolve(root, edition)) do
         local graph = sourcegraph.lower(d)
         assert(graph.slot == slot)

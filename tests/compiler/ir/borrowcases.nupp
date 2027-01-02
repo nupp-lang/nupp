@@ -2,6 +2,7 @@ import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
@@ -27,7 +28,7 @@ function M.resumeSlots(): nil
     assert(#declarations == 3 and declarations[1].name == POSITION)
     local helper = sourcegraph.lower(declarations[1])
     control.verify(helper, {})
-    local helpers: {[string]: control.Graph} = {[POSITION] = helper}
+    local helpers: {[string]: graphinputs.Graph} = {[POSITION] = helper}
     local contract: ir.Signatures = {[POSITION] = control.SPAN}
     local w = workspace.open(ROOT, "arm64", 1)
     local r = assert(workspace.refresh(w, files))
@@ -93,7 +94,7 @@ function M.borrowProofs(): nil
     local facts = bounds.analyze(g, 8192)
     boundscheck.check(g, facts)
     assert(next(facts.removed) ~= nil)
-    local helpers: {[string]: control.Graph} = {["sizes.size<i64>"] = sourcegraph.lower(ds[1])}
+    local helpers: {[string]: graphinputs.Graph} = {["sizes.size<i64>"] = sourcegraph.lower(ds[1])}
     for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
         local value, site = evaluator.evaluate(graph, 0, 1, noLeaf, {{4, 9}}, helpers)
         assert(value == 11 and site == 0)

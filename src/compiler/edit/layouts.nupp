@@ -78,6 +78,9 @@ end
 local function field(text: string, at: integer, raw: string, names: Scope): Field
     local result: Field = {name = "", references = {}, words = 1}
     local size: integer = #raw
+    if size > typesyntax.MAX_FIELD then
+        tokens.reject(text, at, "expanded field type too large")
+    end
 
     local function qualify(word: string, after: integer): string
         -- Span is reserved for borrowed parameters. A bare Span does
@@ -94,7 +97,7 @@ local function field(text: string, at: integer, raw: string, names: Scope): Fiel
         end
         -- A short chain of Map<T,T> aliases can grow exponentially.
         size += #target.name - #word
-        if size > 65536 then
+        if size > typesyntax.MAX_FIELD then
             tokens.reject(text, at, "expanded field type too large")
         end
         local dependencies = target.references
@@ -140,9 +143,9 @@ local function field(text: string, at: integer, raw: string, names: Scope): Fiel
     if first and first.kind == "struct" and (result.name == first.name or result.name == first.name .. "?") then
         result.inline = first
         result.words = result.name == first.name and 0 or 1
-    elseif result.name == "i64?" then
-        -- References have a null handle and a boolean has a third bit
-        -- pattern, while every i64 bit pattern represents a value.
+    elseif result.name == "i64?" or result.name == "f64?" then
+        -- Keep a separate tag for full-width values. A NaN payload is
+        -- still a floating-point value, never the absence of one.
         result.words = 2
     end
 

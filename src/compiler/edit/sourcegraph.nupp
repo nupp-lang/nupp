@@ -3,6 +3,7 @@
 -- definitions once for each ordered pair of incoming values.
 import compiler.edit.callabi
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
@@ -31,7 +32,7 @@ export function lower(
     structures: {[string]: {string}}?,
     masks: {[string]: integer}?,
     recordInputs: {[string]: string}?
-): control.Graph
+): graphinputs.Graph
     if d.ensures
         and (
             d.arrayResult

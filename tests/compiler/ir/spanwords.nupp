@@ -2,6 +2,7 @@ import assert
 import compiler.edit.bounds
 import compiler.edit.callabi
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.modules
 import compiler.edit.native
@@ -67,7 +68,7 @@ export function borrow(input: Span<u8>, words: Array<i64>): i64
 end]]
     local files: modules.Sources = {scratch = text}
     local signatures: {[string]: integer} = {}
-    local helpers: {[string]: control.Graph} = {}
+    local helpers: {[string]: graphinputs.Graph} = {}
     for _, d in ipairs(modules.resolve("scratch", files)) do
         signatures[d.name] = callabi.classify(d)
         local g = sourcegraph.lower(d, signatures)
@@ -109,7 +110,7 @@ export function caller(input: Span<u8>, words: Array<i64>): bytes
 end]]
     local files: modules.Sources = {bytesink = text}
     local signatures = {["bytesink.take"] = control.SPAN_WORD_BYTES}
-    local helpers: {[string]: control.Graph} = {}
+    local helpers: {[string]: graphinputs.Graph} = {}
     for _, d in ipairs(modules.resolve("bytesink", files)) do
         assert(callabi.classify(d) == control.SPAN_WORD_BYTES)
         helpers[d.name] = sourcegraph.lower(d, signatures)

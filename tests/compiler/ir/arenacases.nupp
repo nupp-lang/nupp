@@ -1,6 +1,7 @@
 import assert
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.declarationprefix
 import compiler.edit.evaluator
 import compiler.edit.ir
@@ -53,7 +54,7 @@ local function unexpected(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function copies(g: control.Graph): nil
+local function copies(g: graphinputs.Graph): nil
     local rows = tokenrows.new()
     tokenrows.append(rows, tokenrows.WORD, 0, 1, 1)
     tokenrows.append(rows, tokenrows.WORD, 2, 6, 2)
@@ -131,7 +132,7 @@ local function columns(): nil
     workspace.close(work)
 end
 
-local function grammar(root: string): ({source.Declaration}, control.Graph)
+local function grammar(root: string): ({source.Declaration}, graphinputs.Graph)
     local declarations = modules.resolve(root, realmodules.capture(root))
     local step = sourcegraph.lower(declarations[2], {})
     control.verify(step, {})

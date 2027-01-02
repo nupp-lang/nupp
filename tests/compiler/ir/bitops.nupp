@@ -4,6 +4,7 @@ import compiler.edit.allocation
 import compiler.edit.modules
 import compiler.edit.packedfields
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.cons
 import compiler.edit.indexfactory
@@ -35,7 +36,7 @@ export function mix(x: i64, y: i64): i64
     return changed >> 1
 end]]
 
-local function expression(expr: string): control.Graph
+local function expression(expr: string): graphinputs.Graph
     local text = "export function f(x: i64, y: i64): i64 return " .. expr .. " end"
     local g = sourcegraph.lower(source.parse(text)[1])
     control.verify(g, {})
@@ -70,7 +71,7 @@ end
 
 local function setUpdates(): nil
     local root = "compiler.edit.setupdates"
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for _, d in ipairs(modules.resolve(root, realmodules.capture(root))) do
         local graph = sourcegraph.lower(d)
         assert(graph.arrayResult == "i64")
@@ -299,7 +300,7 @@ function M.nativeSelection(): nil
     checkTarget("x86_64")
 end
 
-local function checkWide(target: native.Target, g: control.Graph): nil
+local function checkWide(target: native.Target, g: graphinputs.Graph): nil
     local f = machine.select(g, target, control.verify(g, {}))
     for _, p in ipairs({
         allocation.allocate(f),

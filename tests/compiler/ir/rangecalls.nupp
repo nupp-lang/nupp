@@ -4,6 +4,7 @@ import compiler.edit.allocation
 import compiler.edit.bounds
 import compiler.edit.capacity
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.encoding
 import compiler.edit.flow
@@ -26,9 +27,9 @@ export function replay(text: Span<u8>, start: i64, bad: i64): i64
     local size = #text
     return at + saved + start + bad + size
 end]]
-local type Graphs = {[string]: control.Graph}
+local type Graphs = {[string]: graphinputs.Graph}
 
-local function plans(g: control.Graph, target: native.Target): nil
+local function plans(g: graphinputs.Graph, target: native.Target): nil
     local f = machine.select(g, target, control.verify(g, {[FIND] = control.SCAN_RANGE}))
     for _, p in ipairs({allocation.allocate(f), allocation.allocate(f, 0), allocation.allocate(f, 4)}) do
         locationcheck.check(f, p)
@@ -51,7 +52,7 @@ local function plans(g: control.Graph, target: native.Target): nil
     error("missing three-argument span call")
 end
 
-local function malformed(g: control.Graph): nil
+local function malformed(g: graphinputs.Graph): nil
     local signatures = {[FIND] = control.SCAN_RANGE}
     assert.raises(function()
         control.verify(g, {[FIND] = control.OFFSET})

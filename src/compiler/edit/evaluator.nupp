@@ -11,7 +11,7 @@ import compiler.edit.storage
 import compiler.edit.seedfile
 import compiler.edit.utf8scan
 
-local type Graph = control.Graph
+local type Graph = graphinputs.Graph
 local type Fields = {[integer]: {integer}}
 const BORROW_SITE = control.BORROW_SITE
 const JUMP = control.JUMP

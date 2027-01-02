@@ -1,13 +1,13 @@
 -- A proven constructor can initialize a caller's private record word
 -- directly. Only the verified graph may decide whether that word escapes.
-import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.flow
 import compiler.edit.emptiness
 
 -- graphinputs.recordResult verifies the LIST, PUSH, LENGTH, RETURN
 -- suffix, the scalar parameter and the nominal field count. Nothing may
 -- precede it, even an unused checked operation. SSA value zero is the input.
-export function constructor(g: control.Graph): boolean
+export function constructor(g: graphinputs.Graph): boolean
     local ops = g.body.operations
 
     return g.recordResult ~= nil
@@ -21,7 +21,7 @@ end
 -- Run after control.verify. Owned records cannot be used as SSA values
 -- or raw arrays. A synchronous record call borrows its pointer for the
 -- call, while a managed constructor stores it in another owner.
-export function mark(g: control.Graph, constructors: {[string]: boolean}): nil
+export function mark(g: graphinputs.Graph, constructors: {[string]: boolean}): nil
     g.localRecords = nil
     local keys, widths = g.ownedRecords, g.ownedWidths
     if g.waits or not keys or not widths then

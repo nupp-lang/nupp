@@ -20,6 +20,7 @@
 -- a length class or are shorter than the lane's least.
 import compiler.edit.bitwise
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.floatbits
 import compiler.edit.flow
 import compiler.edit.ir
@@ -27,7 +28,7 @@ import compiler.edit.rows
 import compiler.gpu.lane
 
 local type State = {
-    g: control.Graph,
+    g: graphinputs.Graph,
     k: lane.Lane,
     -- The native value of each lane value.
     values: {[integer]: integer},
@@ -532,7 +533,7 @@ local function operation(st: State, i: integer, spans: {[integer]: {integer}}): 
 end
 
 -- The native graph of a compute kernel, or why it has none yet.
-export function lower(k: lane.Lane): (control.Graph?, string?)
+export function lower(k: lane.Lane): (graphinputs.Graph?, string?)
     if k.stage ~= lane.COMPUTE then
         return nil, "only a compute kernel runs as a loop"
     end

@@ -1,6 +1,7 @@
 import assert
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.modules
@@ -14,7 +15,7 @@ const MODEL = [[export record Nodes
 end]]
 const HEAD = "export function run(nodes: model.Nodes, i: i64): i64\n"
 
-local function lower(body: string, model: string?): control.Graph
+local function lower(body: string, model: string?): graphinputs.Graph
     local files: modules.Sources = {app = "import model\n" .. HEAD .. body .. "\nend", model = model or MODEL}
     local d = modules.resolve("app", files)[1]
     local graph = sourcegraph.lower(d)
@@ -27,13 +28,13 @@ local function unexpected(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function run(g: control.Graph, i: integer, first: {integer}, second: {integer}): (integer, integer)
+local function run(g: graphinputs.Graph, i: integer, first: {integer}, second: {integer}): (integer, integer)
     return evaluator.evaluate(g, 0, i, unexpected, {{0, 0, 0}}, nil, nil, nil, nil, nil, {
         [1] = {[2] = first, [3] = second}
     })
 end
 
-local function variants(body: string, removed: boolean): {control.Graph}
+local function variants(body: string, removed: boolean): {graphinputs.Graph}
     local graph = lower(body)
     local fields = assert(graph.arrayFields)
     assert(fields[1] == 2 and #assert(graph.arrays) == 1)

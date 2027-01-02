@@ -416,7 +416,7 @@ local function prepare(
     hit: boolean,
     optimize: boolean,
     safeCalls: {[string]: boolean}
-): (control.Graph?, store.Checked, control.Facts?)
+): (graphinputs.Graph?, store.Checked, control.Facts?)
     local prior = cache.prior
     local saved = key and (cache.proofs[key] or (prior and prior[key]))
     if hit and saved then
@@ -467,7 +467,7 @@ end
 
 local function selectionJob(
     d: source.Declaration,
-    prepared: control.Graph?,
+    prepared: graphinputs.Graph?,
     index: Index,
     position: integer,
     target: native.Target,
@@ -809,7 +809,7 @@ local function compileBodies(
         local directRecord: boolean? = nil
         local keepsLengths = false
         local entryOnly = false
-        local prepared: control.Graph? = nil
+        local prepared: graphinputs.Graph? = nil
         local verified: control.Facts? = nil
         local old = previous and previous.entries[i]
         if d.structured and needsProofs(d) then

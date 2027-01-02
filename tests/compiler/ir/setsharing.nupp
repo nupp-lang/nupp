@@ -1,6 +1,7 @@
 import assert
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.ir
 import compiler.edit.modules
@@ -60,7 +61,7 @@ export function adoption(): nil
         [UPDATES .. ".union"] = control.WORD_PRODUCER,
         [UPDATES .. ".difference"] = control.WORD_PRODUCER
     }
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for _, d in ipairs(modules.resolve(ROOT, edition)) do
         local graph = sourcegraph.lower(d, leaves)
         control.verify(graph, leaves)

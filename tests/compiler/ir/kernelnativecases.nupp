@@ -3,6 +3,7 @@
 import assert
 import compiler.edit.allocation
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.encoding
 import compiler.edit.evaluator
 import compiler.edit.floatbits
@@ -22,7 +23,7 @@ local function noLeaf(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function graph(text: string): (lane.Lane, control.Graph)
+local function graph(text: string): (lane.Lane, graphinputs.Graph)
     local k = kernelsource.parseAll(text)[1].lane
     local g = assert(kernelnative.lower(k))
     control.verify(g, {})

@@ -1,6 +1,7 @@
 import assert
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.ir
 import compiler.edit.modules
@@ -91,7 +92,7 @@ export function adoption(): nil
     local baseline = assert(workspace.refresh(work, edition))
     local leaves: ir.Signatures = {[BUCKET] = 4}
     local masks: {[string]: integer} = {[BUCKET] = 8 << 8}
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for _, declaration in ipairs(modules.resolve(ROOT, edition)) do
         local graph = sourcegraph.lower(declaration, leaves, nil, masks)
         control.verify(graph, leaves)

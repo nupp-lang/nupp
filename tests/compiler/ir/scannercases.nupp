@@ -1,6 +1,7 @@
 import bench.realmodules
 import compiler.edit.callabi
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.digitspan
 import compiler.edit.evaluator
 import compiler.edit.ir
@@ -101,8 +102,8 @@ end
 export function resolve(
     root: string,
     files: modules.Sources
-): ({[string]: control.Graph}, function(string, integer): integer)
-    local graphs: {[string]: control.Graph} = {}
+): ({[string]: graphinputs.Graph}, function(string, integer): integer)
+    local graphs: {[string]: graphinputs.Graph} = {}
     local leaves: {[string]: rows.Body} = {}
     local signatures: ir.Signatures = {}
     local masks: {[string]: integer} = {}

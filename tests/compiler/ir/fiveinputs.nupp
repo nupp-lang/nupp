@@ -1,5 +1,6 @@
 import assert
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.ir
 import compiler.edit.modules
@@ -69,7 +70,7 @@ export function adoption(): nil
             records[declaration.name] = assert(assert(declaration.recordKeys)[1])
         end
     end
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for slot, declaration in ipairs(declarations) do
         local graph = sourcegraph.lower(declaration, leaves, nil, nil, records)
         control.verify(graph, leaves)

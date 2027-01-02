@@ -2,6 +2,7 @@ import assert
 import compiler.edit.arithmetic
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.graphbuilder
@@ -51,7 +52,7 @@ export function values(): nil
     assert(site == ds[4].text:find("+", 1, true))
 end
 
-local function graph(text: string): control.Graph
+local function graph(text: string): graphinputs.Graph
     local d = source.parse(text)[1]
     local g = sourcegraph.lower(d)
     control.verify(g, {})

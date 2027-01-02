@@ -1,6 +1,7 @@
 import assert
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
@@ -13,14 +14,14 @@ import compiler.edit.workspace
 const SCANNER = "compiler.edit.utf8scan"
 const INVALID = SCANNER .. ".invalidOffset"
 const ROOT = "byteviews"
-local type Graphs = {[string]: control.Graph}
+local type Graphs = {[string]: graphinputs.Graph}
 
 local function noLeaf(name: string, _: integer): integer
     error("unexpected scalar call " .. name)
 end
 
 local function check(
-    g: control.Graph,
+    g: graphinputs.Graph,
     helpers: Graphs,
     x: integer,
     y: integer,

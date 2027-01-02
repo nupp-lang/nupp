@@ -4,6 +4,7 @@ import assert
 import compiler.edit.allocation
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import tests.compiler.ir.boundscheck
 import compiler.edit.flow
 import compiler.edit.ir
@@ -58,7 +59,7 @@ local function unexpected(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function allocationSite(g: control.Graph, leaves: ir.Signatures, target: native.Target): nil
+local function allocationSite(g: graphinputs.Graph, leaves: ir.Signatures, target: native.Target): nil
     local f = machine.select(g, target, control.verify(g, leaves))
     local block = f.blocks[1]
     local ins = block[2]

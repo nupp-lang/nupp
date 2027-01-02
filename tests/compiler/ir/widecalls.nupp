@@ -1,6 +1,7 @@
 import assert
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
@@ -82,7 +83,7 @@ export function adoption(): nil
 
     local leaves: ir.Signatures = {[TRIPLE] = 3, [BUCKET] = 4, [DUO] = 2, [QUAD] = 4}
     local masks: {[string]: integer} = {[BUCKET] = 8 << 8}
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for slot, declaration in ipairs(modules.resolve(ROOT, files)) do
         local graph = sourcegraph.lower(declaration, leaves, nil, masks)
         assert(graph.slot == slot)

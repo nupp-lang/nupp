@@ -131,6 +131,7 @@ import tests.compiler.ir.literalbounds
 import compiler.edit.allocation
 import compiler.edit.coloring
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.loopexamples
 import compiler.edit.locationcheck
@@ -1135,7 +1136,7 @@ function M.loopDominanceAndSimultaneousBindings(): nil
     end)
 end
 
-local function allocated(g: control.Graph, target: native.Target): (machine.Function, allocation.Plan)
+local function allocated(g: graphinputs.Graph, target: native.Target): (machine.Function, allocation.Plan)
     local f = machine.select(g, target, control.verify(g, {weight = 1}))
     local p = allocation.allocate(f)
     locationcheck.check(f, p)

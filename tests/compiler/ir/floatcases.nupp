@@ -2,6 +2,7 @@ import assert
 import compiler.edit.allocation
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.encoding
 import compiler.edit.evaluator
 import compiler.edit.floatbits
@@ -16,7 +17,7 @@ local function noLeaf(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function lower(text: string): (source.Declaration, control.Graph)
+local function lower(text: string): (source.Declaration, graphinputs.Graph)
     local d = source.parse(text)[1]
     local g = sourcegraph.lower(d)
     control.verify(g, {})
@@ -25,7 +26,7 @@ local function lower(text: string): (source.Declaration, control.Graph)
 end
 
 -- Both targets take the same graph. Nothing here runs the machine code.
-local function encodes(g: control.Graph): nil
+local function encodes(g: graphinputs.Graph): nil
     for _, name in ipairs({"arm64", "x86_64"}) do
         local target: native.Target = name == "arm64" and "arm64" or "x86_64"
         local f = machine.select(g, target, control.verify(g, {}))
