@@ -2,6 +2,7 @@ import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.modules
@@ -61,7 +62,7 @@ local function unused(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function shrink(graphs: {[string]: control.Graph}): nil
+local function shrink(graphs: {[string]: graphinputs.Graph}): nil
     local g = assert(graphs[TRIM])
     local facts = bounds.analyze(g, 8192)
     boundscheck.check(g, facts)

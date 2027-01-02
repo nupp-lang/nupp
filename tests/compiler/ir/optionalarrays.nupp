@@ -1,0 +1,67 @@
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.graphinputs
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+
+const CODE = [[export function find(xs: Array<i64>, value: i64): i64?
+    local i = 0
+    while i < #xs do
+        if xs[i] == value then return i end
+        i += 1
+    end
+    return nil
+end
+export function first(xs: Array<i64>): i64?
+    local n = #xs
+    if n > 0 then return xs[0] end
+    return nil
+end
+export function lastByte(xs: Array<u8>, least: i64): i64?
+    local n = #xs
+    if n > least then return i64(xs[n - 1]) end
+    return nil
+end]]
+
+-- A function that borrows an array can give an i64?. The nil return and
+-- a present one stay apart, also when the present value is 0.
+export function results(): nil
+    local ds = source.parse(CODE)
+    local graphs: {graphinputs.Graph} = {}
+    for i, d in ipairs(ds) do
+        graphs[i] = sourcegraph.lower(d, {})
+        control.verify(graphs[i], {})
+        assert(graphs[i].optionalResult and graphs[i].arrays)
+    end
+    local find, first, lastByte = graphs[1], graphs[2], graphs[3]
+    local lists: {{integer}} = {{}, {7}, {0, 0}, {5, -3, 9, -3}, {1, 2, 3, 4, 5, 6}}
+    for _, xs in ipairs(lists) do
+        for value = -4, 10 do
+            local expected: integer? = nil
+            for i, x in ipairs(xs) do
+                if x == value then
+                    expected = i - 1
+                    break
+                end
+            end
+            local at, site = evaluator.evaluateOptionalArrays(find, 0, value, {xs})
+            assert(site == 0 and at == expected, "find " .. value .. " in a list of " .. #xs)
+        end
+        local head, site = evaluator.evaluateOptionalArrays(first, 0, 0, {xs})
+        assert(site == 0 and head == xs[1], "first of a list of " .. #xs)
+    end
+    for _, bytes in ipairs({{}, {0}, {200, 0}, {1, 2, 255}}) do
+        for least = 0, 3 do
+            local expected: integer? = nil
+            if #bytes > least then
+                expected = bytes[#bytes]
+            end
+            local value, site = evaluator.evaluateOptionalArrays(lastByte, 0, least, {bytes})
+            assert(site == 0 and value == expected, "lastByte of " .. #bytes .. " with " .. least)
+        end
+    end
+    session.compile(CODE, "arm64", store.new(), nil, true, 1)
+    session.compile(CODE, "x86_64", store.new(), nil, true, 1)
+end

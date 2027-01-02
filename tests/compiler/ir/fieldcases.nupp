@@ -1,6 +1,7 @@
 import assert
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.link
 import compiler.edit.modules
@@ -16,7 +17,7 @@ local function noCall(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function comparePlans(g: control.Graph, target: native.Target): nil
+local function comparePlans(g: graphinputs.Graph, target: native.Target): nil
     local job: selection.GraphJob = {graph = g, target = target, leaves = {}, base = 0, slots = {}}
     local chosen = selection.selectGraph(job).fragment
     job.blockOnly = true

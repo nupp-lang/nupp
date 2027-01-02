@@ -1,6 +1,7 @@
 import assert
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
@@ -103,7 +104,7 @@ local function evaluate(edition: modules.Sources, swapped: boolean): nil
     end
     local fields = assert(structures[LOCATE])
     assert(fields[1] == (swapped and "column" or "line") and fields[2] == (swapped and "line" or "column"))
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for slot, d in ipairs(declarations) do
         local graph = sourcegraph.lower(d, leaves, structures)
         assert(graph.slot == slot)

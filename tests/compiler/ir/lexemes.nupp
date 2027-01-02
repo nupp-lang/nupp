@@ -2,6 +2,7 @@ import assert
 import bench.realmodules
 import compiler.edit.callabi
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.ir
 import compiler.edit.lexeme
@@ -23,7 +24,7 @@ local function bytes(text: string): {integer}
 end
 
 export function boundaries(): nil
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     local leaves: {[string]: rows.Body} = {}
     local declarations = modules.resolve(ROOT, realmodules.capture(ROOT))
     local signatures: ir.Signatures = {}

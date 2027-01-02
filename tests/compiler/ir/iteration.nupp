@@ -2,6 +2,7 @@ import assert
 -- Range endpoints and array extents are captured once per loop entry.
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.modules
@@ -75,7 +76,7 @@ export function adoption(): nil
     local revision = assert(workspace.refresh(work, files))
     local graphs, signatures = mapgraphs.resolve(ROOT, files, revision)
 
-    local function variants(name: string, checks: integer, retained: boolean?): {control.Graph}
+    local function variants(name: string, checks: integer, retained: boolean?): {graphinputs.Graph}
         local g = assert(graphs[ROOT .. "." .. name])
         local facts = bounds.analyze(g, 8192)
         assert(not facts.exhausted)
@@ -282,7 +283,7 @@ export function listedLoop(xs: Array<i64>): i64
 end]]
 
 -- Source offsets and hidden names differ. Everything executable must agree.
-local function same(a: control.Graph, b: control.Graph): boolean
+local function same(a: graphinputs.Graph, b: graphinputs.Graph): boolean
     local x, y = a.body, b.body
     if #x.operations ~= #y.operations or #x.blocks ~= #y.blocks or #x.edges ~= #y.edges then
         return false
@@ -315,7 +316,7 @@ export function ranges(): nil
     local root = "ranges"
     local files: modules.Sources = {[root] = RANGES}
     local codes: {[string]: {[string]: string}} = {}
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     local arm: native.Target, intel: native.Target = "arm64", "x86_64"
     for _, target in ipairs({arm, intel}) do
         local work = workspace.open(root, target, 1)
@@ -329,7 +330,7 @@ export function ranges(): nil
         workspace.close(work)
     end
 
-    local function graph(name: string): control.Graph
+    local function graph(name: string): graphinputs.Graph
         return assert(graphs[root .. "." .. name])
     end
 
@@ -448,7 +449,7 @@ end]]
 export function numeric(): nil
     local root = "numeric"
     local files: modules.Sources = {[root] = NUMERIC}
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     local arm: native.Target, intel: native.Target = "arm64", "x86_64"
     for _, target in ipairs({arm, intel}) do
         local work = workspace.open(root, target, 1)

@@ -2,6 +2,7 @@
 -- arithmetic reads A and B (or an immediate), defines A and may exit.
 -- Calls and push clobber both registers.
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.bitwise
 import compiler.edit.arithmetic
 import compiler.edit.flow
@@ -37,7 +38,7 @@ export type Instruction = {
     after: valuewords.Set
 }
 export type Function = {
-    graph: control.Graph,
+    graph: graphinputs.Graph,
     facts: control.Facts,
     target: native.Target,
     blocks: {{Instruction}}
@@ -45,7 +46,7 @@ export type Function = {
 
 -- The comparison's only user is the adjacent terminator. Select them
 -- together. Constants are rematerializable and need no home or instruction.
-export function select(g: control.Graph, target: native.Target, facts: control.Facts): Function
+export function select(g: graphinputs.Graph, target: native.Target, facts: control.Facts): Function
     local b = g.body
     local blocks: {{Instruction}} = {}
     -- The input verifier proved the complete payload is zero and
@@ -322,6 +323,7 @@ export function listing(f: Function): string
                     or ins.kind == bitwise.FLE and "fle"
                     or ins.kind == bitwise.FEQ and "feq"
                     or ins.kind == bitwise.ITOF and "itof"
+                    or ins.kind == bitwise.FTOI and "ftoi"
                     or bitwise.raw(ins.kind) and ins.name
                     or "shr"
                 s ..= operation .. " " .. x .. ", " .. y

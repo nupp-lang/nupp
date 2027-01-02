@@ -3,9 +3,11 @@
 -- backedges. The ABI entry has no assumptions about its arguments.
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
+import compiler.edit.rows
 import compiler.edit.refinement
 
 local type Values = {[integer]: integer}
@@ -98,7 +100,7 @@ local function invalidate(s: State, owner: integer, monotone: boolean, grows: bo
     end
 end
 
-local function maxLength(g: control.Graph, owner: integer): integer
+local function maxLength(g: graphinputs.Graph, owner: integer): integer
     if g.byteSpan and owner == 1 then
         return math.maxinteger
     end
@@ -111,7 +113,7 @@ local function maxLength(g: control.Graph, owner: integer): integer
     return assert(g.arrays)[owner]
 end
 
-local function checkMutation(g: control.Graph, s: State, target: integer, kind: integer): nil
+local function checkMutation(g: graphinputs.Graph, s: State, target: integer, kind: integer): nil
     local push = kind == flow.PUSH
     local params = g.arrayParams or {}
     for owner in ipairs(g.arrays or {}) do
@@ -290,7 +292,7 @@ local function product(a: integer, b: integer): integer?
     return a * b
 end
 
-local type Graphs = {[string]: control.Graph}
+local type Graphs = {[string]: graphinputs.Graph}
 
 -- The array and record operations that leave every length alone. The list
 -- is written out here so that it is not the production pass's own.
@@ -305,7 +307,7 @@ const QUIET: {
     [flow.ARGARRAY] = true,
 }
 
-local function callsOut(b: control.Graph, at: integer): boolean
+local function callsOut(b: graphinputs.Graph, at: integer): boolean
     local body = b.body
     local op = body.operations[at]
     local k = op.kind
@@ -344,7 +346,7 @@ local function quiet(name: string, callees: Graphs?, visiting: {[string]: boolea
     return answer
 end
 
-local function constantOf(g: control.Graph, v: integer): integer?
+local function constantOf(g: graphinputs.Graph, v: integer): integer?
     local body = g.body
     for at, op in ipairs(body.operations) do
         if op.result == v then
@@ -421,70 +423,132 @@ local function ensured(name: string, callees: Graphs?): (integer?, integer?)
     return lo, hi
 end
 
--- Read a unary callee's body for the range its entry tests its argument
--- against: the assertions that open the first block and compare the
+-- Read a callee's body for the range its entry tests each argument
+-- against: the assertions that open the first block and compare one
 -- parameter with a constant. Any other assertion there, a branch after
 -- them, or no test at all means the tests are not all known, and the
 -- answer is nil.
-local function demanded(name: string, callees: Graphs?): (integer?, integer?)
+local function demanded(name: string, callees: Graphs?): {bounds.Range}?
     local g = callees and callees[name]
-    if not g or g.waits or #g.parameters[1] ~= 1 then
-        return nil, nil
+    if not g or g.waits or #g.parameters[1] == 0 then
+        return nil
     end
     local body = g.body
-    local parameter = g.parameters[1][1]
+    local ranges: {bounds.Range} = {}
+    local order: {[integer]: integer} = {}
+    for n, parameter in ipairs(g.parameters[1]) do
+        ranges[n], order[parameter] = {lo = MIN, hi = MAX}, n
+    end
     local block = body.blocks[1]
-    local low, high = MIN, MAX
+    local tests: integer = 0
     for at = block.first + 1, block.first + block.count do
         local op = body.operations[at]
         if op.kind == flow.ASSERT then
             local kind = body.names[at]
-            local right = op.x == parameter and constantOf(g, op.y) or nil
-            local left = op.y == parameter and constantOf(g, op.x) or nil
+            local right = order[op.x] and constantOf(g, op.y) or nil
+            local left = order[op.y] and constantOf(g, op.x) or nil
             if right then
+                local range = ranges[assert(order[op.x])]
                 if kind == "lt" and right > MIN then
-                    high = math.min(high, right - 1)
+                    range.hi = math.min(range.hi, right - 1)
                 elseif kind == "ge" then
-                    low = math.max(low, right)
+                    range.lo = math.max(range.lo, right)
                 elseif kind == "eq" then
-                    low, high = math.max(low, right), math.min(high, right)
+                    range.lo, range.hi = math.max(range.lo, right), math.min(range.hi, right)
                 else
-                    return nil, nil
+                    return nil
                 end
             elseif left then
+                local range = ranges[assert(order[op.y])]
                 if kind == "lt" and left < MAX then
-                    low = math.max(low, left + 1)
+                    range.lo = math.max(range.lo, left + 1)
                 elseif kind == "ge" then
-                    high = math.min(high, left)
+                    range.hi = math.min(range.hi, left)
                 elseif kind == "eq" then
-                    low, high = math.max(low, left), math.min(high, left)
+                    range.lo, range.hi = math.max(range.lo, left), math.min(range.hi, left)
                 else
-                    return nil, nil
+                    return nil
                 end
             else
-                return nil, nil
+                return nil
             end
+            tests += 1
         elseif op.kind == ir.COMPARE or op.kind == ir.BRANCH then
             -- A precondition with an `or` tests behind a branch, and so
             -- may anything that follows one.
-            return nil, nil
+            return nil
         elseif op.kind ~= ir.CONSTANT then
             break
         end
     end
-    if low == MIN and high == MAX then
-        return nil, nil
+    if tests == 0 then
+        return nil
     end
 
-    return low, high
+    return ranges
 end
 
-local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: integer, callees: Graphs?): nil
+-- The values a scalar call passes, in parameter order.
+local function passed(b: rows.Body, at: integer): {integer}
+    local op = b.operations[at]
+    if op.kind == ir.CALL then
+        return {op.x}
+    end
+    local arity = b.numbers[at]
+    local values: {integer} = {op.x, op.y}
+    for n = 3, arity do
+        local staged = b.operations[at - arity + n - 1]
+        assert(staged.kind == flow.CALL_INPUT, "expected a staged argument")
+        values[n] = staged.x
+    end
+
+    return values
+end
+
+-- Whether an assertion is one the facts say every caller proved: one of
+-- the first `facts.assumed` assertions, all in the first block. Those are
+-- rechecked at each call that is sent here, not in this body.
+local function entryTest(g: graphinputs.Graph, facts: bounds.Facts, at: integer): boolean
+    local left = facts.assumed or 0
+    local block = g.body.blocks[1]
+    for i = block.first + 1, block.first + block.count do
+        if left == 0 then
+            break
+        end
+        if g.body.operations[i].kind == flow.ASSERT then
+            if i == at then
+                return true
+            end
+            left -= 1
+        end
+    end
+
+    return false
+end
+
+local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: integer, callees: Graphs?): nil
     local b = g.body
     local op = b.operations[at]
     local k, v, x, y = op.kind, op.result, op.x, op.y
     local proof, safe = facts.removed[at], facts.safe[at]
     assert(not proof or k == flow.BOUNDS, "bounds proof for a different opcode")
+    if k == ir.CALL or k == flow.SCALAR_CALL then
+        -- A call the facts mark as meeting its precondition has to pass
+        -- each argument inside the range the callee's entry tests.
+        local need = demanded(b.names[at], callees)
+        local values = passed(b, at)
+        local marked = facts.met ~= nil and facts.met[at] == true
+        assert(not marked or need and #need == #values, "unproved precondition")
+        if need and #need == #values then
+            for n, value in ipairs(values) do
+                local from, to = range(s, value)
+                assert(not marked or from >= need[n].lo and to <= need[n].hi, "unproved precondition")
+                constrain(s, value, need[n].lo, need[n].hi)
+            end
+        end
+    else
+        assert(not (facts.met and facts.met[at]), "precondition mark on a different opcode")
+    end
     assert(
         not safe or k == arithmetic.ADD or k == arithmetic.SUB or k == arithmetic.MUL or k == flow.ASSERT,
         "overflow proof for a different opcode"
@@ -595,18 +659,6 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
                 end
             end
         end
-        if k == ir.CALL then
-            -- A call the facts mark as meeting its precondition has to
-            -- pass an argument inside the range the callee's entry tests.
-            local low, high = demanded(b.names[at], callees)
-            if facts.met and facts.met[at] then
-                local from, to = range(s, x)
-                assert(low and high and from >= low and to <= high, "unproved precondition")
-            end
-            if low and high then
-                constrain(s, x, low, high)
-            end
-        end
         if k == ir.CALL and v >= 0 then
             local lo, hi = ensured(b.names[at], callees)
             if lo and hi and lo <= hi then
@@ -625,14 +677,14 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
             recordBelow(s, x, owner)
         end
     elseif k == flow.ASSERT then
-        if safe then
+        if safe and not entryTest(g, facts, at) then
             checkAssertion(s, b.names[at], x, y)
         end
         compare(s, b.names[at], x, y)
     end
 end
 
-local function checkEdge(g: control.Graph, entries: {bounds.State}, before: State, at: integer, n: integer): nil
+local function checkEdge(g: graphinputs.Graph, entries: {bounds.State}, before: State, at: integer, n: integer): nil
     local b = g.body
     local op = b.operations[at]
     local out = copy(before)
@@ -671,7 +723,7 @@ end
 
 -- `callees` holds the graphs of the functions `g` calls. Without one for a
 -- callee, a call to it is taken to change every length.
-export function check(g: control.Graph, facts: bounds.Facts, signatures: ir.Signatures?, callees: Graphs?): nil
+export function check(g: graphinputs.Graph, facts: bounds.Facts, signatures: ir.Signatures?, callees: Graphs?): nil
     local b = g.body
     local leaves: ir.Signatures = {}
     for at, op in ipairs(b.operations) do

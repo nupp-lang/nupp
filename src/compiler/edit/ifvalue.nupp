@@ -1,6 +1,6 @@
 -- A conditional operand produces one block parameter. Both arms see
 -- the same bindings, and neither arm's operations run on the other path.
-import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.graphbuilder
 import compiler.edit.infix
 import compiler.edit.lexicalscope
@@ -42,7 +42,7 @@ end
 local type Branch = function(lexicalscope.Scope, infix.Expression, statements.Action?): (integer, integer)
 
 local function split(
-    g: control.Graph,
+    g: graphinputs.Graph,
     ctx: sourceoperands.Context,
     s: lexicalscope.Scope,
     terms: tokens.Range,
@@ -61,7 +61,7 @@ end
 -- In tail position each arm can use the existing return protocol, including
 -- its optional presence tag. There is no continuation to join.
 export function tail(
-    g: control.Graph,
+    g: graphinputs.Graph,
     ctx: sourceoperands.Context,
     s: lexicalscope.Scope,
     terms: tokens.Range,
@@ -86,7 +86,7 @@ export function tail(
 end
 
 export function lower(
-    g: control.Graph,
+    g: graphinputs.Graph,
     ctx: sourceoperands.Context,
     s: lexicalscope.Scope,
     terms: tokens.Range,

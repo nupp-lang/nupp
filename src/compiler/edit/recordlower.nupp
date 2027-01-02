@@ -1,6 +1,5 @@
 -- Select the scalar type of a borrowed record access from its bound field.
 import compiler.edit.arrayabi
-import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.graphbuilder
 import compiler.edit.graphinputs
@@ -74,14 +73,14 @@ export function arrayBorrows(d: source.Declaration): {ArrayBorrow}
     return borrows
 end
 
-export function register(g: control.Graph, name: string, key: string): nil
+export function register(g: graphinputs.Graph, name: string, key: string): nil
     local inputs: {[string]: string} = g.recordInputs or {}
     inputs[name] = key
     g.recordInputs = inputs
 end
 
 export function input(
-    g: control.Graph,
+    g: graphinputs.Graph,
     d: source.Declaration,
     callee: tokens.Token,
     argument: tokens.Token,
@@ -124,7 +123,7 @@ end
 -- Forward the two original borrows in place. A child, an owned
 -- temporary or a reordered argument would require a different frame.
 export function forwardPair(
-    g: control.Graph,
+    g: graphinputs.Graph,
     d: source.Declaration,
     target: tokens.Token,
     action: statements.Action,
@@ -146,7 +145,7 @@ export function forwardPair(
 end
 
 export function call(
-    g: control.Graph,
+    g: graphinputs.Graph,
     d: source.Declaration,
     pending: integer,
     callee: tokens.Token,
@@ -180,7 +179,12 @@ export function initialWords(m: tokens.Managed, width: integer, zero: integer): 
     return words
 end
 
-export function bindFields(g: control.Graph, fields: {[string]: OwnedField}, owner: integer, a: statements.Action): nil
+export function bindFields(
+    g: graphinputs.Graph,
+    fields: {[string]: OwnedField},
+    owner: integer,
+    a: statements.Action
+): nil
     local name, names, managed = a.key.text, a.fields, a.managedResult
     local key, width = assert(a.recordResult), assert(a.recordSize)
     assert(#names == width)

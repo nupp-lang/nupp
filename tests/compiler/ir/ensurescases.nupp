@@ -3,6 +3,7 @@
 import assert
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.floatbits
 import compiler.edit.flow
@@ -12,7 +13,7 @@ import compiler.edit.source
 import compiler.edit.sourcegraph
 import compiler.edit.store
 
-local function lower(text: string): control.Graph
+local function lower(text: string): graphinputs.Graph
     local graph = sourcegraph.lower(source.parse(text)[1])
     control.verify(graph, {})
     return graph
@@ -23,7 +24,7 @@ local function unreachable(name: string, _: integer): integer
 end
 
 -- How many assertions the graph has, and how many the facts prove.
-local function assertions(text: string): (integer, integer, control.Graph, bounds.Facts)
+local function assertions(text: string): (integer, integer, graphinputs.Graph, bounds.Facts)
     local graph = lower(text)
     local facts = bounds.analyze(graph, 8192)
     assert(not facts.exhausted)
@@ -98,7 +99,7 @@ export function run(): nil
     assert(found == 2 and proved == 1)
 
     -- An unproved postcondition is a test at the return.
-    local graph: control.Graph, facts: bounds.Facts
+    local graph: graphinputs.Graph, facts: bounds.Facts
     found, proved, graph, facts = assertions("@ensures(result < 10)\n" .. PASS)
     assert(found == 1 and proved == 0)
     for _, g in ipairs({graph, bounds.reduce(graph, facts)}) do

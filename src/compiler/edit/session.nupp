@@ -1,5 +1,6 @@
 -- The caller key tracks signatures, frame requirements, logical failure distances
 -- and any constructor contract used to initialize local storage.
+import compiler.edit.kernelentries
 import compiler.edit.transfers
 import compiler.edit.localrecords
 import compiler.edit.batchselect
@@ -9,6 +10,7 @@ import compiler.edit.calltargets
 import compiler.edit.bounds
 import compiler.edit.capacity
 import compiler.edit.control
+import compiler.edit.flow
 import compiler.edit.graphinputs
 import compiler.edit.arithmetic
 import compiler.edit.resultrange
@@ -71,6 +73,8 @@ local type Origin = {
 local type Index = {
     closed: boolean?,
     byName: {[string]: integer},
+    -- The `@gpu` functions compiled as native loops.
+    kernels: {[string]: boolean},
     known: ir.Signatures,
     slots: native.Slots,
     addresses: {integer},
@@ -84,6 +88,10 @@ local type Index = {
     structures: {[string]: {string}},
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
+    -- The range each callee's `@requires` lines demand of its arguments.
+    demands: bounds.Demands,
+    -- The callees that can fail in their `@requires` tests and nowhere else.
+    entryOnly: {[string]: boolean},
     -- Callees whose write boundary keeps the length of every array.
     keptLengths: {[string]: boolean},
     -- The range each callee's `@ensures` lines state for its result.
@@ -117,6 +125,9 @@ export type Revision = {
     optimizeMs: number,
     encodeMs: number
 }
+
+-- The suffix of a function's copy that only proved calls reach.
+const PROVED = "@proved"
 
 export const FRAMED: integer = calleffects.FRAMED
 export const FAILS: integer = calleffects.FAILS
@@ -210,7 +221,7 @@ local function identity(
     local parts: {
         string
     } = {
-        d.structured and "edition2-loop-v14" or "edition2-i64-frame-v12",
+        d.kernel and "kernel-loop-v1" or d.structured and "edition2-loop-v14" or "edition2-i64-frame-v12",
         target,
         tostring(share),
         tostring(flags),
@@ -218,6 +229,9 @@ local function identity(
     }
     if d.pairResult then
         parts[#parts + 1] = "paired-i64-v1"
+    end
+    if d.provedEntry then
+        parts[#parts + 1] = "proved-entry-v1:" .. tostring(d.provedEntry)
     end
     if d.boolResult and d.structured then
         parts[#parts + 1] = d.byteSpan and "span-predicate-v1"
@@ -295,6 +309,19 @@ local function identity(
         if index.resultRanges[name] then
             parts[#parts + 1] = "ensures-range-v1:" .. resultrange.key(index.resultRanges[name])
         end
+        -- And on a call proving the whole of the callee's precondition.
+        if index.demands[name] then
+            parts[
+                #parts + 1
+            ] = "requires-range-v1:" .. resultrange.keys(
+                index.demands[name]
+            ) .. (index.entryOnly[name] and ":entry-only" or "")
+        end
+        -- A proved call goes to the copy without the entry tests, and can
+        -- fail only where that copy can.
+        if known[name .. PROVED] then
+            parts[#parts + 1] = "proved-entry-v1:" .. tostring(effects[name .. PROVED])
+        end
     end
 
     calltargets.visit(d, dependency)
@@ -320,6 +347,66 @@ local function accept(r: Revision, cache: store.Cache, index: integer, result: s
     store.remember(cache, entry.key, entry.code, fixups)
 
     return fixups
+end
+
+-- The ranges a call has to prove to meet the whole of `d`'s precondition.
+-- Only a function of i64 scalars has them.
+local function demanded(d: source.Declaration): {bounds.Range}?
+    if d.provedEntry
+        or #d.parameters == 0
+        or #d.parameters > 4
+        or d.arrayMask
+        or d.suspended
+        or d.scalarMask
+        or d.parameterTypes
+        or d.boolMask
+        or d.textInput
+        or d.byteSpan
+    then
+        return nil
+    end
+
+    return resultrange.demands(d.requires, d.parameters)
+end
+
+-- A function whose precondition a call can prove has a second copy that
+-- only proved calls reach. Its entry tests are taken as proved, so they
+-- are not in its code.
+local function withProvedEntries(declarations: {source.Declaration}): {source.Declaration}
+    local out: {source.Declaration}? = nil
+    for i, d in ipairs(declarations) do
+        if out then
+            out[#out + 1] = d
+        end
+        if demanded(d) then
+            if not out then
+                out = table.move(declarations, 1, i, 1, {})
+            end
+            local copy: source.Declaration = table.clone(d)
+            copy.name, copy.provedEntry = d.name .. PROVED, #assert(d.requires)
+            out[#out + 1] = copy
+        end
+    end
+
+    return out or declarations
+end
+
+-- Send each call the facts mark to the copy without the entry tests.
+local function retarget(g: graphinputs.Graph, facts: bounds.Facts, index: Index): boolean
+    local b = g.body
+    local moved = false
+    for i in pairs(facts.met or {}) do
+        local name = b.names[i]
+        local copy = name .. PROVED
+        if b.operations[i].kind == flow.SCALAR_CALL and index.known[copy] then
+            local masks = assert(g.callMasks)
+            masks[copy] = assert(masks[name])
+            b.names[i] = copy
+            moved = true
+        end
+    end
+
+    return moved
 end
 
 local function needsProofs(d: source.Declaration): boolean
@@ -361,6 +448,11 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                 and index.masks[callee.text] == callabi.FIRST_BYTE_ARRAY
                 and control.BYTE_CALL
                 or signature
+            -- A proved call goes to the copy without the entry tests.
+            local proved = known[callee.text .. PROVED]
+            if proved then
+                leaves[callee.text .. PROVED] = proved
+            end
         end
     end
 
@@ -385,7 +477,7 @@ local function prepare(
     hit: boolean,
     optimize: boolean,
     safeCalls: {[string]: boolean}
-): (control.Graph?, store.Checked, control.Facts?)
+): (graphinputs.Graph?, store.Checked, control.Facts?)
     local prior = cache.prior
     local saved = key and (cache.proofs[key] or (prior and prior[key]))
     if hit and saved then
@@ -401,10 +493,19 @@ local function prepare(
     if optimize then
         localrecords.mark(g, index.localConstructors)
     end
-    local facts = bounds.analyze(g, capacity.WORK, index.keptLengths, index.resultRanges)
-    local failedAt = bounds.failure(g, facts, safeCalls)
+    local facts = bounds.analyze(g, capacity.WORK, index.keptLengths, index.resultRanges, index.demands)
+    if d.provedEntry then
+        assert(bounds.assume(g, facts, d.provedEntry), "missing entry test")
+    end
+    local moved = retarget(g, facts, index)
+    local failedAt = bounds.failure(g, facts, safeCalls, index.entryOnly)
     if failedAt and d.noraise then
-        local why = bounds.unproved(g, facts, failedAt, index.keptLengths, index.resultRanges)
+        local why = bounds.unproved(g, facts, failedAt, index.keptLengths, index.resultRanges, index.demands)
+        local called = g.body.names[failedAt]
+        if not why and called:sub(-#PROVED) == PROVED then
+            local name = called:sub(1, -#PROVED - 1)
+            why = "the call proves the @requires of " .. name .. ", and " .. name .. " can fail after its entry tests"
+        end
         tokens.reject(
             d.source,
             g.body.positions[failedAt],
@@ -415,6 +516,9 @@ local function prepare(
         facts = facts,
         fails = failedAt ~= nil,
         keeps = not d.suspended and bounds.keeps(g, index.keptLengths),
+        entryOnly = failedAt ~= nil
+        and demanded(d) ~= nil
+        and bounds.failsAtEntryOnly(g, facts, #assert(d.requires), safeCalls, index.entryOnly),
         directRecord = localrecords.constructor(g) or nil
     }
     if key then
@@ -428,12 +532,12 @@ local function prepare(
     -- Bounds removal renumbers operations. Local records change the
     -- ownership contract. Recheck either transformation in selection.
 
-    return g, checked, g == original and not g.localRecords and verified or nil
+    return g, checked, g == original and not moved and not g.localRecords and verified or nil
 end
 
 local function selectionJob(
     d: source.Declaration,
-    prepared: control.Graph?,
+    prepared: graphinputs.Graph?,
     index: Index,
     position: integer,
     target: native.Target,
@@ -483,6 +587,7 @@ end
 local function newIndex(): Index
     return {
         byName = {},
+        kernels = {},
         addresses = {},
         known = {},
         slots = {},
@@ -496,6 +601,8 @@ local function newIndex(): Index
         structures = {},
         aggregates = {},
         safeCalls = {},
+        demands = {},
+        entryOnly = {},
         keptLengths = {},
         resultRanges = {},
         digestCount = 0,
@@ -590,6 +697,10 @@ local function compileBodies(
     local limit = limits.workers(workers or 1)
     assert(limit > 0, "invalid worker count")
     local index = reuse or newIndex()
+    if not plan then
+        -- A closed plan chose its bodies already, and has no copy to call.
+        declarations = withProvedEntries(declarations)
+    end
     local bodies = plan and plan.bodies or declarations
     if plan then
         index.closed = true
@@ -686,6 +797,20 @@ local function compileBodies(
                 scalarCall(index, d.source, statement.left)
             end
         end
+        calltargets.visit(d, function(callee: string): nil
+            if index.kernels[callee] then
+                -- Its arguments ride in the saved-value slots of the
+                -- task frame, which a suspended task fills.
+                if d.suspended then
+                    tokens.reject(
+                        d.source,
+                        d.first,
+                        "a function that can suspend cannot call the @gpu function " .. callee
+                    )
+                end
+                tokens.reject(d.source, d.first, "a call to the @gpu function " .. callee .. " is not supported yet")
+            end
+        end)
         for _, action in ipairs(d.actions) do
             local called = action.callee
             if called
@@ -714,14 +839,26 @@ local function compileBodies(
             end
         end
         local flags, growth = calleffects.summary(d, effects, index)
+        if d.kernel then
+            index.kernels[d.name] = true
+            -- Its entry checks are not statements a summary can see.
+            flags |= FAILS | FRAMED
+        end
         -- A range is a fact about an i64. A narrower or float result has none.
         local ensured = not d.scalarResult and resultrange.of(d.ensures) or nil
         if reuse and resultrange.key(index.resultRanges[d.name]) ~= resultrange.key(ensured) then
             -- Callers outside this batch read the range.
             return nil
         end
+        local demand = demanded(d)
+        if reuse and resultrange.keys(index.demands[d.name]) ~= resultrange.keys(demand) then
+            return nil
+        end
         if not reuse then
             masks[d.name] = callabi.parameterMask(d)
+            if demand then
+                index.demands[d.name] = demand
+            end
             if ensured then
                 index.resultRanges[d.name] = ensured
             end
@@ -765,13 +902,15 @@ local function compileBodies(
         end
         local directRecord: boolean? = nil
         local keepsLengths = false
-        local prepared: control.Graph? = nil
+        local entryOnly = false
+        local prepared: graphinputs.Graph? = nil
         local verified: control.Facts? = nil
         local old = previous and previous.entries[i]
         if d.structured and needsProofs(d) then
             local graph, checked, facts = prepare(revision, d, index, cache, key, code ~= nil, share, index.safeCalls)
             prepared, directRecord, verified = graph, checked.directRecord, facts
             keepsLengths = checked.keeps == true and flags & SUSPENDS == 0
+            entryOnly = checked.entryOnly == true
             if previous and revision.proofs == previous.proofs then
                 revision.proofs = table.clone(previous.proofs)
             end
@@ -788,10 +927,14 @@ local function compileBodies(
                 or effects[d.name] ~= flags
                 or index.localConstructors[d.name] ~= directRecord
                 or (index.keptLengths[d.name] == true) ~= keepsLengths
+                or (index.entryOnly[d.name] == true) ~= entryOnly
             then
                 return nil
             end
         else
+            if entryOnly then
+                index.entryOnly[d.name] = true
+            end
             rememberContract(index, effects, d, signature, trackFailure, flags, directRecord, keepsLengths)
             if d.digest then
                 index.digestCount += 1
@@ -1014,7 +1157,14 @@ export function compile(
     workers: integer?
 ): Revision
     local start = os.monotonic()
-    local declarations = source.parse(text)
+    local declarations: {source.Declaration}
+    if text:find("@gpu", 1, true) then
+        -- A module may hold kernels and no ordinary function.
+        local unit = source.parseModule(text)
+        declarations = kernelentries.bind(text, unit, #unit.functions > 0 and source.parse(text) or {})
+    else
+        declarations = source.parse(text)
+    end
     local predicates: predicatecalls.Scope = {}
     for _, d in ipairs(declarations) do
         predicatecalls.bind(d, predicates)

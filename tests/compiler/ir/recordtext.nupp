@@ -7,6 +7,7 @@ import bench.realmodules
 import compiler.edit.session
 import compiler.edit.tokenvalue
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.modules
 import compiler.edit.sourcegraph
@@ -149,7 +150,7 @@ export function caller(): nil
     local work = workspace.open(CALLER, "arm64", 1)
     local revision = assert(workspace.refresh(work, files))
     local index = assert(revision.index)
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     local signatures: ir.Signatures = {}
     for _, d in ipairs(modules.resolve(CALLER, files)) do
         signatures[d.name] = callabi.classify(d)

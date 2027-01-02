@@ -1,8 +1,6 @@
 -- Digests for object and portable image writers.
 import compiler.edit.seeddigest
 
-const bytes = seeddigest.provider
-
 export function digest(text: string): string
-    return bytes.digest("sha256"):compute(text)
+    return seeddigest.compute(text)
 end

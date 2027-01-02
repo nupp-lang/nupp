@@ -3,6 +3,8 @@
 import compiler.edit.arithmetic
 import compiler.edit.arrayabi
 import compiler.edit.bitwise
+import compiler.edit.blockflow
+import compiler.edit.refinement
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.rows
@@ -10,7 +12,12 @@ import compiler.edit.source
 import compiler.edit.tokens
 import compiler.edit.emptiness
 
-export type Inputs = {
+local type FieldView = {
+    parent: integer,
+    slot: integer
+}
+-- One nominal payload describes the ABI and the block graph it belongs to.
+export type Graph = {
     boolMask: integer?,
     boolResult: boolean?,
     byteMask: integer?,
@@ -43,10 +50,7 @@ export type Inputs = {
     arrayParams: {[integer]: integer}?,
     arrayFields: {[integer]: integer}?,
     -- A local view holds only a pointer to a descriptor inside its owner.
-    fieldViews: {[integer]: {
-        parent: integer,
-        slot: integer
-    }}?,
+    fieldViews: {[integer]: FieldView}?,
     managedResult: tokens.Managed?,
     ownedManaged: {[integer]: tokens.Managed}?,
     ownedText: {[integer]: integer}?,
@@ -56,7 +60,17 @@ export type Inputs = {
     arrayResult: string?,
     resultOwner: integer?,
     aliasResult: boolean?,
-    growing: {[integer]: boolean}?
+    growing: {[integer]: boolean}?,
+    slot: integer?,
+    callMasks: {[string]: integer}?,
+    -- Non-escaping one-word results whose constructor stores its input unchanged.
+    localRecords: {[integer]: boolean}?,
+    safe: {[integer]: boolean}?,
+    accesses: {[integer]: refinement.Proof}?,
+    waits: {[integer]: blockflow.Wait}?,
+    body: rows.Body,
+    parameters: {{integer}},
+    arguments: {{integer}}
 }
 
 export function managedWidth(m: tokens.Managed, width: integer): integer
@@ -81,7 +95,7 @@ end
 
 -- A record payload uses the allocator's word descriptor. The producer
 -- supplies its nominal key and is the only writer of the descriptor.
-export function owned(g: Inputs, b: rows.Body, maps: {[integer]: boolean}): {[integer]: string}
+export function owned(g: Graph, b: rows.Body, maps: {[integer]: boolean}): {[integer]: string}
     local keys = g.ownedRecords
     if not keys then
         assert(not g.ownedWidths and not g.recordSizes and not g.ownedManaged and not g.ownedText and not g.fieldViews)
@@ -149,7 +163,7 @@ export function owned(g: Inputs, b: rows.Body, maps: {[integer]: boolean}): {[in
     return keys
 end
 
-export function ownedField(g: Inputs, b: rows.Body, at: integer, allocated: integer): nil
+export function ownedField(g: Graph, b: rows.Body, at: integer, allocated: integer): nil
     local owner, offset = b.operations[at].x, b.numbers[at]
     local key = assert(assert(g.ownedRecords)[owner])
     local width = assert(assert(g.ownedWidths)[owner])
@@ -164,7 +178,7 @@ end
 
 -- A flat constructor evaluates its fields before allocating the payload.
 -- A single straight-line suffix initializes all words in layout order.
-local function recordResult(g: Inputs, b: rows.Body): nil
+local function recordResult(g: Graph, b: rows.Body): nil
     local key, width = assert(g.recordResult), assert(g.recordSize)
     assert(#key > 0 and math.type(width) == "integer" and width >= 1 and width <= flow.MAX_FIELDS)
     assert(#b.blocks == 1)
@@ -213,7 +227,7 @@ end
 -- Validate result descriptors and keep borrowed inputs out of owned
 -- results. Return whether an array is forwarded by a word helper.
 export function results(
-    g: Inputs,
+    g: Graph,
     b: rows.Body,
     mapOwners: {[integer]: boolean},
     snapshotPair: boolean,
@@ -312,7 +326,7 @@ end
 -- Low five bits select one of at most 24 payload words. Zero in
 -- the upper bits means the original record, otherwise follow one
 -- nonoptional reference at the indicated one-based field index.
-export function checkField(g: Inputs, arg: integer, path: integer, flag: boolean?): nil
+export function checkField(g: Graph, arg: integer, path: integer, flag: boolean?): nil
     assert(math.type(path) == "integer" and path >= 0)
     local width = assert(assert(g.recordWidths)[arg])
     local mask = assert(assert(g.recordScalars)[arg])
@@ -329,7 +343,7 @@ end
 -- Every slot of an array-only record is a stable descriptor reference.
 -- SETFIELD cannot replace one. Growth can change the buffer and length,
 -- so callers reload both through the descriptor after each call.
-export function stableDescriptors(g: Inputs, arg: integer): boolean
+export function stableDescriptors(g: Graph, arg: integer): boolean
     local width = assert(assert(g.recordWidths)[arg])
     local arrays = g.recordArrays and g.recordArrays[arg] or 0
     local maps = g.recordMaps and g.recordMaps[arg] or 0
@@ -338,7 +352,7 @@ end
 
 -- A layout key includes its declaration identity. Equal field shapes
 -- alone do not authorize borrowing one nominal record as another.
-local function borrowKey(g: Inputs, arg: integer, field: integer): string
+local function borrowKey(g: Graph, arg: integer, field: integer): string
     local keys = assert(g.recordKeys)
     local key = assert(keys[arg])
     if field ~= 0 then
@@ -359,7 +373,7 @@ local function borrowKey(g: Inputs, arg: integer, field: integer): string
     return key
 end
 
-export function checkRecordCall(g: Inputs, arg: integer, field: integer, name: string): nil
+export function checkRecordCall(g: Graph, arg: integer, field: integer, name: string): nil
     assert(assert(g.recordInputs)[name] == borrowKey(g, arg, field), "wrong record argument type")
 end
 
@@ -368,12 +382,12 @@ export function pairKey(first: string?, second: string?): string
     return tostring(#first) .. ":" .. first .. second
 end
 
-export function checkPair(g: Inputs, name: string): nil
+export function checkPair(g: Graph, name: string): nil
     local key = pairKey(borrowKey(g, 1, 0), borrowKey(g, 2, 0))
     assert(assert(g.recordInputs)[name] == key, "wrong record argument types")
 end
 
-local function records(g: Inputs, arity: integer, suspended: boolean): nil
+local function records(g: Graph, arity: integer, suspended: boolean): nil
     local boolMask = g.boolMask or 0
     local widths = g.recordWidths or {}
     local keys = g.recordKeys or {}
@@ -435,7 +449,7 @@ local function records(g: Inputs, arity: integer, suspended: boolean): nil
 end
 
 export function verify(
-    g: Inputs,
+    g: Graph,
     arity: integer,
     suspended: boolean,
     values: integer
@@ -462,7 +476,7 @@ export function verify(
     if widths and g.optionalResult then
         assert(arity == 5 and widths[1] and not widths[2], "expected a leading record and four integers")
     elseif g.optionalResult and not g.byteSpan and not g.arrayResult then
-        assert(not suspended and not g.span and not g.arrays and not g.pairResult)
+        assert(not suspended and not g.span and not g.pairResult)
     end
     if arity > 2 then
         assert(not suspended and not g.span)

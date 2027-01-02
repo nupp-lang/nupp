@@ -1,14 +1,18 @@
 -- An `@gpu` function as a plain CPU call: the kernel's verified lane
 -- lowered to the native graph as one loop over its output.
 --
--- The native entry takes one word, the address of an argument block of
--- 8-byte words: for each span in parameter order its data address and
--- its length in elements, then each scalar in parameter order. An i32
--- is sign-extended in its word and a u32 or a boolean zero-extended,
--- in the block as in the body. An f32 is its 32 bits, zero-extended,
--- and its arithmetic is the graph's f32 operations on those bits, one
--- rounding an operation as the lane evaluator rounds. A span of i32,
--- u32 or f32 holds 4 bytes an element and a span of booleans 1.
+-- The native entry takes its arguments in the task frame a synchronous call chain
+-- shares, as 8-byte words from `frame.KERNEL_ARGUMENTS`: for each span in parameter
+-- order its data address and its length in elements, then each scalar in parameter
+-- order. Its two register parameters are not read. A kernel that needs more than
+-- `frame.KERNEL_WORDS` words is refused. An i32 is sign-extended in its word and a u32
+-- or a boolean zero-extended, in the frame as in the body. An f32 is its 32 bits,
+-- zero-extended, and its arithmetic is the graph's f32 operations on those bits, one
+-- rounding an operation as the lane evaluator rounds. A vector or a matrix is one word
+-- for each of its lanes, in order, in the frame and in the body, where each lane is a
+-- native value of its own. A span of i32, u32 or f32 holds 4 bytes an element and a
+-- span of booleans 1. A span of vectors or of structs is laid out as a device shares
+-- it.
 --
 -- The body reads and writes elements with the raw memory operations.
 -- What makes that safe is what the lane already carries and what the
@@ -17,19 +21,26 @@
 -- a length class or are shorter than the lane's least.
 import compiler.edit.bitwise
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.floatbits
 import compiler.edit.flow
+import compiler.edit.frame
 import compiler.edit.ir
 import compiler.edit.rows
 import compiler.gpu.lane
 
 local type State = {
-    g: control.Graph,
+    g: graphinputs.Graph,
     k: lane.Lane,
     -- The native value of each lane value.
     values: {[integer]: integer},
+    -- The native value of each lane of a lane value that is a vector
+    -- or a matrix.
+    lanes: {[integer]: {integer}},
     constants: {[integer]: integer},
-    next: integer
+    next: integer,
+    -- Where an entry check points when it stops the call.
+    refusal: integer?
 }
 
 local function fresh(st: State): integer
@@ -52,7 +63,8 @@ local function emit(st: State, kind: integer, result: integer, x: integer, y: in
     b.blocks[#b.blocks].count += 1
     b.operations[i] = {kind = kind, result = result, x = x, y = y}
     -- Each operation is its own failure site.
-    b.positions[i], b.names[i], b.numbers[i] = i, name, n
+    local at = kind == flow.ASSERT and st.refusal or assert(b.first) + i - 1
+    b.positions[i], b.names[i], b.numbers[i] = at, name, n
 end
 
 local function constant(st: State, n: integer): integer
@@ -182,6 +194,34 @@ end
 
 const SIGN: integer = 0x80000000
 
+-- How many words hold one value of a type.
+local function width(t: integer): integer
+    if t == lane.F32X4X4 then
+        return 16
+    end
+
+    return math.max(1, lane.lanes(t))
+end
+
+-- The native values of a lane value: one, or one for each lane.
+local function parts(st: State, v: integer): {integer}
+    local list = st.lanes[v]
+    if list ~= nil then
+        return list
+    end
+    local one: integer = assert(st.values[v], "a value no block has defined")
+
+    return {one}
+end
+
+local function define(st: State, v: integer, list: {integer}): nil
+    if width(st.k.types[v + 1]) == 1 then
+        st.values[v] = list[1]
+    else
+        st.lanes[v] = list
+    end
+end
+
 -- An f32 comparison. Nothing compares as true with a NaN but `ne`.
 local function compareFloats(st: State, name: string, x: integer, y: integer): integer
     if name == "lt" then
@@ -196,6 +236,26 @@ end
 
 -- An operation on f32 values or one that gives an f32, or why it has
 -- no native form yet.
+-- A signed word held to an i32 or a u32: a value past either end of
+-- the type gives that end.
+local function narrowed(st: State, t: integer, x: integer): integer
+    local fill = apply(st, "~>>", x, constant(st, 63))
+    -- Zero when the value fits.
+    local rest: integer
+    local limit: integer
+    if t == lane.I32 then
+        rest = apply(st, "~", apply(st, "~>>", x, constant(st, 31)), fill)
+        limit = apply(st, "~", constant(st, 2147483647), fill)
+    else
+        rest = apply(st, ">>", x, constant(st, 32))
+        limit = apply(st, "&", constant(st, 0xffffffff), apply(st, "~", fill, constant(st, -1)))
+    end
+    local past = negative(st, apply(st, "|", rest, apply(st, "w-", constant(st, 0), rest)))
+    local kept = apply(st, "&", x, apply(st, "w-", past, constant(st, 1)))
+
+    return apply(st, "|", kept, apply(st, "&", mask(st, past), limit))
+end
+
 local function float(st: State, i: integer, x: integer, y: integer): (integer?, string?)
     local k = st.k
     local op = k.operations[i]
@@ -210,7 +270,10 @@ local function float(st: State, i: integer, x: integer, y: integer): (integer?, 
         -- signed word the conversion reads.
         return from == lane.F32 and x or apply(st, "f32", x, x), nil
     elseif kind == lane.CONVERT or kind == lane.WRAPCONVERT or kind == lane.SATURATE then
-        return nil, "a conversion from f32 to an integer has no native form in a kernel yet"
+        -- The lane evaluator refuses a NaN or a value outside the type
+        -- unless the conversion saturates, so saturating is every
+        -- conversion it answers.
+        return narrowed(st, t, apply(st, "i64", x, x)), nil
     elseif kind == lane.ADD then
         return apply(st, "f+", x, y), nil
     elseif kind == lane.SUB then
@@ -226,6 +289,158 @@ local function float(st: State, i: integer, x: integer, y: integer): (integer?, 
     return nil, "operation " .. tostring(kind) .. " on an f32 has no native form in a kernel yet"
 end
 
+-- The terms added one at a time, each with its own rounding.
+local function sum(st: State, terms: {integer}): integer
+    -- From zero, as the lane evaluator sums.
+    local total = constant(st, 0)
+    for _, term in ipairs(terms) do
+        total = apply(st, "f+", total, term)
+    end
+
+    return total
+end
+
+-- An operation that takes or gives a vector or a matrix, lane by lane,
+-- or why it has no native form yet.
+local function vector(st: State, i: integer): ({integer}?, string?)
+    local k = st.k
+    local op = k.operations[i]
+    local kind = op.kind
+    local from = k.types[op.x + 1]
+    if kind == lane.VECTOR then
+        local list: {integer} = {}
+        for _, v in ipairs(assert(k.operands[i])) do
+            for _, part in ipairs(parts(st, v)) do
+                list[#list + 1] = part
+            end
+        end
+
+        return list, nil
+    elseif kind == lane.SPLAT then
+        local list: {integer} = {}
+        for j = 1, width(k.types[op.result + 1]) do
+            list[j] = assert(st.values[op.x])
+        end
+
+        return list, nil
+    elseif kind == lane.SELECT then
+        local choices = assert(k.operands[i])
+        local chosen = mask(st, assert(st.values[op.x]))
+        local other = apply(st, "~", chosen, constant(st, -1))
+        local first, second = parts(st, choices[1]), parts(st, choices[2])
+        local list: {integer} = {}
+        for j, part in ipairs(first) do
+            list[j] = apply(st, "|", apply(st, "&", part, chosen), apply(st, "&", second[j], other))
+        end
+
+        return list, nil
+    end
+    local x = parts(st, op.x)
+    if kind == lane.EXTRACT and from == lane.F32X4X4 then
+        return {x[op.y * 4 + 1], x[op.y * 4 + 2], x[op.y * 4 + 3], x[op.y * 4 + 4]}, nil
+    elseif kind == lane.EXTRACT then
+        return {x[op.y + 1]}, nil
+    elseif kind == lane.NEG then
+        local list: {integer} = {}
+        for j, part in ipairs(x) do
+            list[j] = apply(st, "~", part, constant(st, SIGN))
+        end
+
+        return list, nil
+    end
+    local y = parts(st, op.y)
+    if kind == lane.MUL and from == lane.F32X4X4 then
+        -- A matrix times a column, or times each column of another.
+        local list: {integer} = {}
+        for column = 0, #y // 4 - 1 do
+            for row = 1, 4 do
+                local terms: {integer} = {}
+                for j = 0, 3 do
+                    terms[j + 1] = apply(st, "f*", x[j * 4 + row], y[column * 4 + j + 1])
+                end
+                list[column * 4 + row] = sum(st, terms)
+            end
+        end
+
+        return list, nil
+    elseif kind == lane.COMPARE then
+        local name = assert(k.names[i])
+        if name ~= "eq" and name ~= "ne" then
+            return nil, "a vector compares with == and ~= only"
+        end
+        local same = constant(st, 1)
+        for j, part in ipairs(x) do
+            same = apply(st, "&", same, apply(st, "f==", part, y[j]))
+        end
+
+        return {name == "eq" and same or apply(st, "~", same, constant(st, 1))}, nil
+    end
+    local names: {[integer]: string} = {[lane.ADD] = "f+", [lane.SUB] = "f-", [lane.MUL] = "f*", [lane.DIV] = "/"}
+    local name = names[kind]
+    if name == nil then
+        return nil, "operation " .. tostring(kind) .. " on a vector has no native form in a kernel yet"
+    end
+    local list: {integer} = {}
+    for j, part in ipairs(x) do
+        list[j] = apply(st, name, part, y[j])
+    end
+
+    return list, nil
+end
+
+-- Word `j` of element `x` of a span whose elements take `each` words,
+-- `start` words into the element: its index in 4-byte cells.
+local function cell(st: State, x: integer, each: integer, start: integer): integer
+    local base = each == 1 and x or apply(st, "w*", x, constant(st, each))
+
+    return start == 0 and base or apply(st, "w+", base, constant(st, start))
+end
+
+-- A read or a write of a span whose elements are vectors or structs.
+local function wide(st: State, i: integer, span: {integer}): string?
+    local k = st.k
+    local op = k.operations[i]
+    local p = k.parameters[assert(math.tointeger(k.numbers[i]))]
+    local t = p.type
+    local start: integer = 0
+    local size, alignment = 0, 4
+    if t == lane.STRUCT then
+        local fields = assert(p.fields)
+        local offsets, bytes = lane.offsets(fields)
+        for j, f in ipairs(fields) do
+            if f.name == k.names[i] then
+                t, start = f.type, offsets[j] // 4
+            end
+        end
+        size = bytes
+    else
+        size, alignment = lane.layout(t)
+        size = (size + alignment - 1) // alignment * alignment
+    end
+    local x = assert(st.values[op.x])
+    if op.kind == lane.LOAD then
+        local list: {integer} = {}
+        for j = 1, width(t) do
+            local word = apply(st, "peek32", span[1], cell(st, x, size // 4, start + j - 1))
+            if t == lane.BOOL then
+                word = nonzero(st, word)
+            elseif t == lane.I32 then
+                word = wrap(st, lane.I32, word)
+            end
+            list[j] = word
+        end
+        define(st, op.result, list)
+
+        return nil
+    end
+    for j, part in ipairs(parts(st, op.y)) do
+        local at = apply(st, "<<", cell(st, x, size // 4, start + j - 1), constant(st, 2))
+        apply(st, "poke32", apply(st, "w+", span[1], at), part)
+    end
+
+    return nil
+end
+
 -- One lane operation that is not a terminator, or why it has no native form yet.
 local function operation(st: State, i: integer, spans: {[integer]: {integer}}): string?
     local k = st.k
@@ -238,12 +453,11 @@ local function operation(st: State, i: integer, spans: {[integer]: {integer}}): 
     if kind == lane.LOAD or kind == lane.STORE or kind == lane.LENGTH then
         local position = assert(math.tointeger(k.numbers[i]))
         local p = k.parameters[position]
-        if not held(p.type) then
-            return "a span of " .. p.name .. "'s type has no native form yet"
-        end
         local span = assert(spans[position])
         if kind == lane.LENGTH then
             result = span[2]
+        elseif not held(p.type) then
+            return wide(st, i, span)
         elseif kind == lane.LOAD and p.type == lane.BOOL then
             -- Any byte but zero is true.
             result = nonzero(st, apply(st, "peek8", span[1], x))
@@ -265,7 +479,13 @@ local function operation(st: State, i: integer, spans: {[integer]: {integer}}): 
     elseif kind == lane.TEXEL or kind == lane.SAMPLE then
         return "a texture has no native form"
     elseif not held(t) or kind ~= lane.CONSTANT and kind ~= lane.SELECT and not held(k.types[op.x + 1]) then
-        return "a vector has no native form in a kernel yet"
+        local list, problem = vector(st, i)
+        if list == nil then
+            return problem
+        end
+        define(st, op.result, list)
+
+        return nil
     elseif kind ~= lane.SELECT and (t == lane.F32 or kind ~= lane.CONSTANT and k.types[op.x + 1] == lane.F32) then
         local value, problem = float(st, i, x, y)
         if value == nil then
@@ -317,8 +537,21 @@ local function operation(st: State, i: integer, spans: {[integer]: {integer}}): 
     return nil
 end
 
--- The native graph of a compute kernel, or why it has none yet.
-export function lower(k: lane.Lane): (control.Graph?, string?)
+-- The argument words of a call: a data address and a length for each
+-- span, then one word for each lane of each other parameter.
+export function argumentWords(k: lane.Lane): integer
+    local words: integer = 0
+    for _, p in ipairs(k.parameters) do
+        words += p.span and 2 or width(p.type)
+    end
+
+    return words
+end
+
+-- The native graph of a compute kernel, or why it has none yet. A
+-- kernel compiled from a module gives where its text starts and where
+-- an entry check points: the place its first `assert` is written.
+export function lower(k: lane.Lane, origin: integer?, refusal: integer?): (graphinputs.Graph?, string?)
     if k.stage ~= lane.COMPUTE then
         return nil, "only a compute kernel runs as a loop"
     end
@@ -332,26 +565,40 @@ export function lower(k: lane.Lane): (control.Graph?, string?)
         names = {},
         edges = {},
         framed = true,
-        first = 1
+        first = origin or 1
     }
-    local st: State = {g = {body = body, parameters = {}, arguments = {}}, k = k, values = {}, constants = {}, next = 2}
-    -- Every lane value has a native value before any block is lowered,
-    -- so an edge can name one a later block defines.
-    for v = 0, #k.types - 1 do
-        if not held(k.types[v + 1]) then
-            return nil, "a vector has no native form in a kernel yet"
-        end
-    end
+    local st: State = {
+        g = {body = body, parameters = {}, arguments = {}},
+        k = k,
+        values = {},
+        lanes = {},
+        constants = {},
+        next = 2,
+        refusal = refusal
+    }
     local output = assert(lane.output(k))
 
-    -- Entry: read the argument block and refuse spans the lane was not proved for.
+    local needed = argumentWords(k)
+    if needed > frame.KERNEL_WORDS then
+        return nil, (
+            "%s takes %d argument words and a kernel call carries at most %d"
+        ):format(k.name, needed, frame.KERNEL_WORDS)
+    end
+
+    -- The word of the task frame that holds argument word n.
+    local function argument(n: integer): integer
+        local offset = constant(st, (frame.KERNEL_ARGUMENTS + n) * 8)
+        return apply(st, "frame@", offset, offset)
+    end
+
+    -- Entry: read the argument words and refuse spans the lane was not proved for.
     open(st, {0, 1})
     local spans: {[integer]: {integer}} = {}
     local words: integer = 0
     for position, p in ipairs(k.parameters) do
         if p.span then
-            local data = apply(st, "peek64", 0, constant(st, words))
-            local length = apply(st, "peek64", 0, constant(st, words + 1))
+            local data = argument(words)
+            local length = argument(words + 1)
             spans[position] = {data, length}
             words += 2
         end
@@ -359,9 +606,13 @@ export function lower(k: lane.Lane): (control.Graph?, string?)
     local slot: integer = lane.entryValues(k)
     for _, p in ipairs(k.parameters) do
         if lane.scalar(p) then
-            st.values[slot] = apply(st, "peek64", 0, constant(st, words))
+            local list: {integer} = {}
+            for j = 1, width(p.type) do
+                list[j] = argument(words)
+                words += 1
+            end
+            define(st, slot, list)
             slot += 1
-            words += 1
         end
     end
     for position in ipairs(k.parameters) do
@@ -408,7 +659,11 @@ export function lower(k: lane.Lane): (control.Graph?, string?)
     -- A block parameter is defined by its block, before any block runs.
     for b = 1, #k.blocks do
         for _, v in ipairs(k.params[b] or {}) do
-            st.values[v] = fresh(st)
+            local list: {integer} = {}
+            for j = 1, width(k.types[v + 1]) do
+                list[j] = fresh(st)
+            end
+            define(st, v, list)
         end
     end
     -- A lane value an edge passes may be defined in a block lowered
@@ -416,8 +671,10 @@ export function lower(k: lane.Lane): (control.Graph?, string?)
     -- covers: every other value is defined before its use in block order.
     for b, block in ipairs(k.blocks) do
         local params: {integer} = {}
-        for j, v in ipairs(k.params[b] or {}) do
-            params[j] = assert(st.values[v])
+        for _, v in ipairs(k.params[b] or {}) do
+            for _, part in ipairs(parts(st, v)) do
+                params[#params + 1] = part
+            end
         end
         open(st, params)
         local last = block.first + block.count
@@ -431,8 +688,10 @@ export function lower(k: lane.Lane): (control.Graph?, string?)
 
         local function passed(e: integer): {integer}
             local list: {integer} = {}
-            for j, v in ipairs(k.arguments[e] or {}) do
-                list[j] = assert(st.values[v], "an edge passes a value no block has defined")
+            for _, v in ipairs(k.arguments[e] or {}) do
+                for _, part in ipairs(parts(st, v)) do
+                    list[#list + 1] = part
+                end
             end
 
             return list

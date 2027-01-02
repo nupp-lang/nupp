@@ -4,6 +4,7 @@ import compiler.edit.digitspan
 import compiler.edit.arithmetic
 import compiler.edit.bitwise
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.floatbits
 import compiler.edit.flow
 import compiler.edit.graphbuilder
@@ -91,7 +92,7 @@ end
 -- backing storage, but the descriptor lives until its record is released.
 export function bindViews(
     ctx: Context,
-    g: control.Graph,
+    g: graphinputs.Graph,
     arrays: {integer},
     s: Scope,
     parent: integer,
@@ -822,7 +823,7 @@ end
 
 export function constructor(
     ctx: Context,
-    g: control.Graph,
+    g: graphinputs.Graph,
     s: Scope,
     a: statements.Action,
     at: integer,
@@ -860,7 +861,7 @@ end
 
 export function publish(
     ctx: Context,
-    g: control.Graph,
+    g: graphinputs.Graph,
     d: source.Declaration,
     s: Scope,
     items: {tokens.StructItem},

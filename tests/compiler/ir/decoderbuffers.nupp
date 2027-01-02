@@ -2,6 +2,7 @@ import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import tests.compiler.ir.boundscheck
 import compiler.edit.flow
@@ -20,7 +21,7 @@ const PACK = "compiler.edit.utf8encode.pack"
 const DIGIT = "compiler.edit.literals.digit"
 const SIMPLE = "compiler.edit.literals.simpleByte"
 const READ = "compiler.edit.literals.readEscape"
-local type Graphs = {[string]: control.Graph}
+local type Graphs = {[string]: graphinputs.Graph}
 
 local function noLeaf(name: string, _: integer): integer
     error("unexpected scalar call " .. name)

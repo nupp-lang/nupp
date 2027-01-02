@@ -1,6 +1,7 @@
 import assert
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
@@ -29,7 +30,7 @@ local function noLeaf(name: string, _: integer): integer
     error("unexpected scalar call " .. name)
 end
 
-local function checkOps(g: control.Graph, calls: integer): nil
+local function checkOps(g: graphinputs.Graph, calls: integer): nil
     local found = 0
     for i, op in ipairs(g.body.operations) do
         if op.kind == flow.PAIR_CALL then
@@ -49,7 +50,7 @@ export function importedPair(): nil
     assert(#ds == 8 and ds[1].name == PACK and ds[2].name == "app.sum" and ds[3].name == "app.twice")
     local pack, sum, twice = sourcegraph.lower(ds[1]), sourcegraph.lower(ds[2]), sourcegraph.lower(ds[3])
     local leaves: ir.Signatures = {[PACK] = control.PAIR}
-    local helpers: {[string]: control.Graph} = {[PACK] = pack}
+    local helpers: {[string]: graphinputs.Graph} = {[PACK] = pack}
     control.verify(pack, {})
     assert(control.verify(sum, leaves).calls and control.verify(twice, leaves).calls)
     assert.raises(function()

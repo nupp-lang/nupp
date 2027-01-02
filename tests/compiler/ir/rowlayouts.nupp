@@ -1,4 +1,6 @@
 import bench.realmodules
+import bench.seedtypes
+import compiler.edit.sourceinput
 import compiler.edit.ir
 import compiler.edit.modules
 import compiler.edit.session
@@ -80,6 +82,35 @@ export type Callback = function(integer, {integer?}): nil
     assert(migratedCallbacks:find("function(i64): nil): nil", 1, true))
     assert(migratedCallbacks:find("mark: function(): nil", 1, true))
     assert(migratedCallbacks:find("export type Callback = function(i64, Array<i64?>): nil", 1, true))
+    local native = [[export record Reader
+    -- Preserve the seed's words inside comments: {integer}
+    read: (function(integer): (string?, {integer}))?
+    pending: {[integer]: {integer}}
+end]]
+    local converted = realmodules.migrate(native)
+    assert(converted:find("read: (function(i64): (string?, Array<i64>))?", 1, true))
+    assert(converted:find("pending: Map<i64, Array<i64>>", 1, true))
+    assert(converted:find("comments: {integer}", 1, true))
+    assert(realmodules.migrate(converted) == converted)
+    local invalid = "local record Bad a: integer b: (function(): (integer,))? end"
+    assert(realmodules.migrate(invalid) == invalid)
+    local probe = realmodules.migrate([[export type Probe = {id: integer, mode: ("start" | "stop")?}]])
+    assert(probe:find([[id: i64]], 1, true) and probe:find([[mode: ("start" | "stop")?]], 1, true))
+    local timer = realmodules.migrate([[local type Clock = {time: number, last: number?, source: number.Source}]])
+    assert(timer:find("time: f64", 1, true) and timer:find("last: f64?", 1, true))
+    assert(timer:find("source: number.Source", 1, true))
+    local extended = realmodules.migrate(
+        [[export type Base = {field: integer, -- only here
+    nested: {[integer]: {number}}}
+export type Derived = Base & {helpers: {Base}?}]]
+    )
+    local both = source.parseModule(extended).layouts
+    assert(#both == 2 and both[2].name.text == "Derived")
+    assert(table.concat(both[2].types, " ") == "i64 Map<i64,Array<f64>> Array<Base>?")
+    assert(table.concat(both[2].fields, " ") == "field nested helpers")
+    assert(select(2, extended:gsub("only here", "")) == 1)
+    local unknown = "export type Derived = Unknown & {helpers: {Base}?}"
+    assert(realmodules.migrate(unknown) == unknown)
     local writer = realmodules.read("compiler.edit.resumecode")
     assert(writer:find("export record Writer", 1, true))
     assert(writer:find("patch: function(i64, string, boolean, string): nil", 1, true))
@@ -112,8 +143,63 @@ end]],
     )
 end
 
+-- Bind the real cursor's complete declaration graph separately from
+-- the bodies. A declaration we cannot migrate must fail this test.
+local function cursorLayouts(): nil
+    local files: modules.Sources = {}
+
+    local function add(name: string, imports: {string}): nil
+        local text = sourceinput.read("src/compiler/edit/" .. name .. ".nupp")
+        local items = seedtypes.tokens(text)
+        local declarations: {string} = {}
+        for _, dep in ipairs(imports) do
+            declarations[#declarations + 1] = "import compiler.edit." .. dep
+        end
+        for i, item in ipairs(items) do
+            if (item.text == "export" or item.text == "local")
+                and (item.first == 1 or text:sub(item.first - 1, item.first - 1) == "\n")
+            then
+                local kind = seedtypes.tokenText(items, i + 1)
+                if kind == "type" or kind == "record" or kind == "struct" then
+                    local last = assert(seedtypes.typeDeclaration(text, items, i), name)
+                    declarations[#declarations + 1] = text:sub(item.first, items[last].last)
+                end
+            end
+        end
+        files["compiler.edit." .. name] = realmodules.migrate(table.concat(declarations, "\n"))
+    end
+
+    for _, name in ipairs({"tokenvalue", "names", "guardedges", "postorder", "tokenrows"}) do
+        add(name, {})
+    end
+    add("tokenarena", {"tokenrows", "names"})
+    add("tokens", {"tokenarena", "guardedges", "postorder", "tokenvalue"})
+    add("guardpaths", {"tokens", "guardedges"})
+    local stage = modules.stage("compiler.edit.guardpaths", files, {})
+    local bound = assert(stage.units["compiler.edit.tokens"]).public.types
+    local syntax = assert(bound.Syntax)
+    assert(
+        table.concat(
+            syntax.types,
+            " "
+        ) == "string i64 compiler.edit.postorder.Nodes Map<i64,compiler.edit.tokens.Term> Map<i64,compiler.edit.guardedges.Columns>?"
+    )
+    assert(assert(bound.Range).types[4] == "Map<i64,compiler.edit.tokens.Term>?")
+    local cursor = assert(bound.Cursor)
+    local arena: string? = nil
+    for i, field in ipairs(cursor.fields) do
+        if field == "arena" then
+            arena = cursor.types[i]
+        end
+    end
+    assert(arena == "compiler.edit.tokenarena.Arena")
+    local input = assert(stage.units["compiler.edit.guardpaths"]).syntax.layouts[1]
+    assert(input.types[5] == "(function():boolean)?")
+end
+
 export function realRowLayouts(): nil
     migration()
+    cursorLayouts()
     local rows = "compiler.edit.rows"
     local files = realmodules.capture(rows)
     local layouts = source.parseModule(assert(files[rows])).layouts
@@ -126,9 +212,9 @@ export function realRowLayouts(): nil
     checkLayout(
         layouts[4],
         "Body",
-        "arity blocks types operations positions numbers names edges framed first widths cleanup literalProofs",
+        "arity blocks types operations positions numbers names edges framed first widths scalars cleanup literalProofs",
         "i64 Array<Block> Array<i64> Array<Operation> Array<i64> Array<i64> Array<string> Array<i64>"
-        .. " boolean? i64? Map<i64,i64>? Map<i64,Array<i64>>? Map<i64,LiteralProof>?"
+        .. " boolean? i64? Map<i64,i64>? Map<i64,i64>? Map<i64,Array<i64>>? Map<i64,LiteralProof>?"
     )
     local operation, block = assert(bound.Operation), assert(bound.Block)
     local proof, bodyLayout = assert(bound.LiteralProof), assert(bound.Body)
@@ -136,7 +222,7 @@ export function realRowLayouts(): nil
     assert(block.words == 2 and table.concat(block.offsets, ",") == "0,1")
     assert(proof.words == 4 and table.concat(proof.offsets, ",") == "0,1,2,3")
     assert(
-        bodyLayout.words == 14 and table.concat(bodyLayout.offsets, ",") == "0,1,2,3,4,5,6,7,8,9,11,12,13",
+        bodyLayout.words == 15 and table.concat(bodyLayout.offsets, ",") == "0,1,2,3,4,5,6,7,8,9,11,12,13,14",
         table.concat(bodyLayout.offsets, ",")
     )
 

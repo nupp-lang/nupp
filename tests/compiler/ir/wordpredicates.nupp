@@ -1,6 +1,7 @@
 import assert
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.ir
 import compiler.edit.modules
@@ -47,7 +48,7 @@ export function adoption(): nil
     assert(workspace.refresh(work, sources))
     workspace.close(work)
 
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for _, declaration in ipairs(modules.resolve(ROOT, sources)) do
         if declaration.name:sub(1, #ROOT + 1) ~= ROOT .. "." then
             continue

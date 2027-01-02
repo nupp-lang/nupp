@@ -3,6 +3,7 @@ import bench.realmodules
 import compiler.edit.arithmetic
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.sourcegraph
 import tests.compiler.ir.boundscheck
@@ -35,7 +36,7 @@ local function checkedResults(): nil
     local d = assert(declarations[#declarations])
     assert(d.name == root .. ".compute" and d.structured)
     local signatures: ir.Signatures = {}
-    local helpers: {[string]: control.Graph} = {}
+    local helpers: {[string]: graphinputs.Graph} = {}
     for _, item in ipairs(declarations) do
         if item.structured and item.name ~= d.name then
             local helper = sourcegraph.lower(item, {})

@@ -2,6 +2,7 @@
 -- already selected weight leaf occupies the second slot in both revisions.
 import compiler.edit.packedfields
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.frame
@@ -18,7 +19,7 @@ import compiler.edit.task
 
 local type Case = {
     name: string,
-    graph: control.Graph,
+    graph: graphinputs.Graph,
     old: boolean,
     registers: integer?,
     variant: string?

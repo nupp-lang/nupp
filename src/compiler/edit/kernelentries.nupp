@@ -1,0 +1,45 @@
+-- The `@gpu` functions of a module as declarations the session
+-- compiles beside its ordinary functions, so a compiled module binds
+-- each kernel's name to its native loop.
+import compiler.edit.kernelnative
+import compiler.edit.source
+import compiler.edit.statementrows
+
+-- One declaration for each kernel that has a native loop, then the module's own: a
+-- kernel is compiled first, so a function below it in the session's order can name it.
+-- A kernel without one (an f32 or vector kernel today) is left out: it still has its
+-- shader.
+export function bind(text: string, unit: source.Module, declarations: {source.Declaration}): {source.Declaration}
+    local result: {source.Declaration} = {}
+    for i, kernel in ipairs(unit.kernels) do
+        if kernelnative.lower(kernel.lane) then
+            local next = unit.kernels[i + 1]
+            local last = next and next.first - 1 or #text
+            for _, d in ipairs(declarations) do
+                if d.first > kernel.first and d.first - 1 < last then
+                    last = d.first - 1
+                end
+            end
+            result[#result + 1] = {
+                kernel = kernel,
+                name = kernel.name,
+                public = kernel.public,
+                structured = true,
+                -- Neither is read: the arguments ride in the task frame.
+                parameters = {"unused", "spare"},
+                edges = statementrows.new(),
+                body = {},
+                text = text:sub(kernel.first, last),
+                first = kernel.first,
+                source = text,
+                actions = {},
+                inputs = {}
+            }
+        end
+    end
+    for _, d in ipairs(declarations) do
+        result[#result + 1] = d
+    end
+
+    return result
+end

@@ -2,6 +2,7 @@
 -- are the locations and constructor contracts of declarations it calls.
 import compiler.edit.allocation
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.encoding
 import compiler.edit.recovery
 import compiler.edit.ir
@@ -20,7 +21,7 @@ export type Job = {
     -- Ephemeral verifier output for the exact, unreduced graph in this job.
     verified: control.Facts?,
     localConstructors: {[string]: boolean}?,
-    graph: control.Graph?,
+    graph: graphinputs.Graph?,
     leaves: ir.Signatures?,
     body: rows.Body?,
     target: native.Target,
@@ -56,7 +57,7 @@ export type GraphJob = {
     registers: integer?,
     reverse: boolean?,
     children: {[string]: recovery.Layout}?,
-    graph: control.Graph,
+    graph: graphinputs.Graph,
     target: native.Target,
     leaves: ir.Signatures,
     template: boolean?,

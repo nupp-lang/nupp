@@ -1,5 +1,6 @@
 import assert
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
@@ -64,7 +65,7 @@ export function adoption(): nil
         end
     end
     assert(recordInputs[CONSUME] ~= nil)
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for slot, d in ipairs(declarations) do
         local graph = sourcegraph.lower(d, leaves, nil, nil, recordInputs)
         assert(graph.slot == slot)

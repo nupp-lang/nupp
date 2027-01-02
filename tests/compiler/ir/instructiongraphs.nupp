@@ -1,17 +1,22 @@
 -- Verify the production instruction encoders and their scalar and array helpers.
 import compiler.edit.callabi
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.ir
 import compiler.edit.modules
 import compiler.edit.rows
 import compiler.edit.sourcegraph
 import compiler.edit.storage
 
-export function lower(root: string, edition: modules.Sources, labels: {[string]: rows.Body}?): {[string]: control.Graph}
+export function lower(
+    root: string,
+    edition: modules.Sources,
+    labels: {[string]: rows.Body}?
+): {[string]: graphinputs.Graph}
     local declarations = modules.resolve(root, edition)
     local leaves: ir.Signatures = {}
     local masks: {[string]: integer} = {}
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for _, d in ipairs(declarations) do
         local mask = callabi.parameterMask(d)
         masks[d.name] = mask

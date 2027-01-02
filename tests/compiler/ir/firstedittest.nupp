@@ -87,6 +87,7 @@ import tests.compiler.ir.rowlayouts
 import tests.compiler.ir.textcases
 import tests.compiler.ir.stringabi
 import tests.compiler.ir.optionalcalls
+import tests.compiler.ir.optionalarrays
 import tests.compiler.ir.optionalcases
 import tests.compiler.ir.borrowcases
 import tests.compiler.ir.localedits
@@ -131,6 +132,7 @@ import tests.compiler.ir.literalbounds
 import compiler.edit.allocation
 import compiler.edit.coloring
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.loopexamples
 import compiler.edit.locationcheck
@@ -1135,7 +1137,7 @@ function M.loopDominanceAndSimultaneousBindings(): nil
     end)
 end
 
-local function allocated(g: control.Graph, target: native.Target): (machine.Function, allocation.Plan)
+local function allocated(g: graphinputs.Graph, target: native.Target): (machine.Function, allocation.Plan)
     local f = machine.select(g, target, control.verify(g, {weight = 1}))
     local p = allocation.allocate(f)
     locationcheck.check(f, p)
@@ -1399,6 +1401,7 @@ M.realRowLayouts = rowlayouts.realRowLayouts
 M.optionalMapLookup = optionalcases.mapLookup
 M.optionalDecisions = optionalcases.decisions
 M.optionalDependencies = optionalcases.dependencies
+M.optionalArrayResults = optionalarrays.results
 M.optionalCalls = optionalcalls.guarded
 M.optionalArms = optionalcalls.arms
 M.stringResults = stringabi.results
@@ -1442,8 +1445,12 @@ M.kernelMapsAndGathers = kernelnativecases.mapsAndGathers
 M.kernelIntegerBodies = kernelnativecases.integerBodies
 M.kernelBooleanSpans = kernelnativecases.booleanSpans
 M.kernelFloatBodies = kernelnativecases.floatBodies
+M.kernelVectorsAndStructs = kernelnativecases.vectorsAndStructs
+M.kernelFloatsToIntegers = kernelnativecases.floatsToIntegers
 M.kernelEntryChecks = kernelnativecases.entryChecks
 M.kernelEncoded = kernelnativecases.encoded
+M.kernelBoundInASession = kernelnativecases.boundInASession
+M.kernelFrameSlots = kernelnativecases.frameSlots
 M.floatPatterns = floatcases.patterns
 M.floatArithmetic = floatcases.arithmetic
 M.floatComparisons = floatcases.comparisons

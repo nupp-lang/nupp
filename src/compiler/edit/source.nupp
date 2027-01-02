@@ -55,6 +55,9 @@ export type RecordField = {
 }
 export type Declaration = {
     slot: integer?,
+    -- An `@gpu` function compiled as a native loop over its output. Its
+    -- graph comes from the kernel's lane, not from `body`.
+    kernel: kernelsource.Kernel?,
     recordWidths: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,
@@ -103,6 +106,9 @@ export type Declaration = {
     -- The comparisons of the `@requires` lines, when they are the whole
     -- precondition. The entry tests them as the leading assertions.
     requires: {infix.Expression}?,
+    -- Set on the copy that only proved calls reach: the count of leading
+    -- assertions its callers have proved.
+    provedEntry: integer?,
     -- The comparisons of the `@ensures` lines, owed at each return, and
     -- where the first line is.
     ensures: {infix.Expression}?,
@@ -167,7 +173,9 @@ export function requireScalarGraph(d: Declaration): nil
             "expected one or two i64 parameters or a leading Array<i64> with two or three i64 parameters"
         )
     end
-    if d.arrayMask and not leadingArray
+    -- An optional result does not change how a borrowed array is read.
+    local optionalArray = d.optionalResult and not d.pairResult and not d.arrayResult
+    if d.arrayMask and not leadingArray and not optionalArray
         or d.byteSpan
         or d.recordWidths and #d.parameters <= 2 and not d.boolMask
         or d.structInputs
@@ -176,7 +184,7 @@ export function requireScalarGraph(d: Declaration): nil
         or d.boolResult and not d.arrayMask
         or d.generic
         or d.suspended
-        or d.optionalResult and (d.arrayMask or d.pairResult or d.recordWidths and #d.parameters ~= 5)
+        or d.optionalResult and (d.pairResult or d.recordWidths and #d.parameters ~= 5)
     then
         reject(d.source, d.first, "expected a synchronous scalar graph with i64 results")
     end

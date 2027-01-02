@@ -3,6 +3,7 @@ import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.callabi
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.rows
@@ -29,7 +30,7 @@ local function bytes(key: string): {integer}
     return input
 end
 
-local type Graphs = {[string]: control.Graph}
+local type Graphs = {[string]: graphinputs.Graph}
 
 local function exercise(graphs: Graphs): nil
     local lookup = assert(graphs[ROOT .. ".find"])

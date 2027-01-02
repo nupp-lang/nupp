@@ -2,6 +2,7 @@ import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
@@ -74,7 +75,7 @@ export function adoption(): nil
         ["compiler.edit.quoted.append"] = control.BYTE_CALL,
         ["compiler.edit.utf8encode.pack"] = control.PAIR
     }
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for slot, d in ipairs(modules.resolve(ROOT, files)) do
         local graph = sourcegraph.lower(d)
         assert(graph.slot == slot)

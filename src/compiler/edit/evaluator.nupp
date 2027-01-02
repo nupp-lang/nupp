@@ -11,7 +11,7 @@ import compiler.edit.storage
 import compiler.edit.seedfile
 import compiler.edit.utf8scan
 
-local type Graph = control.Graph
+local type Graph = graphinputs.Graph
 local type Fields = {[integer]: {integer}}
 const BORROW_SITE = control.BORROW_SITE
 const JUMP = control.JUMP
@@ -26,6 +26,9 @@ local memory: {[integer]: integer} = {}
 export function remember(cells: {[integer]: integer}): nil
     memory = cells
 end
+
+-- Where the task frame sits in that memory.
+export const FRAME: integer = 0x800
 
 local function peek(address: integer, size: integer): integer
     local value: integer = 0
@@ -82,6 +85,20 @@ local function stagedInputs(g: Graph, values: {integer}, at: integer, arity: int
     end
 
     return third, fourth
+end
+
+-- The signed word an f32 truncates to: 0 for a NaN, and the nearest
+-- end of a word for a value past it.
+local function truncated(x: number): integer
+    if x ~= x then
+        return 0
+    elseif x >= 9223372036854775808.0 then
+        return math.maxinteger
+    elseif x < -9223372036854775808.0 then
+        return math.mininteger
+    end
+
+    return assert(math.tointeger(x >= 0 and math.floor(x) or -math.floor(-x)))
 end
 
 local function interpret(
@@ -303,6 +320,9 @@ local function interpret(
                     case "peek8" -> peek(a + c, 1)
                     case "poke32" -> poke(a, 4, c)
                     case "poke8" -> poke(a, 1, c)
+                    case "i64" -> truncated(floatbits.decode(a))
+                    case "frame@" -> peek(FRAME + c, 8)
+                    case "frame=" -> poke(FRAME + a, 8, c)
                     else -> error("invalid bit operation")
                 end
             elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
@@ -1020,6 +1040,19 @@ export function evaluateOptionalScalar(
 ): (integer?, integer)
     assert(g.optionalResult and not g.arrays and not g.byteSpan and not g.pairResult and not g.recordWidths)
     local value, site, present = interpret(g, x, y, unexpectedLeaf, nil, helpers, z, w, nil, nil, fifth)
+    return present and value or nil, site
+end
+
+-- An i64? from a function that borrows arrays.
+export function evaluateOptionalArrays(
+    g: Graph,
+    x: integer,
+    y: integer,
+    arguments: {{integer}},
+    helpers: {[string]: Graph}?
+): (integer?, integer)
+    assert(g.optionalResult and g.arrays and not g.byteSpan and not g.pairResult and not g.recordWidths)
+    local value, site, present = interpret(g, x, y, unexpectedLeaf, arguments, helpers)
     return present and value or nil, site
 end
 
