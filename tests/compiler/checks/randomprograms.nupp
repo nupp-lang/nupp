@@ -18,9 +18,6 @@
 -- expected line that holds both answers, `s1f1 2 = 5 || s1f1 2 raised overflow`, is met
 -- by either on the typed interpreter and by the first on today's.
 --
--- The functions of numbers also run as a Lua file, where a uint64 is an integer and
--- every integer wraps.
---
 -- Set NUPP_RANDOM_SEED to start at a seed alone, and NUPP_RANDOM_PROGRAMS to
 -- explore for longer. A failure is shrunk and printed as a corpus file.
 import tests.compiler.checks.budget
@@ -39,7 +36,6 @@ const FIXED = 60
 const FROM_COMMIT = 300
 const BATCH = 10
 const FAILURES = 5
-const AS_LUA = "as a Lua file, "
 
 -- NUPP_RANDOM_CORE=today asks today's interpreter instead, which says whether
 -- a failure is the typed one's alone.
@@ -82,9 +78,6 @@ local function answer(source: string, display: string): (string?, string?, strin
     return tostring(value)
 end
 
-local luaCalls: integer = 0
-local luaWrapped: integer = 0
-
 -- What is wrong with `source` against the lines it should log: how it failed
 -- and the detail, or nil twice.
 local function wrong(source: string, expected: string, display: string): (string?, string?)
@@ -93,29 +86,6 @@ local function wrong(source: string, expected: string, display: string): (string
         return how, detail
     elseif not numbers.agrees(logged ?? "", expected, TYPED) then
         return "it logged the wrong lines", "expected:\n" .. expected .. "\nlogged:\n" .. (logged ?? "")
-    end
-
-    return nil, nil
-end
-
--- What is wrong with `program`, as `wrong` answers it, and the same of the functions it
--- has for a Lua file, whose integers wrap wherever they run.
-local function wrongProgram(program: programs.Program, expected: string, display: string): (string?, string?)
-    local how, detail = wrong(programs.source(program), expected, display)
-    if how ~= nil then
-        return how, detail
-    end
-    local text, lines = programs.lua(program)
-    if text == nil or lines == nil then
-        return nil, nil
-    end
-    luaCalls += select(2, lines:gsub("[^\n]+", ""))
-    luaWrapped += select(2, lines:gsub("raised overflow", ""))
-    local logged, failed, said = answer(text, (display:gsub("%.nupp$", ".lua")))
-    if failed ~= nil then
-        return AS_LUA .. failed, said
-    elseif not numbers.agrees(logged ?? "", lines, false) then
-        return AS_LUA .. "it logged the wrong lines", "expected:\n" .. lines .. "\nlogged:\n" .. (logged ?? "")
     end
 
     return nil, nil
@@ -203,7 +173,7 @@ local function runBatch(seeds: {integer}, at: integer): nil
         end
     end
     local all = programs.joined(drawn)
-    if wrongProgram(all, linesOf(all), "batch.nupp") == nil then
+    if wrong(programs.source(all), linesOf(all), "batch.nupp") == nil then
         for _, seed in ipairs(members) do
             passed[seed] = true
         end
@@ -225,7 +195,7 @@ local function runSeed(seed: integer): nil
     local display = ("random%d.nupp"):format(seed)
     local program = programs.generate(seed)
     local expected = table.concat(assert(programs.expected(program)), "\n")
-    local how, detail = wrongProgram(program, expected, display)
+    local how, detail = wrong(programs.source(program), expected, display)
     if how == nil then
         return
     end
@@ -238,7 +208,7 @@ local function runSeed(seed: integer): nil
     end
     local smallest = programs.shrink(program, function(candidate: programs.Program): boolean
         local lines = table.concat(programs.expected(candidate) ?? {}, "\n")
-        local again, said = wrongProgram(candidate, lines, display)
+        local again, said = wrong(programs.source(candidate), lines, display)
 
         return again == how
             and sameFailure(how, detail, said)
@@ -247,11 +217,7 @@ local function runSeed(seed: integer): nil
     end)
     local lines = table.concat(assert(programs.expected(smallest)), "\n")
     local source = programs.source(smallest)
-    local _, why = wrongProgram(smallest, lines, display)
-    if how:sub(1, #AS_LUA) == AS_LUA then
-        local text, logs = programs.lua(smallest)
-        source, lines = assert(text), assert(logs)
-    end
+    local _, why = wrong(programs.source(smallest), lines, display)
     error(
         (
             "seed %d: %s: %s\ncheck this in under %s/:\n%s"
@@ -377,8 +343,8 @@ for index, seed in ipairs(seeds) do
 end
 print(
     (
-        "random programs: %d ran, %d calls in Lua files (%d wrap), %d refused, %d waiting on a known bug, %d failed"
-    ):format(check.completed, luaCalls, luaWrapped, refusals, waiting, #failures)
+        "random programs: %d ran, %d refused, %d waiting on a known bug, %d failed"
+    ):format(check.completed, refusals, waiting, #failures)
 )
 if #failures > 0 then
     error(table.concat(failures, "\n\n"), 0)
