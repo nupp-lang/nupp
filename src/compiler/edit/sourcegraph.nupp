@@ -41,16 +41,7 @@ export function lower(
         return assert(g)
     end
     if d.ensures
-        and (
-            d.arrayResult
-            or d.pairResult
-            or d.optionalResult
-            or d.nilResult
-            or d.textSlice
-            or d.resultType
-            or d.boolResult
-            or d.generic
-        )
+        and (d.arrayResult or d.pairResult or d.nilResult or d.textSlice or d.resultType or d.boolResult or d.generic)
     then
         tokens.reject(d.source, d.ensuresAt or d.first, "@ensures is supported on a single integer result for now")
     end
@@ -676,7 +667,9 @@ export function lower(
             -- carries zero solely for the native task protocol.
             tag = d.nilResult and 0 or ir.ABSENT
         end
-        local ensures = d.ensures
+        -- A nil return owes nothing: each line of an optional result's
+        -- postcondition starts with `result == nil or`.
+        local ensures = e and d.ensures
         if ensures then
             if s.values.result ~= nil or s.arrays.result ~= nil then
                 tokens.reject(d.source, at, "a local named result hides the result in @ensures")
