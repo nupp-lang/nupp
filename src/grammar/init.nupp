@@ -30,7 +30,7 @@ only the opcodes matter. Reading a lexeme creates a string on demand.
 scratch integers. Reuse the buffer for successive inputs. Give concurrent
 calls separate buffers.
 
-```nupp
+```nupp:fragment
 local buffer = grammar.buffer(32, 512)
 local count = assert(parser:parseinto("id=42\n", buffer))
 assert(count == 3 and buffer.words[1] == 1)
@@ -51,7 +51,7 @@ that the parser exhausted the alternatives without a match.
 A document holds the latest successful tape. The offset and deletion length
 of an edit count bytes.
 
-```nupp
+```nupp:fragment
 local document = parser:document("id=42\nnext=6\n")
 local change = document:edit(4, 2, "7")
 assert(change.first == 1 and change.parsed == 5)
