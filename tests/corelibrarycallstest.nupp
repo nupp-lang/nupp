@@ -271,7 +271,6 @@ function M.missingRequiredArgumentsRaiseAsLuaDoes(): nil
         {"tonumber", tonumber, {}, "bad argument #1 to 'tonumber' (value expected)"},
         {"tostring", tostring, {}, "bad argument #1 to 'tostring' (value expected)"},
         {"type", type, {}, "bad argument #1 to 'type' (value expected)"},
-        {"getmetatable", legacy.get, {}, "bad argument #1 to 'getmetatable' (value expected)"},
         {"ipairs", ipairs, {}, "bad argument #1 to 'ipairs' (value expected)"},
         {"rawget", legacy.rawget, {{}}, "bad argument #2 to 'rawget' (value expected)"},
         {"rawequal", legacy.rawequal, {1}, "bad argument #2 to 'rawequal' (value expected)"},

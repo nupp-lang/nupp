@@ -518,7 +518,7 @@ export function length(c: state.Checker, node: any, t: types.Type): boolean
     elseif not editioncollections.isArray(t) and not (c.edition == 2 and editioncolumns.isColumns(t)) then
         return false
     end
-    become(c.view, node, editioncollections.length(firstToken(c.view, node), node.operand))
+    become(c.view, node, editioncollections.length(firstToken(c.view, node), node.operand, editioncolumns.isColumns(t)))
 
     return true
 end
@@ -567,7 +567,7 @@ local function countedLoop(c: state.Checker, stat: any, source: any, t: types.Ty
     local one = editionsyntax.numberNode(at, 1)
     local index = nameNode(at, counter)
     local values: {any}, start: any, stop: any
-    local count = editioncollections.length(at, nameNode(at, iterator))
+    local count = editioncollections.length(at, nameNode(at, iterator), editioncolumns.isColumns(t))
     if editioncollections.isFilled(t) then
         -- The list's own positions, so an element's needs no arithmetic.
         local items = ITEMS .. suffix
