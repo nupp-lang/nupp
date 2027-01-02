@@ -190,6 +190,7 @@ export function sources(): nil
         assert(not text:find("::[%a_][%w_]*::"), file .. " declares a label")
         assert(not text:find("[^%w_]_G[^%w_]") and not text:find("[^%w_]_ENV[^%w_]"), file .. " uses _G or _ENV")
         assert(not text:find("@private", 1, true), file .. " uses @private")
+        assert(not text:find(" %? "), file .. " uses a ternary")
         assert(not text:find("[^%w_.]package%."), file .. " uses package")
         assert(not text:find("%.lua[^%w_]"), file .. " names a Lua file")
     end
