@@ -1,0 +1,274 @@
+-- An `@gpu` function lowered to the native graph as a loop, against the
+-- lane evaluator on the same spans.
+import assert
+import compiler.edit.allocation
+import compiler.edit.control
+import compiler.edit.encoding
+import compiler.edit.evaluator
+import compiler.edit.kernelnative
+import compiler.edit.kernelsource
+import compiler.edit.locationcheck
+import compiler.edit.machine
+import compiler.edit.native
+import compiler.gpu.evaluate
+import compiler.gpu.lane
+import tests.compiler.ir.gpusourcecases
+
+const BLOCK: integer = 0x1000
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function graph(text: string): (lane.Lane, control.Graph)
+    local k = kernelsource.parseAll(text)[1].lane
+    local g = assert(kernelnative.lower(k))
+    control.verify(g, {})
+
+    return k, g
+end
+
+local function put(cells: {[integer]: integer}, address: integer, size: integer, value: integer): nil
+    for j = 0, size - 1 do
+        cells[address + j] = value >> j * 8 & 0xff
+    end
+end
+
+local function get(cells: {[integer]: integer}, address: integer, size: integer): integer
+    local value: integer = 0
+    for j = size - 1, 0, -1 do
+        value = value << 8 | assert(cells[address + j])
+    end
+
+    return value
+end
+
+-- Lays the spans and the argument block out as the native entry takes
+-- them, and gives the memory and each span's address.
+local function layout(k: lane.Lane, data: evaluate.Data): ({[integer]: integer}, {[integer]: integer})
+    local cells: {[integer]: integer} = {}
+    local addresses: {[integer]: integer} = {}
+    local word: integer = 0
+    local free: integer = 0x10000
+    for position, p in ipairs(k.parameters) do
+        if p.span then
+            local list = assert(data.integers[position])
+            local size = p.type == lane.BOOL and 1 or 4
+            addresses[position] = free
+            for i, n in ipairs(list) do
+                put(cells, free + (i - 1) * size, size, n)
+            end
+            put(cells, BLOCK + word * 8, 8, free)
+            put(cells, BLOCK + word * 8 + 8, 8, #list)
+            word += 2
+            -- A gap, so a write past a span's end is outside the memory.
+            free += #list * size + 64
+        end
+    end
+    for position, p in ipairs(k.parameters) do
+        if not p.span then
+            put(cells, BLOCK + word * 8, 8, assert(data.scalars[position]))
+            word += 1
+        end
+    end
+
+    return cells, addresses
+end
+
+local function copy(data: evaluate.Data): evaluate.Data
+    local result: evaluate.Data = {integers = {}, floats = {}, scalars = data.scalars, reals = {}}
+    for position, list in pairs(data.integers) do
+        result.integers[position] = table.clone(list)
+    end
+
+    return result
+end
+
+-- Runs the native graph and the lane evaluator and compares every
+-- element of every span, so a stray write is seen too.
+local function agrees(text: string, data: evaluate.Data): integer
+    local k, g = graph(text)
+    local cells, addresses = layout(k, data)
+    evaluator.remember(cells)
+    local value, site = evaluator.evaluate(g, BLOCK, 0, noLeaf)
+    assert(value == 0 and site == 0, ("%s stopped at %d"):format(k.name, site))
+    local twin = copy(data)
+    assert(evaluate.run(k, twin) == nil)
+    local compared: integer = 0
+    for position, p in ipairs(k.parameters) do
+        if p.span then
+            local size = p.type == lane.BOOL and 1 or 4
+            for i, want in ipairs(assert(twin.integers[position])) do
+                local got = get(cells, assert(addresses[position]) + (i - 1) * size, size)
+                local expected = p.type == lane.BOOL and want or want & 0xffffffff
+                if not p.writable then
+                    expected = assert(data.integers[position])[i] & (size == 1 and 0xff or 0xffffffff)
+                end
+                assert(
+                    got == expected,
+                    (
+                        "%s %s[%d]: the native graph gives %d, the lane evaluator %d"
+                    ):format(k.name, p.name, i - 1, got, expected)
+                )
+                compared += 1
+            end
+        end
+    end
+
+    return compared
+end
+
+local function filled(count: integer, rule: function(integer): integer): {integer}
+    local list: {integer} = {}
+    for i = 1, count do
+        list[i] = rule(i)
+    end
+
+    return list
+end
+
+export function mapsAndGathers(): nil
+    local count: integer = 257
+    local pixels = filled(count, function(i: integer): integer
+        return i * 2654435761 & 0xffffffff
+    end)
+    local blank = filled(count, function(_: integer): integer
+        return 0
+    end)
+    for _, amount in ipairs({0, 5, 4294967295}) do
+        assert.eq(
+            agrees(gpusourcecases.BRIGHTEN, {
+                integers = {table.clone(blank), pixels},
+                floats = {},
+                scalars = {[3] = amount},
+                reals = {}
+            }),
+            2 * count
+        )
+    end
+    local parents = filled(40, function(i: integer): integer
+        return i * 7 % 55
+    end)
+    for _, hops in ipairs({0, 1, 6}) do
+        agrees(gpusourcecases.ROOTS, {
+            integers = {table.clone(blank), parents},
+            floats = {},
+            scalars = {[3] = hops},
+            reals = {}
+        })
+    end
+end
+
+-- Loops, guards, shifts, division, select, saturation and signed values.
+export function integerBodies(): nil
+    local count: integer = 300
+    local keys = filled(count, function(i: integer): integer
+        return i % 5 == 0 and 0xffffffff - i or i * 40503 & 0xffffffff
+    end)
+    local blank = filled(count, function(_: integer): integer
+        return 0
+    end)
+    for _, entries in ipairs({{3, 0, -9, 2147483647, 5, -1, 0, -2147483648}, {4, -4, 0}}) do
+        for _, bias in ipairs({-12, 0, 2147483647, -2147483648}) do
+            agrees(gpusourcecases.MIX, {
+                integers = {table.clone(blank), keys, entries},
+                floats = {},
+                scalars = {[4] = bias},
+                reals = {}
+            })
+        end
+    end
+    local text = [[
+@gpu
+export function shifts(exclusive out: Span<i32>, a: Span<i32>, counts: Span<u32>): nil
+    assert(#a == #out)
+    assert(#counts == #out)
+    for i in range(#out) do
+        local x = a[i]
+        local c = counts[i]
+        local left = x << c
+        local right = x >> c
+        local kept = x ~>> c
+        local mixed = math.i32.wrapadd(left ~ right, math.i32.wrapmul(kept, 3))
+        if c % 2 == 0 then
+            mixed = math.i32.wrapsub(0, mixed)
+        end
+        out[i] = mixed
+    end
+end
+]]
+    local values = filled(count, function(i: integer): integer
+        local n = i * 2654435761 & 0xffffffff
+        return n >= 0x80000000 and n - 0x100000000 or n
+    end)
+    local amounts = filled(count, function(i: integer): integer
+        return i % 7 == 0 and 4294967295 or i % 40
+    end)
+    agrees(text, {integers = {table.clone(blank), values, amounts}, floats = {}, scalars = {}, reals = {}})
+end
+
+export function booleanSpans(): nil
+    local count: integer = 131
+    local seen = filled(count, function(i: integer): integer
+        return i % 3 == 0 and 1 or i % 7 == 0 and 255 or 0
+    end)
+    local ages = filled(count, function(i: integer): integer
+        return i * 2654435761 % 21
+    end)
+    local out = filled(count, function(i: integer): integer
+        return i % 2
+    end)
+    for _, limit in ipairs({0, 10, 20, 4294967295}) do
+        agrees(gpusourcecases.MARK, {
+            integers = {table.clone(out), seen, ages},
+            floats = {},
+            scalars = {[4] = limit},
+            reals = {}
+        })
+    end
+end
+
+-- The entry stops before the first element when the spans break the
+-- lengths the kernel was proved for.
+export function entryChecks(): nil
+    local k, g = graph(gpusourcecases.BRIGHTEN)
+    for _, lengths in ipairs({{4, 5}, {5, 4}, {0, 1}}) do
+        local out = filled(lengths[1], function(_: integer): integer
+            return 9
+        end)
+        local pixels = filled(lengths[2], function(i: integer): integer
+            return i
+        end)
+        local cells, addresses = layout(k, {integers = {out, pixels}, floats = {}, scalars = {[3] = 1}, reals = {}})
+        evaluator.remember(cells)
+        local _, site = evaluator.evaluate(g, BLOCK, 0, noLeaf)
+        assert(site ~= 0, "spans of different lengths ran")
+        for i = 1, lengths[1] do
+            assert.eq(get(cells, assert(addresses[1]) + (i - 1) * 4, 4), 9)
+        end
+    end
+    -- An empty output runs no element.
+    local cells = layout(k, {integers = {{}, {}}, floats = {}, scalars = {[3] = 1}, reals = {}})
+    evaluator.remember(cells)
+    local value, site = evaluator.evaluate(g, BLOCK, 0, noLeaf)
+    assert(value == 0 and site == 0)
+
+    local none, problem = kernelnative.lower(kernelsource.parseAll(gpusourcecases.SHADE)[1].lane)
+    assert(none == nil)
+    assert.eq(problem, "an f32 or a vector has no native form in a kernel yet")
+end
+
+-- Both targets take each graph. Nothing here runs the machine code.
+export function encoded(): nil
+    for _, text in ipairs({gpusourcecases.BRIGHTEN, gpusourcecases.ROOTS, gpusourcecases.MIX, gpusourcecases.MARK}) do
+        local _, g = graph(text)
+        for _, name in ipairs({"arm64", "x86_64"}) do
+            local target: native.Target = name == "arm64" and "arm64" or "x86_64"
+            local f = machine.select(g, target, control.verify(g, {}))
+            for _, plan in ipairs({allocation.allocate(f), allocation.allocate(f, 4)}) do
+                locationcheck.check(f, plan)
+                assert(#encoding.encode(f, plan, 0, {}).code > 0, name)
+            end
+        end
+    end
+end
