@@ -1,5 +1,6 @@
 import compiler.edit.control
 import compiler.edit.evaluator
+import compiler.edit.graphinputs
 import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.sourcegraph
@@ -28,7 +29,7 @@ end]]
 -- a present one stay apart, also when the present value is 0.
 export function results(): nil
     local ds = source.parse(CODE)
-    local graphs: {control.Graph} = {}
+    local graphs: {graphinputs.Graph} = {}
     for i, d in ipairs(ds) do
         graphs[i] = sourcegraph.lower(d, {})
         control.verify(graphs[i], {})
