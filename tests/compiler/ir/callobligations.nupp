@@ -86,9 +86,9 @@ local function size(set: {[integer]: any}?): integer
     return count
 end
 
-local function call(graph: graphinputs.Graph): integer
+local function call(graph: graphinputs.Graph, kind: integer?): integer
     for i, op in ipairs(graph.body.operations) do
-        if op.kind == ir.CALL then
+        if op.kind == (kind or ir.CALL) then
             return i
         end
     end
@@ -596,6 +596,34 @@ local function optionals(): nil
         assert(#entry(revision, "found").code < #entry(plain, "found").code)
     end
     refused(FIND .. "@noraise\n" .. FOUND, "possible failure in @noraise function found")
+
+    -- Between the nil test and the read: a write that replaces an element
+    -- keeps the proof, growth keeps it, and a possible shrink ends it.
+    local function removedAfter(write: string): integer
+        local text = FOUND:gsub("        return xs%[at%]", "        " .. write .. "\n        return xs[at]")
+        assert(text ~= FOUND)
+        local d = source.parse(text)[1]
+        local graph = sourcegraph.lower(d, leaves)
+        control.verify(graph, leaves)
+        local facts = bounds.analyze(graph, 8192, kept, results)
+        boundscheck.check(graph, facts, nil, graphs)
+        local reads: integer, proved: integer = 0, 0
+        for i, op in ipairs(graph.body.operations) do
+            if op.kind == flow.BOUNDS and i > call(graph, flow.WORD_VALUE) then
+                reads += 1
+                proved += facts.removed[i] and 1 or 0
+            end
+        end
+        assert(reads >= 1, write)
+
+        return reads - proved
+    end
+
+    assert(removedAfter("local n = #xs") == 0)
+    assert(removedAfter("xs[at] = v") == 0)
+    assert(removedAfter("xs:push(v)") == 0)
+    assert(removedAfter("xs:pop()") >= 1)
+    assert(removedAfter("xs:clear()") >= 1)
 end
 
 const HALF = [[
