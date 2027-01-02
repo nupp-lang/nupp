@@ -5,7 +5,6 @@ import compiler.edit.ir
 import compiler.edit.graphinputs
 import compiler.edit.modules
 import compiler.edit.session
-import compiler.edit.sourcegraph
 
 export function resolve(
     root: string,
@@ -14,12 +13,10 @@ export function resolve(
 ): ({[string]: graphinputs.Graph}, ir.Signatures, {[string]: string})
     local declarations = modules.resolve(root, edition)
     local leaves: ir.Signatures = {}
-    local masks: {[string]: integer} = {}
     local records: {[string]: string} = {}
     local graphs: {[string]: graphinputs.Graph} = {}
     for _, d in ipairs(declarations) do
         leaves[d.name] = callabi.classify(d)
-        masks[d.name] = callabi.parameterMask(d)
         if d.recordResult then
             records[d.name] = assert(d.recordResult)
         elseif control.takesRecord(leaves[d.name])
@@ -37,9 +34,9 @@ export function resolve(
             ir.verify(ir.check(d.source, d, leaves), leaves)
             continue
         end
-        local graph = sourcegraph.lower(d, leaves, nil, masks, records)
+        local graph, calls = session.lowerGraph(revision, d)
         assert(graph.slot == slot and revision.entries[slot].name == d.name)
-        control.verify(graph, leaves)
+        control.verify(graph, calls)
         graphs[d.name] = graph
     end
 

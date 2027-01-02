@@ -581,7 +581,7 @@ local function interpret(
                     0,
                     0,
                     leaf,
-                    {arrays[1]},
+                    {assert(arrays[owner])},
                     helpers,
                     values[op.x + 1],
                     range and values[op.y + 1] or nil

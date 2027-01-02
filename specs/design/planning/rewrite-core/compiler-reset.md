@@ -789,7 +789,9 @@ now unpacks that pair and appends the bytes to a
   across speculative reads. The
   [arena constructor](unified-backend.md#constructing-a-token-arena)
   copies the source and initializes the token columns, name pool and
-  empty collections in one allocation. Unchanged modules retain their
+  empty collections in one allocation. The [line-break query](unified-backend.md#passing-record-strings-to-span-readers)
+  borrows the arena's text for the gap between two tokens, including
+  any comments. Unchanged modules retain their
   token ranges and name IDs. Scalar infix expressions store their source lengths
   or generated terms in [postorder rows](unified-backend.md#postorder-syntax-storage)
   with sparse bindings for resolved operands. The constructor, append,

@@ -1,0 +1,28 @@
+-- Group the record cases behind one import for the bootstrap local limit.
+import tests.compiler.ir.mixedrecords
+import tests.compiler.ir.recordlinks
+import tests.compiler.ir.recordflags
+import tests.compiler.ir.recordcalls
+import tests.compiler.ir.recordresults
+import tests.compiler.ir.recordclients
+import tests.compiler.ir.recordarrays
+import tests.compiler.ir.recordtext
+import tests.compiler.ir.arenafactorycases
+import tests.compiler.ir.fieldspancases
+
+export const cases: {
+    [string]: function(): nil
+} = {
+    mixedRecordArguments = mixedrecords.adoption,
+    recordReferences = recordlinks.adoption,
+    recordFlags = recordflags.adoption,
+    borrowedRecordCalls = recordcalls.adoption,
+    ownedRecordResults = recordresults.adoption,
+    ownedRecordClients = recordclients.adoption,
+    borrowedRecordArrays = recordarrays.adoption,
+    borrowedRecordText = recordtext.adoption,
+    ownedRecordText = recordtext.factory,
+    arenaFactory = arenafactorycases.adoption,
+    fieldSpans = fieldspancases.adoption,
+    recordTextCaller = recordtext.caller
+}

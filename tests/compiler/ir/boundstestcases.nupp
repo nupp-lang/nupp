@@ -83,6 +83,52 @@ function M.loops(): nil
     expect(graph, facts, 0, 42, 0)
 end
 
+const PREFIX = [[export function run(xs: Array<i64>, stop: i64): i64
+    assert(stop <= #xs)
+    local i: i64 = 1
+    local last = 0
+    while i < stop do
+        last = xs[i]
+        i += 1
+    end
+    return last
+end]]
+
+local function prefixCase(text: string, proved: boolean, stop: integer, expected: integer?): nil
+    local graph, facts, checks = analyze(text)
+    assert(#checks == 1 and (facts.removed[checks[1]] ~= nil) == proved, text)
+    local expectedSite = expected == nil and assert(text:find("[i]", 1, true)) or 0
+    for _, g in ipairs({graph, bounds.reduce(graph, facts)}) do
+        local value, site = evaluator.evaluate(g, 0, stop, identity, {{10, 20, 30}})
+        assert(value == (expected or 0) and site == expectedSite, text)
+    end
+end
+
+function M.ceilings(): nil
+    local guard = "assert%(stop <= #xs%)"
+    prefixCase(PREFIX, true, 2, 20)
+    prefixCase(PREFIX, true, 3, 30)
+    prefixCase(PREFIX:gsub("stop <= #xs", "stop == #xs"), true, 3, 30)
+    prefixCase(PREFIX:gsub("i < stop", "i <= stop"), false, 3, nil)
+
+    -- Only one path checks the limit. The join cannot assume both did.
+    local joined = PREFIX:gsub(guard, "if stop < 4 then assert(stop <= #xs) end")
+    prefixCase(joined, false, 4, nil)
+
+    -- Invalidate the ceiling before the comparison can use it.
+    local guarded = "assert(stop <= #xs)\n    "
+    prefixCase(PREFIX:gsub(guard, guarded .. "xs:clear()"), false, 3, nil)
+    prefixCase(PREFIX:gsub(guard, guarded .. "identity(stop)"), false, 3, 30)
+
+    local unknown = PREFIX:gsub(guard, "")
+    prefixCase(unknown, false, 4, nil)
+    local graph, facts = analyze(unknown)
+    facts.entries[1].atMost[2] = 1
+    assert.raises(function()
+        boundscheck.check(graph, facts)
+    end)
+end
+
 function M.invalidations(): nil
     local shrinking = LOOP:gsub("xs%[i%] = value", "alias:clear()")
     local g, proof, guards = analyze(shrinking)

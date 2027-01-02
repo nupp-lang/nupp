@@ -47,15 +47,7 @@ import tests.compiler.ir.registercases
 import tests.compiler.ir.releasecases
 import tests.compiler.ir.pushcases
 import tests.compiler.ir.prefixcases
-import tests.compiler.ir.mixedrecords
-import tests.compiler.ir.recordlinks
-import tests.compiler.ir.recordflags
-import tests.compiler.ir.recordcalls
-import tests.compiler.ir.recordresults
-import tests.compiler.ir.recordclients
-import tests.compiler.ir.recordarrays
-import tests.compiler.ir.recordtext
-import tests.compiler.ir.arenafactorycases
+import tests.compiler.ir.recordcases
 import tests.compiler.ir.fieldindexes
 import tests.compiler.ir.recordmaps
 import tests.compiler.ir.mapfields
@@ -1346,6 +1338,7 @@ function M.colorLoopsAndCheckCallClobbers(): nil
 end
 
 M.arrayLoopProofs = boundstestcases.loops
+M.lengthCeilings = boundstestcases.ceilings
 M.boundsInvalidations = boundstestcases.invalidations
 M.boundsGuards = boundstestcases.guards
 M.boundsCertificates = boundstestcases.certificates
@@ -1560,17 +1553,9 @@ function M.valueSets(): nil
     assert(valueset.isEmpty(valueset.difference(prior, prior)))
 end
 
-M.mixedRecordArguments = mixedrecords.adoption
-M.recordReferences = recordlinks.adoption
-M.recordFlags = recordflags.adoption
-M.borrowedRecordCalls = recordcalls.adoption
-M.ownedRecordResults = recordresults.adoption
-M.ownedRecordClients = recordclients.adoption
-M.borrowedRecordArrays = recordarrays.adoption
-M.borrowedRecordText = recordtext.adoption
-M.ownedRecordText = recordtext.factory
-M.arenaFactory = arenafactorycases.adoption
-M.recordTextCaller = recordtext.caller
+for name, test in pairs(recordcases.cases) do
+    M[name] = test
+end
 M.fieldIndexes = fieldindexes.adoption
 M.borrowedRecordMaps = recordmaps.adoption
 M.mapFields = mapfields.adoption

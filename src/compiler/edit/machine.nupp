@@ -196,16 +196,16 @@ export function select(g: graphinputs.Graph, target: native.Target, facts: contr
                         -- are the offset and the original byte span length.
                         ins.secondOwner, ins.y, ins.scanOptional = op.y, 1, true
                     elseif k == flow.SCAN_RANGE then
-                        ins.x, ins.y = op.y, 1
+                        ins.x, ins.y = op.y, g.byteSpan and 1 or -1
                     elseif k == flow.FORWARD_BYTES or k == flow.STRUCT_CALL then
                         -- Only the offset and saved span length are scalar inputs.
                         assert(op.y == -1)
                         ins.y = 1
                     elseif k == flow.SCAN then
-                        -- The IR uses y as a result tag. Both calls consume
-                        -- the length in SSA value 1, even on a direct return.
-                        assert(op.y == 0 or op.y == 1)
-                        ins.scanOptional, ins.y = op.y == 1, 1
+                        -- Only an incoming span has its length in SSA value 1.
+                        -- Record strings carry both words in their descriptor.
+                        assert(op.y == 0 or op.y == 1 and g.byteSpan)
+                        ins.scanOptional, ins.y = op.y == 1, g.byteSpan and 1 or -1
                     end
                 elseif k == flow.CALL_INPUT then
                     ins.x, ins.argument = op.x, op.y
@@ -272,7 +272,7 @@ export function select(g: graphinputs.Graph, target: native.Target, facts: contr
                 reverse[#reverse + 1] = ins
                 if k == flow.SCAN_RANGE or k == flow.TEXT_RANGE or k == flow.SLICE_WRITE then
                     -- Stage the first scalar in x3/rcx, outside the allocator.
-                    -- The call then consumes the second scalar and span length.
+                    -- The call then consumes the second scalar and the span.
                     reverse[
                         #reverse + 1
                     ] = {
@@ -379,8 +379,10 @@ export function listing(f: Function): string
                 ) .. "decode " .. ins.name .. "(span1, " .. y .. ", array" .. tostring(
                     ins.secondOwner
                 ) .. ", " .. x .. ")"
-            elseif ins.kind == flow.SCAN_RANGE then
-                s ..= "range " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
+            elseif ins.kind == flow.SCAN_RANGE or ins.kind == flow.SCAN then
+                local action = ins.kind == flow.SCAN_RANGE and "range " or ins.scanOptional and "scan " or "offset "
+                local span = ins.y >= 0 and "span1, " .. y or "array" .. tostring(ins.owner)
+                s ..= action .. ins.name .. "(" .. span .. ", " .. x .. ")"
             elseif ins.kind == flow.STRUCT_CALL then
                 s ..= "call.struct " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.TEXT_RECORD then
@@ -393,9 +395,6 @@ export function listing(f: Function): string
                 s = "return.provider " .. ins.name .. "(span1, " .. y .. ")"
             elseif ins.kind == flow.FORWARD_BYTES then
                 s = "return.bytes " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
-            elseif ins.kind == flow.SCAN then
-                local action = ins.scanOptional and "scan " or "offset "
-                s ..= action .. ins.name .. "(span" .. tostring(ins.owner) .. ", " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.MANAGED_CALL then
                 s ..= "call.managed " .. ins.name .. "(owned" .. tostring(
                     ins.secondOwner

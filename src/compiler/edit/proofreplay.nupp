@@ -2,6 +2,7 @@
 -- entry is an assumption discharged by every incoming edge, including
 -- backedges. The ABI entry has no assumptions about its arguments.
 import compiler.edit.bounds
+import compiler.edit.boundstate
 import compiler.edit.control
 import compiler.edit.graphinputs
 import compiler.edit.arithmetic
@@ -11,18 +12,20 @@ import compiler.edit.rows
 import compiler.edit.refinement
 
 local type Values = {[integer]: integer}
+local type Owners = {[integer]: boolean}
 local type State = {
     lo: Values,
     hi: Values,
     length: Values,
     below: Values,
+    ceilings: {[integer]: Owners},
     margins: {[integer]: Values}
 }
 const MIN = math.mininteger
 const MAX = math.maxinteger
 
 local function empty(): State
-    return {lo = {}, hi = {}, length = {}, below = {}, margins = {}}
+    return {lo = {}, hi = {}, length = {}, below = {}, ceilings = {}, margins = {}}
 end
 
 local function copy(s: State): State
@@ -39,6 +42,9 @@ local function copy(s: State): State
     for v, owners in pairs(s.below) do
         out.below[v] = owners
     end
+    for v, owners in pairs(s.ceilings) do
+        out.ceilings[v] = table.clone(owners)
+    end
     for v, margins in pairs(s.margins) do
         out.margins[v] = table.clone(margins)
     end
@@ -52,7 +58,7 @@ end
 
 local function forget(s: State, v: integer): nil
     s.lo[v], s.hi[v], s.length[v], s.below[v] = nil, nil, nil, nil
-    s.margins[v] = nil
+    s.ceilings[v], s.margins[v] = nil, nil
 end
 
 local function setRange(s: State, v: integer, lo: integer, hi: integer): nil
@@ -72,6 +78,28 @@ local function recordBelow(s: State, index: integer, owner: integer): nil
     s.below[index] = (s.below[index] or 0) | ownerBit(owner)
 end
 
+-- A current length is itself an upper bound relative to its owner.
+local function knownCeilings(s: State, v: integer): Owners
+    local owners = table.clone(s.ceilings[v] or {})
+    local owner = s.length[v]
+    if owner then
+        owners[owner] = true
+    end
+
+    return owners
+end
+
+local function inheritCeilings(s: State, target: integer, source: integer, strict: boolean): nil
+    local ceilings = s.ceilings[target] or {}
+    for owner in pairs(knownCeilings(s, source)) do
+        ceilings[owner] = true
+        if strict then
+            recordBelow(s, target, owner)
+        end
+    end
+    s.ceilings[target] = ceilings
+end
+
 -- The checker can keep several independent claims for an index. It
 -- need only imply the one the production analysis chooses to retain.
 local function recordMargin(s: State, v: integer, owner: integer, distance: integer): nil
@@ -89,6 +117,9 @@ local function invalidate(s: State, owner: integer, monotone: boolean, grows: bo
                 recordBelow(s, v, owner)
             end
         end
+    end
+    for _, owners in pairs(s.ceilings) do
+        owners[owner] = nil
     end
     for _, margins in pairs(s.margins) do
         margins[owner] = nil
@@ -172,19 +203,19 @@ local function compare(s: State, name: string, x: integer, y: integer): nil
         local floor = endpoint(xl, 1, false)
         constrain(s, x, MIN, ceiling)
         constrain(s, y, floor, MAX)
-        local owner = s.length[y]
-        if owner then
-            recordBelow(s, x, owner)
-        end
+        inheritCeilings(s, x, y, true)
     elseif name == "ge" then
         constrain(s, x, yl, MAX)
         constrain(s, y, MIN, xh)
+        inheritCeilings(s, y, x, false)
         for owner, distance in pairs(s.margins[x] or {}) do
             recordMargin(s, y, owner, distance)
         end
     elseif name == "eq" then
         constrain(s, x, yl, yh)
         constrain(s, y, xl, xh)
+        inheritCeilings(s, x, y, false)
+        inheritCeilings(s, y, x, false)
     else
         assert(name == "ne")
     end
@@ -192,7 +223,7 @@ local function compare(s: State, name: string, x: integer, y: integer): nil
     reflectLength(s, y)
 end
 
-local function imply(actual: State, claimed: bounds.State, block: integer): nil
+local function imply(actual: State, claimed: boundstate.State, block: integer): nil
     for v, n in pairs(claimed.lo) do
         local lo = range(actual, v)
         assert(lo >= n, "unproved lower bound at block " .. tostring(block))
@@ -206,6 +237,13 @@ local function imply(actual: State, claimed: bounds.State, block: integer): nil
     end
     for v, mask in pairs(claimed.below) do
         assert((actual.below[v] or 0) & mask == mask, "unproved length relation at block " .. tostring(block))
+    end
+    for v, mask in pairs(claimed.atMost) do
+        local unproved = mask
+        for owner in pairs(knownCeilings(actual, v)) do
+            unproved = unproved & ~ownerBit(owner)
+        end
+        assert(unproved == 0, "unproved upper relation to length at block " .. tostring(block))
     end
     for v, margin in pairs(claimed.margins) do
         local owners = actual.margins[v] or {}
@@ -883,7 +921,7 @@ end
 
 local function checkEdge(
     g: graphinputs.Graph,
-    entries: {bounds.State},
+    entries: {boundstate.State},
     before: State,
     at: integer,
     n: integer,
@@ -925,6 +963,8 @@ local function checkEdge(
             passed.length[param] = owner
         end
         passed.below[param] = out.below[arg] or 0
+        local ceilings = out.ceilings[arg]
+        passed.ceilings[param] = table.clone(ceilings or {})
         local margins = out.margins[arg]
         if margins then
             passed.margins[param] = table.clone(margins)
@@ -1021,8 +1061,18 @@ export function check(g: graphinputs.Graph, facts: bounds.Facts, signatures: ir.
             hi = table.clone(entry.hi),
             length = table.clone(entry.length),
             below = table.clone(entry.below),
+            ceilings = {},
             margins = {}
         }
+        for v, mask in pairs(entry.atMost) do
+            local owners: Owners = {}
+            for owner in ipairs(g.arrays or {}) do
+                if mask & ownerBit(owner) ~= 0 then
+                    owners[owner] = true
+                end
+            end
+            s.ceilings[v] = owners
+        end
         for v, margin in pairs(entry.margins) do
             recordMargin(s, v, margin.owner, margin.distance)
         end

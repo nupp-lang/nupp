@@ -1,0 +1,181 @@
+-- Intraprocedural interval and current-length facts for typed block SSA.
+-- A negative key denotes an owner's mutable length. A positive bit in
+-- below[v] relates an immutable value to that owner's *current* length.
+-- atMost[v] uses the same owner bits for non-strict upper bounds.
+-- A margin records v <= current length(owner) - distance for a positive distance.
+import compiler.edit.graphinputs
+
+local type Values = {[integer]: integer}
+local type Margin = {
+    owner: integer,
+    distance: integer
+}
+export type State = {
+    lo: Values,
+    hi: Values,
+    length: Values,
+    below: Values,
+    atMost: Values,
+    margins: {[integer]: Margin}
+}
+
+const MIN = math.mininteger
+const MAX = math.maxinteger
+
+export function new(): State
+    return {lo = {}, hi = {}, length = {}, below = {}, atMost = {}, margins = {}}
+end
+
+export function move(to: State, dst: integer, from: State, src: integer): nil
+    to.lo[dst], to.hi[dst] = from.lo[src] or MIN, from.hi[src] or MAX
+    local owner = from.length[src]
+    if owner then
+        to.length[dst] = owner
+    else
+        to.length[dst] = nil
+    end
+    to.below[dst] = from.below[src] or 0
+    to.atMost[dst] = from.atMost[src] or 0
+    local margin = from.margins[src]
+    if margin then
+        to.margins[dst] = margin
+    else
+        to.margins[dst] = nil
+    end
+end
+
+export function copy(s: State, g: graphinputs.Graph): State
+    local result = new()
+    for v = -#(g.arrays or {}), #g.body.types - 1 do
+        move(result, v, s, v)
+    end
+
+    return result
+end
+
+local function intersect(old: Values, incoming: Values, v: integer): boolean
+    local before = old[v] or 0
+    local after = before & (incoming[v] or 0)
+    if after == before then
+        return false
+    end
+    old[v] = after
+
+    return true
+end
+
+-- Only weaken an entry. Jump to an unbounded endpoint on the first
+-- expanding backedge so a large trip count never drives convergence.
+export function merge(g: graphinputs.Graph, old: State, nextState: State, back: boolean): boolean
+    local changed = false
+    for v = -#(g.arrays or {}), #g.body.types - 1 do
+        local low, high = nextState.lo[v] or MIN, nextState.hi[v] or MAX
+        if low < (old.lo[v] or MIN) then
+            old.lo[v] = back and MIN or low
+            changed = true
+        end
+        if high > (old.hi[v] or MAX) then
+            old.hi[v] = back and MAX or high
+            changed = true
+        end
+        if old.length[v] and old.length[v] ~= nextState.length[v] then
+            old.length[v] = nil
+            changed = true
+        end
+        if intersect(old.below, nextState.below, v) then
+            changed = true
+        end
+        if intersect(old.atMost, nextState.atMost, v) then
+            changed = true
+        end
+        local margin = old.margins[v]
+        if margin then
+            local incoming = nextState.margins[v]
+            if not incoming or incoming.owner ~= margin.owner then
+                old.margins[v] = nil
+                changed = true
+            elseif incoming.distance < margin.distance then
+                -- Avoid weakening a distance one iteration at a time.
+                if back then
+                    old.margins[v] = nil
+                else
+                    old.margins[v] = incoming
+                end
+                changed = true
+            end
+        end
+    end
+
+    return changed
+end
+
+export function resize(s: State, owner: integer, low: integer, high: integer, monotone: boolean?, grows: boolean?): nil
+    s.lo[-owner], s.hi[-owner] = low, high
+    local bit = 1 << (owner - 1)
+    for v, current in pairs(s.length) do
+        if current == owner then
+            s.length[v] = nil
+            if grows then
+                s.below[v] = (s.below[v] or 0) | bit
+            end
+        end
+    end
+    for v, mask in pairs(s.atMost) do
+        s.atMost[v] = mask & ~bit
+    end
+    for v, margin in pairs(s.margins) do
+        if margin.owner == owner then
+            s.margins[v] = nil
+        end
+    end
+    if not monotone then
+        for v, mask in pairs(s.below) do
+            s.below[v] = mask & ~bit
+        end
+    end
+end
+
+local function refineLength(s: State, v: integer): nil
+    local owner = s.length[v]
+    if owner then
+        s.lo[-owner] = math.max(s.lo[-owner] or MIN, s.lo[v] or MIN)
+        s.hi[-owner] = math.min(s.hi[-owner] or MAX, s.hi[v] or MAX)
+    end
+end
+
+-- From x <= y and y <= #xs, retain x <= #xs. Only a strict
+-- comparison at this step can also license a read of xs[x].
+local function inherit(s: State, x: integer, y: integer, strict: boolean): nil
+    local owners = s.atMost[y] or 0
+    local owner = s.length[y]
+    if owner then
+        owners = owners | (1 << (owner - 1))
+    end
+    s.atMost[x] = (s.atMost[x] or 0) | owners
+    if strict then
+        s.below[x] = (s.below[x] or 0) | owners
+    end
+end
+
+export function refine(s: State, op: string, x: integer, y: integer): nil
+    local xl, xh, yl, yh = s.lo[x] or MIN, s.hi[x] or MAX, s.lo[y] or MIN, s.hi[y] or MAX
+    if op == "lt" then
+        s.hi[x] = math.min(xh, yh == MIN and MIN or yh - 1)
+        s.lo[y] = math.max(yl, xl == MAX and MAX or xl + 1)
+        inherit(s, x, y, true)
+    elseif op == "ge" then
+        s.lo[x], s.hi[y] = math.max(xl, yl), math.min(yh, xh)
+        inherit(s, y, x, false)
+        local margin, previous = s.margins[x], s.margins[y]
+        if margin and (not previous or margin.distance > previous.distance) then
+            s.margins[y] = margin
+        end
+    elseif op == "eq" then
+        inherit(s, x, y, false)
+        inherit(s, y, x, false)
+        local low, high = math.max(xl, yl), math.min(xh, yh)
+        s.lo[x], s.lo[y], s.hi[x], s.hi[y] = low, low, high, high
+    end
+    refineLength(s, x)
+    refineLength(s, y)
+end
