@@ -30,7 +30,7 @@ const _DYNAMIC_REQUIRES = [[
 ]]
 
 -- A suite that requires the assertion module reaches this instance.
-package.loaded["assert"] = loading.image("assert")
+loading.library.loaded["assert"] = loading.image("assert")
 
 -- The library a suite may use from Lua text, where no import carries it.
 @allow("unused-binding")

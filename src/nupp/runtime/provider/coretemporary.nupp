@@ -6,6 +6,7 @@ import nupp.runtime.filesystemerror
 import nupp.runtime.provider.coreentropy
 import nupp.runtime.filesystemfd
 import nupp.runtime.temporaryhooks.{Hooks}
+import nupp.internal.loading
 
 const FILE_FLAGS = filesystemfd.WRITING + filesystemfd.CREATING + filesystemfd.EXCLUSIVE
 const PRIVATE_DIRECTORY_MODE = 448
@@ -20,7 +21,7 @@ local function rootDirectory(): string?
     if configured ~= nil and configured ~= "" then
         return configured
     end
-    if package.config:sub(1, 1) ~= "\\" then
+    if loading.library.config:sub(1, 1) ~= "\\" then
         return "/tmp"
     end
     local template = nupptemporarytemplate()

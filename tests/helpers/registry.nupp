@@ -1,0 +1,11 @@
+--[[
+The program's module registry in a test.
+
+A suite that stands a value in for a module, or looks at which modules are loaded,
+asks here. The test runner hands suites the registry (nupp.tools.test.suiteload), and
+this is the one place a test reads it.
+]]
+import assert
+
+--- The registry: `loaded`, `preload`, `config` and `path`, as the runtime keeps them.
+export const library: any = (assert.suite as any).library

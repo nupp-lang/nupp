@@ -4,6 +4,7 @@
 -- a value is the coroutine table; and a read count with a fraction reads
 -- its whole part. Each check is a bit of the score.
 import tests.helpers.byname
+import nupp.internal.loading
 
 local score = 0
 local bit = 1
@@ -30,7 +31,11 @@ do
     local load: function(string): any = byname.load
     local tasks: any = load("coroutine")
     check(tasks == coroutine)
-    check(package.loaded.coroutine == coroutine and package.loaded.math == math and package.loaded.string == string)
+    check(
+        loading.library.loaded.coroutine == coroutine
+        and loading.library.loaded.math == math
+        and loading.library.loaded.string == string
+    )
 end
 
 do

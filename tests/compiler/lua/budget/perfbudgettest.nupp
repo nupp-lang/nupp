@@ -30,6 +30,7 @@
 -- the bytecode budget keeps the benchmarks' kernels what was measured.
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -351,7 +352,7 @@ function M.aStampedHelloWorldStaysSmall(): nil
     )
     writeFile(dir .. "/src/main.nupp", "print(\"hello\")\n")
     local out = buildOutput(dir, "build")
-    local windows = package.config:sub(1, 1) == "\\"
+    local windows = registry.library.config:sub(1, 1) == "\\"
     local binary = readFile(dir .. (windows and "/build/app.exe" or "/build/app"))
     loader("tests.helpers.scratchdir").remove(dir)
     assert(binary, "the hello-world binary was not built: " .. out)
@@ -405,7 +406,7 @@ print(count(bytes:read(), 7))
 ]]
     )
     local out = buildOutput(dir, "build")
-    local windows = package.config:sub(1, 1) == "\\"
+    local windows = registry.library.config:sub(1, 1) == "\\"
     local binary = dir .. (windows and "/build/app.exe" or "/build/app")
     local built = readFile(binary) ~= nil
     local printed = ""

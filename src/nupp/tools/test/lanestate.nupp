@@ -3,6 +3,8 @@ Puts a queue worker's Lua state back between the pieces it takes, so a suite
 starts from the state the runner began with and not from what the last one left.
 ]]
 
+import nupp.internal.loading
+
 local type Values = {[any]: any}
 
 --- A state to go back to. `package.path` and `package.cpath` are part of it:
@@ -37,7 +39,7 @@ end
 
 --- Takes the state as it is now.
 export function take(keepsModules: boolean): Baseline
-    local library: any = package
+    local library: any = loading.library
 
     return {
         globals = copy(_G as any),
@@ -74,7 +76,7 @@ end
 -- Everything the modules loaded since the baseline are or export.
 local function publishedSince(baseline: Baseline): {[any]: boolean}
     local published: {[any]: boolean} = {}
-    for name, module in pairs((package as any).loaded as Values) do
+    for name, module in pairs(loading.library.loaded as Values) do
         if baseline.loaded[name] ~= nil or not isShareable(module) then
             continue
         end
@@ -124,7 +126,7 @@ end
 --- with repaired, which keeps their identity without compiling again what the
 --- pieces loaded.
 export function putBack(baseline: Baseline): nil
-    local library: any = package
+    local library: any = loading.library
     local kept = keptGlobals(baseline)
     if baseline.keepsModules then
         repair(library.loaded, baseline.loaded)

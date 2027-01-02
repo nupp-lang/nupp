@@ -20,6 +20,8 @@ importing the first.
 
 -- The directory depends only on the source name. A host can replace its
 -- debug hook between calls, so check the name before reusing the last path.
+import nupp.internal.loading
+
 local lastSource: string? = nil
 local lastDirectory = "."
 
@@ -217,7 +219,7 @@ end
 --- @return the source, or nil when this compiler carries no file by that name
 export function source(relative: string): string?
     if embedded == nil then
-        local preloaded = package.preload["nupp.embedded"]
+        local preloaded = loading.library.preload["nupp.embedded"]
         embedded = preloaded and preloaded() or false
     end
     if embedded then

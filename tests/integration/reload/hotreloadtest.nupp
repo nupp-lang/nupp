@@ -5,6 +5,7 @@ import tests.helpers.hotreload
 
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 
@@ -326,7 +327,7 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement(): nil
     if not nupp then
         return loader("assert").suite.skip("--watch needs an installed compiler")
     end
-    local windows = package.config:sub(1, 1) == "\\"
+    local windows = registry.library.config:sub(1, 1) == "\\"
     if windows or os.execute("cc --version >/dev/null 2>&1") ~= 0 then
         return loader("assert").suite.skip("a POSIX C compiler is unavailable")
     end

@@ -3,6 +3,7 @@ Provides the native host calls that `nupp test` uses to capture output,
 report progress, and schedule workers.
 ]]
 import nupp.runtime.taskcalls
+import nupp.internal.loading
 
 cdef function getpid(): int32
 cdef function getppid(): int32
@@ -71,7 +72,7 @@ end
 
 --- Returns the runner's host calls keyed by the C names it uses.
 export function calls(): {[string]: any}
-    if package.config:sub(1, 1) == "\\" then
+    if loading.library.config:sub(1, 1) == "\\" then
         return windowsCalls()
     end
 

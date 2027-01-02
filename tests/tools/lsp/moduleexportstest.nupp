@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -126,7 +127,7 @@ return api
     assert.matches(converted, "%-%-%- Count down recursively%.")
     assert.eq(converted:find("api.countdown = countdown", 1, true), nil)
     assert.eq(converted:find("export =", 1, true), nil)
-    local saved = package.loaded.sample
+    local saved = registry.library.loaded.sample
     for _, text in ipairs({source, converted}) do
         local parsed = parser.parse(text, "sample.nupp")
         local diagnostics = check.check(parsed, "sample.nupp")
@@ -135,7 +136,7 @@ return api
         assert.eq(module.run(5), 5)
         assert.eq(module.same(), true)
     end
-    package.loaded.sample = saved
+    registry.library.loaded.sample = saved
 end
 
 function M.refusesUnsafeLocalFunctionPublication(): nil
@@ -196,7 +197,7 @@ return api
     assert.matches(converted, "export const answer: integer = 42")
     assert.matches(converted, "export record Point")
     assert.matches(converted, "export function make%(%)%: Point")
-    local saved = package.loaded.sample
+    local saved = registry.library.loaded.sample
     for _, text in ipairs({source, converted}) do
         local parsed = parser.parse(text, "sample.nupp")
         local diagnostics = check.check(parsed, "sample.nupp")
@@ -208,7 +209,7 @@ return api
         assert.eq(module.readPoint(direct), 7)
         assert(legacy.get(point) and legacy.get(point) == legacy.get(direct))
     end
-    package.loaded.sample = saved
+    registry.library.loaded.sample = saved
 end
 
 function M.recordNamespaceRefusesBehaviorAndEscapingIdentity(): nil
@@ -281,7 +282,7 @@ end
 
 return api
 ]=]
-    local saved = package.loaded.sample
+    local saved = registry.library.loaded.sample
     for _, text in ipairs({source, convert(source)}) do
         local parsed = parser.parse(text, "sample.nupp")
         local diagnostics = check.check(parsed, "sample.nupp")
@@ -292,7 +293,7 @@ return api
         assert.eq(module.odd(10), false)
         assert.eq(module.discard(), 42)
     end
-    package.loaded.sample = saved
+    registry.library.loaded.sample = saved
 end
 
 -- base-passes: both namespace markers already return a single empty table.

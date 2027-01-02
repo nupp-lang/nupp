@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -1329,9 +1330,9 @@ export const identity: function(integer): integer = implementation.Identity
     local saved = {}
     for path in pairs(files) do
         local name = path:gsub("%.nupp$", ""):gsub("/", ".")
-        saved[name] = {loaded = package.loaded[name], preload = package.preload[name]}
-        package.loaded[name] = nil
-        package.preload[name] = function()
+        saved[name] = {loaded = registry.library.loaded[name], preload = registry.library.preload[name]}
+        registry.library.loaded[name] = nil
+        registry.library.preload[name] = function()
             env.resolveModuleExports(env, name)
             local parsed = env.loadedPaths[root .. "/src/" .. path].result
             return program.run(parsed, name, root .. "/src/" .. path)
@@ -1339,7 +1340,7 @@ export const identity: function(integer): integer = implementation.Identity
     end
     local ok, failure = pcall(callback, env, root)
     for name, old in pairs(saved) do
-        package.loaded[name], package.preload[name] = old.loaded, old.preload
+        registry.library.loaded[name], registry.library.preload[name] = old.loaded, old.preload
     end
     loader("tests.helpers.scratchdir").remove(root)
     assert(ok, failure)

@@ -8,6 +8,7 @@ instance chunk (nupp.runtime.luaload.instance), whose requires call that
 `require`.
 ]]
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local legacy: any = loader("tests.helpers.legacymetatables")
@@ -42,9 +43,9 @@ export function instance(owned: any, replacements: any, preloads: any, globals: 
     environment.package = {
         loaded = loaded,
         preload = preloads or {},
-        path = package.path,
-        cpath = package.cpath,
-        loaders = package.loaders,
+        path = registry.library.path,
+        cpath = registry.library.cpath,
+        loaders = registry.library.loaders,
     }
     environment.require = function(name)
         if loaded[name] ~= nil then
@@ -89,6 +90,7 @@ export function instance(owned: any, replacements: any, preloads: any, globals: 
         program = environment.require,
         chunk = environment.load,
         file = environment.loadfile,
+        library = environment.package,
     }
 
     return environment.require

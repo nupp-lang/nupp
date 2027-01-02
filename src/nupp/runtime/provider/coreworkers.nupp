@@ -39,6 +39,7 @@ import nupp.internal.metatable
 import nupp.runtime.workerlanes
 import nupp.runtime.provider.corewakes
 import nupp.runtime.provider.corechannels
+import nupp.internal.loading
 
 -- A dedicated worker runs its entry under this driver.
 @allow("unused-binding")
@@ -260,7 +261,7 @@ local function address(fn: any): (string?, string?, support.Packed, any)
     if type(fn) ~= "function" then
         return nil, nil, support.pack(), nil
     end
-    local moduleName, member = support.callableAddress(fn, {}, scanned, package.loaded)
+    local moduleName, member = support.callableAddress(fn, {}, scanned, loading.library.loaded)
 
     return moduleName, member, support.pack(), nil
 end

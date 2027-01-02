@@ -3,6 +3,7 @@
 import compiler
 import nupp.snapshot
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local testAssert: any = loader("assert")
@@ -530,7 +531,7 @@ function M.aFileThatCannotBeReadHasNoPlace(): nil
 end
 
 function M.aRefusedPermissionHasItsOwnCode(): nil
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         return testAssert.suite.skip("Windows has no permission bits to take away")
     end
     local path = os.tmpname()

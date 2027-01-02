@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 -- Typing a pinned C header at compile time: a C parser reads it, and the
@@ -13,7 +14,7 @@ local T: any = loader("nupp.compiler.types")
 
 local HERE: any = loader("tests.helpers.paths").absoluteTests
 local env = envMod.new(HERE .. "/..")
-local windows = package.config:sub(1, 1) == "\\"
+local windows = registry.library.config:sub(1, 1) == "\\"
 local CC: any = loader("nupp.compiler.cinterop.ccompiler").default()
 
 local M = {}

@@ -18,7 +18,7 @@ end
 -- `require` looks only in the image, so it is the running program's
 -- (nupp.runtime.luaload), whose package table is the library values'.
 local function programLoader(): (any, function(string): any)
-    local ambient: any = package
+    local ambient: any = loading.library
     local loader: any = loading.program
     local loaded, luaload = pcall(loader, "nupp.runtime.luaload")
     local found, values = pcall(loader, "nupp.runtime.libraryvalues")

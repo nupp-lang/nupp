@@ -8,6 +8,8 @@ the usual C toolchain on Windows, installs `gcc` and no `cc`, so on Windows
 names through an importer option or a dependency's `cc` takes precedence.
 ]]
 
+import nupp.internal.loading
+
 const POSIX_COMPILER = "cc"
 const MINGW_COMPILER = "gcc"
 
@@ -62,7 +64,7 @@ export function default(): string
     if chosen == nil then
         local path = os.getenv("PATH") or ""
         local pathext = os.getenv("PATHEXT") or DEFAULT_PATHEXT
-        local windows = package.config:sub(1, 1) == "\\"
+        local windows = loading.library.config:sub(1, 1) == "\\"
         chosen = choose(windows, function(name: string): boolean
             return onWindowsPath(name, path, pathext, isFile)
         end)

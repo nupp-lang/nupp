@@ -1,5 +1,6 @@
 import nupp.compiler.process
 import nupp.compiler.hash
+import nupp.internal.loading
 
 -- The machine-wide build store every checkout and worktree shares
 -- (`scripts/shared-cache`): NUPP_CACHE_HOME, by default ~/.cache/nupp, with a
@@ -28,7 +29,7 @@ end
 
 -- The VM sets package.config from its build target; OS is the backstop.
 -- Windows' shell is cmd, so the store asks the shell nothing there.
-local windows = package.config:sub(1, 1) == "\\" or os.getenv("OS") == "Windows_NT"
+local windows = loading.library.config:sub(1, 1) == "\\" or os.getenv("OS") == "Windows_NT"
 
 local made: {[string]: boolean} = {}
 

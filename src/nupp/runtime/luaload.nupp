@@ -832,4 +832,10 @@ end
 -- `require`, so what it loads by name goes the same way: the image may hold neither.
 libraryvalues.functions.package.loaded[
     "nupp.internal.loading"
-] = {image = requirevalue, program = requirevalue, chunk = loadchunk, file = loadpath,}
+] = {
+    image = requirevalue,
+    program = requirevalue,
+    chunk = loadchunk,
+    file = loadpath,
+    library = libraryvalues.functions.package,
+}

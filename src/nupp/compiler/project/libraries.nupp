@@ -107,7 +107,7 @@ local function checkoutScript(): string?
 end
 
 local function provisionCommand(script: string, variable: string): {string}
-    local windows = package.config:sub(1, 1) == "\\"
+    local windows = loading.library.config:sub(1, 1) == "\\"
 
     return {windows and "sh.exe" or "sh", script, variable}
 end
@@ -237,7 +237,7 @@ local function opensslLibraries(root: string, capture: any): string?
     end
     local prefix = fs.fromShell(found as string)
     -- Windows keeps its DLLs beside the programs.
-    if package.config:sub(1, 1) == "\\" then
+    if loading.library.config:sub(1, 1) == "\\" then
         return prefix .. "/bin"
     end
 
@@ -248,7 +248,7 @@ end
 -- carry the ABI and sometimes the platform (libcrypto-3-x64.dll). Every other
 -- system's the plain name the loader resolves (libcrypto.dylib).
 local function opensslName(directory: string?, base: string): string
-    if directory == nil or package.config:sub(1, 1) ~= "\\" then
+    if directory == nil or loading.library.config:sub(1, 1) ~= "\\" then
         return base
     end
     for name in fs.children(directory) do

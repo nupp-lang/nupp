@@ -9,6 +9,7 @@ import nupp.io.internal
 import nupp.runtime.provider.heapstorage
 import io.internal.process.types.{ErrorMode, Interest, StreamMode}
 import io.internal.files.path.{Path}
+import nupp.internal.loading
 
 -- Frozen host spawn descriptor, distinct from the public process.Options names.
 export type SpawnOptions = {
@@ -51,7 +52,7 @@ const MODES: {
 -- COMMAND` (io.internal.process): cmd parses COMMAND itself, so it crosses
 -- verbatim rather than quoted as one argument (processes.shellCommand).
 local function windowsShell(args: {string}): boolean
-    return package.config:sub(1, 1) == "\\"
+    return loading.library.config:sub(1, 1) == "\\"
         and #args == 5
         and args[2]:lower() == "/d"
         and args[3]:lower() == "/s"

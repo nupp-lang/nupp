@@ -1633,7 +1633,7 @@ local function launchOptions(command: any, options: any): types.SpawnOptions
     result.stdout = result.stdout or (mode:sub(1, 1) == "r" and "pipe" or "inherit")
     result.stderr = result.stderr or "inherit"
     if type(command) == "string" then
-        local windows = (package.config or "/"):sub(1, 1) == "\\"
+        local windows = (loading.library.config or "/"):sub(1, 1) == "\\"
         result.args = windows and {os.getenv("COMSPEC") or "cmd.exe", "/d", "/s", "/c", command}
             or {"/bin/sh", "-c", command}
     elseif type(command) == "table" then
@@ -1707,7 +1707,7 @@ export function spawn(command: string | {string}, options: (Options | string)?):
         pump = nil,
         timedOut = false,
         forceBlocking = false,
-        filetext = (package.config or "/"):sub(1, 1) == "\\" and (given.mode == "r" or given.mode == "w"),
+        filetext = (loading.library.config or "/"):sub(1, 1) == "\\" and (given.mode == "r" or given.mode == "w"),
         filetexteof = false,
         file = nil
     )

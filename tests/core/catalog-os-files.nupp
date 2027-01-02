@@ -1,3 +1,5 @@
+import nupp.internal.loading
+
 local unique = os.tmpname()
 
 -- Lua's calls on file names on the core, as reference Lua 5.5 (built with
@@ -75,7 +77,7 @@ do
     local name = os.tmpname()
     -- Lua's POSIX template, or one in the user's temporary directory on
     -- Windows, whose separator package.config names.
-    local template = package.config:sub(1, 1) == "\\" and "/lua_......$" or "^/tmp/lua_......$"
+    local template = loading.library.config:sub(1, 1) == "\\" and "/lua_......$" or "^/tmp/lua_......$"
     check(string.match(name, template) ~= nil and os.tmpname() ~= name)
     local made = assert(io.open(name, "r"))
     check(made:read("a") == "")

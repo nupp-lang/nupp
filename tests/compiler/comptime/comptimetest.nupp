@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -1194,11 +1195,11 @@ end
     assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     assert.eq(type(checked.moduleExports.comptimeFunctions.debug), "table")
     local originalDebug = legacy.rawget(_G, "debug")
-    local priorModule = package.loaded.phaseexports
+    local priorModule = registry.library.loaded.phaseexports
     local ok, exported = pcall(program.run, checked, "phaseexports", "phaseexports.nupp")
     local after = legacy.rawget(_G, "debug")
     legacy.rawset(_G, "debug", originalDebug)
-    package.loaded.phaseexports = priorModule
+    registry.library.loaded.phaseexports = priorModule
     assert(ok, exported)
     assert.eq(after, originalDebug, "an erased provider must not replace the debug library")
     assert.eq(type(originalDebug.getinfo), "function")
@@ -1209,12 +1210,12 @@ end
 
 function M.thePublicTypeFacadeDoesNotReplaceTheHostDebugLibrary(): nil
     local originalDebug = legacy.rawget(_G, "debug")
-    local priorModule = package.loaded.types
-    package.loaded.types = nil
+    local priorModule = registry.library.loaded.types
+    registry.library.loaded.types = nil
     local ok, exported = pcall(byname.load, "types")
     local after = legacy.rawget(_G, "debug")
     legacy.rawset(_G, "debug", originalDebug)
-    package.loaded.types = priorModule
+    registry.library.loaded.types = priorModule
     assert(ok, exported)
     assert.eq(after, originalDebug, "loading types must preserve the host debug library")
     assert.eq(type(originalDebug.getinfo), "function")

@@ -7,6 +7,7 @@ leaves it cleared. Taking the codec after the run would lose every other suite's
 result to one misbehaving suite.
 ]]
 import nupp.serde.internal.json.values
+import nupp.internal.loading
 
 --- Decodes `text`, raising what is wrong with it.
 export function decode(text: string): any
@@ -143,7 +144,7 @@ end
 --- Makes `require("testjson")` answer the codec under the names suites use.
 export function preload(): nil
     local library: any = values
-    package.preload.testjson = package.preload.testjson or function(): any
+    loading.library.preload.testjson = loading.library.preload.testjson or function(): any
         return {
             NULL = library.NULL,
             EMPTY_ARRAY = library.EMPTY_ARRAY,

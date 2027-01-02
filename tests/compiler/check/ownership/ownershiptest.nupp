@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
@@ -4545,7 +4546,7 @@ function M.cdefOwnedOutputsBecomeLuaReturns(): nil
     )
     local result, diags = checked(source)
     assert.eq(#diags, 0, diags[1] and diags[1].message or "check")
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         return
     end
     local chunk, loadErr = program.load(result, "ownership-cdef-out")
@@ -4950,7 +4951,7 @@ function M.pinsProveAndAnchorManagedPointers(): nil
 
     -- A pin passes as its pointer in a variadic position too. The Windows C
     -- runtime defines snprintf inline, so no library there exports it.
-    if package.config:sub(1, 1) ~= "\\" then
+    if registry.library.config:sub(1, 1) ~= "\\" then
         assert.eq(
             runGenerated(
                 table.concat(
@@ -6222,14 +6223,14 @@ return true
     )
     diagnostics = check.check(consumer, "cleanupconsumer.nupp", environment)
     assert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
-    local loaded = package.loaded.cleanupcontract
+    local loaded = registry.library.loaded.cleanupcontract
     local ok, problem = pcall(function()
         local provider = program.run(declaration, "cleanupcontract")
-        package.loaded.cleanupcontract = provider
+        registry.library.loaded.cleanupcontract = provider
         assert(program.run(consumer, "cleanupconsumer"))
         assert.eq(provider.closed, 1)
     end)
-    package.loaded.cleanupcontract = loaded
+    registry.library.loaded.cleanupcontract = loaded
     assert(ok, problem)
 end
 

@@ -1,6 +1,7 @@
 import compiler.filepath
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local cache: any = loader("nupp.tools.build.cache")
@@ -1561,7 +1562,7 @@ function M.aLibraryAModuleMayLoadIsReadOnceForEveryModuleThatReachesIt(): nil
 end
 
 function M.anInterruptedCheckLeavesNoWorkers(): nil
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         return
     end
 

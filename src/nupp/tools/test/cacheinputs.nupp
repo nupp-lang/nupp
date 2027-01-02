@@ -17,6 +17,7 @@ import nupp.tools.test.shell
 import nupp.compiler.project.env
 import nupp.compiler.project
 import nupp.tools.test.suites.{Suite}
+import nupp.internal.loading
 
 -- Read through the library tables at each call, where a suite can replace them.
 const system: any = os
@@ -410,7 +411,7 @@ end
 -- Adds the built module `name` when the loader would run one in its source's
 -- place.
 local function addArtifact(keyer: Keyer, into: Gathering, name: string): boolean
-    for pattern in package.path:gmatch("[^;]+") do
+    for pattern in (loading.library.path as string):gmatch("[^;]+") do
         local artifact = pattern:gsub("%?", (name:gsub("%.", "/")))
         if fs.readFile(artifact) ~= nil then
             return addFile(keyer, into, artifact)

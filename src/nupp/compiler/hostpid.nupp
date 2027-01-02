@@ -1,7 +1,9 @@
+import nupp.internal.loading
+
 cdef function getpid(): int32
 cdef function _getpid(): int32
 
-local windows = package.config:sub(1, 1) == "\\"
+local windows = loading.library.config:sub(1, 1) == "\\"
 
 local function processId(): int32
     return windows and _getpid() or getpid()

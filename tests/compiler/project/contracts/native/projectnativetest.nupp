@@ -1,5 +1,6 @@
 import compiler.filepath
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.projectfixture")
@@ -313,10 +314,10 @@ end
 function M.removingACaseAliasKeepsTheLibraryTheTargetStillOwns(): nil
     local dir = tempProject({["out/lib/tiny.dll"] = "library", ["out/lib/stale.dll"] = "old library"})
     local kept, alias, stale = dir .. "/out/lib/tiny.dll", dir .. "/out/lib/Tiny.dll", dir .. "/out/lib/stale.dll"
-    local configured, removeFile = package.config, os.remove
+    local configured, removeFile = registry.library.config, os.remove
     -- A Windows deletion through either case names the same file. Model that
     -- one filesystem operation so the pruning runs on any host.
-    package.config = "\\" .. configured:sub(2)
+    registry.library.config = "\\" .. configured:sub(2)
     os.remove = function(path)
         if fs.absolute(path):lower() == fs.absolute(kept):lower() then
             return removeFile(kept)
@@ -325,7 +326,7 @@ function M.removingACaseAliasKeepsTheLibraryTheTargetStillOwns(): nil
         return removeFile(path)
     end
     local ok, problem = pcall(fixture.project.retireOutputs, {alias, stale}, {[kept] = true})
-    package.config, os.remove = configured, removeFile
+    registry.library.config, os.remove = configured, removeFile
     local keptExists, staleExists = fixture.exists(kept), fixture.exists(stale)
     remove(dir)
     assert(ok, problem)
