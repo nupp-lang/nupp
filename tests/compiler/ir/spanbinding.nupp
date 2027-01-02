@@ -63,7 +63,8 @@ local function explicitInstances(): nil
     local stage = modules.stage("app", files, {})
     local explicit = CALLERS:gsub("live%.position%(values%)", "live.position::<i64>(values)")
     local spaced = explicit:gsub("::<i64>%(", "::<i64> (")
-    for _, text in ipairs({explicit, spaced, CALLERS}) do
+    local commented = explicit:gsub("::<i64>%(", "::<i64>--[[same line]](")
+    for _, text in ipairs({explicit, spaced, commented, CALLERS}) do
         files.app = text
         local edit = modules.prepareEdit("app", text, stage.units)
         stage = assert(modules.stageEdit("app", files, stage.units, nil, edit))
@@ -118,6 +119,11 @@ local function rejectExplicit(): nil
         "live.position ::<i64>(values)",
         "live.position: :<i64>(values)",
         "live.position:: <i64>(values)",
+        "live.position--[[]]::<i64>(values)",
+        "live.position:--[[]]:<i64>(values)",
+        "live.position::--[[]]<i64>(values)",
+        "live.position::<i64>--[[\r]](values)",
+        "live.position::<i64>-- comment\r(values)",
         "live.position::<i64>\n(values)",
         "live.position::<i64>(values[0])",
         "live.position::<i64>(1)"
