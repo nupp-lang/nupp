@@ -490,7 +490,7 @@ local function embed(root: string, outDir: string, carried: {{
     end
     fields[#fields + 1] = "}\n"
     local source = table.concat(fields)
-    local path = fs.absolute(join(root, join(outDir, "cache/core-resources/" .. digest(source) .. ".lua")))
+    local path = fs.absolute(join(root, join(outDir, "cache/core-resources/" .. digest(source) .. ".nupp")))
     assert(fs.writeFile(path, source))
 
     return path, source
