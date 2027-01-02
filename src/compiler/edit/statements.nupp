@@ -78,6 +78,8 @@ export type Action = {
     decode: boolean?,
     wordDestination: boolean?,
     scanMiss: ScanMiss?,
+    -- A unary call whose i64? result is tested for nil right after it.
+    optionalCall: boolean?,
     byteCall: boolean?,
     wordPair: boolean?,
     mapHelper: boolean?,
@@ -263,6 +265,34 @@ local function callArguments(c: Cursor, action: Action): nil
         action.byteView = true
     end
     expect(c, ")")
+    if action.kind == "bind"
+        and not action.unpack
+        and not action.scan
+        and not action.byteView
+        and not action.scalar
+        and #action.args == 1
+        and not c.byteSpan
+        and not c.localMaps
+    then
+        -- `local v = f(x) if v == nil then return ... end` reads an i64?.
+        -- The presence tag arrives as a second result that has no name.
+        local key = action.key
+        local at = tokens.scanGuard(c, key.text)
+        if at then
+            local first, second = returnValues(c)
+            if tokens.references(first.left, key.text)
+                or tokens.references(first.right, key.text)
+                or second and tokens.references(second, key.text)
+            then
+                reject(c.source, at, "cannot use an absent result")
+            end
+            expect(c, "end")
+            action.unpack = {text = "$present" .. c.ordinal, at = at}
+            action.optionalCall = true
+            action.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, at = at}
+            return
+        end
+    end
     if action.unpack and not action.scan and #action.args > 1 then
         if #action.args < 3 then
             reject(c.source, argument.left.at, "expected an Array<i64> and two or three i64 arguments for a pair call")

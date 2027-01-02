@@ -270,7 +270,27 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 end
                 growth = growth or scalar or buffers
             elseif a.unpack then
-                if d.suspended or not synchronous or known[name] ~= control.PAIR or masks[name] ~= 0 then
+                if a.optionalCall then
+                    if d.suspended or called & SUSPENDS ~= 0 or known[name] ~= control.OPTIONAL_UNARY then
+                        tokens.reject(
+                            d.source,
+                            callee.at,
+                            "a nil test needs an optional result: "
+                            .. name
+                            .. " does not take one i64 and return an i64?"
+                        )
+                    elseif not synchronous then
+                        -- A function that is only a tree of returns gives
+                        -- its tag in a register, which no call reads yet.
+                        tokens.reject(
+                            d.source,
+                            callee.at,
+                            "cannot bind the i64? of "
+                            .. name
+                            .. " yet: it has no statements, so it keeps no frame for its tag"
+                        )
+                    end
+                elseif d.suspended or not synchronous or known[name] ~= control.PAIR or masks[name] ~= 0 then
                     tokens.reject(d.source, callee.at, "expected a synchronous unary i64 pair helper " .. name)
                 end
             elseif known[name] ~= control.SPAN or masks[name] ~= 1 or not synchronous then

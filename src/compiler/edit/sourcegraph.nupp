@@ -182,6 +182,8 @@ export function lower(
         return emit(kind or ir.CALL, argument, second or (arrayCall and -1 or 1), callee.text, callee.at)
     end
 
+    local finishWith: function(Scope, infix.Expression?, tokens.Token?): nil
+
     local function statement(s: Scope, a: statements.Action, top: boolean): nil
         local key, kind = a.key.text, a.kind
         local callee, extra = a.callee, a.unpack
@@ -404,6 +406,26 @@ export function lower(
                     local argument = sourceoperands.evaluate(operandContext, at, s, e)
                     first = call(s, assert(callee), argument, flow.PAIR_CALL)
                 end
+                local miss = a.optionalCall and a.scanMiss
+                if miss then
+                    -- A framed callee leaves the tag in the frame, where a
+                    -- span reader's tag is read too.
+                    local second = emit(flow.PRESENCE, -1, -1, "", extra.at, ir.I64)
+                    -- Leave on the absent edge. The payload is bound only
+                    -- on the edge where the tag says it is there.
+                    local zero = sourceoperands.readScalar(operandContext, at, s, {text = "0", at = miss.at})
+                    local test = emit(ir.COMPARE, second, zero, "eq", miss.at)
+                    emit(ir.BRANCH, test, #b.edges, "", miss.at)
+                    local absent, present = edge(), edge()
+                    b.edges[absent] = #b.blocks
+                    open({})
+                    at = miss.at
+                    finishWith(s, miss.first, miss.second)
+                    b.edges[present] = #b.blocks
+                    open({})
+                    s.order[#s.order + 1], s.values[key] = key, first
+                    return
+                end
                 local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
                 -- A map assignment discards both prior-value results. Keep
                 -- them out of subsequent joins and loop parameters.
@@ -568,7 +590,7 @@ export function lower(
         emit(ir.RETURN, length, d.optionalResult and ir.PRESENT or 0, "", at)
     end
 
-    local function finishWith(s: Scope, e: infix.Expression?, second: tokens.Token?): nil
+    finishWith = function(s: Scope, e: infix.Expression?, second: tokens.Token?): nil
         if d.textSlice then
             if e or second or not d.optionalResult then
                 tokens.reject(d.source, at, "expected a string result")
