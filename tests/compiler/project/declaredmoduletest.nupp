@@ -691,7 +691,7 @@ function M.internalModulesEnforcePackageBoundaries(): nil
             ["src/library/internal/helper.nupp"] = "export const answer: integer = 42\n",
             ["src/library/engine/init.nupp"] = "@!internal\n",
             ["src/library/engine/child.nupp"] = "export const answer: integer = 42\n",
-            ["src/library/client.nupp"] = "export const answer: integer = require(\"library.hidden\").answer\n",
+            ["src/library/client.nupp"] = "import library.hidden\nexport const answer: integer = hidden.answer\n",
             ["src/app/main.nupp"] = "",
         },
         function(dir)
@@ -705,7 +705,7 @@ function M.internalModulesEnforcePackageBoundaries(): nil
 
             local client = dir .. "/src/app/main.nupp"
             for _, name in ipairs({"library.hidden", "library.internal.helper", "library.engine.child"}) do
-                local diags = inspect("local x = require(" .. string.format("%q", name) .. ")\n", client)
+                local diags = inspect("import " .. name .. "\n", client)
                 local denied = diagnosticContaining(diags, "is internal to package namespace")
                 assert(denied and denied.code == "NUPP2144", "static import must reject " .. name)
                 diags = inspect("local x = " .. name .. ".answer\n", client)

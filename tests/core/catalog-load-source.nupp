@@ -19,7 +19,7 @@ local function cites(message: any, text: string): boolean
 end
 
 -- Start with a source chunk that has no prepared binary.
-local fresh: any = assert(load("local n = ...; return n + 1", "=fresh"))
+local fresh: any = assert(loading.chunk("local n = ...; return n + 1", "=fresh"))
 assert(fresh(2) == 3)
 
 -- The host compiles these chunks once with the same sandbox policy that
@@ -28,21 +28,21 @@ local type EvalSource = {
     text: string,
     sandboxed: boolean?
 }
-const sources = dofile(compilerRoot .. "/tests/core/catalog-load-source.lua") as {[string]: EvalSource}
+const sources = assert(loading.file(compilerRoot .. "/tests/core/catalog-load-source.lua"))() as {[string]: EvalSource}
 const prepared = os.getenv("NUPP_GUEST_EVAL_CHUNKS")
 
 local function loadFixture(name: string, env: table?): (any, string?)
     local source = assert(sources[name])
     assert((source.sandboxed == true) == (env ~= nil))
     if prepared == nil then
-        return load(source.text, "=" .. name, "t", env)
+        return loading.chunk(source.text, "=" .. name, "t", env)
     end
 
     local file = assert(io.open(prepared .. "/" .. name .. ".chunk", "rb"))
     local bytes = assert(file:read("a"))
     file:close()
 
-    return load(bytes, "=" .. name, "b", env)
+    return loading.chunk(bytes, "=" .. name, "b", env)
 end
 
 local score: integer = 0
@@ -87,16 +87,16 @@ end
 if rawget(_G, "chunkGlobal") == 1 then
     score = score + 2048
 end
-local bad, badReason = load("return +", "=bad")
+local bad, badReason = loading.chunk("return +", "=bad")
 if bad == nil and cites(badReason, "bad") then
     score = score + 4096
 end
-local loaded: any = assert(loadfile(path))
+local loaded: any = assert(loading.file(path))
 local first, second, third = loaded(4, "three")
 if first == 5 and second == "two" and third == 4 then
     score = score + 8192
 end
-local one, two = dofile(path)
+local one, two = assert(loading.file(path))()
 if one == 2 and two == "two" then
     score = score + 16384
 end

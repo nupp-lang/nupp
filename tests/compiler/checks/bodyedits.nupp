@@ -1,6 +1,7 @@
 -- Edits function bodies in FILE and compares each check with one that keeps nothing.
 -- `bin/nupp run tests/compiler/checks/bodyedits.nupp FILE` must print `differ 0`.
 import tests.helpers.byname
+import tests.helpers.chunks
 local loader: any = byname.load
 
 local function read(at: string): string
@@ -14,7 +15,7 @@ local args: any = {...}
 local incremental: any = loader("nupp.compiler.project.incremental")
 local stable: any = loader("nupp.compiler.stable")
 local target = args[1] as string
-local config: any = dofile("nupp.lua")
+local config: any = chunks.run("nupp.lua")
 
 local function session(bodies: any): any
     return incremental.new(".", {config = config, cache = false, bodies = bodies})

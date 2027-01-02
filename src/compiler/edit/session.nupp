@@ -462,6 +462,23 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                     "a call to a function with i32 or u32 in its signature is not supported yet"
                 )
             end
+            local takesOptional = signature == control.OPTIONAL_INPUT
+            if takesOptional
+                and (
+                    action.kind ~= "bind"
+                    or #action.args ~= 1
+                    or action.unpack
+                    or action.scan
+                    or action.byteView
+                    or action.region
+                )
+            then
+                tokens.reject(
+                    d.source,
+                    callee.at,
+                    "pass an i64 or nil to " .. callee.text .. " in a local binding: local r = " .. callee.text .. "(v)"
+                )
+            end
             local mask = index.masks[callee.text]
             local binary = action.byteCall and signature == 2
             leaves[callee.text] = binary and mask == callabi.FIRST_BYTE_ARRAY and control.BYTE_CALL
@@ -865,8 +882,15 @@ local function compileBodies(
             flags |= FAILS | FRAMED
         end
         -- A range is a fact about an i64. A narrower or float result has none.
-        -- Nor has an optional one, whose caller has to see the value first.
+        -- An optional one has it where the caller has seen a value, and
+        -- only the call that passes an array and an i64 tells it so.
         local ensured = not d.scalarResult and not d.optionalResult and resultrange.of(d.ensures) or nil
+        if d.optionalResult and not d.scalarResult and d.arrayMask == 1 and #d.parameters == 2 and not d.byteMask then
+            ensured = resultrange.present(d.ensures, d.parameters)
+            if ensured and ensured.below and ensured.below ~= 1 then
+                ensured.below = nil
+            end
+        end
         if reuse and resultrange.key(index.resultRanges[d.name]) ~= resultrange.key(ensured) then
             -- Callers outside this batch read the range.
             return nil

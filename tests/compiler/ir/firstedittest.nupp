@@ -22,6 +22,7 @@ import tests.compiler.ir.sourcefilecases
 import tests.compiler.ir.sourcetokencases
 import tests.compiler.ir.scanindexcases
 import tests.compiler.ir.tokenstepcases
+import tests.compiler.ir.grammarcases
 import tests.compiler.ir.importcases
 import tests.compiler.ir.scannercases
 import tests.compiler.ir.slicecases
@@ -91,6 +92,7 @@ import tests.compiler.ir.stringabi
 import tests.compiler.ir.optionalcalls
 import tests.compiler.ir.optionalarrays
 import tests.compiler.ir.optionalcases
+import tests.compiler.ir.optionalinputs
 import tests.compiler.ir.optionalwords
 import tests.compiler.ir.borrowcases
 import tests.compiler.ir.localedits
@@ -162,6 +164,7 @@ import compiler.edit.link
 import compiler.edit.selection
 import compiler.edit.session
 import compiler.edit.source
+import compiler.edit.sourcegraph
 import compiler.edit.store
 import compiler.edit.task
 import compiler.edit.workspace
@@ -292,10 +295,18 @@ end
 
 function M.rejectsUnsupportedTextAndBadGraphs(): nil
     for _, fragment in ipairs({"missing", "12 / 3", "9223372036854775808", "-9223372036854775809", "false"}) do
+        local text = "local function f(x: i64): i64\n  return " .. fragment .. "\nend"
         local reason = assert.raises(function()
-            checked("local function f(x: i64): i64\n  return " .. fragment .. "\nend")
+            -- `12 / 3` parses as a structured body, which the graph refuses.
+            for _, d in ipairs(source.parse(text)) do
+                if d.structured then
+                    sourcegraph.lower(d, {})
+                else
+                    ir.verify(ir.check(text, d, {}), {})
+                end
+            end
         end)
-        assert(tostring(reason):match("^2:%d+:"))
+        assert(tostring(reason):match("^2:%d+:"), fragment)
     end
     local b = assert(checked(PROGRAM).sign)
     b.edges[1] = 0
@@ -1348,6 +1359,7 @@ M.sourceByteSpan = sourceloops.byteSpan
 M.sourceLoopJoins = sourceloops.joins
 M.sourceLoopReuse = sourceloops.reuse
 
+M.bindingInputs = moduleedits.bindingInputs
 M.boundedIdentities = moduleedits.boundedIdentities
 M.constantBindings = moduleedits.constantBindings
 M.declaredSignature = moduleedits.declaredSignature
@@ -1406,6 +1418,8 @@ M.optionalDecisions = optionalcases.decisions
 M.optionalDependencies = optionalcases.dependencies
 M.optionalArrayResults = optionalarrays.results
 M.wordValueCalls = wordvalues.calls
+M.optionalParameters = optionalinputs.parameters
+M.optionalArguments = optionalinputs.arguments
 M.optionalWordCalls = optionalwords.calls
 M.optionalCalls = optionalcalls.guarded
 M.optionalArms = optionalcalls.arms
@@ -1453,6 +1467,7 @@ M.kernelFloatBodies = kernelnativecases.floatBodies
 M.kernelVectorsAndStructs = kernelnativecases.vectorsAndStructs
 M.kernelFloatsToIntegers = kernelnativecases.floatsToIntegers
 M.kernelMathCalls = kernelnativecases.mathCalls
+M.kernelEdgesAndCountedLoops = kernelnativecases.edgesAndCountedLoops
 M.kernelEntryChecks = kernelnativecases.entryChecks
 M.kernelEncoded = kernelnativecases.encoded
 M.kernelBoundInASession = kernelnativecases.boundInASession
@@ -1549,6 +1564,7 @@ M.wideGraph = widegraph.run
 M.wideCalls = widecalls.adoption
 M.wideSpills = widespills.spills
 M.keywordDecisions = keywordcases.adoption
+M.grammarAPI = grammarcases.run
 M.lexemeBoundaries = lexemes.boundaries
 M.revisionTokenArenas = arenacases.adoption
 M.spanWordArrays = spanwords.adoption

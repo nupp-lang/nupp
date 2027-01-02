@@ -21,6 +21,7 @@ reached by name so that checking a suite does not check the compiler.
 ]]
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 --- What a case may say beside its body.
 export type Options = {
@@ -217,7 +218,7 @@ export function run(source: string, typed: boolean?): any
     if bytes == nil then
         error("does not compile: " .. tostring(problem), 0)
     end
-    local chunk, failure = load(bytes as string, "@" .. path, "b")
+    local chunk, failure = chunks.load(bytes as string, "@" .. path, "b")
     if failure ~= nil then
         error(failure, 0)
     end
@@ -418,7 +419,7 @@ end
 
 -- Whether `load` admits `chunk`.
 local function admitted(chunk: string): boolean
-    local loaded, failure = load(chunk, "@" .. display(), "b")
+    local loaded, failure = chunks.load(chunk, "@" .. display(), "b")
     if loaded ~= nil then
         return true
     elseif tostring(failure):find("bad binary format", 1, true) == nil then
@@ -591,7 +592,7 @@ export function runCode(code: {{any}}, main: string?, carrying: Carrying?, lands
         patched = patched:sub(1, at) .. "\1" .. patched:sub(at + 2)
     end
     local path = display()
-    local loaded, failure = load(patched, "@" .. path, "b")
+    local loaded, failure = chunks.load(patched, "@" .. path, "b")
     if failure ~= nil then
         -- What `load` refuses never runs, so a recorder has nothing to compare.
         if recorded ~= nil and tostring(failure):find("bad binary format", 1, true) ~= nil then

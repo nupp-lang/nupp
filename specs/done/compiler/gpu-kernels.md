@@ -12,7 +12,14 @@ graph, in the design of the
 [partial-evaluation compiler](partial-evaluation-compiler.md#design). It
 reads that graph before the graph stage, so it needs no other spec. The
 [graphics design](../../design/graphics/graphics-surface/gpu-graphics-surface.md#shaders)
-builds on its emitter.
+was written to build on its emitter.
+
+The emitter in use is the one
+[GPU lowering](../../todo/compiler/gpu-lowering.md) builds, in
+`src/compiler/gpu/`. It reads a lane parsed from source, not the
+evaluator's graph, emits vertex and fragment entry points beside compute
+ones, and is what the graphics design builds on. The emitter this spec
+built is deleted by that spec's last phase.
 
 <!-- task-graph -->
 ```mermaid

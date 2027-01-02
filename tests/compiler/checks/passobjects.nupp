@@ -16,6 +16,7 @@ for each way a graph may leave its frame to others.
 import tests.compiler.checks.passgraphs
 import tests.compiler.checks.passgraphs.{Graph, Random}
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local cleanup: any = loader("nupp.core.optimize.cleanup")
@@ -95,7 +96,7 @@ local made: any = nil
 --- builders of `STAND_INS`. Nothing here is built before this.
 --- @raises string where it is no such bytecode
 export function use(compiled: string): nil
-    local module, failure = load(compiled, "@builders.nupp", "b")
+    local module, failure = chunks.load(compiled, "@builders.nupp", "b")
     assert(failure == nil, failure)
     local found: any = (type(module) == "function" and (module as any)() or module as any).BY_NAME
     for name, builder in pairs(STAND_INS) do

@@ -22,6 +22,7 @@ import nupp.compiler.queries.kinds.comptime
 import nupp.compiler.vm.corechunk
 import nupp.compiler.queries.engine.{Engine}
 import nupp.compiler.queries.kinds.comptime.{Chunk}
+import nupp.internal.loading
 
 local isToken = cst.isToken
 
@@ -182,7 +183,7 @@ local function compiled(node: any, params: {any}, body: any): Compiled
     if TYPED then
         make = hosted.load(bytes as string, CHUNK)()
     else
-        make, refused = load(bytes as string, "=" .. CHUNK, "b")
+        make, refused = loading.chunk(bytes as string, "=" .. CHUNK, "b")
     end
     if make == nil then
         fail("NUPP2412", node, "a comptime body does not load: " .. tostring(refused))

@@ -117,7 +117,7 @@ function Process:setvbuf(mode: any, size: any)
     return result, problem
 end
 
-local child: any = legacy.set({state = {reaped = false}}, {__index = Process})
+local child: any = legacy.set({_state = {reaped = false}}, {__index = Process})
 
 function M.processOptionErrorsKeepAvailableCallFormAndExactDetail(): nil
     local info = debug.getinfo(1, "n")

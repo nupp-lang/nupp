@@ -1,6 +1,7 @@
 import assert
 import compiler.edit.binary
 import compiler.edit.modules
+import compiler.edit.native
 import compiler.edit.store
 import compiler.edit.workspace
 
@@ -212,6 +213,69 @@ export function run(x: i64): i64 return mid.run(x) end]]
         assert(tostring(err):match("^7:%d+: "), tostring(err))
         assert(w.current == rebound and w.units == units and w.files.mid == base)
     end
+end
+
+-- Compare declaration identities as well as the bytes. A native cache hit
+-- alone would hide an unnecessary second binding of the entire importer.
+local function checkBindings(target: native.Target): nil
+    local original = "export const VALUE: i64 = 1\nexport const SAFE: i64 = 8"
+    local files: modules.Sources = {
+        settings = original,
+        other = "export const VALUE: i64 = 5",
+        sizes = "export function size<T>(xs: Span<T>): i64 return #xs end",
+        mid = [[import settings
+import other
+import sizes
+const limit = settings.VALUE
+export const COUNT: i64 = limit
+export function direct(x: i64): i64 return settings.VALUE end
+export function derived(x: i64): i64 return limit end
+export function unrelated(x: i64): i64 return other.VALUE end
+export function shadow(VALUE: i64): i64 return VALUE end
+export function safe(x: i64): i64 return settings.SAFE end
+export function measure(x: i64): i64
+    local xs: Array<i64> = {x}
+    local n = sizes.size(xs)
+    return n
+end
+export function packed(bytes: Array<u8>): i64
+    local n = sizes.size(bytes)
+    return n
+end]],
+        app = [[import mid
+export function count(x: i64): i64 return mid.COUNT end
+export function run(x: i64): i64 return mid.direct(x) end]]
+    }
+    local w = workspace.open("app", target, 1)
+    local first = assert(workspace.refresh(w, files))
+    local mid, app = assert(w.units.mid), assert(w.units.app)
+    local update = original:gsub("= 1", "= 2")
+    local edit = assert(workspace.edit(w, "settings", update))
+    local nextMid, nextApp = assert(w.units.mid), assert(w.units.app)
+    assert(nextMid.syntax == mid.syntax and nextApp.syntax == app.syntax)
+    for i, d in ipairs(mid.declarations) do
+        assert((nextMid.declarations[i] == d) == (i > 2))
+    end
+    assert(nextMid.requests["sizes.size<i64>"] and nextMid.requests["sizes.size<u8>"])
+    assert(nextApp.declarations[1] ~= app.declarations[1])
+    assert(nextApp.declarations[2] == app.declarations[2])
+    assert(mid.declarations[1].body[1].left.text == "1")
+    assert(nextMid.declarations[1].body[1].left.text == "2")
+    files.settings = update
+    local clean = workspace.open("app", target, 1)
+    assert.deepeq(edit.entries, assert(workspace.refresh(clean, files)).entries)
+    workspace.close(clean)
+    assert.raises(function()
+        workspace.edit(w, "settings", "export const SAFE: i64 = 8")
+    end)
+    assert(w.current == edit and w.units.mid == nextMid and w.units.app == nextApp)
+    assert.deepeq(assert(workspace.edit(w, "settings", original)).entries, first.entries)
+    workspace.close(w)
+end
+
+function M.bindingInputs(): nil
+    checkBindings("arm64")
+    checkBindings("x86_64")
 end
 
 return M

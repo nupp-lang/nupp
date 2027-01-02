@@ -1,0 +1,20 @@
+-- Stack slots are based at SP/rsp. The task frame lives in x2/rdx.
+-- Its x64 accesses also need an explicit displacement at offset zero.
+import compiler.edit.memorybytes
+import compiler.edit.memoryfields
+
+export function armStack(slot: integer, reg: integer, op: integer): string
+    return memorybytes.arm(slot, 31, reg, op)
+end
+
+export function x64Stack(slot: integer, reg: integer, op: integer): string
+    return memorybytes.x64(slot, 4, reg, memoryfields.EXPLICIT | op)
+end
+
+export function armFrame(slot: integer, reg: integer, op: integer): string
+    return memorybytes.arm(slot, 2, reg, op)
+end
+
+export function x64Frame(slot: integer, reg: integer, op: integer): string
+    return memorybytes.x64(slot, 2, reg, memoryfields.EXPLICIT | op)
+end

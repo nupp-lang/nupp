@@ -204,14 +204,14 @@ export function operatorMap(): nil
     local stage = modules.stage(root, files, {})
     local api = assert(stage.units[root]).public
     local operators = assert(api.maps.operators)
-    assert(table.concat(operators.keys, ",") == "&,|,~,<<,>>")
+    assert(table.concat(operators.keys, ","):find("&,|,~,<<,>>,", 1, true) == 1)
     for name, value in pairs(bitwise.operators) do
         assert(operators.values[name] == tostring(value))
     end
     local text = assert(files[root])
     files[root] = "-- moved\n" .. text
     assert(assert(modules.stage(root, files, stage.units).units[root]).public == api)
-    files[root] = text:gsub("%[\"&\"%] = BAND, %[\"|\"%] = BOR", "[\"|\"] = BOR, [\"&\"] = BAND")
+    files[root] = text:gsub("%[\"&\"%] = BAND,%s+%[\"|\"%] = BOR", "[\"|\"] = BOR, [\"&\"] = BAND")
     assert(assert(modules.stage(root, files, stage.units).units[root]).public ~= api)
     files[root] = text:gsub(" = BAND,", " = MISSING,")
     assert.raises(function()

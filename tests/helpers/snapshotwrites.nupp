@@ -14,6 +14,7 @@ const TAKE = 2
 
 const REQUEST = [[
 import nupp.runtime.hostcalls
+import tests.helpers.chunks
 return function(op, text) return hostcalls.snapshotwrites(op, text) end
 ]]
 
@@ -29,7 +30,7 @@ local function compiled(): any
             "nupp.runtime.snapshotrequest"
         )
     )
-    local value, problem = load(bytes, "@snapshotrequest.nupp", "b")
+    local value, problem = chunks.load(bytes, "@snapshotrequest.nupp", "b")
     if value == nil then
         error(problem, 0)
     end

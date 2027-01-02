@@ -5,6 +5,7 @@ import compiler.edit.bitwise
 import compiler.edit.digitspan
 import compiler.edit.literals
 import compiler.edit.infix
+import compiler.edit.grammarparser
 import compiler.edit.guardedges
 import compiler.edit.guardpaths
 import compiler.edit.regionrows
@@ -80,6 +81,7 @@ export type Action = {
     scanMiss: ScanMiss?,
     -- A unary call whose i64? result is tested for nil right after it.
     optionalCall: boolean?,
+    nilArgument: boolean?,
     byteCall: boolean?,
     sliceAt: integer?,
     wordPair: boolean?,
@@ -236,8 +238,27 @@ local function callOperand(c: Cursor): Expression
     return expression(c)
 end
 
-local function callArguments(c: Cursor, action: Action): nil
-    local argument = callOperand(c)
+-- Hidden payload and tag names are local to the function. The action
+-- number stays stable when an earlier declaration changes token count.
+-- `f(nil)` passes an absent i64?. The callee's signature decides later
+-- whether it takes one.
+local function nilOperand(c: Cursor, action: Action): Expression?
+    if action.kind ~= "bind" or c.text ~= "nil" then
+        return nil
+    end
+    local look = tokens.lookahead(c)
+    tokens.skip(look)
+    if look.text ~= ")" then
+        return nil
+    end
+    local zero: tokens.Token = {text = "0", at = advance(c).at}
+    action.nilArgument = true
+
+    return {left = zero, right = zero, op = ""}
+end
+
+local function callArguments(c: Cursor, action: Action, id: integer): nil
+    local argument = nilOperand(c, action) or callOperand(c)
     action.args[1] = argument
     local span = not argument.left.index and not argument.left.widenByte and arrayName(argument)
     if span and span == c.byteSpan and take(c, ":") then
@@ -304,7 +325,7 @@ local function callArguments(c: Cursor, action: Action): nil
                 reject(c.source, at, "cannot use an absent result")
             end
             expect(c, "end")
-            action.unpack = {text = "$present" .. c.ordinal, at = at}
+            action.unpack = {text = "$present" .. id, at = at}
             action.optionalCall = true
             action.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, at = at}
             return
@@ -316,7 +337,7 @@ local function callArguments(c: Cursor, action: Action): nil
         if take(look, "if") and take(look, key.text) then
             local tested = look.text == "then" or take(look, "~=") and take(look, "nil") and look.text == "then"
             if tested then
-                local payload, present = "$payload" .. c.ordinal, "$present" .. c.ordinal
+                local payload, present = "$payload" .. id, "$present" .. id
                 c.optionalArm = {name = key, payload = payload, present = present}
                 action.key = {text = payload, at = key.at}
                 action.unpack = {text = present, at = key.at}
@@ -440,6 +461,54 @@ export function arrayMethod(kind: string): boolean
     return kind == "clear" or kind == "push" or kind == "pop"
 end
 
+local function producerArguments(
+    c: Cursor,
+    callee: tokens.Token,
+    args: {Expression},
+    stringResult: boolean,
+    immutable: boolean
+): nil
+    if not take(c, ")") then
+        local limit = stringResult and 3 or immutable and 4 or 2
+        repeat
+            args[#args + 1] = expression(c)
+        until #args == limit or not take(c, ",")
+        expect(c, ")")
+    end
+    if immutable and #args == 0 then
+        reject(
+            c.source,
+            callee.at,
+            stringResult and "expected a string producer argument" or "expected a bytes producer argument"
+        )
+    end
+end
+
+-- A final producer call has the same arguments, effects and ownership
+-- as a bytes local followed by a return of that local.
+export function byteReturn(c: Cursor, actions: {Action}): tokens.Statement?
+    local look = tokens.lookahead(c)
+    if not take(look, "return") or look.text == "bytes" or not nameguards.identifier(look.text) then
+        return nil
+    end
+    local callee = name(look)
+    if take(look, ".") then
+        callee = {text = callee.text .. "." .. name(look).text, at = callee.at}
+    end
+    if not take(look, "(") then
+        return nil
+    end
+    tokens.accept(c, look)
+    local args: {Expression} = {}
+    producerArguments(c, callee, args, false, true)
+    local key: tokens.Token = {text = "$bytes", at = callee.at, internal = true}
+    actions[
+        #actions + 1
+    ] = {kind = "arrayCall", key = key, fields = {}, args = args, callee = callee, byteArray = true, immutable = true}
+
+    return {op = "return", left = key, right = key, arguments = {}}
+end
+
 local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}, builder: Builder): Action
     local binding = take(c, "local")
     local scalar = false
@@ -470,7 +539,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             end
             expect(c, "(")
             local result: Action = {kind = "bind", key = key, unpack = second, callee = callee, fields = {}, args = {}}
-            callArguments(c, result)
+            callArguments(c, result, #actions + 1)
             return result
         end
         local annotated = take(c, ":")
@@ -520,21 +589,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
                     callee = {text = callee.text .. "." .. name(c).text, at = callee.at}
                 end
                 if take(c, "(") then
-                    if not take(c, ")") then
-                        local limit = stringResult and 3 or immutable and 4 or 2
-                        repeat
-                            args[#args + 1] = expression(c)
-                        until #args == limit or not take(c, ",")
-                        expect(c, ")")
-                    end
-                    if immutable and #args == 0 then
-                        reject(
-                            c.source,
-                            callee.at,
-                            stringResult and "expected a string producer argument"
-                            or "expected a bytes producer argument"
-                        )
-                    end
+                    producerArguments(c, callee, args, stringResult, immutable)
                     return {
                         kind = "arrayCall",
                         key = key,
@@ -663,7 +718,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             result.kind = "arrayCall"
             result.args = {}
         else
-            callArguments(c, result)
+            callArguments(c, result, #actions + 1)
         end
     end
 
@@ -858,7 +913,25 @@ export function sequence(
     local structured = false
     while true do
         local kind = c.text
+        -- A nil test on an i64? parameter is a statement, never the
+        -- start of the tree of returns.
+        local tested: tokens.OptionalArm? = nil
+        local absent = false
+        local optionals = c.optionals
+        if kind == "if" and optionals and not c.optionalArm then
+            local look = tokens.lookahead(c)
+            tokens.skip(look)
+            tested = optionals[look.text]
+            if tested then
+                tokens.skip(look)
+                absent = look.text == "=="
+                if not absent and look.text ~= "~=" and look.text ~= "then" then
+                    tested = nil
+                end
+            end
+        end
         local decision = kind == "if"
+            and not tested
             and not c.nilResult
             and not booleanResult
             and not c.byteSpan
@@ -943,14 +1016,14 @@ export function sequence(
         elseif kind == "while" or kind == "if" then
             -- An elseif opens a nested false arm but shares the final end.
             local chain: {integer} = {}
-            local complete = kind == "if"
-            repeat
-                local header = advance(c)
+            local complete = true
+
+            local function test(header: tokens.Token): nil
                 if depth + #chain >= 16 then
                     reject(c.source, header.at, "control nesting exceeds 16")
                 end
                 local id = reserve(builder, #actions + 1)
-                local arm = c.optionalArm
+                local arm = c.optionalArm or #chain == 0 and not absent and tested or nil
                 c.optionalArm = nil
                 local region: Region, callee: tokens.Token?, args: {Expression}?
                 if arm then
@@ -961,10 +1034,20 @@ export function sequence(
                     end
                     local flag: tokens.Token = {text = arm.present, at = at}
                     region = {test = {left = flag, right = {text = "0", at = at}, op = "~=", operatorAt = at}, id = id}
+                elseif tested and absent and #chain == 0 then
+                    -- `if x == nil then return ... end` leaves x an i64
+                    -- for the rest of the function.
+                    local at = advance(c).at
+                    expect(c, "==")
+                    expect(c, "nil")
+                    if depth ~= 0 then
+                        reject(c.source, at, "test an i64? parameter for nil with == at the top of the function")
+                    end
+                    local flag: tokens.Token = {text = tested.present, at = at}
+                    region = {test = {left = flag, right = {text = "0", at = at}, op = "==", operatorAt = at}, id = id}
                 else
                     region, callee, args = guardRegion(c, id)
                 end
-                expect(c, kind == "while" and "do" or "then")
                 chain[#chain + 1] = id
                 actions[
                     #actions + 1
@@ -980,21 +1063,35 @@ export function sequence(
                         args = {{left = payload, right = payload, op = ""}}
                     }
                 end
-                local _, exits = sequence(c, layouts, inputs, actions, builder, depth + #chain, booleanResult)
-                complete = complete and exits
-                regionrows.split(assert(builder.ranges), id, #actions + 1)
-            until kind ~= "if" or c.text ~= "elseif"
-            if kind == "if" and take(c, "else") then
-                local _, exits = sequence(c, layouts, inputs, actions, builder, depth + #chain, booleanResult)
-                complete = complete and exits
-            else
-                complete = false
             end
+
+            local closing = c.at
+
+            local function body(fallback: boolean): nil
+                local _, exits = sequence(c, layouts, inputs, actions, builder, depth + #chain, booleanResult)
+                complete = complete and exits
+                closing = c.at
+                if not fallback then
+                    regionrows.split(assert(builder.ranges), chain[#chain], #actions + 1)
+                end
+            end
+
+            local read = kind == "if" and grammarparser.conditional or grammarparser.loop
+            local fallback = read(c, test, body)
             for _, id in ipairs(chain) do
                 regionrows.close(assert(builder.ranges), id, #actions + 1)
             end
-            expect(c, "end")
-            if complete and (c.text == "end" or c.text == "else" or c.text == "elseif") then
+            if tested and absent then
+                if #chain ~= 1 or fallback or not complete then
+                    reject(c.source, closing, "the nil arm of an i64? parameter has to return, with no else")
+                end
+                local payload: tokens.Token = {text = tested.payload, at = tested.name.at}
+                actions[
+                    #actions + 1
+                ] = {kind = "bind", key = tested.name, fields = {}, args = {{left = payload, right = payload, op = ""}}}
+                assert(optionals)[tested.name.text] = nil
+            end
+            if fallback and complete and (c.text == "end" or c.text == "else" or c.text == "elseif") then
                 return true, true
             end
             structured = true

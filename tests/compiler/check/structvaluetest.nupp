@@ -2,6 +2,7 @@
 -- place shares them, and `==` compares them field by field.
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it by name.
 local loader: any = byname.load
@@ -46,7 +47,7 @@ local function answer(source: string, typed: boolean, edition: integer): any
     executable.useTyped(nil)
     assert(ok, tostring(bytes))
     assert(bytes, tostring(problem) .. "\n" .. source)
-    local value, failure = load(bytes as string, "@" .. name .. ".nupp", "b")
+    local value, failure = chunks.load(bytes as string, "@" .. name .. ".nupp", "b")
     assert(failure == nil, tostring(failure))
 
     return value

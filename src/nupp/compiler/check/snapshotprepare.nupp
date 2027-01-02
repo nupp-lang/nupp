@@ -19,6 +19,7 @@ See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md#preparation
 import nupp.compiler.apiidentity
 import nupp.compiler.syntax.cst
 import nupp.compiler.check.state
+import nupp.internal.loading
 
 --- Library calls that read, allocate or compute and leave nothing outside.
 const QUIET_CALLS: {
@@ -121,7 +122,7 @@ local function truncating(mode: any): string?
     if mode.kind ~= "string" or not mode.token then
         return "opens a file in a mode nothing proves"
     end
-    local chunk = loadstring("return " .. mode.token.text)
+    local chunk = loading.chunk("return " .. mode.token.text)
     local ok, text = false, nil
     if chunk then
         ok, text = pcall(chunk)

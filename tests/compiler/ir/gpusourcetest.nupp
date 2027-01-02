@@ -594,6 +594,52 @@ function M.countedLoopsMatchAPlainLoop(): nil
     end
 end
 
+-- The projection the emitter before this one was tested with: one more
+-- point than a workgroup holds, with a coordinate of each sign.
+function M.aProjectionMatchesAPlainLoop(): nil
+    local k = kernel(gpusourcecases.PROJECT)
+    has(wgsl.emit(k).text, "storage_4")
+    local count: integer = 65
+    local x: {integer}, y: {integer}, z: {integer}, out: {integer} = {}, {}, {}, {}
+    for i = 1, count do
+        x[i], y[i], z[i], out[i] = i - 100, i % 13 - 6, 99 - i % 201, 2147483647
+    end
+    evaluate.run(k, {integers = {out, x, y, z}, floats = {}, scalars = {}, reals = {}})
+    for i = 1, count do
+        assert.eq(out[i], 2 * x[i] - 3 * y[i] + 5 * z[i] + 7, ("point %d"):format(i))
+    end
+end
+
+-- What the emitter before this one refused, in this one's words. Its
+-- other refusals were of forms the language has since changed: f32
+-- arithmetic and literals are f32 here, and a range counts in u32, so a
+-- u32 bound, a span's length and a bound past the top of i32 are loops.
+function M.theEarlierRefusalsStillRefuse(): nil
+    local function head(parameters: string, lines: string): string
+        return "@gpu\nexport function f(exclusive out: Span<u32>"
+            .. parameters
+            .. "): nil\n"
+            .. "    for i in range(#out) do\n"
+            .. lines
+            .. "\n        out[i] = 3\n    end\nend\n"
+    end
+
+    local kinds = "it takes i32, u32, f32, boolean and the f32 vectors"
+    refused(head(", wide: i64", ""), "i64 is refused in a kernel: " .. kinds, "i64")
+    refused(head(", wide: f64", ""), "f64 is refused in a kernel: " .. kinds, "f64")
+    refused(head(", tagged: i32 | string", ""), "expected ')', got '|'", "| string")
+    refused(head(", value: i32", "local a = math.abs(value)"), "expected f32, got i32", "math.abs")
+    refused(
+        head(", value: i32", "if value == 0 then error(\"stop\") end"),
+        "a kernel calls only conversions and math functions",
+        "error"
+    )
+    refused(head("", "local t = {1, 2, 3}"), "expected a value", "{1, 2, 3}")
+    refused(head("", "for inner in range(1, 4, 1) do end"), "expected ')', got ','", "range(1, 4, 1)")
+    refused(head(", last: i32", "for inner in range(1, last) do end"), "expected u32, got i32", "range(1, last)")
+    refused(head("", "for inner = 1, 4 do end"), "expected 'in', got '='", "for inner")
+end
+
 -- The cases above that were held to values worked by hand, against the
 -- same loop in plain code over more elements.
 function M.particlesMatchAPlainLoop(): nil

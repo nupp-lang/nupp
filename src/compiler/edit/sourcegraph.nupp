@@ -610,6 +610,21 @@ export function lower(
                 s.arrays[key] = alias
             elseif kind == "alias" then
                 tokens.reject(d.source, e.left.at, "expected an array alias")
+            elseif callee and leaves and leaves[callee.text] == control.OPTIONAL_INPUT then
+                -- An i64? argument is two words: the value, then a tag
+                -- that is 0 for nil.
+                if bound(s, callee.text) then
+                    tokens.reject(d.source, callee.at, "cannot call a local value")
+                end
+                local tag: tokens.Token = {text = a.nilArgument and "0" or "1", at = callee.at}
+                local pair = table.clone(a)
+                pair.args = {e, {left = tag, right = tag, op = ""}}
+                local result = widecall.lower(g, d.source, constants, pair, 2, masks, readBoolean, function(
+                    arg: infix.Expression
+                ): integer
+                    return sourceoperands.evaluate(operandContext, at, s, arg)
+                end)
+                s.order[#s.order + 1], s.values[key] = key, result
             elseif callee then
                 local x = sourceoperands.evaluate(operandContext, at, s, e)
                 s.order[#s.order + 1] = key
@@ -727,6 +742,13 @@ export function lower(
             local name = e and not e.left.index and not e.left.widenByte and statements.arrayName(e)
             local owner = name and s.arrays[name]
             if result == "bytes" then
+                if not d.pairResult then
+                    if not owner or not immutable[owner] or textOwners[owner] or borrowed[owner] or second then
+                        tokens.reject(d.source, at, "expected an owned immutable bytes value")
+                    end
+                    finishOwned(owner)
+                    return
+                end
                 if not second then
                     tokens.reject(d.source, at, "expected an i64 companion for the bytes result")
                 end

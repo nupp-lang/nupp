@@ -21,6 +21,7 @@ import nupp.compiler.capabilities
 import nupp.compiler.types
 import nupp.compiler.types.fixedwidth
 import nupp.compiler.syntax.syntaxfields
+import nupp.internal.loading
 
 --- A type, as nupp.compiler.types builds them.
 local type Type = types.Type
@@ -52,7 +53,7 @@ local function stringLiteral(token): string?
     if not token then
         return nil
     end
-    local chunk = loadstring("return " .. token.text)
+    local chunk = loading.chunk("return " .. token.text)
     if not chunk then
         return nil
     end

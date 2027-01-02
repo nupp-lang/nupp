@@ -2484,3 +2484,24 @@ export function readdownload<T>(
 
     return guard(recordHostCopy, context, handle, offset, size, start)
 end
+
+--- Runs `body` as the calls above do: a failure this module raised comes
+--- back as the problem text.
+export function guarded(body: any, ...: any): (any, string?)
+    return guard(body, ...)
+end
+
+--- Raises a failure that `guarded` answers as a problem.
+export function refuse(message: string): never
+    fail(message)
+end
+
+--- Pops the validation scope a caller pushed, failing with what it caught.
+export function finishscope(context: any): nil
+    finishValidationScope(context)
+end
+
+--- Maps `size` bytes of a staging buffer and answers a copy of them.
+export function mapstaging(context: any, staging: any, size: integer): string
+    return mapDownload(context, staging, size)
+end

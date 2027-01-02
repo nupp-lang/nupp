@@ -122,6 +122,21 @@ export function edges(exclusive out: Span<i32>, xs: Span<i32>, counts: Span<u32>
 end
 ]]
 
+-- One row of an affine transform over coordinates in separate spans,
+-- as the emitter before this one was tested.
+export const PROJECT = [[
+@gpu
+export function project(exclusive out: Span<i32>, x: Span<i32>, y: Span<i32>, z: Span<i32>): nil
+    assert(#x == #out)
+    assert(#y == #out)
+    assert(#z == #out)
+    for i in range(#out) do
+        local across = math.i32.wrapsub(math.i32.wrapmul(x[i], 2), math.i32.wrapmul(y[i], 3))
+        out[i] = math.i32.wrapadd(math.i32.wrapadd(across, math.i32.wrapmul(z[i], 5)), 7)
+    end
+end
+]]
+
 -- Counted loops, as the emitter before this one was tested: a literal
 -- count, bounds from parameters that are read once, a range that is
 -- empty or ends at the top of u32, and loops inside loops.

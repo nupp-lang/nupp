@@ -16,6 +16,7 @@ generated programs never require it.
 See [hot-reload.md](docs/learn/projects/hot-reload.md) for what a watch build does with this.
 ]]
 import nupp.internal.metatable
+import nupp.internal.loading
 
 local hotreload = {}
 local debugAny: any = debug
@@ -384,7 +385,7 @@ function hotreload.stage(source: string, baseGeneration: integer): hotreload.Tra
     if baseGeneration ~= state.generation then
         return nil, "stale generation"
     end
-    local chunk, loadError = loadstring(source, "@nupp-hot-patch")
+    local chunk, loadError = loading.chunk(source, "@nupp-hot-patch")
     if not chunk then
         return nil, tostring(loadError)
     end

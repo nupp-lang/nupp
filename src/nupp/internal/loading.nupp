@@ -35,3 +35,19 @@ export function program(name: string): any
 
     return loader(name)
 end
+
+--- Compiles a text, or the pieces a function hands over, as a chunk of the running
+--- program. It takes what `load` takes, in the same order.
+---
+--- @return the chunk as a function, or nil and the reason it does not compile
+export function chunk(...: any): (any, string?)
+    return load(...)
+end
+
+--- Compiles the file at a path as a chunk of the running program. It takes what
+--- `loadfile` takes, in the same order.
+---
+--- @return the chunk as a function, or nil and the reason it does not compile
+export function file(...: any): (any, string?)
+    return loadfile(...)
+end

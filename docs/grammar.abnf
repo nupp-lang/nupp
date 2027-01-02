@@ -52,7 +52,7 @@ name-list       = name *(gap "," gap name) [gap ","]
 ;;; Statements
 ;;; ------------------------------------------------------------------
 
-block           = *(stmt sep) (stmt / final-stmt) [gap ";"]
+block           = (stmt *(sep stmt) [sep final-stmt] / final-stmt) [gap ";"]
 ; A statement starts on a line of its own or after a ";". A long comment
 ; does not end the line, even one that holds a line break.
 sep             = inline (break / line-comment) gap / gap 1*(";" gap)

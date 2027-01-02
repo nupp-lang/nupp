@@ -611,17 +611,61 @@ local function transferFloor(list: {allocation.Move}, arm: boolean): integer
     return size
 end
 
+-- A final producer already published the descriptor and length in the
+-- caller's task frame. Keep its failure edge for source-site routing.
+-- No other owner may require cleanup on either exit.
+local function forwardedResult(f: machine.Function, p: allocation.Plan): integer?
+    local g = f.graph
+    local owner = g.resultOwner
+    if g.arrayResult ~= "bytes"
+        or not owner
+        or g.pairResult
+        or g.optionalResult
+        or not g.immutable
+        or not g.immutable[owner]
+        or #p.owned ~= 1
+        or p.owned[1] ~= owner
+        or #f.blocks ~= 1
+    then
+        return nil
+    end
+    local block = f.blocks[1]
+    local call = #block - 2
+    if call < 2 then
+        return nil
+    end
+    local producer, length, ret = block[call], block[call + 1], block[call + 2]
+    if producer.kind == flow.RESULT_CALL
+        and producer.owner == owner
+        and length.kind == flow.LENGTH
+        and length.owner == owner
+        and ret.kind == ir.RETURN
+        and ret.x == length.result
+    then
+        return call
+    end
+
+    return nil
+end
+
 export function minimum(f: machine.Function, p: allocation.Plan): integer
     assert(not p.homes)
     if f.graph.digest or f.graph.fileRead or f.graph.textField then
         return f.target == "arm64" and 4 or 5
     end
     local arm = f.target == "arm64"
+    local forward = forwardedResult(f, p)
     -- Result and status stores followed by a return.
     local size: integer = arm and 12 or 8
     for i, block in ipairs(f.blocks) do
         for j, ins in ipairs(block) do
+            if forward and j > forward then
+                break
+            end
             size += transferFloor(p.blocks[i][j].moves, arm)
+            if forward and ins.kind == flow.LIST and ins.owner == f.graph.resultOwner then
+                continue
+            end
             if ins.kind == control.JUMP then
                 size += transferFloor(p.edges[ins.edge], arm)
             elseif bitwise.shifts(ins.kind) then
@@ -976,7 +1020,8 @@ export function encode(
     local constructor = f.graph.managedResult
     local direct = constructor and constructor.child == 0
     local drops = p.owned
-    if direct then
+    local forward = forwardedResult(f, p)
+    if direct or forward then
         assert(#drops == 1 and drops[1] == f.graph.resultOwner)
         drops = {}
     end
@@ -1112,7 +1157,10 @@ export function encode(
                         }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, taskabi.DONE)
                     )
                     patch(CALLEE_SITE - distance, "ne", false, "")
-                    if ins.kind == flow.FORWARD_BYTES or machinekinds.forwardWords(ins.kind) then
+                    if j == forward then
+                        patch(FINISH, "", false, "")
+                        break
+                    elseif ins.kind == flow.FORWARD_BYTES or machinekinds.forwardWords(ins.kind) then
                         -- Keep the callee's length and DONE registers, and
                         -- leave its descriptor, presence and cursor in place.
                         patch(FINISH, "", false, "")
@@ -1120,6 +1168,8 @@ export function encode(
                         put(arraycode.takeResult(f.target, frame.ARRAY_RESULT, p.arrays[ins.owner]))
                     end
                 end
+            elseif forward and ins.owner == resultOwner then
+                assert(ins.kind == flow.LIST)
             elseif direct and ins.owner > 0 then
                 -- LIST needs no local storage. The result length is the
                 -- number of visible fields, excluding descriptor words.

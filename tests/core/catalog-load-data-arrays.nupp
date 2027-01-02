@@ -7,6 +7,7 @@
 -- so the chunk loads; its DataNew makes tables, because a loaded chunk's
 -- arrays are never reserved, so the store is an ordinary table store and
 -- the second array is an empty table, not one the chunk forged.
+import nupp.internal.loading
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-load-data-arrays-chunk.chunk"
 
 -- The chunk's header of three words, its artifact's words (guestcatalog):
@@ -99,7 +100,7 @@ end
 
 -- In a coroutine, which has data stacks: what the chunk's entry answers.
 local function run(text: string, key: any): (boolean, any)
-    local made: any = assert(load(text, "=arrays", "b"))
+    local made: any = assert(loading.chunk(text, "=arrays", "b"))
 
     return coroutine.resume(coroutine.create(made), key, 3, 4)
 end

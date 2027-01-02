@@ -1,0 +1,290 @@
+--[[
+The `grammar` module compiles an ABNF rule into a parser that returns a tape
+of integers. Choose the rules to keep and assign each an opcode.
+
+```nupp
+import grammar
+
+local rules = "file = *row\nrow = key \"=\" value LF\nkey = 1*ALPHA\nvalue = 1*DIGIT"
+local parser = grammar.compile(rules, {
+    root = "file",
+    emit = {key = 1, value = 2, row = 3},
+    restart = "row"
+})
+local tape = parser:parse("id=42\n")
+local cursor = tape:cursor()
+for opcode in cursor do
+    print(opcode, cursor:start(), cursor:length(), cursor:lexeme())
+end
+```
+
+Each event stores the opcode, the first byte position starting at one, and
+the byte length. The parser emits children before their parent. The example
+emits `id`, then `42`, then the entire row including the line feed. Unlisted
+rules consume input without adding events. Use `for opcode in tape do` when
+only the opcodes matter. Reading a lexeme creates a string on demand.
+
+## Bounded buffers
+
+`grammar.buffer` reserves space for a number of events and a number of
+scratch integers. Reuse the buffer for successive inputs. Give concurrent
+calls separate buffers.
+
+```nupp
+local buffer = grammar.buffer(32, 512)
+local count = assert(parser:parseinto("id=42\n", buffer))
+assert(count == 3 and buffer.words[1] == 1)
+
+local failed, reason, at = parser:parseinto("id=x\n", buffer)
+assert(failed == nil and reason == "syntax" and at == 4)
+```
+
+`parseinto` returns the event count, nil and the position after the match.
+Only the first `count * 3` words belong to that result. A failed call
+publishes zero events and returns nil, a reason and a byte position.
+A capacity limit includes speculative matches. The reasons `scratch full`,
+`tape full` and `work limit` indicate resource limits. Only `syntax` means
+that the parser exhausted the alternatives without a match.
+
+## Edits
+
+A document holds the latest successful tape. The offset and deletion length
+of an edit count bytes.
+
+```nupp
+local document = parser:document("id=42\nnext=6\n")
+local change = document:edit(4, 2, "7")
+assert(change.first == 1 and change.parsed == 5)
+assert(document.tape.text == "id=7\nnext=6\n")
+```
+
+The change gives the first affected event, the numbers of removed and
+inserted events, and the number of bytes parsed. Edits preserve older tapes.
+A failed edit raises an error and keeps the last good tape.
+
+With `restart = "row"`, the root must be an uncaptured repetition of that
+rule. Each row ends with a single ASCII separator that cannot occur in its
+prefix. The compiler rejects a restart rule that fails this check. Edits
+reparse the region between intact separators and copy the other events,
+adjusting suffix positions. Rebuilding the text and the flat tape still
+takes time proportional to their lengths. Without a restart rule, the
+document parses the full replacement.
+
+## Grammar limits
+
+Quoted terminals ignore ASCII case by default. Use `%s` for exact text.
+Numeric terminals match Unicode scalar values in UTF-8 input. Alternatives
+can backtrack after a later mismatch. When several complete derivations
+exist, source order and greedy repetition select the first successful tape.
+
+The compiler rejects left recursion and unbounded repetition of an empty
+match. The optional `budget` limits parser steps. A step may scan a run of
+characters. Compile a grammar once and reuse its parser across inputs.
+]]
+import grammar.abnf
+import grammar.analysis
+import grammar.machine
+
+export type Options = {
+    root: string,
+    emit: {[string]: integer}?,
+    restart: string?,
+    budget: integer?
+}
+export type Buffer = machine.Buffer
+
+export record Tape
+    text: string
+    words: {integer}
+    count: integer
+end
+
+export record Cursor
+    tape: Tape
+    offset: integer = 0
+end
+
+function Cursor.next(self): integer?
+    if self.offset >= self.tape.count * 3 then
+        return nil
+    end
+    self.offset += 3
+
+    return self.tape.words[self.offset - 2]
+end
+
+function Cursor.__iter(self): Cursor
+    return self
+end
+
+function Cursor.__next(self): integer?
+    return self:next()
+end
+
+function Cursor.start(self): integer
+    assert(self.offset > 0)
+    return self.tape.words[self.offset - 1]
+end
+
+function Cursor.length(self): integer
+    assert(self.offset > 0)
+    return self.tape.words[self.offset]
+end
+
+function Cursor.lexeme(self): string
+    local start = self:start()
+    return self.tape.text:sub(start, start + self:length() - 1)
+end
+
+function Tape.cursor(self): Cursor
+    return Cursor(tape = self)
+end
+
+function Tape.__iter(self): Cursor
+    return self:cursor()
+end
+
+export record Parser
+    code: machine.Code
+    entry: integer
+    restart: integer?
+    budget: integer?
+end
+
+export function compile(text: string, options: Options): Parser
+    local errors: {string} = {}
+    local rules = abnf.grammar(text, "grammar", errors)
+    assert(#errors == 0, table.concat(errors, "\n"))
+    local root = options.root:lower()
+    local emit: {[string]: integer} = {}
+    if options.emit then
+        for key, tag in pairs(options.emit) do
+            local name = key:lower()
+            assert(rules[name] and not emit[name], "unknown or repeated capture " .. key)
+            emit[name] = tag
+        end
+    end
+    local budget = options.budget
+    assert(not budget or budget > 0)
+    local code, entry = machine.compile(rules, root, emit)
+    local item = options.restart
+    local restart: integer? = nil
+    if item then
+        assert(not emit[root], "a restarting root must be elided")
+        restart = analysis.boundary(rules, root, item:lower())
+    end
+
+    return Parser(code = code, entry = entry, restart = restart, budget = budget)
+end
+
+-- Fixed capacity includes speculative paths. Only the first count * 3
+-- words are valid. A failed attempt publishes zero events.
+export function buffer(events: integer, scratch: integer): Buffer
+    return machine.buffer(events, scratch)
+end
+
+function Parser.parseinto(self, text: string, output: Buffer): (integer?, string?, integer)
+    return machine.run(self.code, self.entry, text, 1, #text + 1, output, self.budget or 500000 + #text * 256)
+end
+
+local function slice(parser: Parser, text: string, start: integer, stop: integer): Tape
+    local s = buffer(0, 0)
+    s.limit, s.space = -1, -1
+    local count, err, pos = machine.run(
+        parser.code,
+        parser.entry,
+        text,
+        start,
+        stop,
+        s,
+        parser.budget or 500000 + (stop - start) * 256
+    )
+    if not count then
+        error(assert(err) .. " at byte " .. pos)
+    end
+    for i = #s.words, count * 3 + 1, -1 do
+        table.remove(s.words)
+    end
+
+    return Tape(text = text, words = s.words, count = count)
+end
+
+function Parser.parse(self, text: string): Tape
+    return slice(self, text, 1, #text + 1)
+end
+
+export record Change
+    first: integer
+    removed: integer
+    inserted: integer
+    parsed: integer
+end
+
+export record Document
+    parser: Parser
+    tape: Tape
+end
+
+function Parser.document(self, text: string): Document
+    return Document(parser = self, tape = self:parse(text))
+end
+
+-- Find the first capture wholly after a record boundary. The delimiter
+-- proof makes the positions monotone across records, even in postorder.
+local function boundary(tape: Tape, pos: integer): integer
+    local lo: integer, hi: integer = 0, tape.count
+    while lo < hi do
+        local mid = (lo + hi) // 2
+        if tape.words[mid * 3 + 2] < pos then
+            lo = mid + 1
+        else
+            hi = mid
+        end
+    end
+
+    return lo
+end
+
+function Document.edit(self, at: integer, removed: integer, inserted: string): Change
+    local old = self.tape
+    local text = old.text
+    assert(at >= 1 and at <= #text + 1 and removed >= 0 and removed <= #text + 1 - at)
+    if removed == #inserted and text:sub(at, at + removed - 1) == inserted then
+        return Change(first = 1, removed = 0, inserted = 0, parsed = 0)
+    end
+    local nextText = text:sub(1, at - 1) .. inserted .. text:sub(at + removed)
+    local delimiter = self.parser.restart
+    if not delimiter then
+        local tape = self.parser:parse(nextText)
+        self.tape = tape
+        return Change(first = 1, removed = old.count, inserted = tape.count, parsed = #nextText)
+    end
+    local start, stop = at, at + removed
+    while start > 1 and text:byte(start - 1) ~= delimiter do
+        start -= 1
+    end
+    while stop <= #text do
+        stop += 1
+        if text:byte(stop - 1) == delimiter then
+            break
+        end
+    end
+    local delta = #inserted - removed
+    local update = slice(self.parser, nextText, start, stop + delta)
+    local first, after = boundary(old, start), boundary(old, stop)
+    local words: {integer} = {}
+    for i = 1, first * 3 do
+        words[i] = old.words[i]
+    end
+    for _, word in ipairs(update.words) do
+        words[#words + 1] = word
+    end
+    for i = after * 3 + 1, old.count * 3, 3 do
+        words[#words + 1] = old.words[i]
+        words[#words + 1] = old.words[i + 1] + delta
+        words[#words + 1] = old.words[i + 2]
+    end
+    self.tape = Tape(text = nextText, words = words, count = #words // 3)
+
+    return Change(first = first + 1, removed = after - first, inserted = update.count, parsed = stop + delta - start)
+end
