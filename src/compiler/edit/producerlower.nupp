@@ -248,6 +248,13 @@ export function writer(
         tokens.reject(ctx.source, target.at, "expected a synchronous buffer helper matching the arguments")
     end
     local first, second = a.args[1], a.args[2]
+    if a.sliceField then
+        local input = assert(arrays[first.left.text])
+        local output = assert(arrays[second.left.text])
+        assert(span and a.sliceAt and ctx.immutable[input] and ctx.borrowed[input])
+        assert(ctx.borrowed[output] and not ctx.byteArrays[output])
+        return input, flow.SPAN_WRITE, output
+    end
     if words then
         local input = owner(ctx, arrays, first)
         if not input or ctx.byteArrays[input] then

@@ -59,7 +59,7 @@ local function mutate(g: graphinputs.Graph, s: State, owner: integer, kind: inte
     local params = g.arrayParams
     if params and params[owner] and not g.byteSpan then
         for alias in pairs(params) do
-            if alias ~= owner then
+            if alias ~= owner and not (g.immutable and g.immutable[alias]) then
                 lo = push and math.min(flow.MAX_LENGTH, math.max(0, s.lo[-alias] or MIN)) or 0
                 hi = math.min(flow.MAX_LENGTH, s.hi[-alias] or MAX)
                 boundstate.resize(s, alias, lo, push and math.min(flow.MAX_LENGTH, hi + 1) or hi, push)
@@ -287,13 +287,13 @@ local function step(
         -- an absent result can leave partial output in the destination.
         local output = k == flow.SLICE_WRITE and owner or y
         boundstate.resize(s, output, 0, maxLength(g, output))
-        -- Two fields can name the same mutable scratch array. Immutable
-        -- strings cannot alias the writer, even on a failed decode.
-        if k == flow.DECODE and not g.byteSpan then
+        -- Fields of the writer's element type can share the destination.
+        local words = k == flow.SLICE_WRITE and g.sliceInputs and g.sliceInputs[v]
+        if words or k == flow.DECODE and not g.byteSpan then
             for alias in pairs(g.arrayParams or {}) do
+                local bytes = g.byteArrays and g.byteArrays[alias] or false
                 if alias ~= output
-                    and g.byteArrays
-                    and g.byteArrays[alias]
+                    and (words and not bytes or not words and bytes)
                     and not (g.immutable and g.immutable[alias])
                 then
                     boundstate.resize(s, alias, 0, maxLength(g, alias))
@@ -319,7 +319,7 @@ local function step(
             local params = g.arrayParams
             if params and (params[x] or k == flow.WORD_PRODUCER and params[y]) then
                 for alias in pairs(params) do
-                    if alias ~= x and not (g.byteSpan and alias == 1) then
+                    if alias ~= x and not (g.byteSpan and alias == 1) and not (g.immutable and g.immutable[alias]) then
                         boundstate.resize(s, alias, 0, maxLength(g, alias))
                     end
                 end
@@ -338,7 +338,7 @@ local function step(
         -- A callee that keeps every length leaves the caller's facts alone.
         if not (kept and kept[b.names[i]]) then
             for id in ipairs(g.arrays or {}) do
-                if not g.byteSpan or id ~= 1 then
+                if (not g.byteSpan or id ~= 1) and not (g.immutable and g.immutable[id]) then
                     boundstate.resize(s, id, 0, maxLength(g, id))
                 end
             end

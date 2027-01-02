@@ -101,6 +101,7 @@ export type Action = {
     narrowed: boolean?,
     byteCall: boolean?,
     sliceAt: integer?,
+    sliceField: boolean?,
     wordPair: boolean?,
     mapHelper: boolean?,
     -- A call to the runtime of Array<i64?>. Its array is not a map.
@@ -375,11 +376,26 @@ local function callArguments(c: Cursor, action: Action, id: integer): nil
     local argument = nilOperand(c, action) or callOperand(c)
     action.args[1] = argument
     local span = not argument.left.index and not argument.left.widenByte and arrayName(argument)
-    if span and span == c.byteSpan and take(c, ":") then
-        if action.kind ~= "bind" or action.unpack then
+    if take(c, ":") then
+        if action.kind ~= "bind"
+            or action.unpack
+            or argument.op ~= ""
+            or argument.left.index
+            or argument.left.infix
+            or argument.left.widenByte
+        then
             reject(c.source, c.at, "a sliced span call needs one local result")
         end
         action.byteCall, action.sliceAt = true, c.at
+        if not span or span ~= c.byteSpan then
+            if c.byteSpan
+                or not nameguards.qualified(argument.left.text)
+                or nameguards.identifier(argument.left.text)
+            then
+                reject(c.source, argument.left.at, "expected a byte span or string field")
+            end
+            action.sliceField = true
+        end
         expect(c, "slice")
         expect(c, "(")
         -- Keep the descriptor in the same position as a whole-span call.
@@ -389,6 +405,10 @@ local function callArguments(c: Cursor, action: Action, id: integer): nil
         expect(c, ")")
         expect(c, ",")
         local output = name(c)
+        if action.sliceField then
+            expect(c, ".")
+            output = tokens.member(c, output)
+        end
         action.args[2] = {left = output, right = output, op = ""}
         action.args[3], action.args[4] = first, last
     elseif take(c, ",") then

@@ -188,8 +188,9 @@ export function select(g: graphinputs.Graph, target: native.Target, facts: contr
                             ins.x = op.y
                         end
                     elseif k == flow.SLICE_WRITE then
-                        ins.secondOwner, ins.owner = ins.owner, 1
-                        ins.x, ins.y, ins.site = op.y, 1, flow.site(b, i)
+                        ins.secondOwner = ins.owner
+                        ins.owner = g.byteSpan and 1 or assert(assert(g.sliceInputs)[op.result])
+                        ins.x, ins.y, ins.site = op.y, g.byteSpan and 1 or -1, flow.site(b, i)
                     elseif k == flow.SPAN_WRITE then
                         ins.secondOwner, ins.y = op.y, -1
                     elseif k == flow.DECODE then
@@ -368,7 +369,8 @@ export function listing(f: Function): string
             elseif ins.kind == RANGE_OFFSET then
                 s = "range.offset " .. x
             elseif ins.kind == flow.SLICE_WRITE then
-                s ..= "call.slice.writer " .. ins.name .. "(span1, " .. x .. ", array" .. tostring(
+                local span = ins.y >= 0 and "span1" or "array" .. tostring(ins.owner)
+                s ..= "call.slice.writer " .. ins.name .. "(" .. span .. ", " .. x .. ", array" .. tostring(
                     ins.secondOwner
                 ) .. ") @" .. tostring(ins.site)
             elseif ins.kind == flow.SPAN_WRITE then

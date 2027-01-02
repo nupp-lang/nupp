@@ -683,6 +683,11 @@ export function lower(
                     local last = sourceoperands.evaluate(operandContext, at, s, a.args[4])
                     result = call(s, {text = target.text, at = a.sliceAt}, first, flow.SLICE_WRITE, last)
                     b.numbers[#b.operations] = argument
+                    if a.sliceField then
+                        local inputs: {[integer]: integer} = g.sliceInputs or {}
+                        inputs[result] = owner
+                        g.sliceInputs = inputs
+                    end
                 else
                     local span = kind == flow.SPAN_WRITE
                     local input = span and (owner == 1 and 1 or -1) or argument

@@ -306,7 +306,11 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 end
                 growth = true
             elseif a.byteCall and known[name] == control.SPAN_WRITE then
-                if not d.byteSpan or not synchronous or #a.args ~= (a.sliceAt and 4 or 2) or a.unpack then
+                if not (d.byteSpan or a.sliceField)
+                    or not synchronous
+                    or #a.args ~= (a.sliceAt and 4 or 2)
+                    or a.unpack
+                then
                     tokens.reject(d.source, callee.at, "expected a synchronous (Span<u8>, Array<i64>) helper")
                 end
                 growth = true

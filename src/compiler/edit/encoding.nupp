@@ -1078,15 +1078,22 @@ export function encode(
     -- the pointer. The empty end slice has first == stop == length.
     local function sliceArguments(ins: machine.Instruction, step: allocation.Step): nil
         local last = register(arm, step.left)
-        put(moveRegister(arm, register(arm, step.right), arm and 1 or 6))
+        local data, length = arm and 0 or 7, arm and 1 or 6
+        if ins.y >= 0 then
+            put(moveRegister(arm, register(arm, step.right), length))
+        end
         if arm then
             put(word(0x91000404 | (last << 5))) -- add x4, last, #1
-            put(registerbytes.armCompare(1, 4))
         else
             put(moveRegister(false, last, 0))
             put(byte(0x48, 0xff, 0xc0)) -- inc rax
-            put(registerbytes.x64Compare(6, 0))
         end
+        if ins.y < 0 then
+            -- The last index is consumed, so x0/rdi can hold the field descriptor.
+            put(arraycode.descriptor(arm, p.arrays[ins.owner], true, data))
+            put(recordWord(arm, true, data, length, arrayabi.LENGTH))
+        end
+        put(arm and registerbytes.armCompare(1, 4) or registerbytes.x64Compare(6, 0))
         tests += 2
         guard(ins, taskabi.BOUNDS, "uge", true)
         -- Keep the subtraction's result as the borrowed length.
@@ -1096,7 +1103,11 @@ export function encode(
             put(byte(0x48, 0x89, 0xc6, 0x48, 0x29, 0xce)) -- mov rsi, rax / sub rsi, rcx
         end
         patch(FAILURE_SITE - #failures, "uge", true, "")
-        put(arraycode.descriptor(arm, p.arrays[1], true, arm and 0 or 7))
+        if ins.y < 0 then
+            put(recordWord(arm, true, data, data, arrayabi.DATA))
+        else
+            put(arraycode.descriptor(arm, p.arrays[ins.owner], true, data))
+        end
         put(arm and word(0x8b030000) or byte(0x48, 0x01, 0xcf))
         local output = assert(ins.secondOwner)
         put(arraycode.descriptor(arm, p.arrays[output], borrowed(f, output), arm and 3 or 1))

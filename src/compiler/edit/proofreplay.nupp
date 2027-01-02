@@ -149,7 +149,9 @@ local function checkMutation(g: graphinputs.Graph, s: State, target: integer, ki
     local params = g.arrayParams or {}
     for owner in ipairs(g.arrays or {}) do
         local knownTarget = owner == target
-        if knownTarget or (not g.byteSpan and params[target] and params[owner]) then
+        if knownTarget
+            or (not g.byteSpan and params[target] and params[owner] and not (g.immutable and g.immutable[owner]))
+        then
             local lo, hi = range(s, -owner)
             lo = math.max(0, lo)
             hi = math.min(maxLength(g, owner), hi)
@@ -838,13 +840,13 @@ local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: 
         end
     elseif k == flow.DECODE or k == flow.SPAN_WRITE or k == flow.SLICE_WRITE then
         local output = k == flow.SLICE_WRITE and b.numbers[at] or y
+        local wordField = k == flow.SLICE_WRITE and g.sliceInputs and g.sliceInputs[v]
         for id in ipairs(g.arrays or {}) do
-            local alias = k == flow.DECODE
-                and g.arrayFields
+            local packed = g.byteArrays and g.byteArrays[id] or false
+            local alias = g.arrayFields
                 and g.arrayFields[id]
-                and g.byteArrays
-                and g.byteArrays[id]
                 and not (g.immutable and g.immutable[id])
+                and (wordField and not packed or k == flow.DECODE and not g.byteSpan and packed)
             if id == output or alias then
                 invalidate(s, id, false, false)
                 setRange(s, -id, 0, maxLength(g, id))
@@ -861,7 +863,10 @@ local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: 
         local params = g.arrayParams or {}
         for owner in ipairs(g.arrays or {}) do
             local second = k == flow.WORD_PRODUCER
-            local alias = (params[x] or second and params[y]) and params[owner] and not (g.byteSpan and owner == 1)
+            local alias = (params[x] or second and params[y])
+                and params[owner]
+                and not (g.byteSpan and owner == 1)
+                and not (g.immutable and g.immutable[owner])
             if owner == result
                 or k == flow.SPAN_WORD_PRODUCER and owner == y
                 or (k == flow.ARRAY_PRODUCER or flow.wordProducer(k)) and (owner == x or second and owner == y or alias)
@@ -895,7 +900,7 @@ local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: 
     then
         if not quiet(b.names[at], callees, {}) then
             for owner in ipairs(g.arrays or {}) do
-                if not g.byteSpan or owner ~= 1 then
+                if (not g.byteSpan or owner ~= 1) and not (g.immutable and g.immutable[owner]) then
                     invalidate(s, owner, false, false)
                     setRange(s, -owner, 0, maxLength(g, owner))
                 end

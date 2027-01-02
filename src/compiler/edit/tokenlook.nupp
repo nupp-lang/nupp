@@ -1,0 +1,53 @@
+import compiler.edit.arenafactory
+import compiler.edit.names
+import compiler.edit.tokenrows
+import compiler.edit.tokenscan
+
+-- The seed keeps a direct-mapped hint. A collision still goes through
+-- the canonical dictionary. Native code borrows the range directly.
+export function intern(a: arenafactory.Arena, first: integer, stop: integer): integer
+    local value = a.text:sub(first + 1, stop)
+    local slot = (assert(value:byte(1)) * 31 + #value) & 255
+    local id = a.recent[slot]
+    if id and a.values[id] == value then
+        return id
+    end
+    local name = names.intern(value, a.pool)
+    assert(name > 0)
+    a.recent[slot] = name
+
+    return name
+end
+
+-- Stop at the requested ordinal, the first new name, a quoted token,
+-- or the terminal row. The cursor must save scratch before another scan.
+export function advance(rows: tokenrows.Columns, a: arenafactory.Arena, target: integer, known: integer): integer
+    assert(target >= 1)
+    local count = #rows.kinds
+    local at: integer = 0
+    if count > 0 then
+        if target <= count then
+            return target
+        end
+        if rows.kinds[count] >= tokenrows.EOF then
+            return count
+        end
+        at = rows.stops[count]
+    end
+    while count < target do
+        local kind, first, stop = tokenscan.scan(a, at)
+        local name: integer = 0
+        if kind == tokenrows.WORD then
+            local id = intern(a, first, stop)
+            name = id
+        end
+        local row = tokenrows.append(rows, kind, first, stop, name)
+        count = row
+        at = stop
+        if name > known or kind >= tokenrows.QUOTED then
+            return count
+        end
+    end
+
+    return count
+end

@@ -687,9 +687,15 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     or ins.kind == flow.STRUCT_CALL
                 then
                     assert(not g.waits and ins.immediate == nil)
-                    if ins.kind == flow.DECODE and not g.byteSpan then
+                    if not g.byteSpan and (ins.kind == flow.DECODE or ins.kind == flow.SLICE_WRITE) then
                         graphinputs.checkStringField(g, ins.owner, allocated)
-                        graphinputs.checkByteField(g, assert(ins.secondOwner), allocated)
+                        local output = assert(ins.secondOwner)
+                        if ins.kind == flow.DECODE then
+                            graphinputs.checkByteField(g, output, allocated)
+                        else
+                            graphinputs.checkWordField(g, output, allocated)
+                            assert(ins.owner == assert(g.sliceInputs)[ins.result] and output ~= ins.owner)
+                        end
                         assert(ins.y == -1 and s.right == 0)
                     else
                         assert(g.byteSpan and ins.owner == 1 and params[1] == 1)
@@ -834,22 +840,29 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     checkedCalls[ins.result] = nil
                     local op = g.body.operations[at]
                     assert(at > sourceBlock.first and at < last)
-                    assert(op.kind == ins.kind and ins.name == g.body.names[at] and not g.waits and g.byteSpan)
+                    assert(op.kind == ins.kind and ins.name == g.body.names[at] and not g.waits)
                     local output = assert(ins.secondOwner)
-                    assert(output > 1 and output <= allocated and (params[output] or growing[output]))
-                    assert(not (g.byteArrays and g.byteArrays[output]) and not records[output])
-                    if ins.kind == flow.SLICE_WRITE then
-                        assert(output == g.body.numbers[at] and ins.site == flow.site(g.body, at))
-                        assert(block[j - 1].x == op.x and ins.x == op.y and s.left ~= 0 and s.right ~= 0)
-                    else
-                        assert(ins.x == op.x and output == op.y and ins.owner == g.body.numbers[at])
+                    if g.byteSpan then
+                        assert(output > 1 and output <= allocated and (params[output] or growing[output]))
+                        assert(not (g.byteArrays and g.byteArrays[output]) and not records[output])
                     end
-                    if ins.owner == 1 and ins.kind == flow.SPAN_WRITE then
-                        assert(ins.x == 1 and params[1] == 1 and s.left ~= 0)
-                    elseif ins.owner ~= 1 then
-                        assert(ins.x == -1 and s.left == 0 and not results[ins.owner])
-                        assert(ins.owner > 1 and ins.owner <= allocated and not params[ins.owner])
-                        assert(assert(g.byteArrays)[ins.owner] and not records[ins.owner])
+                    if ins.kind == flow.SLICE_WRITE then
+                        assert(op.result == ins.result and output == g.body.numbers[at])
+                        assert(ins.site > 0 and ins.site == flow.site(g.body, at))
+                        assert(block[j - 1].x == op.x and ins.x == op.y and s.left ~= 0)
+                        assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64 and ins.arity == nil)
+                        if g.byteSpan then
+                            assert(not g.sliceInputs and s.right ~= 0)
+                        end
+                    else
+                        assert(g.byteSpan and ins.x == op.x and output == op.y and ins.owner == g.body.numbers[at])
+                        if ins.owner == 1 then
+                            assert(ins.x == 1 and params[1] == 1 and s.left ~= 0)
+                        else
+                            assert(ins.x == -1 and s.left == 0 and not results[ins.owner])
+                            assert(ins.owner > 1 and ins.owner <= allocated and not params[ins.owner])
+                            assert(assert(g.byteArrays)[ins.owner] and not records[ins.owner])
+                        end
                     end
                 elseif ins.kind == flow.TEXT_PAIR_PRODUCER then
                     local first, second = assert(ins.secondOwner), assert(ins.thirdOwner)
