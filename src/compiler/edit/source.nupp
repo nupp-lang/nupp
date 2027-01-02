@@ -103,6 +103,9 @@ export type Declaration = {
     -- The comparisons of the `@requires` lines, when they are the whole
     -- precondition. The entry tests them as the leading assertions.
     requires: {infix.Expression}?,
+    -- Set on the copy that only proved calls reach: the count of leading
+    -- assertions its callers have proved.
+    provedEntry: integer?,
     -- The comparisons of the `@ensures` lines, owed at each return, and
     -- where the first line is.
     ensures: {infix.Expression}?,
