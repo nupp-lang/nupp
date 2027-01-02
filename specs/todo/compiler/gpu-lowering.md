@@ -199,6 +199,13 @@ the same subset. It differs only in its interface.
 - A texture and a sampler are opaque parameter types. The only operations
   on them are the sampling and load functions, which the emitter knows by
   name as it knows the math functions.
+  `sample(texture, sampler, uv)` reads at an `f32x2`, and
+  `load(texture, x, y)` reads the texel at whole `u32` coordinates, each
+  held to the texture's last column and row, so a load has one answer on
+  every device and on the CPU.
+- A field is printed under its own name with an underscore after it. WGSL
+  reserves words Nupp does not, and stages are joined by location, so the
+  printed name is free to differ.
 - The fields a vertex stage returns and a fragment stage takes are checked
   against each other when a pipeline is built from the pair, by name and
   type.
@@ -331,7 +338,7 @@ Each of the old emitter's device cases has this answer.
 ### Where this stands
 
 Read on 2 January 2027, with spans of structs counted. No phase below has every one of its conditions
-met, so none is ticked. Of the 37 conditions, 17 are met as written.
+met, so none is ticked. Of the 37 conditions, 18 are met as written.
 
 A `@gpu`, `@vertex`
 or `@fragment` function is parsed from source straight into a lane
@@ -349,7 +356,7 @@ only and import nothing from the old compiler.
 | `gpu-cpu-route` | 2 of 6 | The evaluator against a plain loop for every case in `gpusourcecases`, in `gpusourcetest`. A refusal that names the wrapping or saturating form for each trapping operation. A device compared with the evaluator, element by element, in `gpukerneltest` | The native call of a `@gpu` function. The edge cases (`EDGES`) and the counted loops (`COUNTED`) through the device harness: both run on the evaluator only |
 | `gpu-gather-kernels` | 2 of 4 | Reads by a computed index with a proof the verifier re-derives, an unproved read refused at the index, lengths in the uniform block and checked at bind | The million-node tree test: the device case walks 5,300 nodes. A test in the new path that one allocation bound for reading and writing is refused |
 | `gpu-routines` | 3 of 4 | `scan` (wrapping add, exclusive or, or a caller's `@gpu` function of two values, over `u32` and `i32`; `gpuroutinestest/scanAppliesACallersFunctionInOrder`), `compact` and a stable `sort` on a `u32` key as plans of dispatches, on the evaluator and on a device, with buffers resident and only the results read back. A tokenizer of two gather kernels and `compact`, against one pass over the bytes (`gpuroutinestest/aTokenizerIsKernelsAndCompact`) | Length 0 on a device and a million anywhere |
-| `gpu-shader-entry-points` | 2 of 6 | `@vertex` and `@fragment` from source in an ordinary module, with stage structs, built-ins, `@location(n)`, a uniform block, textures, samplers and `sample`, and the math functions by name. Read-only storage spans, of structs too, with their counts and offsets ahead of the uniforms (`gpusourcetest/aShaderFunctionReadsSpans`). `lanecheck.joined` refuses a pair whose fields differ, naming the field | The host-side packer and bind group layout from a struct, with its device test. A texel load. The render test on a device in the repository: it has run only on a software adapter from outside it. The CPU call |
+| `gpu-shader-entry-points` | 3 of 6 | `@vertex` and `@fragment` from source in an ordinary module, with stage structs, built-ins, `@location(n)`, a uniform block, textures, samplers, `sample` and `load`, and every math function in the list above by name, with a name outside it refused where it stands (`gpusourcetest/everyNamedMathFunctionLowers`). Read-only storage spans, of structs too, with their counts and offsets ahead of the uniforms (`gpusourcetest/aShaderFunctionReadsSpans`). `lanecheck.joined` refuses a pair whose fields differ, naming the field | A device test in the repository of the packer: `binding.entries`, `binding.packed` and `binding.uniforms` give the layout entries and the words from one struct declaration, held to written-out words in `gpusourcetest`, and a software adapter has drawn from them outside the repository. The render test on a device in the repository: it has run only on a software adapter from outside it. The CPU call |
 | `gpu-retire-old-emitter` | 0 of 3 | The list of what goes, above | The deletion, which waits for a compiled module to hold its kernels, buffer views with an offset, the browser provider, vector arguments at dispatch and the CPU call |
 
 What has run on hardware: the 13 cases of `gpukerneltest` on an Apple GPU

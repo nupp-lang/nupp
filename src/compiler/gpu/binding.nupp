@@ -1,0 +1,221 @@
+--[[
+What a host needs to bind a lane's shader, read from the same
+declarations the shader was printed from: the bind group layout entries,
+the words of a span as a device holds them, and the words of the uniform
+block. One struct declaration gives the shader's struct, its layout entry
+and its packing, so the three cannot drift apart.
+]]
+
+import compiler.gpu.evaluate
+import compiler.gpu.lane
+import compiler.gpu.wgsl
+
+-- What a binding holds.
+export const UNIFORM: integer = 1
+-- A storage buffer the shader only reads.
+export const READ: integer = 2
+-- The storage buffer a kernel writes.
+export const WRITE: integer = 3
+export const TEXTURE: integer = 4
+export const SAMPLER: integer = 5
+
+-- One entry of a bind group layout. `parameter` is 0 for the uniform
+-- block. `bytes` is the least a buffer bound here holds: the whole
+-- uniform block, or one element of a span.
+export type Entry = {
+    group: integer,
+    binding: integer,
+    kind: integer,
+    parameter: integer,
+    bytes: integer
+}
+
+-- The bits of a number as an f32.
+export function bits(value: number): integer
+    local x = math.f32.narrow(value)
+    if x ~= x then
+        return 0x7fc00000
+    end
+    local sign: integer = (x < 0 or x == 0 and 1 / x < 0) and 0x80000000 or 0
+    local size = math.abs(x)
+    if size == 0 then
+        return sign
+    elseif size == math.huge then
+        return sign | 0x7f800000
+    end
+    local exponent: integer = 0
+    while size >= 2 do
+        size /= 2
+        exponent += 1
+    end
+    while size < 1 and exponent > -126 do
+        size *= 2
+        exponent -= 1
+    end
+    if size < 1 then
+        -- Too small for a leading one: the fraction alone.
+        return sign | assert(math.tointeger(size * 0x800000))
+    end
+
+    return sign | exponent + 127 << 23 | assert(math.tointeger((size - 1) * 0x800000))
+end
+
+-- How many bytes one element of a span takes in its buffer.
+export function stride(p: lane.Parameter): integer
+    if p.type == lane.BOOL then
+        return 1
+    end
+    local size: integer, alignment: integer = 0, 0
+    if p.type == lane.STRUCT then
+        _, size, alignment = lane.offsets(assert(p.fields))
+    else
+        size, alignment = lane.layout(p.type)
+    end
+
+    return (size + alignment - 1) // alignment * alignment
+end
+
+-- The layout entries of a lane's bind group, in binding order.
+export function entries(k: lane.Lane, module: wgsl.Module): {Entry}
+    local list: {Entry} = {}
+    local uniform = false
+    for _, slot in ipairs(module.slots) do
+        local p = k.parameters[slot.parameter]
+        local kind: integer = UNIFORM
+        local bytes: integer = 0
+        if p.span then
+            kind, bytes = p.writable and WRITE or READ, stride(p)
+            -- A boolean span is read a word at a time.
+            bytes = p.type == lane.BOOL and 4 or bytes
+        elseif p.type == lane.TEXTURE then
+            kind = TEXTURE
+        elseif p.type == lane.SAMPLER then
+            kind = SAMPLER
+        end
+        if kind ~= UNIFORM then
+            list[
+                #list + 1
+            ] = {group = module.group, binding = slot.binding, kind = kind, parameter = slot.parameter, bytes = bytes}
+        end
+        uniform = uniform or kind == UNIFORM or p.span
+    end
+    if uniform then
+        list[
+            #list + 1
+        ] = {
+            group = module.group,
+            binding = module.uniformBinding,
+            kind = UNIFORM,
+            parameter = 0,
+            bytes = module.uniformWords * 4
+        }
+    end
+    table.sort(list, function(a: Entry, b: Entry): boolean
+        return a.binding < b.binding
+    end)
+
+    return list
+end
+
+-- The words of a value of one type, from the numbers of its lanes.
+local function place(words: {integer}, at: integer, t: integer, values: {number}, first: integer): nil
+    local count = t == lane.F32X4X4 and 16 or math.max(1, lane.lanes(t))
+    for j = 0, count - 1 do
+        local n = values[first + j]
+        if lane.float(t) then
+            words[at + j] = bits(n)
+        else
+            words[at + j] = assert(math.tointeger(n)) & 0xffffffff
+        end
+    end
+end
+
+-- The words of one span as a device holds them: each element at its
+-- stride, a struct's fields at their offsets, the padding zero, and a
+-- boolean in a byte, four to a word.
+export function packed(k: lane.Lane, data: evaluate.Data, position: integer): {integer}
+    local p = k.parameters[position]
+    local words: {integer} = {}
+    if p.type == lane.BOOL then
+        for i, n in ipairs(assert(data.integers[position])) do
+            local word = (i - 1) // 4 + 1
+            words[word] = (words[word] or 0) | (n & 0xff) << (i - 1) % 4 * 8
+        end
+
+        return words
+    end
+    local each = stride(p) // 4
+    if p.type ~= lane.STRUCT then
+        local width = math.max(1, lane.lanes(p.type))
+        local values: {number} = data.floats[position] or {}
+        if not lane.float(p.type) then
+            for i, n in ipairs(assert(data.integers[position])) do
+                values[i] = n + 0.0
+            end
+        end
+        for element = 0, #values // width - 1 do
+            for j = 1, each do
+                words[element * each + j] = 0
+            end
+            place(words, element * each + 1, p.type, values, element * width + 1)
+        end
+
+        return words
+    end
+    local fields = assert(p.fields)
+    local offsets = lane.offsets(fields)
+    local held = assert(assert(data.fields)[position])
+    local first = fields[1]
+    local firstWidth = first.type == lane.F32X4X4 and 16 or math.max(1, lane.lanes(first.type))
+    for element = 0, #assert(held[first.name]) // firstWidth - 1 do
+        for j = 1, each do
+            words[element * each + j] = 0
+        end
+        for j, f in ipairs(fields) do
+            local width = f.type == lane.F32X4X4 and 16 or math.max(1, lane.lanes(f.type))
+            place(words, element * each + offsets[j] // 4 + 1, f.type, assert(held[f.name]), element * width + 1)
+        end
+    end
+
+    return words
+end
+
+-- The words of the uniform block: for a kernel the element count, then
+-- a count for each span and an offset for each, in binding order, then
+-- the other parameters where the shader's block puts them.
+export function uniforms(
+    k: lane.Lane,
+    module: wgsl.Module,
+    data: evaluate.Data,
+    counts: {[integer]: integer},
+    offsets: {[integer]: integer},
+    elements: integer
+): {integer}
+    local words: {integer} = {}
+    for j = 1, module.uniformWords do
+        words[j] = 0
+    end
+    local spans: integer = 0
+    for _, slot in ipairs(module.slots) do
+        spans += k.parameters[slot.parameter].span and 1 or 0
+    end
+    if k.stage == lane.COMPUTE then
+        words[1] = elements
+    end
+    for _, slot in ipairs(module.slots) do
+        local position = slot.parameter
+        local p = k.parameters[position]
+        if p.span then
+            words[slot.word + 1] = assert(counts[position], "a count for each span")
+            words[slot.word + spans + 1] = offsets[position] or 0
+        elseif p.type == lane.F32 then
+            words[slot.word + 1] = bits(assert(data.reals[position]))
+        elseif lane.float(p.type) then
+            place(words, slot.word + 1, p.type, assert(data.floats[position]), 1)
+        elseif lane.scalar(p) then
+            words[slot.word + 1] = assert(data.scalars[position]) & 0xffffffff
+        end
+    end
+
+    return words
+end

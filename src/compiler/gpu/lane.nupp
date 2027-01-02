@@ -72,6 +72,11 @@ export const SAMPLE: integer = 29
 -- The first of two values in `operands` when the boolean in x holds,
 -- else the second. Both are computed: nothing here skips a trap.
 export const SELECT: integer = 30
+-- The texel of a texture at whole coordinates, x across and y down, each
+-- held to the texture's last column and row: a load cannot trap and a
+-- device need not say what lies outside. The texture is the operation's
+-- number, a parameter position.
+export const TEXEL: integer = 32
 -- The helper at the operation's number, a position in the lane's
 -- `helpers`, applied to the values in `operands`.
 export const APPLY: integer = 31
