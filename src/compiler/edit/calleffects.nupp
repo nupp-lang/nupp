@@ -322,13 +322,16 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 growth = growth or scalar or buffers or words
             elseif a.unpack then
                 if a.optionalCall then
-                    if d.suspended or called & SUSPENDS ~= 0 or known[name] ~= control.OPTIONAL_UNARY then
+                    if d.suspended
+                        or called & SUSPENDS ~= 0
+                        or known[name] ~= control.OPTIONAL_UNARY and known[name] ~= control.OPTIONAL_FLAG_RESULT
+                    then
                         tokens.reject(
                             d.source,
                             callee.at,
                             "a nil test needs an optional result: "
                             .. name
-                            .. " does not take one i64 and return an i64?"
+                            .. " does not take one i64 and return an i64? or a boolean?"
                         )
                     elseif not synchronous then
                         -- A function that is only a tree of returns gives

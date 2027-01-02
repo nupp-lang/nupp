@@ -38,8 +38,10 @@ export const FAILING_UNARY: integer = -73
 export const OPTIONAL_INPUT: integer = -72
 -- A function with a boolean? parameter: 1 or 0, then the same tag.
 export const OPTIONAL_FLAG: integer = -74
--- A function that returns boolean?. No call reads one yet.
+-- A function of one i64 that returns boolean?.
 export const OPTIONAL_FLAG_RESULT: integer = -75
+-- The same with more than one parameter, which no call can read.
+export const OPTIONAL_FLAG_WIDE: integer = -76
 export const BYTE_CALL: integer = -3
 export const SCAN: integer = -4
 export const SCAN_PAIR: integer = -5
@@ -730,7 +732,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(j > 1 and op.x == -1 and op.y == -1)
                 local scan = b.operations[cursor - 1]
                 local callee = leaves[b.names[cursor - 1]]
-                local optional = scan.kind == flow.PAIR_CALL and callee == OPTIONAL_UNARY
+                local optional = scan.kind == flow.PAIR_CALL
+                    and (callee == OPTIONAL_UNARY or callee == OPTIONAL_FLAG_RESULT)
                     or scan.kind == flow.WORD_VALUE and callee == OPTIONAL_WORD
                 assert(optional or scan.kind == flow.DECODE or scan.kind == flow.SCAN and scan.y == 1)
             elseif k == flow.MANAGED_CALL then
@@ -843,7 +846,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             elseif k == flow.PAIR_CALL then
                 use(op.x)
                 local callee = leaves[b.names[cursor]]
-                assert(not g.waits and op.y == 1 and (callee == PAIR or callee == OPTIONAL_UNARY))
+                assert(
+                    not g.waits
+                    and op.y == 1
+                    and (callee == PAIR or callee == OPTIONAL_UNARY or callee == OPTIONAL_FLAG_RESULT)
+                )
                 local after = callee == PAIR and flow.UNPACK or flow.PRESENCE
                 assert(j < block.count and b.operations[cursor + 1].kind == after)
                 calls = true

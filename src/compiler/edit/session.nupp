@@ -777,7 +777,10 @@ local function rememberContract(
     if flags & FAILS ~= 0 then
         index.failing[d.name] = true
     end
-    if trackFailure or signature >= 2 and assert(index.masks[d.name]) & 255 == 0 then
+    -- So is a call that passes an array and an i64: it fails only where
+    -- its callee does.
+    local words = d.arrayMask == 1 and #d.parameters == 2 and not d.byteMask and not d.suspended and not d.provedEntry
+    if trackFailure or words or signature >= 2 and assert(index.masks[d.name]) & 255 == 0 then
         index.safeCalls[d.name] = flags & FAILS == 0
     end
 end
