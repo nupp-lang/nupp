@@ -458,13 +458,10 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
                 end
                 if take(c, "(") then
                     if not take(c, ")") then
-                        args[1] = expression(c)
-                        if take(c, ",") then
-                            args[2] = expression(c)
-                            if stringResult and take(c, ",") then
-                                args[3] = expression(c)
-                            end
-                        end
+                        local limit = stringResult and 3 or immutable and 4 or 2
+                        repeat
+                            args[#args + 1] = expression(c)
+                        until #args == limit or not take(c, ",")
                         expect(c, ")")
                     end
                     if immutable and #args == 0 then

@@ -138,10 +138,18 @@ export function recordProducer(signature: integer?): boolean
         or signature == TEXT_SECOND
 end
 
-export function bytesSignature(inputBytes: boolean?): integer
+const THREE_BYTES = -66
+const FOUR_BYTES = -67
+
+export function bytesSignature(inputBytes: boolean?, arity: integer?): integer
+    if arity and arity > 1 then
+        assert(inputBytes == nil and arity <= 4)
+        return arity == 2 and BINARY_BYTES or arity == 3 and THREE_BYTES or FOUR_BYTES
+    end
     if inputBytes == nil then
         return SCALAR_BYTES
     end
+
     return inputBytes and BYTES_RESULT or WORD_BYTES
 end
 
@@ -388,7 +396,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     k == flow.CALL_INPUT
                     or k == flow.SCALAR_CALL
                     or k == flow.WORD_PAIR_CALL
-                    or k == flow.OWNED_RECORD_CALL,
+                    or k == flow.OWNED_RECORD_CALL
+                    or k == flow.RESULT_CALL and op.y >= 0,
                     "interrupted call"
                 )
             end
@@ -741,9 +750,19 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 elseif op.x ~= -1 then
                     use(op.x)
                 end
-                assert(not g.waits and j > 1 and i == 1)
-                assert(flow.wordProducer(k) or flow.spanProducer(k) or op.y == -1)
-                assert(b.operations[cursor - 1].kind == flow.LIST and b.numbers[cursor - 1] == owner)
+                assert(not g.waits and j > staged + 1 and i == 1)
+                local list = cursor - staged - 1
+                assert(b.operations[list].kind == flow.LIST and b.numbers[list] == owner)
+                local wide = k == flow.RESULT_CALL and op.y >= 0
+                if wide then
+                    assert(immutable[owner] and op.x >= 0 and staged <= 2)
+                    use(op.y)
+                    for input = list + 1, cursor - 1 do
+                        use(b.operations[input].x)
+                    end
+                else
+                    assert(flow.wordProducer(k) or flow.spanProducer(k) or op.y == -1)
+                end
                 assert(growing[owner] and arrays[owner] == 0 and not paramsByOwner[owner] and not mapOwners[owner])
                 local bytes = byteArrays[owner] == true
                 local signature = op.x == -1 and nullaryProducerSignature(bytes) or producerSignature(bytes, packed)
@@ -781,8 +800,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     assert(bytes and (k == flow.ARRAY_PRODUCER or k == flow.RESULT_CALL and op.x ~= -1))
                     local pair = j < block.count and b.operations[cursor + 1].kind == flow.UNPACK
                     assert(not pair or packed, "paired bytes require a packed input")
-                    signature = pair and BYTES_PAIR or bytesSignature(packed)
+                    signature = pair and BYTES_PAIR or bytesSignature(packed, wide and staged + 2 or 1)
                 end
+                staged = 0
                 assert(leaves[b.names[cursor]] == signature, "wrong producer result type")
                 pushed[owner], calls = true, true
             elseif k == flow.PAIR_CALL then

@@ -1,37 +1,34 @@
--- Serialize the scalar encoders at the seed's instruction-string boundary.
+-- Serialize scalar load, store and address instructions.
+import compiler.edit.fieldwriter
 import compiler.edit.memoryfields
-
-local byte = string.char
+import compiler.edit.storage
 
 export function arm(slot: integer, base: integer, reg: integer, kind: integer): string
     local bits = memoryfields.arm(slot, base, reg, kind)
+    local output: {integer} = {}
+    local _ = fieldwriter.append(output, bits)
 
-    return byte(bits & 255, (bits >> 8) & 255, (bits >> 16) & 255, bits >> 24)
+    return storage.pack(output)
 end
 
 export function x64(slot: integer, base: integer, reg: integer, form: integer): string
     local bits = memoryfields.x64(slot, base, reg, form)
-    local rex, opcode, modrm = bits & 255, (bits >> 8) & 255, (bits >> 16) & 255
+    local modrm = (bits >> 16) & 255
+    local output: {integer} = {}
+    output[#output + 1] = bits & 255
+    output[#output + 1] = (bits >> 8) & 255
+    output[#output + 1] = modrm
+    local tail = bits >> 24
+    if modrm & 7 == 4 then
+        output[#output + 1] = tail & 255
+        tail = tail >> 8
+    end
     local mode = modrm & 0xc0
-    local sib = modrm & 7 == 4
-    local fourth = (bits >> 24) & 255
-    if mode == 0 then
-        if sib then
-            return byte(rex, opcode, modrm, fourth)
-        end
-        return byte(rex, opcode, modrm)
-    end
-    local fifth = (bits >> 32) & 255
     if mode == 0x40 then
-        if sib then
-            return byte(rex, opcode, modrm, fourth, fifth)
-        end
-        return byte(rex, opcode, modrm, fourth)
-    end
-    local sixth, seventh = (bits >> 40) & 255, (bits >> 48) & 255
-    if sib then
-        return byte(rex, opcode, modrm, fourth, fifth, sixth, seventh, bits >> 56)
+        output[#output + 1] = tail & 255
+    elseif mode == 0x80 then
+        local _ = fieldwriter.append(output, tail)
     end
 
-    return byte(rex, opcode, modrm, fourth, fifth, sixth, seventh)
+    return storage.pack(output)
 end

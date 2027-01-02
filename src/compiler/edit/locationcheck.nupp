@@ -12,6 +12,7 @@ import compiler.edit.graphinputs
 import compiler.edit.ir
 import compiler.edit.machine
 import compiler.edit.recovery
+import compiler.edit.rows
 import compiler.edit.valuewords
 import compiler.edit.valuepredicates
 import compiler.edit.valueset
@@ -51,6 +52,25 @@ local function transfer(
             state[m.dst] = v
         else
             state[m.dst] = assert(state[m.src], "read of empty location")
+        end
+    end
+end
+
+-- Match the staged reads with the argument definitions in source order.
+local function checkCallInputs(
+    body: rows.Body,
+    block: {machine.Instruction},
+    at: integer,
+    j: integer,
+    count: integer,
+    words: boolean
+): nil
+    for offset = 1, count do
+        local input = body.operations[at - offset]
+        local selected = block[j - offset]
+        assert(input.kind == flow.CALL_INPUT and input.x == selected.x and input.y == selected.argument)
+        if words then
+            assert(body.types[input.x + 1] == ir.I64)
         end
     end
 end
@@ -215,7 +235,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
         then
             assert(block[#block].kind == terminator.kind)
         end
-        local staged = 0
+        local staged: integer = 0
         local product = sourceBlock.first
         for j, ins in ipairs(block) do
             local s = p.blocks[i][j]
@@ -444,17 +464,11 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     else
                         assert(ins.kind == flow.WORD_PAIR_CALL or scalar(g, ins.x))
                     end
-                    for offset = 1, staged do
-                        local input = g.body.operations[at - offset]
-                        local selected = block[j - offset]
-                        assert(input.kind == flow.CALL_INPUT and input.x == selected.x and input.y == selected.argument)
-                        if ins.kind == flow.WORD_PAIR_CALL or record then
-                            assert(g.body.types[input.x + 1] == ir.I64)
-                        end
-                    end
+                    local words = ins.kind == flow.WORD_PAIR_CALL or record
+                    checkCallInputs(g.body, block, at, j, staged, words)
                 end
                 staged = 0
-            else
+            elseif ins.kind ~= flow.RESULT_CALL then
                 assert(staged == 0, "interrupted scalar call setup")
             end
             if ins.kind == machine.RANGE_OFFSET then
@@ -464,7 +478,14 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
             elseif ins.kind == flow.PAIR_CALL or ins.kind == flow.RESULT_CALL then
                 local nullary = ins.kind == flow.RESULT_CALL and ins.x == -1
                 assert(not g.waits and (nullary or ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64))
-                assert(ins.y == -1 and ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
+                assert(ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64 and ins.immediate == nil)
+                if ins.kind == flow.RESULT_CALL and ins.y >= 0 then
+                    assert(not nullary and staged <= 2 and ins.arity == staged + 2)
+                    assert(s.right == B and g.body.types[ins.y + 1] == ir.I64)
+                    assert(g.byteArrays and g.byteArrays[ins.owner] and not records[ins.owner])
+                else
+                    assert(ins.y == -1 and s.right == 0 and ins.arity == nil and staged == 0)
+                end
             elseif machine.frameRead(ins.kind) then
                 assert(j > 1)
                 local previous = block[j - 1].kind
@@ -485,10 +506,18 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 local owner = ins.owner
                 assert(arrays[owner] == 0 and growing[owner] and not params[owner])
                 local range = ins.kind == flow.TEXT_RANGE
-                local list = j - (range and 2 or 1)
+                local list = j - staged - (range and 2 or 1)
                 assert(list > 0 and block[list].kind == flow.LIST and block[list].owner == owner)
                 local at = assert(results[owner], "unexpected array result owner")
                 local op = g.body.operations[at]
+                if ins.kind == flow.RESULT_CALL then
+                    assert(ins.y == op.y)
+                    assert(at - staged - 1 > sourceBlock.first and at < last)
+                    assert(g.body.operations[at - staged - 1].kind == flow.LIST)
+                    assert(g.body.numbers[at - staged - 1] == owner)
+                    checkCallInputs(g.body, block, at, j, staged, true)
+                    staged = 0
+                end
                 local input = machine.arrayProducer(ins.kind) and assert(ins.secondOwner) or ins.x
                 if range then
                     assert(g.textReader and input == 1 and block[j - 1].kind == machine.RANGE_OFFSET)

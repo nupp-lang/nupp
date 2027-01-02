@@ -8,7 +8,7 @@ import compiler.edit.rows
 import compiler.edit.statements
 import compiler.edit.tokens
 
-local function stageInputs(
+export function stageInputs(
     b: rows.Body,
     text: string,
     constants: {integer},
