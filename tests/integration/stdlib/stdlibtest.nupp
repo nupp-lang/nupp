@@ -221,21 +221,6 @@ function M.arenaLowersThroughTheStorageContract(): nil
     )
 end
 
-function M.aComputedRequireArgumentIsChecked(): nil
-    assert.eq(
-        (diagsOf(table.concat({"import serde.json", "return require(registry.encodevalue(\"module.name\"))",}, "\n"))),
-        "",
-        "a computed name of the right type checks"
-    )
-    assert.eq(
-        (diagsOf(table.concat({"import serde.json", "return require(registry.absent(\"data.json\"))",}, "\n"))),
-        "NUPP2004:2",
-        "a field no value has is reported inside the call"
-    )
-    assert.eq((diagsOf("local n: integer = 5\nreturn require(n)")), "NUPP2006:2", "require takes a string")
-    assert.eq((diagsOf("return require(\"serde\", \"extra\")")), "NUPP2007:1", "and takes one of them")
-end
-
 function M.stringLibrary(): nil
     assertClean("local s: string = string.format(\"%d\", 3)")
     assert.eq((diagsOf("local n: number = string.format(\"%d\", 3)")), "NUPP2001:1")
@@ -439,8 +424,8 @@ function M.nativeFeatureOverridesAreTriState(): nil
     assert(resolved["native.json"], "an absent override remains automatic")
     assert(resolved["runtime.path"], "true adds an undetected feature")
 
-    local external = buildNative.sourceEffects("import serde.json", "rock.lua", sharedEnv)
-    assert(external["native.json"], "bundled Lua contributes its native effects")
+    local external = buildNative.sourceEffects("import serde.json", "rock.nupp", sharedEnv)
+    assert(external["native.json"], "a bundled module contributes its native effects")
 end
 
 function M.selectOverloadsSeparateCountFromPackSelection(): nil

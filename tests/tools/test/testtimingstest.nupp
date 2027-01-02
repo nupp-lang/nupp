@@ -47,7 +47,7 @@ local function project(): any
             ("%s/tests/%stest.lua"):format(dir, name),
             (
                 [=[
-import assert local test = assert
+local test = require("assert")
 local M = {}
 function M.passes() test.eq(%q, %q) end
 return M
