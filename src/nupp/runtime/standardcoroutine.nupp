@@ -95,12 +95,13 @@ import nupp.suspension
 import nupp.suspension.cancellation
 import nupp.workers.inspection
 import nupp.workers.progress
-import nupp.runtime.contracts.{ClockProvider}
+import nupp.runtime
 
 local source1 = tasks
 
 local constructors = coroutineconstructors
 local channelTypes = channeltypes
+local clockContract = runtime.contracts
 local selectedTime = timeprovider.provider
 
 local function missingClock(...: any): never
@@ -209,9 +210,10 @@ export const wrap = constructors.wrap
 --- Use [](coroutine.source) when readiness needs a pump.
 export const suspend: Provider.["suspend"] = suspension.suspend
 
-export const sleep: ClockProvider.["sleep"] = selectedTime and selectedTime.sleep or missingClock
-export const sleepuntil: ClockProvider.["sleepuntil"] = selectedTime and selectedTime.sleepuntil or missingClock
-export const wakeat: ClockProvider.["wakeat"] = selectedTime and selectedTime.wakeat or missingClock
+export const sleep: clockContract.ClockProvider.["sleep"] = selectedTime and selectedTime.sleep or missingClock
+export const sleepuntil: clockContract.ClockProvider.["sleepuntil"] = selectedTime and selectedTime.sleepuntil
+    or missingClock
+export const wakeat: clockContract.ClockProvider.["wakeat"] = selectedTime and selectedTime.wakeat or missingClock
 
 --- @internal
 export const value: table = do

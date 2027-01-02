@@ -534,8 +534,8 @@ end
 
 -- A check's revision owns what it made, and the process the rest.
 function M.anObjectHandedToARevisionIsInNoFamily(): nil
+    const IMPORTED = "import nupp.compiler.types.revisions\n" .. INTERNED
     const OWNED = [[
-import nupp.compiler.types.revisions
 local function remember(made: any): nil
     if revisions.state.open ~= nil then
         %s
@@ -550,8 +550,8 @@ local function make(): Name
 end
 return {make = make, link = link, forget = forget}
 ]]
-    expect(INTERNED .. OWNED:format("revisions.own(made)"), "next; ", "nupp.compiler.cycles")
-    expect(INTERNED .. OWNED:format("revisions.use(made)"), "next; next", "nupp.compiler.cycles")
+    expect(IMPORTED .. OWNED:format("revisions.own(made)"), "next; ", "nupp.compiler.cycles")
+    expect(IMPORTED .. OWNED:format("revisions.use(made)"), "next; next", "nupp.compiler.cycles")
 end
 
 function M.oneObjectNotKeptMakesAFamily(): nil

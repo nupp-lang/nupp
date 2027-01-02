@@ -2369,6 +2369,17 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                     elseif value and value.kind == "name" and value.token and result.imports[value.token.text] then
                         -- A second local name for a module the file imports.
                         result.imports[binding.text] = result.imports[value.token.text]
+                    elseif value
+                        and value.kind == "dotIndex"
+                        and value.obj
+                        and value.obj.kind == "name"
+                        and value.obj.token
+                        and value.name
+                        and result.imports[value.obj.token.text]
+                    then
+                        -- A local name for a module reached through the folder the file
+                        -- imports.
+                        result.imports[binding.text] = result.imports[value.obj.token.text] .. "." .. value.name.text
                     end
                 end
             end

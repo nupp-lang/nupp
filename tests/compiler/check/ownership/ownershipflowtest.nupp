@@ -24,7 +24,10 @@ local RESOURCE = table.concat(
 )
 
 local function diagnostics(source: any): ...any
-    local result = parser.parse(RESOURCE .. "\n" .. source, "ownership-flow.nupp")
+    -- An import stands above every other statement, those of `RESOURCE` too.
+    local imported, rest = source:match("^(import [^\n]*\n)(.*)$")
+    local text = (imported or "") .. RESOURCE .. "\n" .. (rest or source)
+    local result = parser.parse(text, "ownership-flow.nupp")
     assert(#result.errors == 0, result.errors[1] and result.errors[1].message)
     return check.check(result, "ownership-flow.nupp", env)
 end
