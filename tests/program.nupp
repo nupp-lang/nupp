@@ -233,7 +233,7 @@ local function coreModule(result: any, name: any, path: any): ...any
     -- the caller runs the fragment.
     return function(...)
         assert(select("#", ...) == 0, "checked module fragments do not accept arguments on the core")
-        local value, problem = load(bytes, "@" .. path, "b")
+        local value, problem = chunks.load(bytes, "@" .. path, "b")
         if problem ~= nil then
             error(problem, 0)
         end
