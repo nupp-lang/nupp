@@ -845,7 +845,8 @@ local function compileBodies(
             flags |= FAILS | FRAMED
         end
         -- A range is a fact about an i64. A narrower or float result has none.
-        local ensured = not d.scalarResult and resultrange.of(d.ensures) or nil
+        -- Nor has an optional one, whose caller has to see the value first.
+        local ensured = not d.scalarResult and not d.optionalResult and resultrange.of(d.ensures) or nil
         if reuse and resultrange.key(index.resultRanges[d.name]) ~= resultrange.key(ensured) then
             -- Callers outside this batch read the range.
             return nil
