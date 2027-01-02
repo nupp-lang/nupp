@@ -716,7 +716,7 @@ return {include = {"src"}, build = {targets = {app = {
 
     local _, unknown = load("{jsoon = true}")
     assert(unknown and unknown:find("nativeFeatures names no feature jsoon", 1, true), tostring(unknown))
-    local _, wrongType = load("{compression = 'yes'}")
+    local _, wrongType = load("{compression = \"yes\"}")
     assert(
         wrongType and wrongType:find("nativeFeatures.compression must be true or false", 1, true),
         tostring(wrongType)

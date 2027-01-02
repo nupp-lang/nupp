@@ -1,11 +1,12 @@
 -- Bridge the frozen checker's field specification to table.Array's layout API.
-local _DYNAMIC_REQUIRES = "@requires-dynamically nupp.array"
-local arrayModule = table.concat({"nupp", "array"}, ".")
-local array = require(arrayModule)
-local M = {}
-local MAX_FIELD_ALIGNMENT = 8
+import nupp.array
 
-local function facts(raw, element)
+const MAX_FIELD_ALIGNMENT = 8
+
+-- The array module's own layout entry points.
+local columns: any = array
+
+local function facts(raw: any, element: any): any
     if (type(element) ~= "table" and type(element) ~= "cdata") or element.kind ~= "struct" then
         error("nupp: SoA storage needs a struct with a supported storage layout", 3)
     end
@@ -13,17 +14,17 @@ local function facts(raw, element)
         type(raw) == "table" and type(raw.name) == "string" and type(raw.spec) == "string",
         "nupp: invalid VM array layout specification"
     )
-    local members = assert(element.fields, "nupp: VM array storage descriptor has no fields")
-    local fields = {}
-    local ordinal = 0
-    local consumed = 0
-    for fieldName, ctype in raw.spec:gmatch("([^:,]+):([^,]+)") do
+    local members: any = assert(element.fields, "nupp: VM array storage descriptor has no fields")
+    local fields: {any} = {}
+    local ordinal: integer = 0
+    local consumed: integer = 0
+    for fieldName, ctype in (raw.spec as string):gmatch("([^:,]+):([^,]+)") do
         ordinal = ordinal + 1
         local member = members[ordinal]
         if member == nil or member.name ~= fieldName then
             error("nupp: SoA layout of " .. raw.name .. " does not match its storage descriptor", 3)
         end
-        local fieldType = assert(member.type, "nupp: VM array field has no storage type")
+        local fieldType: any = assert(member.type, "nupp: VM array field has no storage type")
         local alignment = fieldType.alignment
         local size = fieldType.size
         if type(alignment) ~= "number" or alignment < 1 or alignment % 1 ~= 0 then
@@ -42,24 +43,22 @@ local function facts(raw, element)
             ctype = ctype:sub(1, 1) == "$" and ctype:sub(2) or ctype,
             size = size,
             alignment = alignment,
-            pointerType = fieldType
+            pointerType = fieldType,
         }
         consumed = consumed + #fieldName + 1 + #ctype + (ordinal > 1 and 1 or 0)
     end
-    if ordinal ~= #members or consumed ~= #raw.spec then
+    if ordinal ~= #members or consumed ~= #(raw.spec as string) then
         error("nupp: SoA layout of " .. raw.name .. " does not match its storage descriptor", 3)
     end
 
     return {name = raw.name, fields = fields}
 end
 
-function M.layout(rawSpec, element)
-    return array._layout(facts(rawSpec, element))
+export function layout(rawSpec: any, element: any): any
+    return columns._layout(facts(rawSpec, element))
 end
 
-function M.allocate(element, count, rawSpec, allocator)
+export function allocate(element: any, count: any, rawSpec: any, allocator: any): any
     -- Main's storage adapter checks count-dependent layout and overflow.
-    return array._allocateColumns(element, count, facts(rawSpec, element), allocator)
+    return columns._allocateColumns(element, count, facts(rawSpec, element), allocator)
 end
-
-return M
