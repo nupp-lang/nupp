@@ -183,6 +183,19 @@ export function agrees(text: string, data: evaluate.Data, leaf: (function(string
     return matches(k, data, cells, addresses)
 end
 
+-- The native call of a kernel against the lane evaluator on the same
+-- data, for a harness that has run the kernel elsewhere: every word of
+-- every span. Gives how many elements.
+export function nativeCall(text: string, data: evaluate.Data): integer
+    -- A span of a harness case can be longer than an evaluation is
+    -- given blocks for.
+    local before = evaluator.patience(100000000)
+    local compared = agrees(text, data)
+    evaluator.patience(before)
+
+    return compared
+end
+
 local function filled(count: integer, rule: function(integer): integer): {integer}
     local list: {integer} = {}
     for i = 1, count do
