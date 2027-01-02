@@ -24,7 +24,8 @@ local function commentEnd(text: string, at: integer): integer
         end
     end
     while body < size do
-        if assert(text:byte(body + 1)) == 10 then
+        local byte = assert(text:byte(body + 1))
+        if byte == 10 or byte == 13 then
             return body
         end
         body += 1

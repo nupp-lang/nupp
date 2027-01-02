@@ -58,6 +58,14 @@ export function boundaries(): nil
     check("triviaEnd", "--[[]]--[[", 0, -7)
     check("triviaEnd", "--[\n-", 0, 4)
     check("triviaEnd", "-", 0, 0)
+    for _, ending in ipairs({"\r", "\n", "\r\n", "\n\r"}) do
+        local prefix = "-- skip" .. ending .. " "
+        check("triviaEnd", prefix .. "x", 0, #prefix)
+        local reason = assert.raises(function()
+            source.parse(prefix .. "--[[unclosed")
+        end)
+        assert(tostring(reason):find("2:2: unterminated block comment", 1, true))
+    end
     check("tokenEnd", "", 0, 0)
     check("tokenEnd", "!_aZ23?", 1, 6)
     check("tokenEnd", "0xG_9!", 0, 5)

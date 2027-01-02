@@ -36,7 +36,13 @@ export function cases(): {Case}
         {text = "é\r\n🌍", offset = 3, line = 1, column = 4},
         {text = "é\r\n🌍", offset = 8, line = 2, column = 5},
         {text = "a\n\n\0b", offset = 4, line = 3, column = 2},
-        {text = "a\n\n\0b", offset = 5, line = 3, column = 3}
+        {text = "a\n\n\0b", offset = 5, line = 3, column = 3},
+        {text = "a\rb", offset = 2, line = 2, column = 1},
+        {text = "a\n\rb", offset = 2, line = 1, column = 3},
+        {text = "a\n\rb", offset = 3, line = 2, column = 1},
+        {text = "a\r\rb", offset = 3, line = 3, column = 1},
+        {text = "\r\n\r\n", offset = 4, line = 3, column = 1},
+        {text = "\n\r\r", offset = 3, line = 3, column = 1}
     }
 end
 
