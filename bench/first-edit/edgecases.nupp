@@ -30,6 +30,7 @@ local function cases(): {edgerecord.Case}
     floatcases.conversions()
     floatcases.saturating()
     floatcases.vectors()
+    floatcases.mathematics()
     widthcases.arrays()
 
     return edgerecord.taken()

@@ -1,5 +1,6 @@
 -- Lower scalar expressions and checked accesses without changing source
 -- evaluation order. Statement lowering shares the same constant pool.
+import compiler.edit.sourcemath
 import compiler.edit.digitspan
 import compiler.edit.arithmetic
 import compiler.edit.bitwise
@@ -790,6 +791,25 @@ end
 const LANES: {string} = {".x", ".y", ".z", ".w"}
 
 -- How many lanes a subtree has, or nil for a scalar one. Emits nothing.
+-- A math function of f32, which descends through the functions below
+-- and is defined after them.
+local mathematicsOf: (function(Context, integer, Scope, tokens.Range, integer): {integer})? = nil
+
+-- The roots of the `count` values a constructor or a math function
+-- takes: the last is the right side of the last join.
+local function arguments(terms: tokens.Range, id: integer, count: integer): {integer}
+    local nodes = terms.syntax.nodes
+    local roots: {integer} = {}
+    local cursor = id - 1
+    for l = count, 2, -1 do
+        roots[l] = cursor - 1
+        cursor = nodes.first[cursor - 1] - 1
+    end
+    roots[1] = cursor
+
+    return roots
+end
+
 local function wide(ctx: Context, terms: tokens.Range, id: integer): integer?
     local nodes = terms.syntax.nodes
     local children = postorder.arity(nodes.shapes[id])
@@ -799,7 +819,25 @@ local function wide(ctx: Context, terms: tokens.Range, id: integer): integer?
         return nil
     end
     local op = tokens.readTerm(terms, id)
-    if children == 1 then
+    local float = children == 1 and op:sub(1, 5) == "math." and op:sub(6) or nil
+    local taken = float and sourcemath.arguments(float)
+    if float and taken then
+        -- A function of whole vectors gives one f32 or a vector the
+        -- size of its first argument. Another is as wide as its widest.
+        local size: integer? = nil
+        for n, root in ipairs(arguments(terms, id, taken)) do
+            local lanes = wide(ctx, terms, root)
+            if sourcemath.JOINED[float] then
+                if n == 1 and not sourcemath.SCALAR[float] then
+                    size = lanes
+                end
+            elseif lanes and (size == nil or lanes > size) then
+                size = lanes
+            end
+        end
+
+        return size
+    elseif children == 1 then
         return infix.VECTORS[op] or op == infix.NEGATE and wide(ctx, terms, id - 1) or nil
     end
 
@@ -819,6 +857,9 @@ export function subtree(ctx: Context, origin: integer, s: Scope, terms: tokens.R
     local op, at = tokens.readTerm(terms, id)
     if wide(ctx, terms, id) then
         tokens.reject(ctx.text, at, "a vector cannot be used as a scalar: read a lane with .x .y .z or .w")
+    end
+    if children == 1 and op:sub(1, 5) == "math." and sourcemath.arguments(op:sub(6)) then
+        return assert(mathematicsOf)(ctx, origin, s, terms, id)[1]
     end
     if children == 1 then
         local x = subtree(ctx, origin, s, terms, id - 1)
@@ -905,15 +946,11 @@ local function lanesOf(ctx: Context, origin: integer, s: Scope, terms: tokens.Ra
 
         return list
     end
-    -- A constructor: the last lane is the right side of the last join.
-    local size = assert(infix.VECTORS[op])
-    local roots: {integer} = {}
-    local cursor = id - 1
-    for l = size, 2, -1 do
-        roots[l] = cursor - 1
-        cursor = nodes.first[cursor - 1] - 1
+    if op:sub(1, 5) == "math." then
+        return assert(mathematicsOf)(ctx, origin, s, terms, id)
     end
-    roots[1] = cursor
+    local size = assert(infix.VECTORS[op])
+    local roots = arguments(terms, id, size)
     local list: {integer} = {}
     for l = 1, size do
         if wide(ctx, terms, roots[l]) then
@@ -924,6 +961,65 @@ local function lanesOf(ctx: Context, origin: integer, s: Scope, terms: tokens.Ra
 
     return list
 end
+
+-- A math function of f32: its one value, or its lanes.
+local function mathematics(ctx: Context, origin: integer, s: Scope, terms: tokens.Range, id: integer): {integer}
+    local op, at = tokens.readTerm(terms, id)
+    local name = op:sub(6)
+    local taken = assert(sourcemath.arguments(name))
+    local given: {{integer}} = {}
+    local size = 1
+    for n, root in ipairs(arguments(terms, id, taken)) do
+        local lanes = lanesOf(ctx, origin, s, terms, root)
+        for l, v in ipairs(lanes) do
+            if ctx.untyped[v] == nil and kindOf(ctx, v) ~= widths.F32 then
+                local got = widths.name(kindOf(ctx, v))
+                tokens.reject(
+                    ctx.text,
+                    at,
+                    ("%s takes f32, and this is an %s; convert it with f32(...)"):format(op, got)
+                )
+            end
+            lanes[l] = floatOperand(ctx, origin, s, v, at)
+        end
+        if #lanes > 1 and size > 1 and #lanes ~= size then
+            tokens.reject(ctx.text, at, ("cannot mix f32x%d and f32x%d"):format(size, #lanes))
+        end
+        size = math.max(size, #lanes)
+        given[n] = lanes
+    end
+    local emitter: sourcemath.Emit = {
+        apply = function(word: string, x: integer, y: integer): integer
+            return apply(ctx, assert(bitwise.classify(word) or arithmetic.classify(word), word), x, y, word, at)
+        end,
+        constant = function(n: integer): integer
+            return constant(ctx, origin, s, n, at)
+        end
+    }
+    local list: {integer}
+    if sourcemath.JOINED[name] then
+        local x, y = given[1], given[2] or given[1]
+        if #x < 2 or #y ~= #x then
+            tokens.reject(ctx.text, at, op .. " takes vectors of one size")
+        elseif name == "cross" and #x ~= 3 then
+            tokens.reject(ctx.text, at, "math.cross takes two f32x3")
+        end
+        list = sourcemath.joined(emitter, name, x, y)
+    else
+        list = {}
+        for l = 1, size do
+            local x, y, z = given[1], given[2] or given[1], given[3] or given[1]
+            list[l] = sourcemath.lanewise(emitter, name, x[l] or x[1], y[l] or y[1], z[l] or z[1])
+        end
+    end
+    for _, v in ipairs(list) do
+        mark(ctx, v, widths.F32)
+    end
+
+    return list
+end
+
+mathematicsOf = mathematics
 
 -- The lanes of an expression that is a vector, or nil for a scalar
 -- one, which is then not evaluated here.

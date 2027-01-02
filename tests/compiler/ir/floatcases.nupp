@@ -392,6 +392,84 @@ local function refusedByModule(text: string, message: string): nil
     assert(tostring(problem):find(message, 1, true), tostring(problem) .. " lacks " .. message)
 end
 
+-- The math functions of f32, on a scalar and lane by lane on a vector,
+-- and the ones that take whole vectors.
+export function mathematics(): nil
+    local function one(expr: string, x: number, y: number, expected: number): nil
+        check(vectorFunction("    return " .. expr), bits(x), bits(y), bits(expected))
+    end
+
+    one("math.abs(x) + math.abs(y)", -1.5, 2.25, 3.75)
+    one("math.abs(x)", -0.0, 0.0, 0.0)
+    one("math.floor(x) * 10.0 + math.ceil(y)", -1.5, -1.5, -21.0)
+    one("math.floor(x) * 10.0 + math.ceil(y)", 2.5, 2.5, 23.0)
+    one("math.floor(x) + math.ceil(y)", 7.0, -3.0, 4.0)
+    one("math.floor(x)", 16777216.0, 0.0, 16777216.0)
+    one("math.ceil(x)", 1 / 0, 0.0, 1 / 0)
+    one("math.floor(x)", NAN, 0.0, NAN)
+    one("math.fract(x) + math.fract(y)", 2.75, -0.25, 1.5)
+    one("math.sqrt(x) + math.inversesqrt(y)", 6.25, 4.0, 3.0)
+    one("math.sqrt(x)", -1.0, 0.0, NAN)
+    one("math.min(x, y) * 10.0 + math.max(x, y)", 3.0, -2.0, -17.0)
+    one("math.min(x, y)", NAN, 1.0, NAN)
+    one("math.max(x, y)", NAN, 1.0, NAN)
+    one("math.clamp(x, -1.0, y)", 5.0, 2.0, 2.0)
+    one("math.clamp(x, -1.0, y)", -5.0, 2.0, -1.0)
+    one("math.clamp(x, -1, y)", 0.5, 2.0, 0.5)
+    one("math.step(x, y)", 1.0, 1.0, 1.0)
+    one("math.step(x, y)", 1.0, 0.5, 0.0)
+    one("math.mix(x, y, 0.25)", 1.0, 3.0, 1.5)
+    one("math.smoothstep(x, y, 1.0)", 0.0, 4.0, 0.15625)
+    one("math.smoothstep(x, y, 9.0)", 0.0, 4.0, 1.0)
+    one("math.max(math.abs(x - y), math.sqrt(x * x + y * y)) - 1", 3.0, -4.0, 6.0)
+    local wide = vectorFunction(
+        [[
+    local v = f32x3(x, y, -2.5)
+    local a = math.abs(v)
+    local c = math.clamp(v, -1.0, f32x3(0.5, 9, 9))
+    local m = math.mix(a, c, 0.5)
+    local f = math.floor(v)
+    return m.x * 100.0 + m.y * 10.0 + m.z + f.z]]
+    )
+    check(wide, bits(-3.0), bits(4.0), bits(100.0 + 40.0 + 0.75 - 3.0))
+    local joined = vectorFunction(
+        [[
+    local v = f32x3(x, y, 0)
+    local w = f32x3(0, 0, 2.0)
+    local n = math.normalize(v)
+    local c = math.cross(v, w)
+    local r = math.reflect(v, f32x3(0, 1.0, 0))
+    return math.dot(v, c) + math.length(v) + math.distance(v, w * 0) + n.x * 5.0 + n.y * 5.0 + c.x + c.y + r.y]]
+    )
+    check(joined, bits(3.0), bits(4.0), bits(0.0 + 5.0 + 5.0 + 3.0 + 4.0 + 8.0 - 6.0 - 4.0))
+    check(vectorFunction("    return math.dot(f32x2(x, y), f32x2(y, 2.0))"), bits(3.0), bits(0.5), bits(2.5))
+    for _, text in ipairs({wide, joined}) do
+        encodes(select(2, lower(text)))
+    end
+end
+
+export function mathRefusals(): nil
+    local head = "    local v = f32x2(x, y)\n"
+    refusedByModule(vectorFunction("    return math.dot(x, y)"), "math.dot takes vectors of one size")
+    refusedByModule(vectorFunction(head .. "    return math.dot(v, f32x3(x, y, x))"), "cannot mix f32x2 and f32x3")
+    refusedByModule(
+        vectorFunction(head .. "    local c = math.cross(v, v)\n    return x"),
+        "math.cross takes two f32x3"
+    )
+    local scalar = "a vector cannot be used as a scalar: read a lane with .x .y .z or .w"
+    refusedByModule(vectorFunction(head .. "    return math.abs(v)"), scalar)
+    refusedByModule(vectorFunction(head .. "    return math.normalize(v)"), scalar)
+    refusedByModule(
+        vectorFunction(head .. "    local w = math.min(v, f32x3(x, y, x))\n    return x"),
+        "cannot mix f32x2 and f32x3"
+    )
+    refusedByModule(
+        "export function f(x: f32, i: i32): f32\n    return math.min(x, i)\nend",
+        "math.min takes f32, and this is an i32; convert it with f32(...)"
+    )
+    refusedByModule(vectorFunction("    return math.min(x)"), "expected ','")
+end
+
 export function vectorRefusals(): nil
     local head = "    local v = f32x2(x, y)\n"
     local scalar = "a vector cannot be used as a scalar: read a lane with .x .y .z or .w"
