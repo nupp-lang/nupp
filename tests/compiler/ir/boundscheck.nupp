@@ -441,13 +441,28 @@ local function demanded(name: string, callees: Graphs?): {bounds.Range}?
     end
     local block = body.blocks[1]
     local tests: integer = 0
+    -- The parameter each array came in as, and the array each length is of.
+    local arrayOf: {[integer]: integer} = {}
+    local lengthOf: {[integer]: integer} = {}
     for at = block.first + 1, block.first + block.count do
         local op = body.operations[at]
-        if op.kind == flow.ASSERT then
+        if op.kind == flow.ARGARRAY then
+            arrayOf[body.numbers[at]] = assert(order[op.x])
+        elseif op.kind == flow.LENGTH then
+            lengthOf[op.result] = body.numbers[at]
+        elseif op.kind == flow.ASSERT then
             local kind = body.names[at]
             local right = order[op.x] and constantOf(g, op.y) or nil
             local left = order[op.y] and constantOf(g, op.x) or nil
-            if right then
+            local length = lengthOf[op.y]
+            local array = order[op.x] and length and arrayOf[length] or nil
+            if array and kind == "lt" then
+                local range = ranges[assert(order[op.x])]
+                if range.below and range.below ~= array then
+                    return nil
+                end
+                range.below = array
+            elseif right then
                 local range = ranges[assert(order[op.x])]
                 if kind == "lt" and right > MIN then
                     range.hi = math.min(range.hi, right - 1)
@@ -488,21 +503,77 @@ local function demanded(name: string, callees: Graphs?): {bounds.Range}?
     return ranges
 end
 
--- The values a scalar call passes, in parameter order.
-local function passed(b: rows.Body, at: integer): {integer}
+-- The values a call passes, by parameter, how many parameters it fills,
+-- and the owner of the array it passes first, if it passes one.
+local function passed(b: rows.Body, at: integer): ({[integer]: integer}, integer, integer?)
     local op = b.operations[at]
     if op.kind == ir.CALL then
-        return {op.x}
+        return {op.x}, 1, nil
+    elseif op.kind == flow.WORD_VALUE then
+        return {[2] = op.x}, 2, b.numbers[at]
     end
     local arity = b.numbers[at]
-    local values: {integer} = {op.x, op.y}
+    local values: {[integer]: integer} = {op.x, op.y}
     for n = 3, arity do
         local staged = b.operations[at - arity + n - 1]
         assert(staged.kind == flow.CALL_INPUT, "expected a staged argument")
         values[n] = staged.x
     end
 
-    return values
+    return values, arity, nil
+end
+
+-- A call the facts mark as meeting its precondition has to pass each
+-- argument inside the range the callee's entry tests, and below the length
+-- they test it against. The relation is read before the call, which may
+-- end it.
+local function checkCall(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: integer, callees: Graphs?): nil
+    local b = g.body
+    local name = b.names[at]
+    local need = demanded(name, callees)
+    local values, count, owner = passed(b, at)
+    local marked = facts.met ~= nil and facts.met[at] == true
+    assert(not marked or need and #need == count, "unproved precondition")
+    if not need or #need ~= count then
+        return
+    end
+    for n, want in ipairs(need) do
+        local value = values[n]
+        if value then
+            local from, to = range(s, value)
+            assert(not marked or from >= want.lo and to <= want.hi, "unproved precondition")
+            if want.below then
+                local margins = s.margins[value] or {}
+                local relation = owner ~= nil
+                    and want.below == 1
+                    and ((s.below[value] or 0) & ownerBit(owner) ~= 0 or (margins[owner] or 0) > 0)
+                assert(not marked or relation, "unproved index-to-length precondition")
+            end
+        else
+            assert(not marked or want.lo == MIN and want.hi == MAX and not want.below, "unproved precondition")
+        end
+    end
+end
+
+-- After the call: it returned, so its entry tests passed. A length the
+-- callee may have changed says nothing about the argument now.
+local function afterCall(s: State, g: graphinputs.Graph, at: integer, callees: Graphs?): nil
+    local b = g.body
+    local name = b.names[at]
+    local need = demanded(name, callees)
+    local values, count, owner = passed(b, at)
+    if not need or #need ~= count then
+        return
+    end
+    for n, want in ipairs(need) do
+        local value = values[n]
+        if value then
+            constrain(s, value, want.lo, want.hi)
+            if want.below == 1 and owner and quiet(name, callees, {}) then
+                recordBelow(s, value, owner)
+            end
+        end
+    end
 end
 
 -- Whether an assertion is one the facts say every caller proved: one of
@@ -532,20 +603,9 @@ local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: 
     local k, v, x, y = op.kind, op.result, op.x, op.y
     local proof, safe = facts.removed[at], facts.safe[at]
     assert(not proof or k == flow.BOUNDS, "bounds proof for a different opcode")
-    if k == ir.CALL or k == flow.SCALAR_CALL then
-        -- A call the facts mark as meeting its precondition has to pass
-        -- each argument inside the range the callee's entry tests.
-        local need = demanded(b.names[at], callees)
-        local values = passed(b, at)
-        local marked = facts.met ~= nil and facts.met[at] == true
-        assert(not marked or need and #need == #values, "unproved precondition")
-        if need and #need == #values then
-            for n, value in ipairs(values) do
-                local from, to = range(s, value)
-                assert(not marked or from >= need[n].lo and to <= need[n].hi, "unproved precondition")
-                constrain(s, value, need[n].lo, need[n].hi)
-            end
-        end
+    local demandedCall = k == ir.CALL or k == flow.SCALAR_CALL or k == flow.WORD_VALUE
+    if demandedCall then
+        checkCall(s, g, facts, at, callees)
     else
         assert(not (facts.met and facts.met[at]), "precondition mark on a different opcode")
     end
@@ -651,6 +711,7 @@ local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: 
         or k == flow.BUFFER_CALL
         or k == flow.WORD_TEST
         or k == flow.SET_TEST
+        or k == flow.WORD_VALUE
     then
         if not quiet(b.names[at], callees, {}) then
             for owner in ipairs(g.arrays or {}) do
@@ -682,6 +743,9 @@ local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: 
             checkAssertion(s, b.names[at], x, y)
         end
         compare(s, b.names[at], x, y)
+    end
+    if demandedCall then
+        afterCall(s, g, at, callees)
     end
 end
 
@@ -730,6 +794,8 @@ export function check(g: graphinputs.Graph, facts: bounds.Facts, signatures: ir.
     for at, op in ipairs(b.operations) do
         if op.kind == ir.CALL then
             leaves[b.names[at]] = 1
+        elseif op.kind == flow.WORD_VALUE then
+            leaves[b.names[at]] = control.WORD_VALUE
         elseif op.kind == flow.RECORD_CALL or op.kind == flow.OWNED_RECORD_CALL then
             leaves[b.names[at]] = op.kind == flow.OWNED_RECORD_CALL
                 and b.numbers[at] > 0

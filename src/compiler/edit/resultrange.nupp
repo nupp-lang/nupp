@@ -90,14 +90,40 @@ export function demands(requires: {infix.Expression}?, parameters: {string}): {b
         return nil
     end
     local ranges: {bounds.Range} = {}
-    local read: integer = 0
-    for n, parameter in ipairs(parameters) do
-        local lo, hi, other = narrow(requires, parameter)
-        ranges[n] = {lo = lo, hi = hi}
-        read += #requires - other
+    for n in ipairs(parameters) do
+        ranges[n] = {lo = MIN, hi = MAX}
     end
-    if read ~= #requires then
-        return nil
+    for _, test in ipairs(requires) do
+        local read = false
+        for n, parameter in ipairs(parameters) do
+            local lo, hi, other = narrow({test}, parameter)
+            if other == 0 then
+                ranges[n].lo, ranges[n].hi = math.max(ranges[n].lo, lo), math.min(ranges[n].hi, hi)
+                read = true
+                break
+            end
+        end
+        if not read then
+            -- `i < #xs` and `#xs > i`: a parameter below a parameter's length.
+            local small, large = test.left, test.right
+            if test.op == ">" then
+                small, large = large, small
+            elseif test.op ~= "<" then
+                return nil
+            end
+            local value: integer?, array: integer? = nil, nil
+            for n, parameter in ipairs(parameters) do
+                if plain(small, parameter) then
+                    value = n
+                elseif plain(large, "#" .. parameter) then
+                    array = n
+                end
+            end
+            if not value or not array or ranges[value].below and ranges[value].below ~= array then
+                return nil
+            end
+            ranges[value].below = array
+        end
     end
 
     return ranges
@@ -107,7 +133,9 @@ end
 export function keys(ranges: {bounds.Range}?): string
     local parts: {string} = {}
     for n, range in ipairs(ranges or {}) do
-        parts[n] = tostring(range.lo) .. ".." .. tostring(range.hi)
+        parts[
+            n
+        ] = tostring(range.lo) .. ".." .. tostring(range.hi) .. (range.below and "<#" .. tostring(range.below) or "")
     end
 
     return table.concat(parts, ",")
