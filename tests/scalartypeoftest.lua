@@ -11,6 +11,8 @@ local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
 local actualModules = {}
 local unitsEnvironment
 local coroutineProjection
+local loaderProjection
+local mathProjection
 
 local function checked(source, path, name)
     if unitsEnvironment == nil then
@@ -57,8 +59,26 @@ local function catalog(module)
             "nupp.runtime.luacoroutine"
         )
 
+    -- The library's function table loads modules by name and installs the portable
+    -- `math`. A scalar witness needs neither, and the real loader reads `require`
+    -- as a value, which a whole-program graph has no binding for.
+    loaderProjection = loaderProjection
+        or checked(
+            "@!internal\nexport function image(name: string): any\n    return require(name)\nend\n",
+            "=scalar-loading-projection.nupp",
+            "nupp.internal.loading"
+        )
+    mathProjection = mathProjection
+        or checked(
+            "@!internal\nexport function install(_members: {[string]: any}): nil\nend\n",
+            "=scalar-math-projection.nupp",
+            "nupp.compiler.runtime.math"
+        )
+
     return program.describe(
         {
+            loaderProjection,
+            mathProjection,
             actualmodule("nupp.internal.metatable"),
             actualmodule("nupp.runtime.libraryvalues"),
             actualmodule("nupp.runtime.setoperations"),
