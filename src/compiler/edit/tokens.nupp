@@ -153,7 +153,9 @@ export type Statement = {
 export type OptionalArm = {
     name: Token,
     payload: string,
-    present: string
+    present: string,
+    -- The payload is a boolean: the name never becomes an i64.
+    flag: boolean?
 }
 export type Cursor = {
     optionalArm: OptionalArm?,

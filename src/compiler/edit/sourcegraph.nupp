@@ -665,15 +665,46 @@ export function lower(
                 s.arrays[key] = alias
             elseif kind == "alias" then
                 tokens.reject(d.source, e.left.at, "expected an array alias")
-            elseif callee and leaves and leaves[callee.text] == control.OPTIONAL_INPUT then
-                -- An i64? argument is two words: the value, then a tag
-                -- that is 0 for nil.
+            elseif callee
+                and leaves
+                and (leaves[callee.text] == control.OPTIONAL_INPUT or leaves[callee.text] == control.OPTIONAL_FLAG)
+            then
+                -- An optional argument is two words: the value, then a
+                -- tag that is 0 for nil.
                 if bound(s, callee.text) then
                     tokens.reject(d.source, callee.at, "cannot call a local value")
                 end
                 local tag: tokens.Token = {text = a.nilArgument and "0" or "1", at = callee.at}
+                local value = e
+                if leaves[callee.text] == control.OPTIONAL_FLAG and not a.nilArgument then
+                    local literal = e.left.text
+                    if e.op ~= ""
+                        or e.left.index
+                        or e.left.infix
+                        or e.left.widenByte
+                        or literal ~= "true" and literal ~= "false"
+                    then
+                        tokens.reject(
+                            d.source,
+                            e.left.at,
+                            "pass true, false or nil to " .. callee.text .. ": it takes a boolean?"
+                        )
+                    end
+                    local word: tokens.Token = {text = literal == "true" and "1" or "0", at = e.left.at}
+                    value = {left = word, right = word, op = ""}
+                end
+                if leaves[callee.text] == control.OPTIONAL_INPUT
+                    and e.op == ""
+                    and (e.left.text == "true" or e.left.text == "false")
+                then
+                    tokens.reject(
+                        d.source,
+                        e.left.at,
+                        e.left.text .. " is not an i64: " .. callee.text .. " takes an i64?"
+                    )
+                end
                 local pair = table.clone(a)
-                pair.args = {e, {left = tag, right = tag, op = ""}}
+                pair.args = {value, {left = tag, right = tag, op = ""}}
                 local result = widecall.lower(g, d.source, constants, pair, 2, masks, readBoolean, function(
                     arg: infix.Expression
                 ): integer
