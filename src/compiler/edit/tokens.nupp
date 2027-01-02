@@ -157,6 +157,7 @@ export type OptionalArm = {
 }
 export type Cursor = {
     optionalArm: OptionalArm?,
+    optionals: {[string]: OptionalArm}?,
     importedTypes: {[string]: boolean}?,
     textSlice: boolean?,
     booleans: {[string]: boolean}?,
