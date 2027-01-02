@@ -1,17 +1,17 @@
-local signals = require("signal")
+import signal
 
-local signal = signals.create()
+local bell = signal.create()
 local heard: {string} = {}
 
 local function listen(name: string, once: boolean): nil
-    local listener: signals.Listener? = nil
+    local listener: signal.Listener? = nil
     listener = function(value: string): nil
         heard[#heard + 1] = name .. value
         if once then
-            signal:disconnect(listener as signals.Listener)
+            bell:disconnect(listener as signal.Listener)
         end
     end
-    signal:connect(listener as signals.Listener)
+    bell:connect(listener as signal.Listener)
 end
 
 listen("a", true)
@@ -19,15 +19,15 @@ listen("b", true)
 listen("c", false)
 listen("d", true)
 listen("e", false)
-signal:emit("1")
+bell:emit("1")
 assert(table.concat(heard, " ") == "a1 b1 c1 d1 e1", table.concat(heard, " "))
-signal:emit("2")
+bell:emit("2")
 assert(table.concat(heard, " ") == "a1 b1 c1 d1 e1 c2 e2", table.concat(heard, " "))
 
 -- One connected while the others are called waits for the next time.
-signal:connect(function(_: string): nil
+bell:connect(function(_: string): nil
     listen("f", true)
 end)
 heard = {}
-signal:emit("3")
+bell:emit("3")
 assert(table.concat(heard, " ") == "c3 e3", table.concat(heard, " "))
