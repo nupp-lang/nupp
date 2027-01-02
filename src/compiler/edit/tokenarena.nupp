@@ -15,7 +15,7 @@ export type Arena = {
     rows: tokenrows.Columns,
     literals: {[integer]: string},
     values: {string},
-    identifiers: {[integer]: boolean},
+    identifiers: {integer},
     recent: {[integer]: integer},
     pool: names.Pool,
     prefix: integer,
@@ -273,6 +273,11 @@ export function edit(old: Arena, text: string): Arena
             local highest = copy(a, old, suffix, count, delta)
             if not private then
                 a.pool, a.values = old.pool, old.values
+                -- Only this path preserves every name ID. New confirmations
+                -- belong to the edited snapshot, even with a shared pool.
+                for i, word in ipairs(old.identifiers) do
+                    a.identifiers[i] = word
+                end
             elseif highest > prefixNames then
                 renumber(first)
             end
