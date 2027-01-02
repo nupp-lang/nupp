@@ -620,6 +620,56 @@ function M.aKernelValueCompilesBindsAndDispatches(): nil
 end
 
 -- `bind` refuses buffers the kernel's reads were not proved for.
+-- An empty output is not an error on any route: the call succeeds and
+-- runs no element, after the same length checks as any other call.
+function M.anEmptyOutputDispatchesNothing(): nil
+    check(device.close(gpusupport.open()))
+    local gpu: any = loader("io.gpu.device")
+    local array: any = loader("nupp.array")
+    local generated: any = loader("nupp.gpu.internal").generated
+    local s = assert(kernelvalue.specify(kernelsource.parseAll(gpusourcecases.BRIGHTEN)[1]))
+    local value: any = generated(
+        s.shader,
+        s.entrypoint,
+        s.readonly,
+        s.writable,
+        s.countSource,
+        s.uniformBytes,
+        s.threads,
+        s.uniforms,
+        s.classes,
+        s.least
+    )
+    local context: any = gpu.open()
+    local none: any = context:buffer(array.uint32, 0)
+    local alsoNone: any = context:buffer(array.uint32, 0)
+    local nine: any = context:buffer(array.uint32, 9)
+    local kernel: any = value:compile(context)
+    local binding: any = kernel:bind(none, alsoNone)
+    binding:dispatch(7)
+    binding:dispatch(9)
+    binding:close()
+    -- Nothing moves to or from an empty buffer, and neither call fails.
+    local staged: any = array.scalar(array.uint32, 0)
+    context:upload(none, staged:read())
+    context:download(none, staged:write())
+    -- Empty beside a span that is not: the length class still refuses it.
+    gpusupport.fails(
+        function(): nil
+            kernel:bind(none, nine)
+        end,
+        "GPU buffers 1 and 2 must have the same length"
+    )
+    gpusupport.fails(
+        function(): nil
+            kernel:bind(nine, none)
+        end,
+        "GPU buffers 1 and 2 must have the same length"
+    )
+    kernel:close()
+    context:close()
+end
+
 function M.aBoundKernelRefusesBuffersThatBreakItsLengths(): nil
     check(device.close(gpusupport.open()))
     local gpu: any = loader("io.gpu.device")
