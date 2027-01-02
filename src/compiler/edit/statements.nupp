@@ -102,6 +102,9 @@ export type Action = {
     mapHelper: boolean?,
     -- A call to the runtime of Array<i64?>. Its array is not a map.
     cellHelper: boolean?,
+    -- On a localMap: the values are i64?. On a write: nil is stored.
+    optionalValues: boolean?,
+    nilStore: boolean?,
     -- The positions of the arguments that are an Array<i64?>.
     cellArguments: integer?,
     -- Neither result of the call is read.
@@ -667,12 +670,19 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         end
         if annotated and not scalar then
             if take(c, "Map") or take(c, "HashMap") then
-                tokens.wordMapType(c)
+                local optional = tokens.optionalMapType(c)
+                if optional then
+                    local known = c.optionalMaps or {}
+                    known[key.text] = true
+                    c.optionalMaps = known
+                else
+                    tokens.wordMapType(c)
+                end
                 expect(c, "=")
                 expect(c, "{")
                 expect(c, "}")
                 c.localMaps = true
-                return {kind = "localMap", key = key, fields = {}, args = {}}
+                return {kind = "localMap", key = key, fields = {}, args = {}, optionalValues = optional or nil}
             end
             local stringResult = take(c, "string")
             local immutable = stringResult or take(c, "bytes")
@@ -845,6 +855,12 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
                 value, tag = arrayElement(c), word("1", at)
             end
             return cellCall("store", prior, id, {word(cells, key.at), index, value, tag})
+        end
+        local holdsNil = key.index and c.optionalMaps and c.optionalMaps[key.index.path]
+        if holdsNil and c.text == "nil" then
+            -- `m[k] = nil` stores nil in a Map<K, V?>. The key stays.
+            local at = advance(c).at
+            return {kind = "write", key = key, fields = {}, args = {word("0", at)}, nilStore = true}
         end
         if key.index and c.text == "nil" then
             -- In Lua this removes a key. Here a collection of V holds

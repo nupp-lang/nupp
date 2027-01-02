@@ -1,0 +1,194 @@
+-- A local Map<i64, i64?>: m[k] = nil stores nil and keeps the key,
+-- against a model in the test.
+import compiler.edit.evaluator
+import compiler.edit.graphinputs
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.workspace
+import bench.realmodules
+import tests.compiler.ir.mapgraphs
+
+export const ROOT = "optionalmaps"
+const RUNTIME = "compiler.edit.wordmap"
+
+export const PROGRAM = [[export function keep(count: i64, gone: i64): i64
+    local m: Map<i64, i64?> = {}
+    local i = 0
+    while i < count do
+        local key = i * 4
+        m[key] = i + 87
+        i += 1
+    end
+    m[gone] = nil
+    local keys = 0
+    for key in m do
+        keys = keys * 3 + key + 1
+    end
+    local v = m[gone]
+    if v == nil then
+        return keys
+    end
+    return -1
+end
+
+export function back(count: i64, gone: i64): i64
+    local m: HashMap<i64, i64?> = {}
+    local i = 0
+    while i < count do
+        local key = i * 4
+        m[key] = i + 87
+        i += 1
+    end
+    m[gone] = nil
+    m[gone] = 5
+    local keys = 0
+    for key in m do
+        keys = keys * 3 + key + 1
+    end
+    local v = m[gone]
+    if v == nil then
+        return -1
+    end
+    return keys + v
+end
+
+export function drop(count: i64, gone: i64): i64
+    local m: Map<i64, i64?> = {}
+    local i = 0
+    while i < count do
+        local key = i * 4
+        m[key] = i + 87
+        i += 1
+    end
+    m[gone] = nil
+    m[2] = nil
+    table.remove(m, gone)
+    local keys = 0
+    for key in m do
+        keys = keys * 3 + key + 1
+    end
+    local first = 0
+    local v = m[first]
+    if v == nil then
+        return keys
+    end
+    return keys + v
+end]]
+
+export function sources(): modules.Sources
+    local files = realmodules.capture(RUNTIME)
+    files[ROOT] = PROGRAM
+
+    return files
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+-- The keys in insertion order, after the loop that fills the map.
+local function filled(count: integer): {integer}
+    local keys: {integer} = {}
+    for i = 0, count - 1 do
+        keys[#keys + 1] = i * 4
+    end
+
+    return keys
+end
+
+local function enter(keys: {integer}, key: integer): nil
+    for _, existing in ipairs(keys) do
+        if existing == key then
+            return
+        end
+    end
+    keys[#keys + 1] = key
+end
+
+local function strike(keys: {integer}, key: integer): nil
+    for i, existing in ipairs(keys) do
+        if existing == key then
+            table.remove(keys, i)
+            return
+        end
+    end
+end
+
+local function digest(keys: {integer}): integer
+    local total: integer = 0
+    for _, key in ipairs(keys) do
+        total = total * 3 + key + 1
+    end
+
+    return total
+end
+
+export function expectedKeep(count: integer, gone: integer): integer
+    local keys = filled(count)
+    enter(keys, gone)
+
+    return digest(keys)
+end
+
+export function expectedBack(count: integer, gone: integer): integer
+    return expectedKeep(count, gone) + 5
+end
+
+export function expectedDrop(count: integer, gone: integer): integer
+    local keys = filled(count)
+    enter(keys, gone)
+    enter(keys, 2)
+    strike(keys, gone)
+    -- Key 0 still holds 87 unless it was the key taken out.
+    local first = count > 0 and gone ~= 0
+
+    return digest(keys) + (first and 87 or 0)
+end
+
+local function build(target: native.Target): nil
+    local work = workspace.open(ROOT, target, 1)
+    assert(workspace.refresh(work, sources()))
+    workspace.close(work)
+end
+
+export function adoption(): nil
+    local files = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local plans = mapgraphs.resolve(ROOT, files, revision)
+
+    local function check(name: string, x: integer, y: integer, expected: integer): nil
+        local graph: graphinputs.Graph = assert(plans[ROOT .. "." .. name])
+        local value, site = evaluator.evaluate(graph, x, y, unreachable, nil, plans)
+        assert(
+            site == 0 and value == expected,
+            name .. " " .. x .. " " .. y .. " gave " .. value .. ", expected " .. expected
+        )
+    end
+
+    -- Sizes on both sides of each growth, and a key at the start, in
+    -- the middle, at the end and not there at all.
+    for _, count in ipairs({0, 1, 2, 3, 5, 8, 9, 13, 33}) do
+        for _, gone in ipairs({0, 4, (count // 2) * 4, (count - 1) * 4, count * 4, 3, -4}) do
+            check("keep", count, gone, expectedKeep(count, gone))
+            check("back", count, gone, expectedBack(count, gone))
+            check("drop", count, gone, expectedDrop(count, gone))
+        end
+    end
+    workspace.close(work)
+    build("x86_64")
+
+    local head = "export function f(key: i64): i64 local m: Map<i64, i64?> = {} m[key] = 1 "
+    local refusals: {
+        {string}
+    } = {
+        {"for k, v in m do return v end return 0 end", "names only the key for now: for key in m"},
+        {"local n: Map<i64, i64> = {} n[key] = nil return 0 end", "n[key] = nil does not remove an element"}
+    }
+    for _, refusal in ipairs(refusals) do
+        local edition = sources()
+        edition[ROOT] = head .. refusal[1]
+        local ok, message = pcall(modules.resolve, ROOT, edition)
+        assert(not ok and tostring(message):find(refusal[2], 1, true), refusal[2] .. " <= " .. tostring(message))
+    end
+end
