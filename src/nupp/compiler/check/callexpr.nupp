@@ -1071,15 +1071,13 @@ export function install(c: Checker): ExprHandlers
                 and joined.lhs.kind == "string"
                 and joined.lhs.token.text == "\"nupp.runtime.\""
             local ownIndex = ownModule and c.env.ensureProjectIndex and c.env.ensureProjectIndex(c.env) or nil
-            if writtenCallee
-                and not writtenCallee.missing
-                and not (node as any).inserted
-                and not opening
+            if writtenCallee and not writtenCallee.missing and not (node as any).inserted and not opening
+                -- Erased: it names types alone, and loads nothing.
+                and not (node as any).typeOnlyRequire
                 and ownIndex
                 and ownIndex.declaredModules
                 and ownIndex.declaredModules[ownModule]
-                and ownModule ~= "nupp.internal.loading"
-            then
+                and ownModule ~= "nupp.internal.loading" then
                 c.diag(
                     "NUPP2182",
                     writtenCallee,

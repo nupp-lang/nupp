@@ -18,20 +18,15 @@ end
 
 --- Field `key` of `value`, read without its metatable.
 export function rawget(value: any, key: any): any
-    return (assert.suite as any).raw.rawget(value, key)
+    return (assert.suite as any).raw.read(value, key)
 end
 
 --- Stores `item` at `key` of `value` without its metatable, and answers `value`.
 export function rawset(value: any, key: any, item: any): any
-    return (assert.suite as any).raw.rawset(value, key, item)
+    return (assert.suite as any).raw.write(value, key, item)
 end
 
 --- Whether `left` and `right` are the same value, asked without a metatable.
 export function rawequal(left: any, right: any): boolean
-    return (assert.suite as any).raw.rawequal(left, right)
-end
-
---- The length of `value`, read without its metatable.
-export function rawlen(value: any): integer
-    return (assert.suite as any).raw.rawlen(value)
+    return (assert.suite as any).raw.same(left, right)
 end
