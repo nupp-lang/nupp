@@ -409,6 +409,62 @@ export function floatBodies(): nil
     end
 end
 
+-- The integer edges, the counted loops and the projection the source
+-- suite holds to a plain loop, with an empty output and one a workgroup
+-- does not divide.
+export function edgesAndCountedLoops(): nil
+    local xs: {integer}, counts: {integer} = {}, {}
+    for _, x in ipairs({-2147483648, 2147483647, -1, 0, 1, 46341, -98765}) do
+        for _, n in ipairs({0, 1, 31, 32, 33, 4294967295}) do
+            xs[#xs + 1], counts[#counts + 1] = x, n
+        end
+    end
+    local sevens = filled(#xs, function(_: integer): integer
+        return 7
+    end)
+    assert.eq(
+        agrees(gpusourcecases.EDGES, {
+            integers = {sevens, xs, counts},
+            floats = {},
+            scalars = {},
+            reals = {}
+        }),
+        3 * #xs
+    )
+    assert.eq(agrees(gpusourcecases.EDGES, {integers = {{}, {}, {}}, floats = {}, scalars = {}, reals = {}}), 0)
+
+    for _, bounds in ipairs({{0, 0}, {5, 3}, {2, 7}, {4294967290, 4294967295}, {4294967295, 4294967295}}) do
+        local out: {integer}, values: {integer} = {1, 1, 1}, {0, 9, 4294967290}
+        assert.eq(
+            agrees(gpusourcecases.COUNTED, {
+                integers = {out, values},
+                floats = {},
+                scalars = {[3] = bounds[1], [4] = bounds[2]},
+                reals = {}
+            }),
+            6
+        )
+    end
+
+    local count: integer = 65
+    local x: {integer}, y: {integer}, z: {integer} = {}, {}, {}
+    for i = 1, count do
+        x[i], y[i], z[i] = i - 100, i % 13 - 6, 99 - i % 201
+    end
+    local out = filled(count, function(_: integer): integer
+        return 2147483647
+    end)
+    assert.eq(
+        agrees(gpusourcecases.PROJECT, {
+            integers = {out, x, y, z},
+            floats = {},
+            scalars = {},
+            reals = {}
+        }),
+        4 * count
+    )
+end
+
 -- Vector and matrix arithmetic with no math call.
 export const TURN = [[
 @gpu
@@ -890,6 +946,9 @@ export function encoded(): nil
         gpusourcecases.ROOTS,
         gpusourcecases.MIX,
         gpusourcecases.MARK,
+        gpusourcecases.EDGES,
+        gpusourcecases.COUNTED,
+        gpusourcecases.PROJECT,
         gpusourcecases.STEP,
         TONE,
         TURN,
