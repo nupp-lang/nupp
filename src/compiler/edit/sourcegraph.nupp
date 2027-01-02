@@ -15,6 +15,7 @@ import compiler.edit.source
 import compiler.edit.sourceoperands
 import compiler.edit.statements
 import compiler.edit.infix
+import compiler.edit.kernelnative
 import compiler.edit.ifvalue
 import compiler.edit.textslice
 import compiler.edit.tokens
@@ -33,6 +34,12 @@ export function lower(
     masks: {[string]: integer}?,
     recordInputs: {[string]: string}?
 ): graphinputs.Graph
+    local kernel = d.kernel
+    if kernel then
+        local refusal = d.first + (d.text:find("assert", 1, true) or 1) - 1
+        local g = kernelnative.lower(kernel.lane, d.first, refusal)
+        return assert(g)
+    end
     if d.ensures
         and (
             d.arrayResult

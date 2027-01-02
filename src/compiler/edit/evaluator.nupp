@@ -27,6 +27,9 @@ export function remember(cells: {[integer]: integer}): nil
     memory = cells
 end
 
+-- Where the task frame sits in that memory.
+export const FRAME: integer = 0x800
+
 local function peek(address: integer, size: integer): integer
     local value: integer = 0
     for j = size - 1, 0, -1 do
@@ -318,6 +321,8 @@ local function interpret(
                     case "poke32" -> poke(a, 4, c)
                     case "poke8" -> poke(a, 1, c)
                     case "i64" -> truncated(floatbits.decode(a))
+                    case "frame@" -> peek(FRAME + c, 8)
+                    case "frame=" -> poke(FRAME + a, 8, c)
                     else -> error("invalid bit operation")
                 end
             elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
