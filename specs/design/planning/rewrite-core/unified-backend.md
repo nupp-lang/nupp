@@ -2997,9 +2997,9 @@ The parser accepts only successful scans.
 
 The scanner reuses the parser's lexer, escape decoder and UTF-8
 validator. Only decoded literals need a scratch buffer. For a name,
-the scanner passes `text:slice(first, stop - 1)` to the same dictionary
-as before. The helper borrows the snapshot for one synchronous call.
-Repeated names no longer take a trip through a byte array.
+the scanner passes `text:slice(first, stop - 1)` directly to the name
+dictionary. The helper borrows the snapshot for one synchronous call.
+Only the first occurrence of a name needs a copy in the dictionary.
 
 The slice has zero-based, inclusive endpoints. For a span of length
 `n`, the native call checks `0 <= first <= last + 1 <= n` before
