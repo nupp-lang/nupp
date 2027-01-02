@@ -696,8 +696,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 pushed[output], calls = true, true
             elseif k == flow.SCAN or k == flow.SCAN_RANGE or k == flow.DECODE or k == flow.STRUCT_CALL then
                 use(op.x)
-                use(1)
-                assert(g.byteSpan and b.numbers[cursor] == 1)
+                local owner = b.numbers[cursor]
+                if g.byteSpan then
+                    assert(owner == 1)
+                    use(1)
+                else
+                    assert(k == flow.SCAN_RANGE or k == flow.SCAN and op.y == 0)
+                    graphinputs.checkStringField(g, owner, allocated)
+                end
                 if k == flow.STRUCT_CALL then
                     assert(not g.waits and op.y == -1 and leaves[b.names[cursor]] == STRUCT_PAIR)
                     assert(j < block.count and b.operations[cursor + 1].kind == flow.UNPACK)

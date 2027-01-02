@@ -87,6 +87,8 @@ export type Action = {
     assertionMessage: string?,
     structItems: {tokens.StructItem}?,
     scan: boolean?,
+    -- The span borrows its bytes from the first operand's string field.
+    scanField: boolean?,
     decode: boolean?,
     wordDestination: boolean?,
     scanMiss: ScanMiss?,

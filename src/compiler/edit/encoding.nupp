@@ -1006,6 +1006,18 @@ export function encode(
             end
             put(arraycode.view(arm, slot, false, true))
             return
+        elseif (ins.kind == flow.SCAN or ins.kind == flow.SCAN_RANGE) and ins.y < 0 then
+            -- Consume the last scalar before reusing x0/rdi for the descriptor.
+            -- A range already has its offset in x3/rcx, so rcx cannot serve
+            -- as the usual borrowed-view scratch register on x64.
+            local range = ins.kind == flow.SCAN_RANGE
+            local scalar = range and (arm and 4 or 9) or (arm and 3 or 1)
+            local data = arm and 0 or 7
+            put(moveRegister(arm, register(arm, step.left), scalar))
+            put(arraycode.descriptor(arm, slot, true, data))
+            put(recordWord(arm, true, data, arm and 1 or 6, arrayabi.LENGTH))
+            put(recordWord(arm, true, data, data, arrayabi.DATA))
+            return
         elseif ins.kind == flow.VIEW and ins.x < 0 then
             local growing = f.graph.growing
             put(arraycode.view(arm, slot, fromArgument, growing ~= nil and growing[ins.owner] == true))

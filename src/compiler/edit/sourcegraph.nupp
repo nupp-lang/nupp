@@ -954,7 +954,15 @@ export function lower(
         if bound(s, callee.text) then
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
-        assert(d.byteSpan and a.args[1].left.text == d.parameters[1])
+        local input = a.args[1].left
+        local owner: integer = 1
+        if a.scanField then
+            assert(not d.byteSpan and not miss and not a.decode and not a.unpack)
+            owner = sourceoperands.array(operandContext, s, input.text, input.at)
+            assert(byteArrays[owner] and immutable[owner])
+        else
+            assert(d.byteSpan and input.text == d.parameters[1])
+        end
         local destination: integer? = nil
         if a.decode then
             local target = a.args[2].left
@@ -972,7 +980,8 @@ export function lower(
         local offset = sourceoperands.evaluate(operandContext, at, s, destination and a.args[3] or a.args[2])
         local fields = structures and structures[callee.text]
         if fields or leaves and leaves[callee.text] == control.STRUCT_PAIR then
-            if not fields
+            if a.scanField
+                or not fields
                 or #fields ~= 2
                 or miss
                 or destination
@@ -992,7 +1001,7 @@ export function lower(
             local third = a.args[3]
             local endValue = third and sourceoperands.evaluate(operandContext, at, s, third) or 0
             local value = emit(third and flow.SCAN_RANGE or flow.SCAN, offset, endValue, callee.text, callee.at, ir.I64)
-            b.numbers[#b.operations] = 1
+            b.numbers[#b.operations] = owner
             s.order[#s.order + 1], s.values[key] = key, value
             return
         end

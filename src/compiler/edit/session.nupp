@@ -588,6 +588,16 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
     return leaves
 end
 
+-- Use the call shapes as seen by this caller. A callee's declaration
+-- alone cannot distinguish a scalar from a borrowed array at a call.
+export function lowerGraph(revision: Revision, d: source.Declaration): (graphinputs.Graph, ir.Signatures)
+    local index = assert(revision.index)
+    local leaves = callees(d, index)
+    local graph = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
+
+    return graph, leaves
+end
+
 -- Facts are keyed by the declaration text, referenced constants, callee
 -- contracts and target, exactly like the fragment that consumes them.
 local function prepare(
@@ -606,8 +616,7 @@ local function prepare(
         return nil, saved, nil
     end
     local start = os.monotonic()
-    local leaves = callees(d, index)
-    local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
+    local g, leaves = lowerGraph(revision, d)
     local lowered = os.monotonic()
     revision.lowerMs += lowered - start
     local original = g
@@ -1273,8 +1282,7 @@ export function obligations(revision: Revision, declarations: {source.Declaratio
     for _, d in ipairs(withProvedEntries(declarations, index)) do
         local facts = revision.proofs[d.name]
         if facts and not d.kernel then
-            local leaves = callees(d, index)
-            local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
+            local g = lowerGraph(revision, d)
             local tests = d.requires and #d.requires or 0
             local records = proofreport.collect(
                 d.name,

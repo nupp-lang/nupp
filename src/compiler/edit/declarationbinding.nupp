@@ -411,6 +411,38 @@ export function bind(
             tokens.reject(d.source, t.at, removed.unknown("function", t.text))
         end
 
+        if action then
+            local operand = action.args[1]
+            local argument = operand and operand.left
+            local field = argument and recordFields and recordFields[argument.text]
+            if operand
+                and argument
+                and not argument.infix
+                and not argument.index
+                and operand.op == ""
+                and field
+                and field.stringField
+            then
+                if action.kind ~= "bind"
+                    or not action.byteCall
+                    or action.unpack
+                    or action.sliceAt
+                    or action.nilArgument
+                    or #action.args ~= 2 and #action.args ~= 3
+                then
+                    tokens.reject(
+                        d.source,
+                        argument.at,
+                        "expected a string field, one or two offsets, and one i64 result"
+                    )
+                end
+                field.borrowed = true
+                action.scan, action.scanField, action.byteCall = true, true, nil
+
+                return {text = fn, at = t.at}
+            end
+        end
+
         local result = names.arrayProducers[fn]
         local record = names.recordProducers[fn]
         if record then
@@ -549,7 +581,8 @@ export function bind(
             end
             local borrowed = d.recordArguments
             local owned = locals[arg.left.text] == "ownedRecord"
-            if (action.kind == "bind" or action.kind == "call")
+            if not action.scanField
+                and (action.kind == "bind" or action.kind == "call")
                 and (j == 1 or j == 2 and action.recordCall and not action.ownedRecordCall and not owned)
                 and action.callee
                 and not action.unpack
@@ -561,7 +594,7 @@ export function bind(
             then
                 action.recordCall, action.ownedRecordCall = true, owned or nil
                 action.recordPair = j == 2 or nil
-            elseif not action.managedResult then
+            elseif not action.managedResult and not (action.scanField and j == 1) then
                 arg.left = resolve(arg.left)
             end
             if arg.op ~= "" then

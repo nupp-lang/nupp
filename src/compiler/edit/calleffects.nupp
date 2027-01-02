@@ -278,7 +278,8 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                     or a.scanMiss and control.SCAN
                     or known[name] == control.STRUCT_PAIR and control.STRUCT_PAIR
                     or control.OFFSET
-                if not d.byteSpan or not synchronous or known[name] ~= signature then
+                local field = a.scanField and (signature == control.SCAN_RANGE or signature == control.OFFSET)
+                if not (d.byteSpan or field) or not synchronous or known[name] ~= signature then
                     local returns = a.unpack and "(i64?, i64)" or a.scanMiss and "i64?" or "i64"
                     local inputs = a.wordDestination and "(Span<u8>, Array<i64>, i64)"
                         or a.decode and "(Span<u8>, Array<u8>, i64)"
