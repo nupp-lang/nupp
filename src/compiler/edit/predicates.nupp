@@ -1,5 +1,6 @@
 -- Connect short-circuit edges directly to the next test or a shared
 -- terminal. These expressions contain only total scalar comparisons.
+import compiler.edit.nameguards
 import compiler.edit.operatorclass
 import compiler.edit.guardedges
 import compiler.edit.guardpaths
@@ -59,6 +60,22 @@ local function comparison(tree: Tree, negate: integer): tokens.Statement
         return {op = op, left = left, right = textOperand(c), arguments = {}}
     end
     local left, booleanLeft = scalar(tree)
+    if c.text == "(" and not booleanLeft and nameguards.qualified(left.text) then
+        tokens.skip(c)
+        local args: {tokens.Token} = {}
+        repeat
+            if #args == 4 then
+                tokens.reject(c.source, c.at, "expected at most four predicate arguments")
+            end
+            if c.text == "true" or c.text == "false" then
+                args[#args + 1] = tokens.advance(c)
+            else
+                args[#args + 1] = scalar(tree)
+            end
+        until not tokens.take(c, ",")
+        tokens.expect(c, ")")
+        return {op = "predicateCall", left = left, right = left, arguments = args}
+    end
     tokens.rejectTernary(c)
     -- Unary not binds before a comparison. In particular, not x < y
     -- cannot turn an integer into a boolean by negating the comparison.

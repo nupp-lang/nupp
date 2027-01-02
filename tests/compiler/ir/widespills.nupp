@@ -6,6 +6,7 @@ import compiler.edit.encoding
 import compiler.edit.locationcheck
 import compiler.edit.macho
 import compiler.edit.machine
+import compiler.edit.machinekinds
 import compiler.edit.modules
 import compiler.edit.native
 import compiler.edit.sourcegraph
@@ -58,7 +59,7 @@ export function fixture(target: native.Target): (string, string)
     local live: valuewords.Set? = nil
     for _, block in ipairs(f.blocks) do
         for _, ins in ipairs(block) do
-            if machine.scalarCall(ins.kind) then
+            if machinekinds.scalarCall(ins.kind) then
                 assert(live == nil)
                 live = ins.after
             end

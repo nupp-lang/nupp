@@ -3,6 +3,7 @@
 import compiler.edit.digitspan
 import compiler.edit.nameguards
 import compiler.edit.nametext
+import compiler.edit.opcodes
 import compiler.edit.arithmetic
 import compiler.edit.refinement
 import compiler.edit.removed
@@ -12,89 +13,66 @@ import compiler.edit.infix
 import compiler.edit.tokens
 import compiler.edit.emptiness
 
-export const NEW: integer = 66
-export const LIST: integer = 67
-export const INIT: integer = 68
-export const SEAL: integer = 69
-export const LOAD: integer = 72
-export const STORE: integer = 73
-export const BOUNDS: integer = 74
-export const LENGTH: integer = 75
-export const CLEAR: integer = 76
-export const ASSERT: integer = 77
-export const ARGARRAY: integer = 78
-export const PUSH: integer = 79
-export const BORROW: integer = 80
-export const GETFIELD: integer = 81
-export const SETFIELD: integer = 82
-export const SECOND: integer = 83
+export const NEW: integer = opcodes.NEW
+export const LIST: integer = opcodes.LIST
+export const INIT: integer = opcodes.INIT
+export const SEAL: integer = opcodes.SEAL
+export const LOAD: integer = opcodes.LOAD
+export const STORE: integer = opcodes.STORE
+export const BOUNDS: integer = opcodes.BOUNDS
+export const LENGTH: integer = opcodes.LENGTH
+export const CLEAR: integer = opcodes.CLEAR
+export const ASSERT: integer = opcodes.ASSERT
+export const ARGARRAY: integer = opcodes.ARGARRAY
+export const PUSH: integer = opcodes.PUSH
+export const BORROW: integer = opcodes.BORROW
+export const GETFIELD: integer = opcodes.GETFIELD
+export const SETFIELD: integer = opcodes.SETFIELD
+export const SECOND: integer = opcodes.SECOND
+export const RELEASE: integer = opcodes.RELEASE
+export const PAIR_CALL: integer = opcodes.PAIR_CALL
+export const UNPACK: integer = opcodes.UNPACK
+export const BYTE_CALL: integer = opcodes.BYTE_CALL
+export const SCAN: integer = opcodes.SCAN
+export const PRESENCE: integer = opcodes.PRESENCE
+export const VIEW: integer = opcodes.VIEW
+export const SCAN_RANGE: integer = opcodes.SCAN_RANGE
+export const BUFFER_CALL: integer = opcodes.BUFFER_CALL
+export const RESULT_CALL: integer = opcodes.RESULT_CALL
+export const ARRAY_PRODUCER: integer = opcodes.ARRAY_PRODUCER
+export const DECODE: integer = opcodes.DECODE
+export const FORWARD_BYTES: integer = opcodes.FORWARD_BYTES
+export const WORD_PRODUCER: integer = opcodes.WORD_PRODUCER
+export const YIELD: integer = opcodes.YIELD
+export const WORD_UPDATE: integer = opcodes.WORD_UPDATE
+export const STRUCT_CALL: integer = opcodes.STRUCT_CALL
+export const WORD_TEST: integer = opcodes.WORD_TEST
+export const SET_TEST: integer = opcodes.SET_TEST
+export const FORWARD_UPDATE: integer = opcodes.FORWARD_UPDATE
+export const FORWARD_WORDS: integer = opcodes.FORWARD_WORDS
+export const CALL_INPUT: integer = opcodes.CALL_INPUT
+export const SCALAR_CALL: integer = opcodes.SCALAR_CALL
+export const RECORD_CALL: integer = opcodes.RECORD_CALL
+export const WORD_PAIR_CALL: integer = opcodes.WORD_PAIR_CALL
+export const OWNED_RECORD_CALL: integer = opcodes.OWNED_RECORD_CALL
+export const OWNED_GET: integer = opcodes.OWNED_GET
+export const OWNED_SET: integer = opcodes.OWNED_SET
+export const MANAGED_CALL: integer = opcodes.MANAGED_CALL
+export const SPAN_PROVIDER: integer = opcodes.SPAN_PROVIDER
+export const POP: integer = opcodes.POP
+export const SPAN_PRODUCER: integer = opcodes.SPAN_PRODUCER
+export const TEXT_PRODUCER: integer = opcodes.TEXT_PRODUCER
+export const SPAN_WRITE: integer = opcodes.SPAN_WRITE
+export const TEXT_RANGE: integer = opcodes.TEXT_RANGE
+export const TEXT_RECORD: integer = opcodes.TEXT_RECORD
+export const TEXT_RECORD_CALL: integer = opcodes.TEXT_RECORD_CALL
+export const SPAN_WORD_PRODUCER: integer = opcodes.SPAN_WORD_PRODUCER
+
 -- Eight bytes per element, keeping the byte count within signed i64.
 export const MAX_LENGTH: integer = 0xfffffffffffffff
-export const RELEASE: integer = 84
-export const PAIR_CALL: integer = 85
-export const UNPACK: integer = 86
-export const BYTE_CALL: integer = 87
-export const SCAN: integer = 88
-export const PRESENCE: integer = 89
-export const VIEW: integer = 90
-export const SCAN_RANGE: integer = 91
--- The output owner is in numbers, the fields owner in x. Neither is SSA.
-export const BUFFER_CALL: integer = 93
--- The preceding empty LIST receives the callee's owned descriptor.
-export const RESULT_CALL: integer = 94
--- The x operand names the source descriptor, not an SSA value.
-export const ARRAY_PRODUCER: integer = 95
--- x is the source offset, y the separately owned destination array.
-export const DECODE: integer = 96
--- Return the callee's complete optional byte result and cursor.
-export const FORWARD_BYTES: integer = 97
--- First input is a word array. The second is another array owner for
--- WORD_PRODUCER or an SSA scalar for WORD_UPDATE.
-export const WORD_PRODUCER: integer = 98
-export const YIELD: integer = 99
-export const WORD_UPDATE: integer = 100
-export const STRUCT_CALL: integer = 101
-export const WORD_TEST: integer = 102
-export const SET_TEST: integer = 103
--- Transfer the caller's output descriptor directly to a fresh producer.
-export const FORWARD_UPDATE: integer = 104
-export const FORWARD_WORDS: integer = 105
--- Stage arguments three and four only after all operands have been evaluated.
-export const CALL_INPUT: integer = 106
-export const SCALAR_CALL: integer = 107
--- Pass the record argument itself or its one-based child reference slot.
-export const RECORD_CALL: integer = 108
-export const WORD_PAIR_CALL: integer = 109
-export const OWNED_RECORD_CALL: integer = 110
-export const OWNED_GET: integer = 111
-export const OWNED_SET: integer = 112
-export const MANAGED_CALL: integer = 113
--- A checked runtime provider consumes the full borrowed span.
-export const SPAN_PROVIDER: integer = 114
-export const POP: integer = 115
--- x is the borrowed byte span owner. y is the optional scalar input.
-export const SPAN_PRODUCER: integer = 116
-export const TEXT_PRODUCER: integer = 117
--- Borrow a read-only byte sequence and a distinct, mutable word descriptor.
-export const SPAN_WRITE: integer = 118
--- A range always borrows the leading string. Both operands are SSA indices.
-export const TEXT_RANGE: integer = 119
-export const TEXT_RECORD: integer = 120
-export const TEXT_RECORD_CALL: integer = 121
--- A borrowed span and a distinct word descriptor produce owned bytes.
-export const SPAN_WORD_PRODUCER: integer = 122
 
-export function spanProducer(kind: integer): boolean
-    return kind == SPAN_PRODUCER
-        or kind == SPAN_WORD_PRODUCER
-        or kind == TEXT_PRODUCER
-        or kind == TEXT_RANGE
-        or kind == TEXT_RECORD_CALL
-end
-
-export function wordProducer(kind: integer): boolean
-    return kind == WORD_PRODUCER or kind == WORD_UPDATE
-end
+export const spanProducer = opcodes.spanProducer
+export const wordProducer = opcodes.wordProducer
 
 export const MAX_VALUES: integer = 32
 export const MAX_FIELDS: integer = 24

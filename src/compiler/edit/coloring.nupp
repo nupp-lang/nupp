@@ -2,6 +2,7 @@
 -- affinity only if no pair in the two groups can be live together.
 import compiler.edit.ir
 import compiler.edit.machine
+import compiler.edit.machinekinds
 import compiler.edit.valuewords
 import compiler.edit.valuepredicates
 import compiler.edit.valueset
@@ -61,7 +62,7 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
             else
                 simultaneous(ins.after)
             end
-            if machine.clobbers(ins.kind) then
+            if machinekinds.clobbers(ins.kind) then
                 across = valueset.union(across, before)
             end
             if ins.x >= 0 then
@@ -110,7 +111,7 @@ export function assign(f: machine.Function, available: integer): (Homes, integer
     end
     for _, block in ipairs(f.blocks) do
         for _, ins in ipairs(block) do
-            if machine.twoAddress(ins.kind) then
+            if machinekinds.twoAddress(ins.kind) then
                 combine(ins.result, ins.x)
             end
         end

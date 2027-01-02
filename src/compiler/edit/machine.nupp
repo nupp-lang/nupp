@@ -6,6 +6,7 @@ import compiler.edit.bitwise
 import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
+import compiler.edit.machinekinds
 import compiler.edit.native
 import compiler.edit.valuepredicates
 import compiler.edit.valuewords
@@ -14,7 +15,6 @@ import compiler.edit.valueset
 export const A: integer = -1
 export const B: integer = -2
 export const RANGE_OFFSET: integer = 128
-export const EMPTY_COLUMNS: integer = 129
 export type Instruction = {
     kind: integer,
     x: integer,
@@ -43,77 +43,6 @@ export type Function = {
     blocks: {{Instruction}}
 }
 
--- Owned record calls use the same staged convention when wide.
--- Their unary form has arity tag zero and no second SSA input.
-export function stagedCall(kind: integer): boolean
-    return kind == flow.SCALAR_CALL or kind == flow.WORD_PAIR_CALL or kind == flow.OWNED_RECORD_CALL
-end
-
-export function scalarCall(kind: integer): boolean
-    return kind == ir.CALL
-        or kind == flow.PAIR_CALL
-        or kind == flow.RESULT_CALL
-        or kind == flow.SCALAR_CALL
-        or kind == flow.RECORD_CALL
-end
-
-export function arrayProducer(kind: integer): boolean
-    return kind == flow.ARRAY_PRODUCER
-        or flow.spanProducer(kind)
-        or kind == flow.WORD_PRODUCER
-        or kind == flow.WORD_UPDATE
-        or kind == flow.MANAGED_CALL
-end
-
-export function resultCall(kind: integer): boolean
-    return kind == flow.RESULT_CALL or arrayProducer(kind)
-end
-
-export function arrayTest(kind: integer): boolean
-    return kind == flow.WORD_TEST or kind == flow.SET_TEST
-end
-
-export function forwardWords(kind: integer): boolean
-    return kind == flow.FORWARD_UPDATE or kind == flow.FORWARD_WORDS
-end
-
-export function ownedField(kind: integer): boolean
-    return kind == flow.OWNED_GET or kind == flow.OWNED_SET
-end
-
-export function arrayCall(kind: integer): boolean
-    return kind == flow.BORROW
-        or kind == flow.OWNED_RECORD_CALL
-        or kind == flow.VIEW
-        or kind == flow.WORD_PAIR_CALL
-        or kind == flow.BYTE_CALL
-        or kind == flow.BUFFER_CALL
-        or kind == flow.SPAN_WRITE
-        or arrayProducer(kind)
-        or arrayTest(kind)
-        or forwardWords(kind)
-        or kind == flow.SCAN
-        or kind == flow.SCAN_RANGE
-        or kind == flow.DECODE
-        or kind == flow.TEXT_RECORD
-        or kind == flow.SPAN_PROVIDER
-        or kind == flow.FORWARD_BYTES
-        or kind == flow.STRUCT_CALL
-end
-
-export function frameRead(kind: integer): boolean
-    return kind == flow.UNPACK or kind == flow.PRESENCE
-end
-
-export function clobbers(kind: integer): boolean
-    return scalarCall(kind) or arrayCall(kind) or kind == flow.PUSH or kind == EMPTY_COLUMNS
-end
-
--- Tie the x64 result to the left operand for both forms of IMUL.
-export function twoAddress(kind: integer): boolean
-    return kind == arithmetic.ADD or kind == arithmetic.SUB or kind == arithmetic.MUL or bitwise.contains(kind)
-end
-
 -- The comparison's only user is the adjacent terminator. Select them
 -- together. Constants are rematerializable and need no home or instruction.
 export function select(g: control.Graph, target: native.Target, facts: control.Facts): Function
@@ -130,13 +59,13 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
             local k = op.kind
             -- A discarded second component needs no load. The call itself
             -- must still run and propagate failure even when both are dead.
-            local omit = (k == flow.LENGTH or frameRead(k)) and not valuepredicates.has(live, op.result)
+            local omit = (k == flow.LENGTH or machinekinds.frameRead(k)) and not valuepredicates.has(live, op.result)
             -- Keep the assertion in the graph for byte narrowing. Its operands
             -- still execute, but a proved comparison needs no failure edge.
             if k == flow.ASSERT and g.safe and g.safe[i] then
                 omit = true
             end
-            if omit and frameRead(k) then
+            if omit and machinekinds.frameRead(k) then
                 -- A payload-free decoder binds the flag and cursor together
                 -- before another call can overwrite either frame word.
                 local call = b.operations[i - (k == flow.PRESENCE and 1 or 2)]
@@ -146,7 +75,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
             end
             if columns and k == flow.PUSH then
                 if b.operations[i - 1].kind == flow.LIST then
-                    k = EMPTY_COLUMNS
+                    k = machinekinds.EMPTY_COLUMNS
                 else
                     omit = true
                 end
@@ -183,7 +112,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     ins.x, ins.y = op.x, op.y
                     ins.name = k == flow.BOUNDS and "uge" or b.names[i]
                     ins.site = flow.site(b, i)
-                elseif ownedField(k) then
+                elseif machinekinds.ownedField(k) then
                     -- The descriptor stays in its owner slot. Only the
                     -- stored value participates in SSA liveness.
                     ins.owner, ins.y, ins.result = op.x, op.y, op.result
@@ -193,7 +122,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     -- different parameter IDs refer to the same record.
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
                     ins.field = b.numbers[i]
-                elseif k == EMPTY_COLUMNS then
+                elseif k == machinekinds.EMPTY_COLUMNS then
                     ins.owner, ins.site = b.numbers[i], flow.site(b, i)
                 elseif k == flow.PUSH or k == flow.ARGARRAY then
                     ins.owner, ins.x = b.numbers[i], op.x
@@ -217,13 +146,13 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     if k ~= flow.LOAD then
                         ins.y = op.y
                     end
-                elseif arrayCall(k) then
+                elseif machinekinds.arrayCall(k) then
                     ins.name, ins.owner, ins.x, ins.y, ins.result = b.names[i], b.numbers[i], op.x, op.y, op.result
                     if k == flow.OWNED_RECORD_CALL or k == flow.WORD_PAIR_CALL then
                         -- Only the second input, when present, is SSA. Keep it tied to
                         -- B just like a staged scalar call.
                         ins.owner, ins.x, ins.arity = op.x, -1, b.numbers[i]
-                    elseif arrayTest(k) or forwardWords(k) then
+                    elseif machinekinds.arrayTest(k) or machinekinds.forwardWords(k) then
                         -- Descriptors have owner slots. Only a scalar second
                         -- argument belongs in the register allocator.
                         ins.owner, ins.x, ins.y = op.x, -1, -1
@@ -232,7 +161,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                         else
                             ins.x = op.y
                         end
-                    elseif k == flow.BUFFER_CALL or arrayProducer(k) then
+                    elseif k == flow.BUFFER_CALL or machinekinds.arrayProducer(k) then
                         -- Keep owner IDs out of SSA liveness. Updates and
                         -- managed constructors take a scalar second input.
                         ins.secondOwner, ins.x, ins.y = op.x, -1, -1
@@ -267,7 +196,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     end
                 elseif k == flow.CALL_INPUT then
                     ins.x, ins.argument = op.x, op.y
-                elseif scalarCall(k) then
+                elseif machinekinds.scalarCall(k) then
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
                     if k == flow.SCALAR_CALL then
                         ins.y, ins.arity = op.y, b.numbers[i]
@@ -280,7 +209,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                             ins.arity = previous.kind == flow.CALL_INPUT and previous.y or 2
                         end
                     end
-                elseif frameRead(k) then
+                elseif machinekinds.frameRead(k) then
                     ins.result = op.result
                 elseif k == flow.SECOND then
                     -- Only x is a use. The following return's payload
@@ -399,7 +328,7 @@ export function listing(f: Function): string
                 s = "bounds " .. x .. ", " .. y .. " @" .. tostring(ins.site)
             elseif ins.kind == flow.ASSERT then
                 s = "assert." .. ins.name .. " " .. x .. ", " .. y .. " @" .. tostring(ins.site)
-            elseif ownedField(ins.kind) then
+            elseif machinekinds.ownedField(ins.kind) then
                 local field = "owned" .. tostring(ins.owner) .. ", #" .. tostring(ins.field)
                 s = ins.kind == flow.OWNED_GET and s .. "getfield " .. field or "setfield " .. field .. ", " .. y
             elseif ins.kind == flow.GETFIELD then
@@ -442,8 +371,8 @@ export function listing(f: Function): string
                     or ins.kind == flow.TEXT_PRODUCER and "call.string "
                     or "call.bytes "
                 s ..= action .. ins.name .. "(" .. input .. size .. ") -> array" .. tostring(ins.owner)
-            elseif resultCall(ins.kind) then
-                local input = arrayProducer(ins.kind) and "array" .. tostring(ins.secondOwner) or x
+            elseif machinekinds.resultCall(ins.kind) then
+                local input = machinekinds.arrayProducer(ins.kind) and "array" .. tostring(ins.secondOwner) or x
                 if ins.kind == flow.WORD_PRODUCER then
                     input ..= ", array" .. tostring(ins.thirdOwner)
                 elseif ins.kind == flow.WORD_UPDATE then
@@ -452,10 +381,10 @@ export function listing(f: Function): string
                     input ..= ", " .. y
                 end
                 s ..= "call.array " .. ins.name .. "(" .. input .. ") -> array" .. tostring(ins.owner)
-            elseif arrayTest(ins.kind) or forwardWords(ins.kind) then
+            elseif machinekinds.arrayTest(ins.kind) or machinekinds.forwardWords(ins.kind) then
                 local other = ins.secondOwner and "array" .. tostring(ins.secondOwner) or x
                 s = (
-                    forwardWords(ins.kind) and "return.array " or s .. "test "
+                    machinekinds.forwardWords(ins.kind) and "return.array " or s .. "test "
                 ) .. ins.name .. "(array" .. tostring(ins.owner) .. ", " .. other .. ")"
             elseif ins.kind == flow.BUFFER_CALL then
                 s ..= "call.buffers " .. ins.name .. "(array" .. tostring(
@@ -468,7 +397,7 @@ export function listing(f: Function): string
             elseif ins.kind == flow.OWNED_RECORD_CALL then
                 local extra = ins.y >= 0 and ", " .. y or ""
                 s ..= "call.record " .. ins.name .. "(owned" .. tostring(ins.owner) .. extra .. ")"
-            elseif arrayCall(ins.kind) then
+            elseif machinekinds.arrayCall(ins.kind) then
                 local action = ins.kind == flow.BORROW and "borrow "
                     or ins.kind == flow.VIEW and "view "
                     or "call.bytes "
@@ -483,7 +412,7 @@ export function listing(f: Function): string
                     or ins.kind == flow.INIT and "init"
                     or ins.kind == flow.ARGARRAY and "array.arg"
                     or ins.kind == flow.PUSH and "push"
-                    or ins.kind == EMPTY_COLUMNS and "allocate.columns"
+                    or ins.kind == machinekinds.EMPTY_COLUMNS and "allocate.columns"
                     or "store"
                 s = (ins.result >= 0 and s or "") .. name .. " array" .. tostring(ins.owner)
                 if ins.x >= 0 then
@@ -501,9 +430,9 @@ export function listing(f: Function): string
                 s ..= "call.scalar " .. ins.name .. "/" .. tostring(ins.arity) .. "(" .. x .. ", " .. y .. ")"
             elseif ins.kind == flow.RECORD_CALL then
                 s ..= "call.record " .. ins.name .. "(" .. x .. ", #" .. tostring(ins.field) .. ")"
-            elseif scalarCall(ins.kind) then
+            elseif machinekinds.scalarCall(ins.kind) then
                 s ..= (ins.kind == flow.PAIR_CALL and "call.pair " or "call ") .. ins.name .. "(" .. x .. ")"
-            elseif frameRead(ins.kind) then
+            elseif machinekinds.frameRead(ins.kind) then
                 s ..= ins.kind == flow.UNPACK and "unpack" or "presence"
             elseif ins.kind == flow.SECOND then
                 s = "second " .. x

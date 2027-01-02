@@ -1,0 +1,75 @@
+-- Classify the operations that the native machine plan emits.
+import compiler.edit.bitwise
+import compiler.edit.opcodes
+
+export const EMPTY_COLUMNS: integer = 129
+
+-- Owned record calls use the same staged convention when wide.
+-- Their unary form has arity tag zero and no second SSA input.
+export function stagedCall(kind: integer): boolean
+    return kind == opcodes.SCALAR_CALL or kind == opcodes.WORD_PAIR_CALL or kind == opcodes.OWNED_RECORD_CALL
+end
+
+export function scalarCall(kind: integer): boolean
+    return kind == opcodes.CALL
+        or kind == opcodes.PAIR_CALL
+        or kind == opcodes.RESULT_CALL
+        or kind == opcodes.SCALAR_CALL
+        or kind == opcodes.RECORD_CALL
+end
+
+export function arrayProducer(kind: integer): boolean
+    return kind == opcodes.ARRAY_PRODUCER
+        or opcodes.spanProducer(kind)
+        or opcodes.wordProducer(kind)
+        or kind == opcodes.MANAGED_CALL
+end
+
+export function resultCall(kind: integer): boolean
+    return kind == opcodes.RESULT_CALL or arrayProducer(kind)
+end
+
+export function arrayTest(kind: integer): boolean
+    return kind == opcodes.WORD_TEST or kind == opcodes.SET_TEST
+end
+
+export function forwardWords(kind: integer): boolean
+    return kind == opcodes.FORWARD_UPDATE or kind == opcodes.FORWARD_WORDS
+end
+
+export function ownedField(kind: integer): boolean
+    return kind == opcodes.OWNED_GET or kind == opcodes.OWNED_SET
+end
+
+export function arrayCall(kind: integer): boolean
+    return kind == opcodes.BORROW
+        or kind == opcodes.OWNED_RECORD_CALL
+        or kind == opcodes.VIEW
+        or kind == opcodes.WORD_PAIR_CALL
+        or kind == opcodes.BYTE_CALL
+        or kind == opcodes.BUFFER_CALL
+        or kind == opcodes.SPAN_WRITE
+        or arrayProducer(kind)
+        or arrayTest(kind)
+        or forwardWords(kind)
+        or kind == opcodes.SCAN
+        or kind == opcodes.SCAN_RANGE
+        or kind == opcodes.DECODE
+        or kind == opcodes.TEXT_RECORD
+        or kind == opcodes.SPAN_PROVIDER
+        or kind == opcodes.FORWARD_BYTES
+        or kind == opcodes.STRUCT_CALL
+end
+
+export function frameRead(kind: integer): boolean
+    return kind == opcodes.UNPACK or kind == opcodes.PRESENCE
+end
+
+export function clobbers(kind: integer): boolean
+    return scalarCall(kind) or arrayCall(kind) or kind == opcodes.PUSH or kind == EMPTY_COLUMNS
+end
+
+-- Tie the x64 result to the left operand for both forms of IMUL.
+export function twoAddress(kind: integer): boolean
+    return kind == opcodes.ADD or kind == opcodes.SUB or kind == opcodes.MUL or bitwise.contains(kind)
+end

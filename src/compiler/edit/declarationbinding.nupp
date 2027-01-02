@@ -682,7 +682,13 @@ export function bind(
     for i, statement in ipairs(body) do
         local s: tokens.Statement = table.clone(statement)
         d.body[i] = s
-        if s.op == "call" then
+        if s.op == "predicateCall" then
+            s.left = call(s.left)
+            s.arguments = {}
+            for j, arg in ipairs(statement.arguments) do
+                s.arguments[j] = (arg.text == "true" or arg.text == "false") and arg or resolve(arg)
+            end
+        elseif s.op == "call" then
             s.left = call(s.left)
         elseif s.op == "forwardBytes" or s.op == "forwardWords" then
             s.left, s.right = call(s.left), resolve(s.right)
