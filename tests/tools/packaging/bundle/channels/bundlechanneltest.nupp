@@ -594,7 +594,7 @@ do
             local raw: any = @unsafe own.release(custom)
             began:send(true)
             local okay, problem = pcall(sender.send, sender, raw)
-            rejected = not okay and tostring(problem):find("allocator-backed storage", 1, true) ~= nil and raw.closed
+            rejected = not okay and tostring(problem):find("allocator-backed storage", 1, true) ~= nil and raw._closed
         end)
         assert(started:receive() == "value")
         child:cancel()
