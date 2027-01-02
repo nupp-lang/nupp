@@ -1,6 +1,5 @@
 import game
-
-local pools = require("pool")
+import pool
 
 -- Two rocks a shot reaches in the same frame.
 local play = game.start()
@@ -11,14 +10,14 @@ play:collide()
 assert(play.score == 1, "a shot is spent on one rock")
 assert(play.pool:count() == 1)
 
-local function whole(pool: pools.Pool): nil
+local function whole(slots: pool.Pool): nil
     local seen: {[integer]: boolean} = {}
-    for _, slot in ipairs(pool.free) do
+    for _, slot in ipairs(slots.free) do
         assert(not seen[slot], "slot " .. tostring(slot) .. " is free twice")
-        assert(not pool.things[slot].alive, "slot " .. tostring(slot) .. " is free and in use")
+        assert(not slots.things[slot].alive, "slot " .. tostring(slot) .. " is free and in use")
         seen[slot] = true
     end
-    assert(#pool.free + pool:count() == #pool.things, "every slot is free or in use")
+    assert(#slots.free + slots:count() == #slots.things, "every slot is free or in use")
 end
 
 local long = game.start()

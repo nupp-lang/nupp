@@ -177,6 +177,9 @@ export function select(g: graphinputs.Graph, target: native.Target, facts: contr
                         elseif k == flow.WORD_UPDATE or k == flow.MANAGED_CALL then
                             ins.x = op.y
                         end
+                    elseif k == flow.SLICE_WRITE then
+                        ins.secondOwner, ins.owner = ins.owner, 1
+                        ins.x, ins.y, ins.site = op.y, 1, flow.site(b, i)
                     elseif k == flow.SPAN_WRITE then
                         ins.secondOwner, ins.y = op.y, -1
                     elseif k == flow.DECODE then
@@ -255,7 +258,7 @@ export function select(g: graphinputs.Graph, target: native.Target, facts: contr
                     live = valueset.add(live, ins.y)
                 end
                 reverse[#reverse + 1] = ins
-                if k == flow.SCAN_RANGE or k == flow.TEXT_RANGE then
+                if k == flow.SCAN_RANGE or k == flow.TEXT_RANGE or k == flow.SLICE_WRITE then
                     -- Stage the first scalar in x3/rcx, outside the allocator.
                     -- The call then consumes the second scalar and span length.
                     reverse[
@@ -324,6 +327,7 @@ export function listing(f: Function): string
                     or ins.kind == bitwise.FEQ and "feq"
                     or ins.kind == bitwise.ITOF and "itof"
                     or ins.kind == bitwise.FTOI and "ftoi"
+                    or ins.kind == bitwise.FSQRT and "fsqrt"
                     or bitwise.raw(ins.kind) and ins.name
                     or "shr"
                 s ..= operation .. " " .. x .. ", " .. y
@@ -340,6 +344,10 @@ export function listing(f: Function): string
                 s = "setfield " .. x .. ", #" .. tostring(ins.field) .. ", " .. y
             elseif ins.kind == RANGE_OFFSET then
                 s = "range.offset " .. x
+            elseif ins.kind == flow.SLICE_WRITE then
+                s ..= "call.slice.writer " .. ins.name .. "(span1, " .. x .. ", array" .. tostring(
+                    ins.secondOwner
+                ) .. ") @" .. tostring(ins.site)
             elseif ins.kind == flow.SPAN_WRITE then
                 s ..= "call.writer " .. ins.name .. "(span" .. tostring(
                     ins.owner
@@ -403,6 +411,7 @@ export function listing(f: Function): string
             elseif machinekinds.arrayCall(ins.kind) then
                 local action = ins.kind == flow.BORROW and "borrow "
                     or ins.kind == flow.VIEW and "view "
+                    or ins.kind == flow.WORD_VALUE and "call.words "
                     or "call.bytes "
                 local extra = ins.x >= 0 and ", " .. x or ""
                 s ..= action .. ins.name .. "(array" .. tostring(ins.owner) .. extra .. ")"

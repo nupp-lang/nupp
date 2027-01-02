@@ -192,7 +192,8 @@ end
 
 local function lanewise(name: string, x: number, y: number, z: number): number
     if name == "abs" then
-        return x < 0 and -x or x
+        -- Adding zero clears the sign of a negative zero.
+        return (x < 0 and -x or x) + 0.0
     elseif name == "floor" then
         return math.floor(x) + 0.0
     elseif name == "ceil" then
@@ -208,7 +209,7 @@ local function lanewise(name: string, x: number, y: number, z: number): number
     elseif name == "clamp" then
         return minimum(maximum(x, y), z)
     elseif name == "inversesqrt" then
-        return math.f32.narrow(1.0 / math.sqrt(x))
+        return math.f32.narrow(1.0 / math.f32.narrow(math.sqrt(x)))
     elseif name == "sin" then
         return math.f32.narrow(math.sin(x))
     elseif name == "cos" then
@@ -219,6 +220,8 @@ local function lanewise(name: string, x: number, y: number, z: number): number
         return math.f32.narrow(math.exp(x))
     elseif name == "log" then
         return math.f32.narrow(math.log(x))
+    elseif name == "atan" then
+        return math.f32.narrow(math.atan(x))
     elseif name == "atan2" then
         return math.f32.narrow(math.atan(x, y))
     elseif name == "pow" then

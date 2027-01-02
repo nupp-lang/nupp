@@ -817,11 +817,24 @@ if another operation in the caller can already fail.
 ### Borrow and failure contracts
 
 The supported helper takes one `Span<T>`, reads its length synchronously
-and returns an `i64`. Only `i64` elements are supported. It cannot read
-an element, resize the array, store the view, forward it or suspend.
-Both the source checker and the IR verifier enforce that restriction.
-A borrow passes the address of the length word shared by inline arrays
-and descriptors. A general span requires a data pointer as well.
+and returns an `i64`. A template can use the length without inspecting
+an element, resizing the array, storing the view, forwarding it or
+suspending. The source checker enforces those restrictions before
+specialization.
+
+The binder infers `i64` from an `Array<i64>` and `u8` from an
+`Array<u8>` or a leading `Span<u8>`. An explicit argument must match.
+For example, `size::<u8>(data)` and `size(data)` on the same byte
+array share one instance. Demand from cached and edited modules uses
+the same qualified name and element type. The resolver emits requested
+instances in declaration order, with `i64` before `u8` within a template.
+Removing the last caller of one type drops just that instance.
+
+The two representations need distinct call instructions. A word borrow
+passes the address of the length word shared by inline arrays and
+descriptors. A byte view passes the data pointer and length. The
+[span binding tests](../../../../tests/compiler/ir/spanbinding.nupp)
+exercise both representations and remove and restore demand on edit.
 
 The call clobbers volatile registers. The caller reloads its frame
 pointer and checks the returned status. The length facts used for bounds
@@ -2456,15 +2469,17 @@ the result. A scalar call with the same number of arguments has a
 different signature. The verifier checks the nominal type, the argument
 count and every staged operand.
 
-For a record containing only word arrays, a field borrow can remain
-live across a synchronous call. The verifier forbids assignments to a
+An array field borrow can remain live across a synchronous call when
+the record contains only array descriptors, integers and flags. The
+verifier requires disjoint field masks and identical layouts for
+arguments that can alias. A scalar or flag store cannot overwrite a
 descriptor slot. The descriptor can therefore stay at the same address
 while the callee changes its length or reallocates its buffer. A call
 drops prior length facts. Both the caller and the callee read the
 current buffer through the descriptor. The [signed probe](../../../../bench/first-edit/recordprocedures.nupp)
 checks that truncating to zero traps at the original subscript and
-that retaining one element returns its value. Mixed layouts and maps
-keep the conservative borrow restriction.
+that retaining one element returns its value. Records with maps or
+child records keep the conservative borrow restriction.
 
 Discarding [`pop()`](../../../../tests/compiler/ir/arraypop.nupp)
 from a word array subtracts one from a nonzero length. An empty array
@@ -2996,12 +3011,24 @@ ranges for diagnostics. There is no literal data on this path.
 The parser accepts only successful scans.
 
 The scanner reuses the parser's lexer, escape decoder and UTF-8
-validator. One scratch buffer holds the bytes of the current name
-or decoded literal. A synchronous helper can borrow that local
-buffer as a read-only span while writing to a separate word array.
-The encoder takes an inline array's address or loads a growing
-array's current data pointer. The call can change the destination's
-length. The bounds pass retains length facts for the input.
+validator. Only decoded literals need a scratch buffer. For a name,
+the scanner passes `text:slice(first, stop - 1)` directly to the name
+dictionary. The helper borrows the snapshot for one synchronous call.
+Only the first occurrence of a name needs a copy in the dictionary.
+
+The slice has zero-based, inclusive endpoints. For a span of length
+`n`, the native call checks `0 <= first <= last + 1 <= n` before
+advancing the pointer. The encoder adds one to the last index in a
+machine word, then uses two unsigned comparisons. The last index
+`-1` produces zero. Adding one to the largest signed index produces
+an unsigned value above any valid length. A reversed range is empty
+only when `first == last + 1`, including at either end of the span.
+
+A bad range fails at `slice` before the helper can change its output.
+A successful call preserves length facts for the source and forgets
+them for the separate word array. The verifier checks both indices,
+the source position and the destination. The location checker also
+checks the first index staged in x3 or rcx against the original IR.
 
 The name table compares all the bytes of a key before reusing its ID.
 For invalid literal bytes, the scanner maps the first bad
@@ -3011,6 +3038,20 @@ checks each kind, boundary, name ID, decoded value and diagnostic
 position. The [signed driver](../../../../bench/first-edit/sourcetokens.nupp)
 reads the lexer module from disk, counts its tokens, checks literal
 sharing and verifies releases on ARM64 and x64.
+
+On the MBP, replacing the copy loop reduced the scanner from 1,132
+to 1,076 bytes on ARM64 and from 1,478 to 1,378 on x64. The 30
+functions reachable from the file reader fell from 12,588 to 12,532
+bytes and from 13,920 to 13,820. The lexer source has 746 tokens
+and no quoted strings. The signed reader released three allocations
+instead of four on this input.
+
+Six alternating batches of 150 file reads and scans took a median
+12.93 ms before and 12.71 ms after on ARM64, 21.41 and 20.80 ms
+under Rosetta. Each batch includes one launch. Across four fresh
+stores per version, median resolution and compilation time rose from
+357 to 380 ms on ARM64 and fell from 397 to 376 ms on x64. These
+small samples establish the size reduction. Timing varied across runs.
 
 `source.parseScanned` builds the same cursor as a fresh parse.
 It reads each distinct literal once, recovers names from the snapshot
@@ -3043,6 +3084,30 @@ and 22.38 and 21.06 ms for `infix.nupp` (134 uses, 67 references).
 Each run measured eleven batches of twelve arena imports, excluding
 scanning. The declaration parser and development driver still run
 on the seed.
+
+### Importing packed tokens
+
+The [column builder](../../../../src/compiler/edit/scanindex.nupp)
+reads the scanner's packed words once. It checks the row count against
+the available words before computing the trailer offset. It checks
+ordered byte ranges, consecutive IDs for new names and references into
+the literal trailer. Writing EOF after the loop produced smaller code
+than sharing the writes with ordinary rows. The loader occupied 1,328
+instead of 1,344 bytes on ARM64 and 1,671 instead of 1,759 on x64.
+
+Only the first occurrence of a name and each quoted token enter a list
+of rows that need text. The seed interns those names in order and
+decodes each distinct literal once. The
+[import tests](../../../../tests/compiler/ir/scanindexcases.nupp)
+compare all four columns with lazy lookahead, check the list and
+verify the failure site for malformed rows before and after bounds
+elimination.
+
+On the M5 Pro, 37 of 746 rows in `lexeme.nupp` needed text. Median
+import time on the seed fell from 4.59 to 2.31 ms. For `scanindex.nupp`
+46 of 421 rows needed text and the median fell from 2.90 to 1.50 ms.
+Each comparison alternated eight pairs of three imports of the same
+scan. These times exclude scanning and parsing.
 
 ### Reading one token at a time
 
@@ -3174,17 +3239,17 @@ seven alternating 300-call batches measured 13.40 μs for a borrowed
 16 KiB page and 17.72 μs for a copied substring using the same provider.
 
 The replacement recognizes the page helper's digest of a checked
-inclusive span slice. Its entry converts the bounds to the range
-adapter's half-open interval. It rejects a decrement overflow before
-advancing the pointer. The range adapter fits in the existing digest
-slot's trailing padding, so the shared stubs and transfer offsets
-retain their widths. Images that only hash whole spans retain their
-original digest stub bytes. The
+zero-based inclusive span slice. Its entry adds one to the last
+index to form the range adapter's exclusive end. The adapter rejects
+a wrapped end before advancing the pointer. The range adapter fits
+in the digest slot's trailing padding, so the shared stubs and
+transfer offsets retain their widths. Images that only hash whole
+spans retain their original digest stub bytes. The
 [signed signing probes](../../../../bench/first-edit/adhoclayout.nupp)
 check the gate's result and all 32 digest bytes on both targets,
 including empty ranges and invalid signed offsets. The gate emits
-332 bytes on ARM64 and 337 on x64. The range entry emits 12 and
-21 bytes, respectively, excluding the existing shared adapter.
+332 bytes on ARM64 and 337 on x64. The range entry emits 8 and
+9 bytes, respectively, excluding the existing shared adapter.
 
 Image assembly, orchestration and publication still run on the seed.
 

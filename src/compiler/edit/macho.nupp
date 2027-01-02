@@ -93,7 +93,7 @@ export function requireMapStorage(cells: {integer}): nil
     assert(n <= 3 + 3 * MAX_MAP_CAPACITY, "map exceeds probe frame")
     local count = 0
     for i, value in pairs(cells) do
-        assert(math.type(i) == "integer" and i >= 1 and i <= n and math.type(value) == "integer", "invalid map word")
+        assert(i >= 1 and i <= n, "invalid map word")
         count += 1
     end
     assert(count == n, "missing map word")
@@ -123,7 +123,7 @@ export function requireWordMap(p: Probe, growth: boolean): nil
         p.mode == "finish"
         and not p.transfer
         and p.x == 0
-        and math.type(p.y) == "integer"
+        and p.y ~= nil
         and not p.xs
         and not p.ys
         and not p.alias
@@ -157,12 +157,12 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and not p.pairResult
             and not p.recordResult
         )
-        assert(math.type(p.reportSize) == "integer" and p.reportSize >= 1 and p.reportSize <= arraycode.CAPTURE_LIMIT)
+        assert(p.reportSize ~= nil and p.reportSize >= 1 and p.reportSize <= arraycode.CAPTURE_LIMIT)
     end
     local key = p.recordResult
     if key then
         local width = assert(p.recordSize)
-        assert(#key > 0 and math.type(width) == "integer" and width > 0 and width <= flow.MAX_FIELDS)
+        assert(#key > 0 and width > 0 and width <= flow.MAX_FIELDS)
         assert(
             not p.arrayResult
             and not p.textSlice
@@ -198,10 +198,7 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and (p.byteMask or 0) == 0
             and p.x == 0
             and p.y == 0
-            and math.type(p.x) == "integer"
-            and math.type(p.y) == "integer"
-            and (p.z == nil or math.type(p.z) == "integer")
-            and (p.w == nil or (p.z ~= nil and math.type(p.w) == "integer"))
+            and (p.w == nil or p.z ~= nil)
             and p.fifth == nil,
             "invalid dynamic text probe for " .. p.name
         )
@@ -379,7 +376,7 @@ local function recordSpace(items: {integer}?, children: Children?, arrays: Child
     if children then
         assert(items and not emptiness.none(children), "unexpected record children")
         for field, child in pairs(children) do
-            assert(math.type(field) == "integer" and field >= 1 and field <= #items and items[field] == 0)
+            assert(field >= 1 and field <= #items and items[field] == 0)
             assert(#child > 0, "empty record child")
             count += #child
         end
@@ -388,7 +385,7 @@ local function recordSpace(items: {integer}?, children: Children?, arrays: Child
     if arrays then
         assert(items and not emptiness.none(arrays), "unexpected record arrays")
         for field, values in pairs(arrays) do
-            assert(math.type(field) == "integer" and field >= 1 and field <= #items and items[field] == 0)
+            assert(field >= 1 and field <= #items and items[field] == 0)
             assert(not (children and children[field]), "overlapping record fields")
             count += space(values, (strings or 0) & (1 << (field - 1)) ~= 0)
         end

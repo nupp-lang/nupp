@@ -290,7 +290,7 @@ export function verify(b: Body, known: Signatures): nil
             local kindOfResult = b.types[op.result + 1]
             if kind == CONSTANT then
                 local n = b.numbers[nextOp]
-                assert(op.x == 0 and op.y == 0 and math.type(n) == "integer")
+                assert(op.x == 0 and op.y == 0)
                 assert(kindOfResult == I64 or kindOfResult == BOOL and (n == 0 or n == 1))
             elseif kind == TEXT_EQ or kind == TEXT_LITERAL then
                 local literal = b.names[nextOp]

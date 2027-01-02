@@ -37,7 +37,7 @@ export function sign(data: string, changes: {Range}): string?
     local hashes: {string} = {}
     for _, page in ipairs(pages) do
         local start = page * pageSize
-        local hash = adhocdigest.page(code, start + 1, math.min(start + pageSize, limit))
+        local hash = adhocdigest.page(code, start, math.min(start + pageSize, limit) - 1)
         local at = limit + signaturecommand.FIRST_HASH + page * 32
         changes[#changes + 1] = {at = at, data = hash}
         slots[#slots + 1] = at - limit

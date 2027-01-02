@@ -47,6 +47,9 @@ export const FTOI: integer = 34
 -- offset x, and its result is y.
 export const FGET: integer = 35
 export const FSET: integer = 36
+-- The bits of the f32 square root of the f32 whose bits are x, rounded
+-- once. A negative value gives a NaN. It cannot fail.
+export const FSQRT: integer = 37
 
 export const operators: {[string]: integer} = {
     ["&"] = BAND,
@@ -76,11 +79,12 @@ export const operators: {[string]: integer} = {
     ["poke8"] = POKE8,
     ["i64"] = FTOI,
     ["frame@"] = FGET,
-    ["frame="] = FSET
+    ["frame="] = FSET,
+    ["sqrt"] = FSQRT
 }
 
 export function contains(kind: integer): boolean
-    return kind >= BAND and kind <= FSET
+    return kind >= BAND and kind <= FSQRT
 end
 
 export function raw(kind: integer): boolean
@@ -92,7 +96,7 @@ export function shifts(kind: integer): boolean
 end
 
 export function floats(kind: integer): boolean
-    return kind >= FADD and kind <= ITOF or kind == FTOI
+    return kind >= FADD and kind <= ITOF or kind == FTOI or kind == FSQRT
 end
 
 export function divides(kind: integer): boolean

@@ -103,7 +103,7 @@ export function owned(g: Graph, b: rows.Body, maps: {[integer]: boolean}): {[int
     end
     local widths, sizes = assert(g.ownedWidths), assert(g.recordSizes)
     for owner, width in pairs(widths) do
-        assert(keys[owner] and math.type(width) == "integer" and width >= 1 and width <= flow.MAX_FIELDS)
+        assert(keys[owner] and width >= 1 and width <= flow.MAX_FIELDS)
     end
     local managed = g.ownedManaged or {}
     for owner, layout in pairs(managed) do
@@ -118,8 +118,8 @@ export function owned(g: Graph, b: rows.Body, maps: {[integer]: boolean}): {[int
     local used: {[integer]: integer} = {}
     for owner, view in pairs(views) do
         local parent, slot = view.parent, view.slot
-        assert(math.type(owner) == "integer" and math.type(parent) == "integer" and parent < owner)
-        assert(math.type(slot) == "integer" and slot >= 1 and slot <= assert(widths[parent]))
+        assert(parent < owner)
+        assert(slot >= 1 and slot <= assert(widths[parent]))
         local layout = assert(managed[parent])
         local bit = 1 << (slot - 1)
         assert(layout.arrays & bit ~= 0 and layout.maps & bit == 0 and ((used[parent] or 0) & bit) == 0)
@@ -156,7 +156,7 @@ export function owned(g: Graph, b: rows.Body, maps: {[integer]: boolean}): {[int
         end
     end
     for owner, key in pairs(keys) do
-        assert(math.type(owner) == "integer" and arrays[owner] == 0 and key ~= "" and producers[owner])
+        assert(arrays[owner] == 0 and key ~= "" and producers[owner])
         assert(not maps[owner] and owner ~= g.resultOwner and not (g.arrayParams and g.arrayParams[owner]))
     end
 
@@ -173,14 +173,14 @@ export function ownedField(g: Graph, b: rows.Body, at: integer, allocated: integ
         assert(offset + 1 ~= layout.child and (layout.flags | layout.arrays) & (1 << offset) == 0)
     end
     assert(owner <= allocated and key == b.names[at], "wrong owned record layout")
-    assert(math.type(offset) == "integer" and offset >= 0 and offset < width, "invalid owned field offset")
+    assert(offset >= 0 and offset < width, "invalid owned field offset")
 end
 
 -- A flat constructor evaluates its fields before allocating the payload.
 -- A single straight-line suffix initializes all words in layout order.
 local function recordResult(g: Graph, b: rows.Body): nil
     local key, width = assert(g.recordResult), assert(g.recordSize)
-    assert(#key > 0 and math.type(width) == "integer" and width >= 1 and width <= flow.MAX_FIELDS)
+    assert(#key > 0 and width >= 1 and width <= flow.MAX_FIELDS)
     assert(#b.blocks == 1)
     local managed = g.managedResult
     local total = width
@@ -327,7 +327,7 @@ end
 -- the upper bits means the original record, otherwise follow one
 -- nonoptional reference at the indicated one-based field index.
 export function checkField(g: Graph, arg: integer, path: integer, flag: boolean?): nil
-    assert(math.type(path) == "integer" and path >= 0)
+    assert(path >= 0)
     local width = assert(assert(g.recordWidths)[arg])
     local mask = assert(assert(g.recordScalars)[arg])
     local flags = g.recordFlags and g.recordFlags[arg] or 0
@@ -340,14 +340,17 @@ export function checkField(g: Graph, arg: integer, path: integer, flag: boolean?
     assert(offset < width and (flag and flags or mask) & (1 << offset) ~= 0, "wrong record field type")
 end
 
--- Every slot of an array-only record is a stable descriptor reference.
--- SETFIELD cannot replace one. Growth can change the buffer and length,
--- so callers reload both through the descriptor after each call.
+-- A scalar or flag store cannot replace an array descriptor. Field
+-- masks are disjoint, including for two aliases of the same record.
+-- A call may still change the buffer and length through the descriptor.
 export function stableDescriptors(g: Graph, arg: integer): boolean
     local width = assert(assert(g.recordWidths)[arg])
     local arrays = g.recordArrays and g.recordArrays[arg] or 0
     local maps = g.recordMaps and g.recordMaps[arg] or 0
-    return maps == 0 and arrays == (1 << width) - 1
+    local scalars = assert(assert(g.recordScalars)[arg])
+    local flags = g.recordFlags and g.recordFlags[arg] or 0
+
+    return arrays ~= 0 and maps == 0 and (arrays | scalars | flags) == (1 << width) - 1
 end
 
 -- A layout key includes its declaration identity. Equal field shapes
@@ -400,50 +403,47 @@ local function records(g: Graph, arity: integer, suspended: boolean): nil
     local maps = g.recordMaps or {}
     local strings = g.recordStrings or {}
     for arg, bits in pairs(strings) do
-        assert(math.type(bits) == "integer" and bits > 0 and bits & assert(arrays[arg]) == bits)
+        assert(bits > 0 and bits & assert(arrays[arg]) == bits)
         assert(bits & (maps[arg] or 0) == 0, "overlapping string and map fields")
     end
     for arg, bits in pairs(maps) do
-        assert(math.type(bits) == "integer" and bits > 0 and bits & assert(arrays[arg]) == bits, "invalid map fields")
+        assert(bits > 0 and bits & assert(arrays[arg]) == bits, "invalid map fields")
     end
     if keys[1] and keys[1] == keys[2] then
+        assert(widths[1] == widths[2] and scalars[1] == scalars[2] and flags[1] == flags[2])
+        assert(arrays[1] == arrays[2], "inconsistent array fields on aliasable records")
         assert(strings[1] == strings[2], "inconsistent string fields on aliasable records")
         assert(maps[1] == maps[2], "inconsistent map fields on aliasable records")
     end
     for arg, bits in pairs(arrays) do
-        assert(
-            math.type(bits) == "integer"
-            and bits > 0
-            and bits >> assert(widths[arg]) == 0
-            and bits & (assert(scalars[arg]) | (flags[arg] or 0)) == 0
-        )
+        assert(bits > 0 and bits >> assert(widths[arg]) == 0 and bits & (assert(scalars[arg]) | (flags[arg] or 0)) == 0)
     end
     for arg, bits in pairs(flags) do
-        assert(math.type(bits) == "integer" and bits > 0 and bits >> assert(widths[arg]) == 0)
+        assert(bits > 0 and bits >> assert(widths[arg]) == 0)
         assert(bits & assert(scalars[arg]) == 0)
     end
     for arg, mask in pairs(scalars) do
-        assert(math.type(mask) == "integer" and mask >= 0 and mask >> assert(widths[arg]) == 0)
+        assert(mask >= 0 and mask >> assert(widths[arg]) == 0)
     end
     for arg, links in pairs(g.recordLinks or {}) do
         local width = assert(widths[arg])
         for index, child in pairs(links) do
-            assert(math.type(index) == "integer" and index >= 1 and index <= width)
+            assert(index >= 1 and index <= width)
             assert(
                 (assert(scalars[arg]) | (flags[arg] or 0) | (arrays[arg] or 0)) & (1 << (index - 1)) == 0,
                 "overlapping record fields"
             )
-            assert(math.type(child.width) == "integer" and child.width > 0 and child.width <= flow.MAX_FIELDS)
+            assert(child.width ~= nil and child.width > 0 and child.width <= flow.MAX_FIELDS)
             local bits = child.flags or 0
-            assert(math.type(bits) == "integer" and bits >= 0 and bits >> child.width == 0)
-            assert(math.type(child.scalars) == "integer" and child.scalars >= 0 and child.scalars >> child.width == 0)
+            assert(bits >= 0 and bits >> child.width == 0)
+            assert(child.scalars ~= nil and child.scalars >= 0 and child.scalars >> child.width == 0)
             assert(child.scalars & bits == 0 and (child.scalars | bits) ~= 0)
         end
     end
     for arg, width in pairs(widths) do
         assert(scalars[arg] ~= nil and boolMask & (1 << (arg - 1)) == 0, "missing or conflicting record field types")
-        assert(math.type(arg) == "integer" and arg >= 1 and arg <= arity and arg <= 2)
-        assert(math.type(width) == "integer" and width > 0 and width <= flow.MAX_FIELDS and keys[arg])
+        assert(arg >= 1 and arg <= arity and arg <= 2)
+        assert(width > 0 and width <= flow.MAX_FIELDS and keys[arg])
         assert(not suspended and not g.byteSpan and not g.span)
     end
 end
@@ -512,7 +512,7 @@ export function verify(
     for owner, field in pairs(arrayFields) do
         local arg = assert(paramsByOwner[owner])
         local width = assert(assert(g.recordWidths)[arg])
-        assert(math.type(field) == "integer" and field >= 1 and field <= width)
+        assert(field >= 1 and field <= width)
         local bit = 1 << (field - 1)
         local text = (g.recordStrings and g.recordStrings[arg] or 0) & bit ~= 0
         assert(((g.byteArrays or {})[owner] == true) == text)
@@ -527,8 +527,8 @@ export function verify(
         fieldMasks[arg] = prior | bit
     end
     for owner, arg in pairs(paramsByOwner) do
-        assert(math.type(owner) == "integer" and owner >= 1 and owner <= #arrays and arrays[owner] == 0)
-        assert(math.type(arg) == "integer" and arg >= 1 and arg <= arity)
+        assert(owner >= 1 and owner <= #arrays and arrays[owner] == 0)
+        assert(arg >= 1 and arg <= arity)
         if not arrayFields[owner] then
             assert(not borrowed[arg - 1] and not g.recordWidths)
             assert(not g.byteSpan or owner == 1 or (mixed and owner == 2 and arg == 3))
@@ -567,8 +567,8 @@ export function verify(
     assert(#arrays <= flow.MAX_FIELDS and (#arrays == 0 or not suspended))
 
     for result, owner in pairs(g.mapCalls or {}) do
-        assert(math.type(result) == "integer" and result >= 0 and result < values)
-        assert(math.type(owner) == "integer" and owner >= 1 and owner <= #arrays and arrays[owner] == 0)
+        assert(result >= 0 and result < values)
+        assert(owner >= 1 and owner <= #arrays and arrays[owner] == 0)
         assert(not paramsByOwner[owner] or mapOwners[owner], "expected a borrowed map")
         mapOwners[owner] = true
     end

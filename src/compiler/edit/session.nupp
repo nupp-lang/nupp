@@ -1,6 +1,7 @@
 -- The caller key tracks signatures, frame requirements, logical failure distances
 -- and any constructor contract used to initialize local storage.
 import compiler.edit.kernelentries
+import compiler.gpu.lane
 import compiler.edit.transfers
 import compiler.edit.localrecords
 import compiler.edit.batchselect
@@ -74,7 +75,7 @@ local type Index = {
     closed: boolean?,
     byName: {[string]: integer},
     -- The `@gpu` functions compiled as native loops.
-    kernels: {[string]: boolean},
+    kernels: {[string]: lane.Lane},
     known: ir.Signatures,
     slots: native.Slots,
     addresses: {integer},
@@ -166,6 +167,9 @@ export function failure(r: Revision, entry: string, site: integer): string
     if site > 0 and op == "{" then
         return tokens.diagnostic(d.source, at, "record allocation failed in " .. d.name)
     end
+    if site > 0 and d.source:sub(at, at + 4) == "slice" then
+        return tokens.diagnostic(d.source, at, "span slice out of bounds in " .. d.name)
+    end
     if site > 0 and op == "[" then
         return tokens.diagnostic(d.source, at, "array index out of bounds in " .. d.name)
     end
@@ -239,7 +243,7 @@ local function identity(
             or "array-predicate-v1"
     end
     if d.digest then
-        parts[#parts + 1] = "sha256-span-v1"
+        parts[#parts + 1] = d.body[1].op == "digestRange" and "sha256-slice-zero-v2" or "sha256-span-v1"
     elseif d.fileRead then
         parts[#parts + 1] = "read-source-v1"
     end
@@ -352,21 +356,33 @@ end
 -- The ranges a call has to prove to meet the whole of `d`'s precondition.
 -- Only a function of i64 scalars has them.
 local function demanded(d: source.Declaration): {bounds.Range}?
+    -- With an array, only the shape a call passes as an array and an i64.
+    local words = d.arrayMask == 1 and #d.parameters == 2 and not d.byteMask
     if d.provedEntry
         or #d.parameters == 0
         or #d.parameters > 4
-        or d.arrayMask
+        or d.arrayMask and not words
         or d.suspended
         or d.scalarMask
         or d.parameterTypes
         or d.boolMask
         or d.textInput
         or d.byteSpan
+        or d.optionalResult
     then
         return nil
     end
+    local ranges = resultrange.demands(d.requires, d.parameters)
+    for n, range in ipairs(ranges or {}) do
+        -- A length is of the array, and the array itself has no range.
+        if range.below and not (words and range.below == 1 and n == 2)
+            or words and n == 1 and (range.lo ~= math.mininteger or range.hi ~= math.maxinteger)
+        then
+            return nil
+        end
+    end
 
-    return resultrange.demands(d.requires, d.parameters)
+    return ranges
 end
 
 -- A function whose precondition a call can prove has a second copy that
@@ -398,9 +414,12 @@ local function retarget(g: graphinputs.Graph, facts: bounds.Facts, index: Index)
     for i in pairs(facts.met or {}) do
         local name = b.names[i]
         local copy = name .. PROVED
-        if b.operations[i].kind == flow.SCALAR_CALL and index.known[copy] then
-            local masks = assert(g.callMasks)
-            masks[copy] = assert(masks[name])
+        local k = b.operations[i].kind
+        if (k == flow.SCALAR_CALL or k == flow.WORD_VALUE) and index.known[copy] then
+            if k == flow.SCALAR_CALL then
+                local masks = assert(g.callMasks)
+                masks[copy] = assert(masks[name])
+            end
             b.names[i] = copy
             moved = true
         end
@@ -443,15 +462,19 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                     "a call to a function with i32 or u32 in its signature is not supported yet"
                 )
             end
-            leaves[callee.text] = action.byteCall
-                and signature == 2
-                and index.masks[callee.text] == callabi.FIRST_BYTE_ARRAY
-                and control.BYTE_CALL
+            local mask = index.masks[callee.text]
+            local binary = action.byteCall and signature == 2
+            leaves[callee.text] = binary and mask == callabi.FIRST_BYTE_ARRAY and control.BYTE_CALL
+                or binary and mask == 1 and control.WORD_VALUE
+                or action.byteCall
+                and action.optionalCall
+                and signature == control.OPTIONAL_ARRAYS
+                and mask == 1
+                and control.OPTIONAL_WORD
                 or signature
             -- A proved call goes to the copy without the entry tests.
-            local proved = known[callee.text .. PROVED]
-            if proved then
-                leaves[callee.text .. PROVED] = proved
+            if known[callee.text .. PROVED] then
+                leaves[callee.text .. PROVED] = assert(leaves[callee.text])
             end
         end
     end
@@ -485,7 +508,7 @@ local function prepare(
     end
     local start = os.monotonic()
     local leaves = callees(d, index)
-    local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
+    local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
     local lowered = os.monotonic()
     revision.lowerMs += lowered - start
     local original = g
@@ -547,7 +570,8 @@ local function selectionJob(
     local job: selection.Job
     if d.structured then
         local leaves = callees(d, index)
-        local graph = prepared or sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
+        local graph = prepared
+            or sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
         local distances: native.Slots = {}
         -- Send only relevant callee proofs to a worker. The graph by
         -- itself cannot establish what a different declaration returns.
@@ -672,7 +696,7 @@ local function checkOmitted(
     local start = os.monotonic()
     if d.structured then
         local leaves = callees(d, index)
-        local graph = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
+        local graph = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
         control.verify(graph, leaves)
     else
         ir.verify(ir.check(d.source, d, index.known), index.known)
@@ -798,17 +822,13 @@ local function compileBodies(
             end
         end
         calltargets.visit(d, function(callee: string): nil
-            if index.kernels[callee] then
-                -- Its arguments ride in the saved-value slots of the
-                -- task frame, which a suspended task fills.
-                if d.suspended then
-                    tokens.reject(
-                        d.source,
-                        d.first,
-                        "a function that can suspend cannot call the @gpu function " .. callee
-                    )
-                end
-                tokens.reject(d.source, d.first, "a call to the @gpu function " .. callee .. " is not supported yet")
+            if index.kernels[callee] and not (d.frameParameters and d.structured) then
+                -- The arguments ride in the saved-value slots of the task
+                -- frame, which a suspended task fills, and only a function
+                -- that takes typed spans has spans to pass.
+                local why = d.suspended and "a function that can suspend cannot call the @gpu function "
+                    or "only a function that takes typed spans can call the @gpu function "
+                tokens.reject(d.source, d.first, why .. callee)
             end
         end)
         for _, action in ipairs(d.actions) do
@@ -840,12 +860,13 @@ local function compileBodies(
         end
         local flags, growth = calleffects.summary(d, effects, index)
         if d.kernel then
-            index.kernels[d.name] = true
+            index.kernels[d.name] = assert(d.kernel).lane
             -- Its entry checks are not statements a summary can see.
             flags |= FAILS | FRAMED
         end
         -- A range is a fact about an i64. A narrower or float result has none.
-        local ensured = not d.scalarResult and resultrange.of(d.ensures) or nil
+        -- Nor has an optional one, whose caller has to see the value first.
+        local ensured = not d.scalarResult and not d.optionalResult and resultrange.of(d.ensures) or nil
         if reuse and resultrange.key(index.resultRanges[d.name]) ~= resultrange.key(ensured) then
             -- Callers outside this batch read the range.
             return nil
@@ -932,7 +953,8 @@ local function compileBodies(
                 return nil
             end
         else
-            if entryOnly then
+            -- A call sent to a copy that cannot fail cannot fail either.
+            if entryOnly or d.provedEntry and flags & FAILS == 0 then
                 index.entryOnly[d.name] = true
             end
             rememberContract(index, effects, d, signature, trackFailure, flags, directRecord, keepsLengths)

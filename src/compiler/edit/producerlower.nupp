@@ -218,15 +218,32 @@ export function writer(
     local target = assert(a.callee)
     local signature = ctx.leaves and ctx.leaves[target.text]
     local span = signature == control.SPAN_WRITE
-    if #a.args ~= 2
-        or signature and not span and signature ~= control.BYTE_CALL and signature ~= control.BUFFER_CALL
+    local words = signature == control.WORD_VALUE or signature == control.OPTIONAL_WORD
+    if a.sliceAt and not span then
+        tokens.reject(ctx.source, target.at, "expected a synchronous (Span<u8>, Array<i64>) helper")
+    end
+    if #a.args ~= (a.sliceAt and 4 or 2)
+        or signature and not span and not words and signature ~= control.BYTE_CALL and signature ~= control.BUFFER_CALL
     then
         tokens.reject(ctx.source, target.at, "expected a synchronous buffer helper matching the arguments")
     end
     local first, second = a.args[1], a.args[2]
+    if words then
+        local input = owner(ctx, arrays, first)
+        if not input or ctx.byteArrays[input] then
+            tokens.reject(ctx.source, first.left.at, "expected an Array<i64> first argument")
+        end
+        if owner(ctx, arrays, second) then
+            tokens.reject(ctx.source, second.left.at, "expected i64 as the second argument")
+        end
+        return assert(input), flow.WORD_VALUE, evaluate(second)
+    end
     local name = not first.left.index and not first.left.widenByte and statements.arrayName(first)
     local input = name and arrays[name] or nil
     if span then
+        if a.sliceAt and input ~= 1 then
+            tokens.reject(ctx.source, first.left.at, "expected the leading byte span")
+        end
         if not ctx.byteSpan or not input or input ~= 1 and (not ctx.byteArrays[input] or ctx.borrowed[input]) then
             tokens.reject(ctx.source, first.left.at, "expected a borrowed span or local byte buffer")
         end

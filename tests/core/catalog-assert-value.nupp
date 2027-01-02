@@ -1,4 +1,4 @@
-import tests.helpers.byname
+import nupp.internal.loading
 local original: any = rawget(_G, "assert")
 assert(type(original) == "function")
 local first, gap, last = original("ready", nil, 7)
@@ -9,7 +9,7 @@ assert(not ok and message == marker)
 local absent, reason = pcall(original)
 assert(not absent and type(reason) == "string" and string.find(reason, "value expected", 1, true) ~= nil)
 
-local assertions = byname.load("assert")
+local assertions = loading.program("assert")
 local a, b, c = assertions("module", nil, 9)
 assert(a == "module" and b == nil and c == 9)
 local x, y, z = original("retained", nil, 11)

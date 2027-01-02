@@ -38,22 +38,6 @@ const CALLS: {
     "os.difftime"
 }
 
--- Uses in src/compiler/edit that cannot go yet, by file and name. A
--- count here is exact, so it only shrinks: clearing a use fails the
--- check until the count drops. Never add a name or raise a count.
-const ALLOWED: {
-    [string]: {[string]: integer}
-} = {
-    ["control.nupp"] = {["math.type"] = 1},
-    ["evaluator.nupp"] = {["math.type"] = 3},
-    ["flow.nupp"] = {["math.type"] = 1},
-    ["graphinputs.nupp"] = {["math.type"] = 24},
-    ["ir.nupp"] = {["math.type"] = 1},
-    ["link.nupp"] = {["math.type"] = 9},
-    ["locationcheck.nupp"] = {["math.type"] = 1},
-    ["macho.nupp"] = {["math.type"] = 11}
-}
-
 -- Collect every miss, so one run shows them all.
 local function refused(misses: {string}, text: string, expected: string): nil
     local ok, reason = pcall(session.compile, text, "arm64", store.new(), nil, true, 1)
@@ -181,10 +165,9 @@ export function sources(): nil
         local file = assert(tostring(path):match("([%w_]+%.nupp)$"))
         files += 1
         local text = code(link.read(root .. "/" .. file))
-        local allowed = ALLOWED[file] or {}
         for _, name in ipairs(CALLS) do
             local found = uses(text, name)
-            assert(found == (allowed[name] or 0), file .. " calls " .. name .. " " .. found .. " times")
+            assert(found == 0, file .. " calls " .. name .. " " .. found .. " times")
         end
         assert(not text:find("[^%w_]goto%s"), file .. " uses goto")
         assert(not text:find("::[%a_][%w_]*::"), file .. " declares a label")
@@ -196,7 +179,4 @@ export function sources(): nil
         assert(not text:find("%.lua[^%w_]"), file .. " names a Lua file")
     end
     assert(files > 100)
-    for file in pairs(ALLOWED) do
-        assert(link.read(root .. "/" .. file) ~= "", file)
-    end
 end
