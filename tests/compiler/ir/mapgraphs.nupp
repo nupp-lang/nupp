@@ -11,12 +11,12 @@ export function resolve(
     root: string,
     edition: modules.Sources,
     revision: session.Revision
-): ({[string]: control.Graph}, ir.Signatures, {[string]: string})
+): ({[string]: graphinputs.Graph}, ir.Signatures, {[string]: string})
     local declarations = modules.resolve(root, edition)
     local leaves: ir.Signatures = {}
     local masks: {[string]: integer} = {}
     local records: {[string]: string} = {}
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for _, d in ipairs(declarations) do
         leaves[d.name] = callabi.classify(d)
         masks[d.name] = callabi.parameterMask(d)

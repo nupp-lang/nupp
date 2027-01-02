@@ -1,5 +1,5 @@
 -- Resolve typed frame operands before placing the extra argument words.
-import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.flow
 import compiler.edit.graphbuilder
 import compiler.edit.infix
@@ -23,7 +23,7 @@ export function stageInputs(
 end
 
 export function wordPair(
-    g: control.Graph,
+    g: graphinputs.Graph,
     text: string,
     constants: {integer},
     action: statements.Action,
@@ -60,7 +60,7 @@ export function wordPair(
 end
 
 export function lower(
-    g: control.Graph,
+    g: graphinputs.Graph,
     text: string,
     constants: {integer},
     action: statements.Action,

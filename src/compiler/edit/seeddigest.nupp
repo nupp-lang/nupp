@@ -9,8 +9,6 @@ cdef function CC_SHA256(borrows input: const uint8* countedBy(size), size: uint3
 
 local darwin = os.info().platform == "macos"
 
-export type Digest = {compute: function(self: unknown, text: string): string}
-
 export function computeSpan(borrows input: Span<uint8>): string
     local size = #input
     if not darwin or size > 0xffffffff then
@@ -30,7 +28,7 @@ export function computeSpan(borrows input: Span<uint8>): string
     return table.concat(parts)
 end
 
-local function compute(_: unknown, text: string): string
+export function compute(text: string): string
     if not darwin or #text > 0xffffffff then
         return bytes.digest("sha256"):compute(text)
     end
@@ -38,12 +36,3 @@ local function compute(_: unknown, text: string): string
 
     return computeSpan(input)
 end
-
-const SHA256: Digest = {compute = compute}
-
-local function digest(name: string): Digest
-    assert(name == "sha256")
-    return SHA256
-end
-
-export const provider: {digest: function(name: string): Digest} = {digest = digest}

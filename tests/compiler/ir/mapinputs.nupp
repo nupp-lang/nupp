@@ -1,6 +1,6 @@
 import assert
 import bench.realmodules
-import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.modules
 import compiler.edit.wordmap
@@ -66,7 +66,7 @@ export function adoption(): nil
 
     local lookup, update = assert(graphs[LOOKUP]), assert(graphs[UPDATE])
 
-    local function execute(graph: control.Graph, data: {integer}, key: integer, expected: integer): nil
+    local function execute(graph: graphinputs.Graph, data: {integer}, key: integer, expected: integer): nil
         local value, site = evaluator.evaluate(graph, 0, key, unreachable, {data}, graphs)
         assert(site == 0 and value == expected)
     end

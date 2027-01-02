@@ -2,6 +2,7 @@ import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
@@ -24,9 +25,9 @@ export function localBytes(): nil
     local declarations = modules.resolve("app", files)
     assert(#declarations == 5 and declarations[1].name == PACK)
     local pack = sourcegraph.lower(declarations[1])
-    local helpers: {[string]: control.Graph} = {[PACK] = pack}
+    local helpers: {[string]: graphinputs.Graph} = {[PACK] = pack}
     local leaves: ir.Signatures = {[PACK] = control.PAIR}
-    local original: {[integer]: control.Graph}, reduced: {[integer]: control.Graph} = {}, {}
+    local original: {[integer]: graphinputs.Graph}, reduced: {[integer]: graphinputs.Graph} = {}, {}
     for i = 2, #declarations do
         local g = sourcegraph.lower(declarations[i])
         control.verify(g, leaves)
@@ -146,7 +147,7 @@ export function lengthAcrossCall(): nil
     local helper = sourcegraph.lower(ds[1])
     local g = sourcegraph.lower(ds[2])
     local leaves: ir.Signatures = {["app.shrink"] = control.BYTE_CALL}
-    local helpers: {[string]: control.Graph} = {["app.shrink"] = helper}
+    local helpers: {[string]: graphinputs.Graph} = {["app.shrink"] = helper}
     control.verify(g, leaves)
     local facts = bounds.analyze(g, 8192)
     boundscheck.check(g, facts)

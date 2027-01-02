@@ -113,7 +113,7 @@ local function rejected(text: string, message: string): nil
 end
 
 export function diagnostics(): nil
-    for _, word in ipairs({"i32", "u32", "i64", "Span"}) do
+    for _, word in ipairs({"i32", "u32", "i64", "f64", "voidptr", "Span"}) do
         rejected("local type " .. word .. " = boolean", "reserved type " .. word)
         rejected("local function f<" .. word .. ">(x: i64): i64 return x end", "expected a type parameter")
         rejected("local struct Box<" .. word .. "> x: " .. word .. " end", "expected a type parameter")
@@ -172,7 +172,87 @@ export function other(x: i64): i64 return x end]]
     assert(#restored.selected == 0 and restored.entries[1].code == original.entries[1].code)
 end
 
+local function literalSets(): nil
+    local function view(t: string): layouts.Layout
+        local types = resolve("test", "export record Config mode: " .. t .. " end", {})
+        return assert(types.Config)
+    end
+
+    local target = view([["arm64" | "x86_64"]])
+    local reordered = view([["x86_64" | "\097rm64" | "arm64"]])
+    assert(target.key == reordered.key and target.words == 1)
+    assert(target.key ~= view([["arm64"]]).key)
+    assert(target.key ~= view([[("arm64" | "x86_64")?]]).key)
+    local alias = resolve("test", [[
+local type Target = "arm64" | "x86_64"
+export record Config mode: Target end]], {})
+    assert(assert(alias.Config).key == target.key)
+    local quoted = view([["unbound.Name" | "x|y" | "a\000b" | "é"]])
+    assert(quoted.key == view([["\u{e9}" | "a\x00b" | "x|y" | "unbound.Name"]]).key)
+    assert(quoted.key ~= view([["unbound.Name" | "x" | "y" | "a\000b" | "é"]]).key)
+    assert(quoted.key == view(quoted.types[1]).key)
+    rejected([[local type Bad = "a" | i64]], "expected a string literal")
+    rejected([[local type Bad = "]] .. string.rep("x", 16384) .. [["]], "expanded field type too large")
+end
+
+local function callbackResults(): nil
+    local model = resolve("model", "export record Item value: i64 end", {})
+
+    local function read(fields: string): layouts.Layout
+        local names: layouts.Scope = {["model.Item"] = assert(model.Item)}
+        local public = resolve(
+            "api",
+            "local type Lookup = function(string): (model.Item?, i64)\n" .. "export record API " .. fields .. " end",
+            names
+        )
+
+        return assert(public.API)
+    end
+
+    local lookup = read("get: Lookup? next: i64")
+    local direct = read("get: (function(string): (model.Item?, i64))? next: i64")
+    assert(lookup.key == direct.key and lookup.words == 2 and lookup.offsets[2] == 1)
+    assert(lookup.types[1] == "(function(string):(model.Item?,i64))?")
+    assert(lookup.key ~= read("get: function(string): (model.Item?, i64?) next: i64").key)
+    assert(lookup.key ~= read("get: (function(string): (i64, model.Item?))? next: i64").key)
+    local optional = read("get: (function(): i64)?")
+    assert(optional.key ~= read("get: function(): i64?").key)
+    assert(optional.key == read("get: (((function(): (i64))))?").key)
+    local nested = read("f: function(Array<Lookup?>): (function(): (), nil, Map<i64,Array<i64>>)")
+    assert(
+        nested.types[
+            1
+        ] == "function(Array<(function(string):(model.Item?,i64))?>):(function():(),nil,Map<i64,Array<i64>>)"
+    )
+    local returned = read("f: function(): (function(): boolean)?")
+    assert(returned.types[1] == "function():(function():boolean)?")
+
+    local changed = resolve("model", "export record Item value: string end", {})
+    model = changed
+    assert(lookup.key ~= read("get: Lookup? next: i64").key)
+    rejected("local type Bad = function(): (i64, Missing)", "unknown type Missing")
+    rejected("local type Bad = function(): (i64, Bad)", "cyclic type alias Bad")
+    rejected("local type Bad = (i64, i64)", "expected ')'")
+    rejected("local type Bad = function(i64): (i64,)", "expected an identifier")
+    rejected("local type Bad = " .. string.rep("(", 33) .. "i64" .. string.rep(")", 33), "nesting exceeds 32")
+end
+
 export function aliases(): nil
+    local clocks = resolve(
+        "test",
+        [[
+local type Seconds = f64
+export record Clock now: f64 last: Seconds? count: i64 end]],
+        {}
+    )
+    local clock = assert(clocks.Clock)
+    assert(clock.words == 4 and clock.offsets[2] == 1 and clock.offsets[3] == 3)
+    assert(clock.types[2] == "f64?")
+    local views = resolve("test", "export record View handle: voidptr? size: i64 end", {})
+    local view = assert(views.View)
+    assert(view.words == 2 and view.types[1] == "voidptr?" and view.offsets[2] == 1)
+    callbackResults()
+    literalSets()
     local callbacks = resolve(
         "callbacks",
         [[

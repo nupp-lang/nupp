@@ -3,6 +3,7 @@
 -- backedges. The ABI entry has no assumptions about its arguments.
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.arithmetic
 import compiler.edit.flow
 import compiler.edit.ir
@@ -98,7 +99,7 @@ local function invalidate(s: State, owner: integer, monotone: boolean, grows: bo
     end
 end
 
-local function maxLength(g: control.Graph, owner: integer): integer
+local function maxLength(g: graphinputs.Graph, owner: integer): integer
     if g.byteSpan and owner == 1 then
         return math.maxinteger
     end
@@ -111,7 +112,7 @@ local function maxLength(g: control.Graph, owner: integer): integer
     return assert(g.arrays)[owner]
 end
 
-local function checkMutation(g: control.Graph, s: State, target: integer, kind: integer): nil
+local function checkMutation(g: graphinputs.Graph, s: State, target: integer, kind: integer): nil
     local push = kind == flow.PUSH
     local params = g.arrayParams or {}
     for owner in ipairs(g.arrays or {}) do
@@ -290,7 +291,7 @@ local function product(a: integer, b: integer): integer?
     return a * b
 end
 
-local type Graphs = {[string]: control.Graph}
+local type Graphs = {[string]: graphinputs.Graph}
 
 -- The array and record operations that leave every length alone. The list
 -- is written out here so that it is not the production pass's own.
@@ -305,7 +306,7 @@ const QUIET: {
     [flow.ARGARRAY] = true,
 }
 
-local function callsOut(b: control.Graph, at: integer): boolean
+local function callsOut(b: graphinputs.Graph, at: integer): boolean
     local body = b.body
     local op = body.operations[at]
     local k = op.kind
@@ -344,7 +345,7 @@ local function quiet(name: string, callees: Graphs?, visiting: {[string]: boolea
     return answer
 end
 
-local function constantOf(g: control.Graph, v: integer): integer?
+local function constantOf(g: graphinputs.Graph, v: integer): integer?
     local body = g.body
     for at, op in ipairs(body.operations) do
         if op.result == v then
@@ -479,7 +480,7 @@ local function demanded(name: string, callees: Graphs?): (integer?, integer?)
     return low, high
 end
 
-local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: integer, callees: Graphs?): nil
+local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: integer, callees: Graphs?): nil
     local b = g.body
     local op = b.operations[at]
     local k, v, x, y = op.kind, op.result, op.x, op.y
@@ -632,7 +633,7 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
     end
 end
 
-local function checkEdge(g: control.Graph, entries: {bounds.State}, before: State, at: integer, n: integer): nil
+local function checkEdge(g: graphinputs.Graph, entries: {bounds.State}, before: State, at: integer, n: integer): nil
     local b = g.body
     local op = b.operations[at]
     local out = copy(before)
@@ -671,7 +672,7 @@ end
 
 -- `callees` holds the graphs of the functions `g` calls. Without one for a
 -- callee, a call to it is taken to change every length.
-export function check(g: control.Graph, facts: bounds.Facts, signatures: ir.Signatures?, callees: Graphs?): nil
+export function check(g: graphinputs.Graph, facts: bounds.Facts, signatures: ir.Signatures?, callees: Graphs?): nil
     local b = g.body
     local leaves: ir.Signatures = {}
     for at, op in ipairs(b.operations) do

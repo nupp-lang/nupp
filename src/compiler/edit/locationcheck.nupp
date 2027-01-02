@@ -102,7 +102,7 @@ local function checkEdge(f: machine.Function, p: allocation.Plan, state: State, 
     end
 end
 
-local function scalar(g: control.Graph, v: integer): boolean
+local function scalar(g: graphinputs.Graph, v: integer): boolean
     local kind = g.body.types[v + 1]
     return v >= 0 and (kind == ir.I64 or kind == ir.BOOL)
 end

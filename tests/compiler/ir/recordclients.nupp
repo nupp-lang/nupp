@@ -1,6 +1,7 @@
 import assert
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
@@ -102,7 +103,7 @@ end
 local function fields(
     edition: modules.Sources,
     work: workspace.Workspace,
-    graphs: {[string]: control.Graph},
+    graphs: {[string]: graphinputs.Graph},
     leaves: ir.Signatures
 ): nil
     local bump = assert(graphs[BUMP])

@@ -5,6 +5,7 @@ export function builtin(word: string): boolean
         or word == "i32"
         or word == "u32"
         or word == "f32"
+        or word == "f64"
         or word == "u8"
         or word == "string"
         or word == "boolean"
@@ -13,4 +14,5 @@ export function builtin(word: string): boolean
         or word == "HashMap"
         or word == "Span"
         or word == "bytes"
+        or word == "voidptr"
 end

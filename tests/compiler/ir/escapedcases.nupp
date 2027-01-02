@@ -1,6 +1,6 @@
 import assert
 import bench.realmodules
-import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.modules
 import compiler.edit.sourcegraph
@@ -85,7 +85,7 @@ local function checkScanner(root: string): nil
     local edition = realmodules.capture(root)
     local work = workspace.open(root, "arm64", 1)
     local revision = assert(workspace.refresh(work, edition))
-    local graphs: {[string]: control.Graph} = {}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for slot, declaration in ipairs(modules.resolve(root, edition)) do
         local graph = sourcegraph.lower(declaration)
         assert(graph.slot == slot and revision.entries[slot].name == declaration.name)

@@ -2,6 +2,7 @@ import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
@@ -41,7 +42,7 @@ local function unexpected(name: string, _: integer): integer
     error("unexpected scalar call " .. name)
 end
 
-local type Graphs = {[string]: control.Graph}
+local type Graphs = {[string]: graphinputs.Graph}
 
 -- Independent Clang encodings from bench/first-edit/memoryfields.nupp.
 local function encoding(

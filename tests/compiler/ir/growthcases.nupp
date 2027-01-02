@@ -2,7 +2,7 @@ import assert
 -- Compare source graphs before and after proof removal, keeping the
 -- caller's array fixtures separate so both runs observe the same inputs.
 import compiler.edit.bounds
-import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.modules
@@ -14,7 +14,7 @@ import tests.compiler.ir.boundscheck
 
 local M = {}
 
-local function compile(text: string): (control.Graph, bounds.Facts, {integer})
+local function compile(text: string): (graphinputs.Graph, bounds.Facts, {integer})
     local graph = sourcegraph.lower(source.parse(text)[1])
     local facts = bounds.analyze(graph, 8192)
     assert(not facts.exhausted)
@@ -34,7 +34,7 @@ local function noCall(_callee: string, _value: integer): integer
 end
 
 local function expect(
-    graph: control.Graph,
+    graph: graphinputs.Graph,
     facts: bounds.Facts,
     x: integer,
     y: integer,

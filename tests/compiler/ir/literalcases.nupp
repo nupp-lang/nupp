@@ -2,6 +2,7 @@ import assert
 import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.ir
@@ -57,7 +58,7 @@ local function unreachable(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function digitCall(digit: control.Graph, digitName: string): function(string, integer): integer
+local function digitCall(digit: graphinputs.Graph, digitName: string): function(string, integer): integer
     return function(name: string, value: integer): integer
         assert(name == digitName, name)
         local parsed, site = evaluator.evaluate(digit, value, 0, unreachable)
@@ -377,8 +378,8 @@ end
 const ROOT = "compiler.edit.literals"
 const DIGIT = ROOT .. ".digit"
 
-local function captureGraphs(): {[string]: control.Graph}
-    local graphs: {[string]: control.Graph} = {}
+local function captureGraphs(): {[string]: graphinputs.Graph}
+    local graphs: {[string]: graphinputs.Graph} = {}
     for _, d in ipairs(modules.resolve(ROOT, realmodules.capture(ROOT))) do
         graphs[d.name] = sourcegraph.lower(d)
     end
@@ -387,7 +388,7 @@ local function captureGraphs(): {[string]: control.Graph}
     return graphs
 end
 
-local function checked(g: control.Graph, arity: integer): {control.Graph}
+local function checked(g: graphinputs.Graph, arity: integer): {graphinputs.Graph}
     assert((g.byteSpan or control.scalarPair(g)) and g.body.arity == arity)
     local facts = bounds.analyze(g, 8192)
     assert(not facts.exhausted)
@@ -437,7 +438,7 @@ export function byteOffsets(): nil
         end)
     end
 
-    local function scan(plans: {control.Graph}, input: string, at: integer, expected: integer, limit: integer?): nil
+    local function scan(plans: {graphinputs.Graph}, input: string, at: integer, expected: integer, limit: integer?): nil
         local data = bytes(input)
         for _, g in ipairs(plans) do
             local result, site = evaluator.evaluate(g, 0, 0, unreachable, {data}, nil, at, limit)

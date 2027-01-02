@@ -627,7 +627,8 @@ now unpacks that pair and appends the bytes to a
 [local byte array](unified-backend.md#local-byte-arrays).
 
 - [ ] **16. Migrate the complete compiler.** The resolver now handles
-  imported layouts and aliases, callback fields, flat integer struct
+  imported layouts and aliases, [optional callbacks and result packs](unified-backend.md#type-declarations-and-predicate-functions),
+  string literal unions, flat integer struct
   arguments on leaf functions, exact integer expressions, UTF-8 string
   constants and [constant map lookups](unified-backend.md#constant-map-lookups)
   in the bitwise classifier. The integer parser exercises early returns,

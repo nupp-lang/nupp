@@ -9,6 +9,8 @@ const name = tokens.name
 const expect = tokens.expect
 const reject = tokens.reject
 
+export const MAX_FIELD: integer = 65536
+
 export type Layout = {
     alias: string?,
     name: tokens.Token,
@@ -29,30 +31,99 @@ local function closeType(c: Cursor): nil
     end
 end
 
-local function fieldType(c: Cursor, depth: integer): string
+-- Layout keys contain qualified names and punctuation. Decimal byte
+-- escapes keep both out of the literal payload, even for embedded zeros.
+-- Use the decoded bytes so equivalent escapes have the same identity.
+local function literalKey(value: string): string
+    local parts: {string} = {}
+    for i = 1, #value do
+        parts[i] = ("\\%03d"):format(assert(value:byte(i)))
+    end
+
+    return "\"" .. table.concat(parts) .. "\""
+end
+
+local function literalSet(c: Cursor): string
+    local keys: {string} = {}
+    local seen: {[string]: boolean} = {}
+    local size: integer = 0
+    repeat
+        local value = c.literal
+        if value == nil then
+            reject(c.source, c.at, "expected a string literal in this union")
+        end
+        if not seen[value] then
+            -- Bound the expansion before allocating a string per byte.
+            -- Include both quotes, the bars and the grouping parentheses.
+            size += 2 + 4 * #value
+            if #keys > 0 then
+                size += #keys == 1 and 3 or 1
+            end
+            if size > MAX_FIELD then
+                reject(c.source, c.at, "expanded field type too large")
+            end
+            keys[#keys + 1] = literalKey(value)
+            seen[value] = true
+        end
+        tokens.skip(c)
+    until not take(c, "|")
+    table.sort(keys)
+    local key = #keys == 1 and keys[1] or "(" .. table.concat(keys, "|") .. ")"
+
+    return take(c, "?") and key .. "?" or key
+end
+
+-- A parenthesized result with a comma is a pack. Elsewhere the
+-- parentheses group one type. Keep them in the key only when they
+-- distinguish an optional callback from a callback returning an optional.
+local function fieldType(c: Cursor, depth: integer, result: boolean): string
     if depth > 32 then
         reject(c.source, c.at, "field type nesting exceeds 32")
     end
-    if take(c, "function") then
+    if c.literal ~= nil then
+        return literalSet(c)
+    elseif take(c, "(") then
+        if result and take(c, ")") then
+            return "()"
+        end
+        local first = result and take(c, "nil") and "nil" or fieldType(c, depth + 1, false)
+        if result and take(c, ",") then
+            local values = {first}
+            repeat
+                values[#values + 1] = take(c, "nil") and "nil" or fieldType(c, depth + 1, false)
+            until not take(c, ",")
+            expect(c, ")")
+            return "(" .. table.concat(values, ",") .. ")"
+        end
+        expect(c, ")")
+        if not take(c, "?") then
+            return first
+        end
+        if first:sub(1, 9) == "function(" then
+            return "(" .. first .. ")?"
+        end
+
+        return first:sub(-1) == "?" and first or first .. "?"
+    elseif take(c, "function") then
         expect(c, "(")
         local parameters: {string} = {}
         if not take(c, ")") then
             repeat
-                parameters[#parameters + 1] = fieldType(c, depth + 1)
+                parameters[#parameters + 1] = fieldType(c, depth + 1, false)
             until not take(c, ",")
             expect(c, ")")
         end
         expect(c, ":")
-        local result = take(c, "nil") and "nil" or fieldType(c, depth + 1)
-        return "function(" .. table.concat(parameters, ",") .. "):" .. result
+        local returns = take(c, "nil") and "nil" or fieldType(c, depth + 1, true)
+        return "function(" .. table.concat(parameters, ",") .. "):" .. returns
     end
     local text = name(c).text
     if text == "Array" or text == "Map" or text == "HashMap" then
         expect(c, "<")
-        local args = fieldType(c, depth + 1)
+        local args = fieldType(c, depth + 1, false)
         if text ~= "Array" then
             expect(c, ",")
-            args ..= "," .. fieldType(c, depth + 1)
+            args ..= "," .. fieldType(c, depth + 1, false)
         end
         closeType(c)
         text ..= "<" .. args .. ">"
@@ -80,7 +151,7 @@ export function callTypes(c: Cursor): {tokens.Token}
     local args: {tokens.Token} = {}
     repeat
         local start = c.at
-        local text = fieldType(c, 0)
+        local text = fieldType(c, 0, false)
         args[#args + 1] = {text = text, at = start}
     until not take(c, ",")
     expect(c, ">")
@@ -133,7 +204,7 @@ export function layout(c: Cursor, known: {[string]: boolean}, public: boolean): 
             name = key,
             public = public,
             kind = "alias",
-            alias = fieldType(c, 0),
+            alias = fieldType(c, 0, false),
             fields = {},
             types = {},
             positions = {at}
@@ -155,7 +226,7 @@ export function layout(c: Cursor, known: {[string]: boolean}, public: boolean): 
             expect(c, generic)
             types[#types + 1] = generic
         else
-            types[#types + 1] = fieldType(c, 0)
+            types[#types + 1] = fieldType(c, 0, false)
         end
     until take(c, "end")
 

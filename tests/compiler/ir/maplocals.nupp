@@ -1,6 +1,6 @@
 import assert
 import bench.realmodules
-import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.modules
 import compiler.edit.workspace
@@ -117,7 +117,7 @@ export function adoption(): nil
     local plans = mapgraphs.resolve(ROOT, files, original)
     local lookup, grow = assert(plans[LOOKUP]), assert(plans[GROW])
 
-    local function check(graph: control.Graph, x: integer, y: integer, expected: integer): nil
+    local function check(graph: graphinputs.Graph, x: integer, y: integer, expected: integer): nil
         local value, site = evaluator.evaluate(graph, x, y, unreachable, nil, plans)
         assert(value == expected and site == 0)
     end

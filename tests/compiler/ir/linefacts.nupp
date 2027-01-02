@@ -1,5 +1,6 @@
 import assert
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.source
 import compiler.edit.sourcegraph
@@ -14,7 +15,7 @@ local function unexpected(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function graph(text: string): control.Graph
+local function graph(text: string): graphinputs.Graph
     local g = sourcegraph.lower(source.parse(text)[1])
     control.verify(g, {})
     return g

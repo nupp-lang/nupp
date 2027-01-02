@@ -1,4 +1,5 @@
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.ir
 import compiler.edit.session
@@ -44,7 +45,7 @@ export function guarded(): nil
     local signatures: ir.Signatures = {g = control.OPTIONAL_UNARY}
     local g = sourcegraph.lower(ds[1], {})
     control.verify(g, {})
-    local helpers: {[string]: control.Graph} = {g = g}
+    local helpers: {[string]: graphinputs.Graph} = {g = g}
     local f = sourcegraph.lower(ds[2], signatures)
     control.verify(f, signatures)
     local twice = sourcegraph.lower(ds[3], signatures)

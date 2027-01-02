@@ -160,18 +160,7 @@ export function nullaryProducerSignature(resultBytes: boolean): integer
 end
 
 export const BORROW_SITE: integer = 0x100000000
-export type Graph = graphinputs.Inputs & {
-    slot: integer?,
-    callMasks: {[string]: integer}?,
-    -- Non-escaping one-word results whose constructor stores its input unchanged.
-    localRecords: {[integer]: boolean}?,
-    safe: {[integer]: boolean}?,
-    accesses: {[integer]: refinement.Proof}?,
-    waits: {[integer]: blockflow.Wait}?,
-    body: rows.Body,
-    parameters: {{integer}},
-    arguments: {{integer}}
-}
+local type Graph = graphinputs.Graph
 export type Facts = {
     incoming: {valuewords.Set},
     outgoing: {valuewords.Set},

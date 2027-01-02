@@ -1,6 +1,7 @@
 import assert
 import bench.realmodules
 import compiler.edit.control
+import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.flow
 import compiler.edit.modules
@@ -41,7 +42,7 @@ local function unreachable(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function graph(edition: modules.Sources, name: string): control.Graph
+local function graph(edition: modules.Sources, name: string): graphinputs.Graph
     for _, d in ipairs(modules.resolve(ROOT, edition)) do
         if d.name == name then
             local lowered = sourcegraph.lower(d)

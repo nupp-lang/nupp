@@ -1203,6 +1203,42 @@ without requiring a native operation on that value yet. Each layout key
 includes reachable nominal declarations in field order, even across
 module boundaries. Expansion stops at 65,536 bytes per field type.
 
+The [type parser](../../../../src/compiler/edit/typesyntax.nupp) keeps
+`(function(): i64)?` distinct from `function(): i64?`. The first field
+can be empty. The second always holds a callback that can return nil.
+A callback can return an empty pack or a fixed list of results. Changing
+their order or a referenced record changes the layout key. Grouping a
+single type or introducing an alias leaves the key alone.
+
+For a union of string literals the parser decodes escapes, removes
+duplicates and sorts the members. It writes each byte as a fixed-width
+decimal escape in the key. A quoted `module.Name` cannot introduce an
+import dependency, and a quoted bar or zero byte stays inside its member.
+An optional `f64` uses a tag and a payload so every NaN remains available.
+An optional foreign handle uses one word with a null value for absence.
+These rules describe fields. Executing arbitrary callbacks, floating-point
+operations and foreign calls requires separate lowering.
+
+The [capture code](../../../../bench/seedtypes.nupp) translates complete
+seed annotations on existing records and structs as well as table types.
+For the GPU lane it copies the earlier function record's fields before
+adding the lane's helpers. Both declarations keep their own identity.
+The [graph verifier](../../../../src/compiler/edit/graphinputs.nupp) and
+its clients use one record for the graph and its argument layouts.
+
+A declaration-only probe extracted all top-level types, records and
+structs from `src/compiler/edit` and kept their type imports. At
+`8cec2d79b`, 154 of 171 declarations parsed after capture. After
+naming two nested records and removing the seed digest wrapper, all
+172 parsed and bound across 76 modules. The probe included the GPU
+lane definitions as dependencies. It excluded function bodies.
+
+The separate editor and linker build still accepts 98 of 170 roots
+after capture on both targets, including eight without code. Three
+compile unchanged. The 350 distinct functions occupy 130,368 bytes
+on ARM64 and 135,684 on x64. The two additional builtin names account
+for the increases of 116 and 65 bytes in the type classifier.
+
 After capture, the compiler's [IR rows](../../../../src/compiler/edit/rows.nupp)
 define four records. Changing `Block` to a struct changes an assignment
 from aliasing the original to copying its fields. The native client
@@ -2866,9 +2902,9 @@ bootstrap host and excludes binding, code generation and linking.
 ### Hashing binary input
 
 The [digest entry](../../../../src/compiler/edit/binary.nupp) takes a
-borrowed byte span and returns 32 owned bytes. Capture removes the seed
-provider binding and translates the signature. The expression itself
-calls the standard SHA-256 provider. The current lowering requires the
+borrowed byte span and returns 32 owned bytes. Capture translates the
+seed helper call into a call to the standard SHA-256 provider and
+updates the signature. The current lowering requires the
 whole span and a single return. The verifier checks the operation,
 its input and its result before the encoder emits a tail jump.
 
