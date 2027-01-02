@@ -54,6 +54,23 @@ end]],
     assert(table.concat(node.offsets, ",") == "0,5,6,7,8")
     local item = assert(names.Item)
     assert(item.words == 5 and table.concat(item.offsets, ",") == "0,1,2,4")
+    local fields = resolve(
+        "data",
+        [[
+local type Count = u32
+export struct Header
+    delta: i32
+    count: Count
+    values: Array<i32>
+    update: function(Count, i32): u32
+end
+export record Message header: Header tag: i64? end]],
+        {}
+    )
+    local header = assert(fields.Header)
+    assert(header.words == 4 and table.concat(header.offsets, ",") == "0,1,2,3")
+    assert(table.concat(header.types, " ") == "i32 u32 Array<i32> function(u32,i32):u32")
+    assert(assert(fields.Message).words == 6)
     assert(assert(names.Branch).words == 1)
     assert(table.concat(assert(names.Pair).types, ",") == "i64,i64")
 end
@@ -66,6 +83,9 @@ local function consumer(path: string, text: string, alias: string): layouts.Scop
 end
 
 export function invalidation(): nil
+    local unsigned = consumer("lib", "export record Box n: u32 end", "lib")
+    assert(layouts.equal(unsigned, consumer("lib", "local type N = u32 export record Box n: N end", "other")))
+    assert(not layouts.equal(unsigned, consumer("lib", "export record Box n: i32 end", "lib")))
     local box = "export record Box item: Item end"
     local item = "local struct Item box: Box flag: boolean end"
     local original = consumer("lib", box .. "\n" .. item, "lib")
@@ -93,7 +113,13 @@ local function rejected(text: string, message: string): nil
 end
 
 export function diagnostics(): nil
-    rejected("local type i64 = boolean", "reserved type i64")
+    for _, word in ipairs({"i32", "u32", "i64", "Span"}) do
+        rejected("local type " .. word .. " = boolean", "reserved type " .. word)
+        rejected("local function f<" .. word .. ">(x: i64): i64 return x end", "expected a type parameter")
+        rejected("local struct Box<" .. word .. "> x: " .. word .. " end", "expected a type parameter")
+    end
+    rejected("local record Box view: Span end", "unknown type Span")
+    rejected("local type Offset = u33", "unknown type u33")
     rejected("local struct Box<boolean> value: boolean end", "expected a type parameter")
     rejected("local type Writer = function(Unknown): nil", "unknown type Unknown")
     rejected("local struct A self: A end", "recursive inline struct bad.A")

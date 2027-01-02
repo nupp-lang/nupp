@@ -1,0 +1,79 @@
+import assert
+import bench.realmodules
+import compiler.edit.evaluator
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+
+const ROOT = "guardedgeclient"
+const RUN = ROOT .. ".run"
+const CLIENT = [[import compiler.edit.guardedges
+
+export function run(start: i64): i64
+    local rows = guardedges.new()
+    guardedges.append(rows)
+    guardedges.append(rows)
+    guardedges.append(rows)
+    assert(#rows.yes == 3)
+    assert(#rows.no == 3)
+
+    guardedges.connect(rows, 2, 2, guardedges.NO, guardedges.YES)
+    guardedges.connect(rows, start, 2, 3, guardedges.NO)
+    assert(rows.yes[0] == 3)
+    assert(rows.no[0] == guardedges.NO)
+    assert(rows.yes[1] == guardedges.NO)
+    assert(rows.no[1] == 3)
+    assert(rows.yes[2] == guardedges.YES)
+    assert(rows.no[2] == guardedges.NO)
+
+    guardedges.connect(rows, 1, 3, 7, 9)
+    assert(rows.yes[0] == 3)
+    assert(rows.no[0] == 9)
+    assert(rows.yes[1] == 9)
+    assert(rows.no[1] == 3)
+    assert(rows.no[2] == 9)
+    return rows.yes[2]
+end]]
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function evaluate(files: modules.Sources, revision: session.Revision, expected: integer): string
+    local graphs = mapgraphs.resolve(ROOT, files, revision)
+    local graph = assert(graphs[RUN])
+    local value, site = evaluator.evaluate(graph, 1, 0, unexpected, nil, graphs)
+    assert(site == 0 and value == expected, "guard edge client failed at " .. site)
+    local slot = graph.slot or 0
+    assert(slot > 0)
+    local code = assert(revision.entries[slot]).code
+    assert(#code > 0)
+
+    return code
+end
+
+local function verify(target: native.Target): nil
+    local files = realmodules.capture("compiler.edit.guardedges")
+    files[ROOT] = CLIENT
+    local work = workspace.open(ROOT, target, 1)
+    local original = assert(workspace.refresh(work, files))
+    local originalCode = evaluate(files, original, 7)
+
+    local edited, count = CLIENT:gsub("1, 3, 7, 9", "1, 3, 8, 9")
+    assert(count == 1)
+    local revision = assert(workspace.edit(work, ROOT, edited))
+    files[ROOT] = edited
+    assert(evaluate(files, revision, 8) ~= originalCode)
+
+    local restored = assert(workspace.edit(work, ROOT, CLIENT))
+    files[ROOT] = CLIENT
+    assert(evaluate(files, restored, 7) == originalCode)
+    workspace.close(work)
+end
+
+export function run(): nil
+    verify("arm64")
+    verify("x86_64")
+end

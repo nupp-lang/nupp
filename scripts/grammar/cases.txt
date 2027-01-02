@@ -1,0 +1,694 @@
+# Cases for docs/grammar.abnf, run by scripts/grammar/check.nupp.
+#
+#   accept RULE: source     the rule derives the whole source
+#   reject RULE: source     it does not
+#   one RULE: source        it does, in exactly one way
+#
+# In a one-line source, \n is a line break, \t a tab, \s a space (for the
+# end of a line), \\ a backslash and \u{hex} a code point. A case whose
+# first line ends in << takes the lines up to >> as its source, as
+# written, each with its line break.
+
+# ---- Type arguments on a call (syntax-boundaries R1) ----
+
+one expr: decode::<Point>(bytes)
+one expr: f(a < b, c > (d))
+one expr: f(a<b,c>(d))
+one expr: f(a::<b,c>(d))
+one expr: f((a < b), c > (d))
+accept expr: a<b
+accept expr: a>b
+accept expr: a > (b)
+accept expr: a>(b)
+one expr: decode::<T> (bytes)
+one expr: decode::<Box<T>> (bytes)
+accept expr: decode::<\n T\n>(bytes)
+reject expr: decode::<T>\n(bytes)
+reject expr: decode::<T>--[[\n]](bytes)
+reject expr: decode ::<T>(bytes)
+reject expr: decode: :<T>(bytes)
+reject expr: decode:: <T>(bytes)
+reject expr: decode::<>(bytes)
+reject expr: decode::<T>
+reject expr: decode<Point>(bytes)
+reject expr: decode <Point>(bytes)
+reject expr: a < b > (c)
+accept expr: make::<Box<T>>(x)
+accept expr: x<y>>(z)
+one expr: obj:read::<u8>(4)
+reject expr: obj:read<u8>(4)
+one expr: ffi.new::<Pair[4]>()
+accept expr: pick::<Map<string, u8>, 3, -1>(m)
+one expr: live.position::<i64>(values)
+accept file: local function position<T>(values: Span<T>): i64 return #values end\nlocal n = position::<i64>(values)\n
+reject file: local function position::<T>(values: Span<T>): i64 return #values end\n
+reject type: Box::<T>
+accept type: Box<T>
+accept expr: a <= b
+accept expr: a<<b
+accept expr: a >> (b)
+accept expr: a ~>> 2
+
+# ---- Types after `as` and `is` (syntax-boundaries R2) ----
+
+one expr: x as T*
+one expr: x as T * 2
+one expr: x as T < limit
+one expr: x as Box<T>
+one expr: flags as T | MASK
+one expr: flags as (A | B)
+one expr: x as T[i]
+one expr: (x as T)[i]
+reject expr: x as T*2
+accept expr: (x as T*)
+accept expr: x as T* * 2
+accept expr: x as T?
+accept expr: x as T ?? y
+accept expr: x as T*?
+accept expr: x as (A & B)
+accept expr: x as T & MASK
+accept expr: x as T / 2
+accept expr: x as T + 1
+accept expr: x as T as U
+accept expr: x as io.File
+accept expr: (bytes as const u8*) + 2
+reject expr: f as @nosuspend function(): nil
+accept expr: f as (@nosuspend function(): nil)
+reject expr: x as T [i]
+reject expr: x as A | (B
+accept expr: v is string
+accept expr: v is string and ready
+accept expr: v is (A | B)
+accept expr: v is Box<T>?
+reject expr: v is A is B
+accept expr: x as T is U
+accept expr: nil as Holds.Value
+accept expr: a * b as T * c
+accept expr: -x as T
+one expr: a
+
+# ---- Line rules (syntax-boundaries R4, R5) ----
+
+accept file: f(x)\n
+accept file: f (x)\n
+accept file: local y = f\n(g or h)(x)\n
+reject block: local y = f\n(g or h)
+accept file: @inline\n(g or h)(x)\n
+accept annotation: @inline
+accept annotation: @requires(0 <= i and i < #xs)
+accept annotation: @doc (text = "x")
+reject annotation: @inline\n(x)
+accept file: return\n
+accept file: return 1, 2\n
+accept file: return (\n    1\n)\n
+accept file: return(\n    1\n)\n
+accept file: return (a) + 1, b\n
+reject file: return\n-1\n
+reject file: return\n1\n
+reject file: return\n(x)\n
+accept file: if a then\n    return\nend\nf()\n
+accept file: return --[[ why ]] 1\n
+accept file: return a\n    + b\n
+accept file: return a\n    :b()\n    :c()\n
+accept file: local v = a\n    or b\n
+accept file: x = a\nis(T)\n
+accept file: x = a\nas(T)\n
+accept file: x = a is T\n
+accept file: local t = xs\n    .first\n    .second\n
+reject file: x = a\n[1] = 2\n
+accept file: @tail return f(x)\n
+accept file: return ...\n
+accept file: return ok, ...\n
+reject file: local a, b = ...\n
+
+# ---- `@unsafe` (syntax-boundaries R6) ----
+
+accept expr: @unsafe(read(p)) + check()
+reject expr: @unsafe read(p) + check()
+accept file: @unsafe do\n    free(p)\nend\n
+accept file: @unsafe\nlocal function poke(p: u8*): nil\nend\n
+accept file: @unsafe function Buffer.poke(self): nil\nend\n
+accept file: local n = @unsafe(p[0])\n
+reject annotation: @unsafe(x)
+accept expr: @unsafe (x)
+reject expr: @unsafe\n(x)
+
+# ---- Removed forms ----
+
+reject expr: c ? a : b
+reject file: const... M.settings = {name = "nupp"}\n
+reject file: const ... M.settings = {name = "nupp"}\n
+accept file: const M.version = "1.0"\n
+reject file: goto done\n
+reject file: ::done::\n
+reject file: local goto = 1\n
+reject expr: a != b
+reject expr: a && b
+reject expr: !a
+reject expr: 'text'
+reject expr: f"text"
+reject expr: f{x = 1}
+reject expr: obj:m?.()
+reject file: x ~= 1\n
+reject file: function File:next()\nend\n
+reject file: record File\n    function close(self)\n    end\nend\n
+reject file: record File\n    metamethod __add: function(File, File): File\nend\n
+reject expr: x -> x + 1
+reject expr: 1LL
+reject file: local xs: {string} = {}\n
+reject file: local m: {[string]: u8} = {}\n
+reject file: export = value\n
+reject file: module a.b\n
+reject file: global x = 1\n
+reject file: while const part = read() do\nend\n
+
+# ---- `if` expressions (if-expressions) ----
+
+accept file: local grown = if needed > doubled then needed else doubled end\n
+accept file: local sign = if a == b then 0 elseif a < b then -1 else 1 end\n
+reject expr: if c then a end
+accept expr: x + if c then 1 else 2 end
+accept expr: (if c then a else b end):name()
+reject expr: if c then a else b end:name()
+accept file <<
+local provider = if target.host == "native" then do
+    log("native")
+    yield loading.image("osuuid")
+end else loading.image("browser") end
+>>
+accept file: if c then\n    f()\nend\n
+accept file: if c then f() elseif d then g() else h() end\n
+reject file: if c then a else b end\n
+accept file: return if self.value == other.value then 0 elseif self.value < other.value then -1 else 1 end\n
+accept expr: f(if c then do\n    g()\n    yield 1\nend else 2 end, 3)
+
+# ---- `switch`, read directly ----
+
+accept file <<
+local label = switch status do
+    case 200 -> "ok"
+    case 301, 302 -> "redirect"
+    else -> "other"
+end
+>>
+accept file <<
+return switch sample do
+    case is Measurement as m where record(m) -> "logged"
+    case is Measurement as m where m.celsius > 100 -> "boiling"
+    case is Circle as circle {radius} -> radius
+    case is Rectangle {width, height as h} -> width * h
+    case is Point as point {x, y} -> `(${x}, ${y})`
+    case -1, nil, "none", limits.LOW -> "edge"
+    else -> do
+        log("miss")
+        yield "no sample"
+    end
+end
+>>
+reject file: local switch = 1\n
+reject expr: switch(x)
+accept expr: switch (x) do else -> 1 end
+
+# ---- The three repairs to the old file ----
+
+# 1. An index, a call and a safe navigation are suffixes of their own.
+one expr: a[1]
+one expr: a.b[1]
+one expr: a.b(1)
+one expr: a?.b
+one expr: a?.[1]
+one expr: a?.:m()
+one expr: a?.(1)
+one expr: ffi.cast::<Pair*>(p)
+# 2. `const` before a type consumes input.
+one type: const P*
+one type: const
+one type: const?
+accept type: const | T
+# 3. A cast and a multiplication in one expression, and one derivation
+#    for a plain operand, a comparison and a test.
+one expr: a * b as T
+one expr: a as T / b as U
+one expr: a < b
+one expr: a is T
+one expr: a as T is U
+one expr: a + b * c
+
+# ---- Operators ----
+
+accept expr: a or b and c
+accept expr: a ?? b
+accept expr: not a == b
+accept expr: not (a == b)
+accept expr: a | b ~ c & d
+accept expr: a .. b .. c
+accept expr: a - b
+accept expr: a - -b
+accept expr: a-b
+accept expr: a -b
+accept expr: -x^2
+accept expr: 2^-1
+accept expr: #xs - 1
+accept expr: ~mask
+accept expr: a ~ b
+accept expr: a ~= b
+accept expr: a // b % c
+accept expr: 1..2
+accept expr: a\n    + b\n    * c
+accept expr: a == b and c ~= d or e >= f
+reject expr: a == b == c
+accept expr: (a == b) == c
+reject expr: not(x)
+reject expr: 1and 2
+reject expr: a + + b
+reject expr: a b
+reject expr: --x
+
+# ---- Exit suffixes (error-handling) ----
+
+accept file: local entry = db:lookup(key) or return\n
+accept file: local name, size = stat(path) or return\n
+accept file: local file = (files.open(path) or return):readall() or return\n
+accept file: local text = files.read(path) or return ConfigError(path = path)\n
+accept file: local entry = index[key] or continue\n
+accept file: local job = queue:pop() or break\n
+accept file: local a = b or c or return\n
+reject file: local a = b or\nreturn\n
+reject file: local a = b or return or c\n
+
+# ---- Calls, arguments and suffixes ----
+
+accept expr: draw({x, y} = position, color = "blue")
+accept expr: draw(10, y = 20)
+accept expr: callback(...)
+accept expr: log(prefix, args...)
+accept expr: user?.profile?.name
+accept expr: Vec2(x = self.x + other.x, y = self.y + other.y)
+accept expr: new Point(0, 0)
+accept expr: ("abc"):upper()
+reject expr: "abc":upper()
+accept expr: f()()
+accept expr: t[1][2].x:y(3)
+accept expr: invoke(name = "load", function(name: string): nil\n    print(name)\nend)
+reject expr: f(a,)
+reject expr: f(a b)
+
+# ---- Functions ----
+
+accept expr: |x| -> x * 2
+accept expr: || -> 0
+accept expr: |a: i32, b: i32| -> a + b
+accept expr: |v: (A | B)| -> v
+reject expr: |v: A | B| -> v
+accept expr: |...items| -> items.n
+accept expr: |x| -> do\n    return x\nend
+accept expr: function(score: integer): nil total = total + score end
+accept expr: function<T>(x: T): T return x end
+accept expr: function() end
+reject expr: function()end
+reject expr: 1 + |x| -> x
+accept expr: map(xs, |x| -> x + 1)
+
+# ---- Literals ----
+
+accept number: 0
+accept number: 1_000_000
+accept number: 0xff
+accept number: 0XFF
+accept number: 0x1.8p3
+accept number: 3.25
+accept number: .5
+accept number: 5.
+accept number: 1e10
+accept number: 1.5E-3
+reject number: 1LL
+reject number: 12abc
+reject number: 0x
+reject number: 1e
+reject number: 2i
+reject number: _1
+accept string: ""
+accept string: "a\\n\\"b\\x41\\u{1F600}\\065"
+accept string: "caf\u{e9}"
+reject string: "a\nb"
+reject string: "a
+accept expr: `hello ${user}, you have ${1 + 1} messages`
+accept expr: `${name ?? "anonymous"}:${user?.port ?? 8080}`
+accept expr: `cost: $5 and $`
+accept expr: `a ${ ({x = 1}).x } b`
+reject expr: {x = 1}.x
+accept expr: `outer ${ `inner ${x}` }`
+accept expr: `\\` \\$ $$ {}`
+reject expr: `open ${x`
+accept expr: [[long\nstring]]
+accept expr: [[a]b]]
+accept expr: [=[a]]b]=]
+accept expr: [==[a]=]b]]==]
+reject expr: [[a]]b]]
+reject expr: [=[a]]
+accept expr: dedent [[\n    text\n    ]]
+accept expr: {}
+accept expr: {1, 2, 3}
+accept expr: {x = 0, y = 0}
+accept expr: {["ada"] = 36}
+accept expr: {const name = "nupp", 1, [k] = v,}
+reject expr: {1; 2}
+accept expr: {|x| -> x, 2}
+accept expr: nil
+accept expr: true
+accept expr: truth
+
+# ---- Names and reserved words ----
+
+accept name: x
+accept name: _
+accept name: _private9
+accept name: type
+accept name: record
+accept name: unsafe
+accept name: yield
+accept name: andy
+accept name: ends
+accept name: elseifs
+accept name: inx
+accept name: i
+accept name: Do
+reject name: 9x
+reject name: a-b
+reject name: \s
+accept expr: t.type
+reject expr: t.end
+reject expr: t:function()
+reject file: local struct = 1\n
+
+# ---- Space and comments ----
+
+accept file: \s
+accept file: -- only a comment
+accept file: -- only a comment\n
+accept file: --- A doc comment.\nlocal x = 1\n
+accept file: --[[ long\ncomment ]]\nlocal x = 1 -- tail
+accept file: --[==[ a ]] b ]==] local x = 1\n
+accept file: #!/usr/bin/env nupp\nlocal x = 1\n
+accept file: \u{FEFF}local x = 1\r\nlocal y = 2\r\n
+accept file: local x = 1; local y = 2;\n
+accept file: local x=1 local y=2\n
+accept file: f --[[ same line ]] (x)\n
+accept file: f--[[c]](x)\n
+accept file: local y = f\rg(x)\r
+reject file: local y = f\r(x)\r
+reject file: f --[[ two\nlines ]] (x)\n
+accept file: --[ not long [[\nlocal x = 1\n
+accept file: local a = b --[=[ c ]=] + d\n
+reject file: local x = 1 --[[ open\n
+
+# ---- Statements ----
+
+accept file <<
+local prices = {10, 20, 30}
+local total = 0
+for _, price in ipairs(prices) do
+    total += price
+end
+for i = 0, #prices - 1 do
+    print(prices[i])
+end
+for i = 10, 0, -1 do
+end
+for i in range(3) do
+    if i == 1 then
+        continue
+    end
+    print(i)
+end
+while total > 0 do
+    total -= 1
+    if total == 5 then break end
+end
+repeat
+    total += 1
+until total >= 3
+do
+    local inner = total
+end
+a, b.c, d[1] = 1, 2, 3
+user.port ??= 8080
+total //= 3
+name ..= "x"
+bits ~>>= 1
+>>
+accept file: local a, b: i32, c\n
+accept file: local {a, b as c, type T} = t\n
+accept file: const LIMIT = 100\n
+accept file: const function twice(n: i64): i64\n    return n * 2\nend\n
+accept file: local function f() end\n
+accept file: local value = do\n    local computed = calculate()\n    yield computed\nend\n
+accept file: local t = comptime do\n    return {1}\nend\n
+accept file: (f or g)(x)\n
+accept file: obj?.:m()\n
+reject file: x\n
+reject file: f() = 1\n
+reject file: a.b\n
+reject file: 1 = x\n
+reject file: x ^= 2\n
+reject file: return 1\nf()\n
+reject file: continue\nf()\n
+reject file: for i = 1 do\nend\n
+reject file: for a in b, c do\nend\n
+reject file: local x: = 1\n
+accept file: yield(x)\n
+accept file: local v = do yield (x) end\n
+
+# ---- Imports and modules (imports, canonical-names, file-modules) ----
+
+accept file <<
+import io.files
+import geom.shapes
+import geom.shapes.{Mesh, Point}
+
+export function load(path: string): Mesh, files.FsError?
+    local text = files.read(path) or return
+    return shapes.parse(text, Point(0, 0))
+end
+>>
+accept file: @!internal\n@!nofmt\nimport a.b\nexport foo.internal.vectors.{Vec2, Vec3}\nreturn value\n
+accept file: import geom.shapes.{\n    Mesh,\n    Point,\n}\n
+reject file: import geom.shapes.{}\n
+reject file: local x = 1\nimport a.b\n
+reject file: export foo.x.{A}\nimport a.b\n
+reject file: import a.b as c\n
+reject file: import Tracked, ChunkBits from tracking\n
+reject file: import "a.b"\n
+accept file: local import = 1\n
+accept file: export const LIMIT: i64 = gpu.MAX_SIZE\n
+accept file: export type IntPool = Pool<i64>\n
+
+# ---- Declarations (methods, language-core, error-handling) ----
+
+accept file <<
+export interface Reader
+    read: function(exclusive self, count: i64): string?
+    close: function(takes self): nil
+    readAll: function(exclusive self): string
+end
+
+@default
+function Reader.readAll(exclusive self): string
+    local parts: Array<string> = {}
+    return table.concat(parts)
+end
+
+export record File is Reader
+    handle: i64
+end
+
+function File.read(exclusive self, count: i64): string?
+    return readFrom(self.handle, count)
+end
+
+function File.constructor(self, path: string): affine(File, File.close)
+    self.handle = openHandle(path)
+end
+>>
+accept file <<
+export interface Error
+    error: true = true
+    typename: string = types.nameof(self)
+    cause: Error?
+
+    --- This error's own text, without its causes.
+    message: function(self): string
+    find: function<E is Error>(self, kind: Type<E>): E?
+end
+
+@override
+function NotFound.message(self): string
+    return "NotFound: " .. self.path
+end
+
+export type PanicKind = "assert" | "bounds" | "overflow"
+>>
+accept file <<
+record Entry
+    newer: Entry?
+    weak older: Entry?
+end
+
+local struct Vec2
+    x: f32
+    y: f32
+end
+
+function Vec2.__add(self, other: Vec2): Vec2
+    return Vec2(x = self.x + other.x, y = self.y + other.y)
+end
+
+local function sum<T is Add<T, T>>(items: Span<T>, zero: T): T
+    local total = zero
+    for _, item in items do
+        total = total + item
+    end
+    return total
+end
+
+export record Tracked<T, D is Dirty>
+    storage: Array<T>
+    dirty: D
+end
+
+sealed interface Shape
+    area: function(self): f64
+end
+
+export sealed interface Dirty
+    ranges: function(self): Iterator<i64, i64>
+end
+
+export record compiler.Span
+    file: string
+end
+>>
+accept file <<
+local interface Reader
+    associated type Item
+    associated type Scale is Cloneable
+    associated type Value == string
+    associated type Other = self
+    type Unit = f64
+
+    @readonly
+    size: Unit
+    read: function(self): self.Item?
+
+    satisfies |self| -> self.kind == "circle"
+end
+
+local interface Circle
+    satisfies(self): boolean
+        return self.kind == "circle"
+    end
+end
+
+local record Box where self.size > 0
+    size: i64
+end
+>>
+accept file <<
+@ensures(result == nil or (0 <= result and result < #xs))
+export function find(xs: Span<i64>, key: i64): i64?
+    return nil
+end
+
+@requires(0 <= i and i < #xs)
+@noraise
+export function at(xs: Span<i64>, i: i64): i64
+    return xs[i]
+end
+>>
+accept file <<
+cdef struct timeval
+    tv_sec: i64
+    tv_usec: i64
+end
+
+cdef union Value
+    whole: i64
+    real: f64
+end
+
+cdef function usleep(usec: u32): i32
+cdef function read(fd: i32, out buffer: u8* countedBy(count), count: u64): i64 from "c"
+cdef function crc32_z(seed: u64, bytes: string, count: u64): u32 from"nuppzlib"
+cdef function printf(format: u8*, ...): i32
+>>
+reject file: export local x = 1\n
+reject file: record A\n    x, y: f32\nend\n
+reject file: record A\n    [string]: u8\nend\n
+reject file: type\nA = B\n
+accept file: local type = 5\nlocal record = type\n
+
+# ---- Signatures ----
+
+accept file: local function count(...items: i64): i64\n    return items.n\nend\n
+accept file: local function apply<A..., R...>(callback: function(A...): R..., ...: A...): R...\n    return callback(...)\nend\n
+accept file: local function pair(): (f64, string)\nend\n
+accept file: export function read(path: string): (bytes, nil) | (nil, FsError)\nend\n
+accept file: local function ispoint(v: any): v is Point\nend\n
+accept file: local function id<T>(takes value: T): T preserves value\nend\n
+accept file: local function open(pool: Pool): Session borrows(pool)\nend\n
+accept file: local function zip<A is Source, B is Source>(a: A, b: B): nil\n    where A.Item == B.Item\nend\n
+accept file: local function worker(start: f64) yields(f64, string) resumes(boolean): string\nend\n
+accept type: function(start: f64) yields(f64, string) resumes(boolean): string
+accept file: local function each(items: Array<i64>, scoped visit: function(i64): nil): nil\nend\n
+reject file: local function gen(): nil yields(i64) resumes(nil) where A == B\nend\n
+accept file: local function f<const Low: integer, T = string>(x: T): nil\nend\n
+accept file: local function run(comptime n: i64): nil\nend\n
+reject file: local function f(a, ..., b)\nend\n
+reject file: local function f(a: )\nend\n
+reject file: function f()\n: i64\nend\n
+
+# ---- Types ----
+
+accept type: i64
+accept type: T?
+accept type: T*?
+accept type: T[4]
+accept type: T[?]
+accept type: T[N * 2]
+accept type: T.[K]
+accept type: io.File
+accept type: Map<string, Array<u8>>
+accept type: A | B & C
+accept type: "red" | "green" | nil
+accept type: 8 | 16 | 32 | 64
+accept type: -1 | 0 | 1
+accept type: (A | B)?
+accept type: {x: f32, y: f32}
+accept type: {\n    name: string,\n    read: type?,\n}
+accept type: {@readonly [K in keyof T as `${K}changed`]: function(value: T.[K]): nil}
+accept type: {i64, string}
+accept type: keyof T
+accept type: writeof T.[K]
+accept type: @nosuspend function(): nil
+accept type: function(string, ...: i64): nil
+accept type: function<A..., R...>(callback: function(A...): R..., A...): ((true, R...) | (false, any))
+reject type: function(A..., B): nil
+accept type: function(...: i64): nil
+accept type: function(exclusive self: Pool): affine(Session, closeSession) borrows(self)
+accept type: Optional(string)
+accept type: types.range(i64, 0, 100)
+accept type: Range<i64, 0, 31>
+accept type: Adapter<(f64, string), (bool, i64)>
+accept type: `on${Name}`
+one type: function(): A | B
+one type: function(): A & B
+one type: function(a: A): B & function(c: C): D
+one type: function() | nil
+one type: (function(): A)?
+reject type: function(): A?  | | B
+reject type: T ?
+reject type: {string}
+reject type: {[string]: u8}
+reject type: {}
+reject type: A |
+reject type: function(a: ): nil

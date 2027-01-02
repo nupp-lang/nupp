@@ -69,34 +69,34 @@ function M.resolutionLoadsModulesAndPrefersTheirOutlinedBodies(): nil
 end
 
 function M.delistingHeadMiddleTailAndSingletonIsIdempotent(): nil
-    local scope = {_registered = 0}
+    local scope = {registered = 0}
     local first, middle, last = {}, {}, {}
     support.enlist(scope, first)
     support.enlist(scope, middle)
     support.enlist(scope, last)
-    assert.eq(scope._registered, 3)
+    assert.eq(scope.registered, 3)
     assert.eq(#support.listed(scope), 3)
     support.delist(middle)
     support.delist(middle)
-    assert.eq(scope._registered, 2)
+    assert.eq(scope.registered, 2)
     assert.eq(first._after, last)
     assert.eq(last._before, first)
     assert.eq(middle._before, nil)
     assert.eq(middle._after, nil)
     support.delist(first)
-    assert.eq(scope._first, last)
+    assert.eq(scope.first, last)
     assert.eq(last._before, nil)
     support.delist(last)
     support.delist(last)
-    assert.eq(scope._registered, 0)
-    assert.eq(scope._first, nil)
-    assert.eq(scope._last, nil)
+    assert.eq(scope.registered, 0)
+    assert.eq(scope.first, nil)
+    assert.eq(scope.last, nil)
     assert.eq(#support.listed(scope), 0)
     support.enlist(scope, first)
     support.delist(first)
-    assert.eq(scope._registered, 0)
-    assert.eq(scope._first, nil)
-    assert.eq(scope._last, nil)
+    assert.eq(scope.registered, 0)
+    assert.eq(scope.first, nil)
+    assert.eq(scope.last, nil)
 end
 
 function M.dedicatedWorkerCopiesItsAdmittedCodeOnce(): nil

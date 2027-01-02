@@ -80,15 +80,15 @@ end
 --- Generates an independent deterministic sequence.
 --- @export
 export record Random
-    @private s0: int32
-    @private s1: int32
-    @private s2: int32
-    @private s3: int32
+    _s0: int32
+    _s1: int32
+    _s2: int32
+    _s3: int32
 end
 
 --- Creates a generator. An omitted seed uses a fixed reproducible value.
 function Random.constructor(self, seed: integer?)
-    self.s0, self.s1, self.s2, self.s3 = expand(seed or DEFAULT_SEED)
+    self._s0, self._s1, self._s2, self._s3 = expand(seed or DEFAULT_SEED)
 end
 
 --- Returns the next number in [0, 1).
@@ -96,10 +96,10 @@ function Random.next(self): number
     -- A destructured record load no longer carries the checker's
     -- fixed-width provenance, so establish each local explicitly before
     -- feeding it back to the i32 operations.
-    local s0 = math.i32.wrap(self.s0 as integer)
-    local s1 = math.i32.wrap(self.s1 as integer)
-    local s2 = math.i32.wrap(self.s2 as integer)
-    local s3 = math.i32.wrap(self.s3 as integer)
+    local s0 = math.i32.wrap(self._s0 as integer)
+    local s1 = math.i32.wrap(self._s1 as integer)
+    local s2 = math.i32.wrap(self._s2 as integer)
+    local s3 = math.i32.wrap(self._s3 as integer)
     local result = math.i32.mul(math.i32.rotateleft(math.i32.mul(s1, math.i32.wrap(5)), 7), math.i32.wrap(9))
     local shifted = math.i32.shiftleft(s1, 9)
     s2 = math.i32.xorbits(s2, s0)
@@ -108,7 +108,7 @@ function Random.next(self): number
     s0 = math.i32.xorbits(s0, s3)
     s2 = math.i32.xorbits(s2, shifted)
     s3 = math.i32.rotateleft(s3, 11)
-    self.s0, self.s1, self.s2, self.s3 = s0, s1, s2, s3
+    self._s0, self._s1, self._s2, self._s3 = s0, s1, s2, s3
 
     return ((result as number) * INV32) % 1
 end
@@ -193,17 +193,17 @@ end
 
 --- Restarts this generator from a 32-bit seed without changing its identity.
 function Random.reseed(self, seed: integer): nil
-    self.s0, self.s1, self.s2, self.s3 = expand(seed)
+    self._s0, self._s1, self._s2, self._s3 = expand(seed)
 end
 
 --- Returns an opaque checkpoint without advancing the sequence.
 function Random.state(self): string
     return VERSION .. string.format(
         "%08x%08x%08x%08x",
-        self.s0 % TWO32,
-        self.s1 % TWO32,
-        self.s2 % TWO32,
-        self.s3 % TWO32
+        self._s0 % TWO32,
+        self._s1 % TWO32,
+        self._s2 % TWO32,
+        self._s3 % TWO32
     )
 end
 
@@ -215,5 +215,5 @@ function Random.setstate(self, saved: string | {integer}): nil
     if s0 == ZERO and s1 == ZERO and s2 == ZERO and s3 == ZERO then
         error("nupp: math.Random:setstate invalid checkpoint", 2)
     end
-    self.s0, self.s1, self.s2, self.s3 = s0, s1, s2, s3
+    self._s0, self._s1, self._s2, self._s3 = s0, s1, s2, s3
 end

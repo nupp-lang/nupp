@@ -1,6 +1,7 @@
 import assert
 import compiler.edit.control
 import compiler.edit.evaluator
+import compiler.edit.native
 import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.store
@@ -16,6 +17,56 @@ local function graph(d: source.Declaration): control.Graph
     local g = sourcegraph.lower(d)
     control.verify(g, {})
     return g
+end
+
+local function choices(): nil
+    local text = [[export function pick(arm: boolean, x: i64): i64
+    return arm and x + 1 or x - 1
+end]]
+    local g = graph(source.parse(text)[1])
+
+    local function check(arm: integer, x: integer, expected: integer, marker: string?): nil
+        local value, site = evaluator.evaluate(g, arm, x, unexpected)
+        assert(site == (marker and assert(text:find(marker, 1, true)) or 0) and value == expected)
+    end
+
+    check(1, -1, 0)
+    check(0, math.maxinteger, math.maxinteger - 1)
+    check(1, math.mininteger, math.mininteger + 1)
+    check(1, math.maxinteger, 0, "+")
+    check(0, math.mininteger, 0, "-")
+
+    local limit = "export function limit(kind: i64): i64 return kind == 6 and 2147483648 or 4294967296 end"
+    local read = "export function read(xs: Array<i64>, i: i64): i64 return i < #xs and xs[i] or 0 end"
+    local indexed = graph(source.parse(read)[1])
+    local _, negative = evaluator.evaluate(indexed, 0, -1, unexpected, {{}})
+    assert(negative == assert(read:find("[i]", 1, true)))
+    local empty, site = evaluator.evaluate(indexed, 0, 0, unexpected, {{}})
+    assert(empty == 0 and site == 0)
+    local first, ok = evaluator.evaluate(indexed, 0, 0, unexpected, {{9}})
+    assert(first == 9 and ok == 0)
+
+    for _, arch in ipairs({"arm64", "x86_64"}) do
+        local target = arch as native.Target
+        local cache = store.new()
+        local compact = session.compile(limit, target, cache, nil, true)
+        local expanded = limit:gsub("return kind == 6 and", "if kind == 6 then return"):gsub(" or ", " else return ")
+            .. " end"
+        local explicit = session.compile(expanded, target, cache, compact, true)
+        assert(explicit.entries[1].code == compact.entries[1].code)
+        local undo = session.compile(limit, target, cache, explicit, true)
+        assert(#undo.selected == 0)
+        assert(session.compile(text, target, store.new(), nil, true))
+        assert(session.compile(read, target, store.new(), nil, true))
+    end
+
+    for _, middle in ipairs({"false", "true", "nil", "arm"}) do
+        local bad = text:gsub("x %+ 1", middle)
+        local diagnostic = assert.raises(function()
+            source.parse(bad)
+        end)
+        assert(tostring(diagnostic):find("use an if", 1, true))
+    end
 end
 
 local function precedence(): nil
@@ -39,6 +90,95 @@ end]]
         local value, site = evaluator.evaluate(g, a, b, unexpected, nil, nil, c)
         assert(site == 0 and value == expected, ("%d %d %d"):format(a, b, c))
     end
+end
+
+local function groups(): nil
+    local text = [[export function choose(a: boolean, b: boolean, c: boolean): i64
+    if not (a or b) and not c then
+        return 1
+    elseif (a or not b) and (b or c) then
+        return 2
+    end
+    return 3
+end]]
+    local g = graph(source.parse(text)[1])
+    for i, expected in ipairs({1, 2, 3, 3, 3, 2, 2, 2}) do
+        local bits = i - 1
+        local value, site = evaluator.evaluate(g, bits >> 2, bits >> 1 & 1, unexpected, nil, nil, bits & 1)
+        assert(site == 0 and value == expected, tostring(bits))
+    end
+    local loop = graph(
+        source.parse(
+            [[export function f(x: i64, y: i64): i64
+        local i = 0
+        while i < x and (i < y or i < 4) do
+            i += 1
+        end
+        return i
+    end]]
+        )[1]
+    )
+    for x = 0, 8 do
+        for y = 0, 8 do
+            local value, site = evaluator.evaluate(loop, x, y, unexpected)
+            assert(site == 0 and value == math.min(x, math.max(4, y)))
+        end
+    end
+end
+
+local function groupedChecks(): nil
+    local text = [[@noraise
+export function positive(xs: Array<i64>, i: i64): i64
+    if not (i < 0 or i >= #xs) and (xs[i] == 1 or xs[i] == 2) then
+        return 1
+    end
+    return 0
+end]]
+    local g = graph(source.parse(text)[1])
+    for _, arch in ipairs({"arm64", "x86_64"}) do
+        local target = arch as native.Target
+        local cache = store.new()
+        local revision = session.compile(text, target, cache, nil, true)
+        local facts = assert(revision.proofs.positive)
+        boundscheck.check(g, facts)
+        assert(next(facts.removed) ~= nil and assert(revision.effects.positive) & session.FAILS == 0)
+        local unsafe = text:gsub("or i >=", "and i >=")
+        local err = assert.raises(function()
+            session.compile(unsafe, target, cache, revision, true)
+        end)
+        assert(tostring(err):find("noraise", 1, true), tostring(err))
+        local changed = text:gsub("== 2", "== 3")
+        local edited = session.compile(changed, target, cache, revision, true)
+        local cold = session.compile(changed, target, store.new(), nil, true)
+        assert(edited.entries[1].code == cold.entries[1].code and #edited.selected == 1)
+    end
+    for i = -1, 3 do
+        local value, site = evaluator.evaluate(g, 0, i, unexpected, {{1, 2, 3}})
+        assert(site == 0 and value == ((i == 0 or i == 1) and 1 or 0))
+    end
+end
+
+local function groupedFaults(): nil
+    local text = [[export function check(xs: Array<i64>, x: i64): i64
+    if (x == 0 or xs[0] > 0) and ((x + 1) * 2 > 0 or xs[1] == 0) then
+        return 1
+    end
+    return 0
+end]]
+    local g = graph(source.parse(text)[1])
+
+    local function check(xs: {integer}, x: integer, expected: integer, marker: string?): nil
+        local value, site = evaluator.evaluate(g, 0, x, unexpected, {xs})
+        assert(site == (marker and assert(text:find(marker, 1, true)) or 0) and value == expected)
+    end
+
+    check({}, 0, 1)
+    check({}, 1, 0, "[0]")
+    check({0}, math.maxinteger, 0)
+    check({1}, math.maxinteger, 0, "+")
+    check({1}, math.maxinteger - 1, 0, "*")
+    check({1}, -1, 0, "[1]")
+    check({1, 0}, -1, 1)
 end
 
 local function faults(): nil
@@ -119,6 +259,17 @@ local function limits(): nil
     assert.raises(function()
         source.parse(full .. " or x == 2" .. tail)
     end)
+    for _, bad in ipairs({
+        "not x < 1",
+        "not not x == 0",
+        "(x > 0 or x < 1",
+        "(x > 0 and )",
+        string.rep("(", 35) .. "x == 0" .. string.rep(")", 35)
+    }) do
+        assert.raises(function()
+            source.parse(head .. bad .. tail)
+        end)
+    end
     local d = source.parse(head .. "x == x or missing > 0" .. tail)[1]
     local reason = assert.raises(function()
         sourcegraph.lower(d)
@@ -148,7 +299,11 @@ local function limits(): nil
 end
 
 export function adoption(): nil
+    choices()
     precedence()
+    groups()
+    groupedChecks()
+    groupedFaults()
     faults()
     loop()
     guardedLoad()

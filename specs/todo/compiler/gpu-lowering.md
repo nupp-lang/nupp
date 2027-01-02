@@ -111,27 +111,26 @@ not needed here and are refused in a kernel.
 WGSL takes structured control flow only: `if`, `loop`, `break`,
 `continue`. It has no jump to a label.
 
-The new compiler has the structure and then drops it. Parsing records
-every `if`, `while` and `for` in region rows (`regionrows.nupp`: a header,
-an alternate and a finish for each region, counted in actions).
-`sourcegraph.nupp` turns the actions and those rows into blocks and edges,
-and the portable IR (`rows.Body`) keeps only `blocks` and `edges`. A loop
-there is a back edge to a header block with parameters.
+A shader function does not go through the portable IR (`rows.Body`),
+which keeps only blocks and edges and has dropped the structure by then.
+`kernelsource.nupp` parses a `@gpu`, `@vertex` or `@fragment` function
+from its source straight into a lane (`src/compiler/gpu/lane.nupp`). A
+lane has the portable IR's shape, dense values, blocks that end in a
+terminator and arguments on edges, and keeps beside them the regions the
+parser saw: each `if` and each loop, by its header, alternate and finish
+block. The emitter prints regions and never searches the graph.
 
-Every graph the front end can build is reducible, because the source has
-no `goto` and `break` is not parsed. So there are two ways to give the
-emitter its structure:
+An earlier design carried a region for each block beside the portable IR,
+so that kernels could be lowered from it. Nothing lowers a kernel from
+the portable IR, so that column is not built. What its verifier was to
+check falls to the lane's: that each region agrees with the edges, so
+that a back edge targets its loop's header and a block is entered from
+outside its region only through the header.
 
-- Carry the region of each block beside the body: one more column, filled
-  where `sourcegraph` already knows it. The emitter then prints regions
-  and never searches the graph.
-- Rebuild regions from dominators and back edges in the emitter.
-
-This spec takes the first. It costs one column, keeps the emitter a single
-walk, and a pass that rewrites blocks has to keep the column true, which
-the verifier checks. Rebuilding is a search the front end already did.
-When `break` and `continue` arrive they are exits of a named region, which
-WGSL has directly.
+The front end's own checks do not carry into a lane, so the lane's
+verifier trusts none of them. It works every read proof out again from
+the lane, and refuses an operation that can trap unless the lane records
+why it cannot.
 
 ### Kernels
 
@@ -155,6 +154,26 @@ There are two shapes.
   computes. Every read carries a bounds proof from the compiler's bounds
   pass or is refused. A pass over a tree held in flat arrays, reading a
   node's parent or child by index, is this shape.
+
+The kernel's verifier does not take a read's proof on its word. A lane
+says which spans share a length (a length class, from the leading
+asserts) and the fewest elements a span can have, and whoever runs the
+kernel refuses spans that break either. From those the verifier works
+each read out again, and accepts an index that is:
+
+- the element index, for a span in the output's length class;
+- tested below a length of the span's class on the path to the read,
+  by an `if`, a loop test, or the left side of an `and`;
+- a constant below the fewest elements the class can have;
+- a select whose two sides are each inside, given its condition;
+- a mask, right shift, division or remainder of an index that is
+  inside, or by a bound that is;
+- `i - d`, where `i` is inside and a test shows `d` is at most `i`.
+
+An index in no such form is refused, whatever the bounds pass recorded
+for it. A loop invariant the tests do not state, such as the two ends of
+a search staying in order, is outside these forms: the kernel tests the
+index it reads instead.
 
 Inside a kernel: locals, arithmetic, comparisons, the math functions, `if`, bounded `for` and
 `while` up to a declared nesting depth, and direct calls to other `@gpu`
@@ -225,9 +244,15 @@ does not change.
 
 ### The CPU route
 
-The body of a kernel is a function of the element index. The CPU route
-compiles that function with the ordinary backend and calls it in a loop
-over the output. Nothing is written twice and no second emitter exists.
+The body of a kernel is a function of the element index. A verified lane
+is lowered to the native backend's graph as that function, and a `@gpu`
+function called as an ordinary function runs it in a loop over the
+output. The lane is the one thing both routes read: nothing is written
+twice in source.
+
+The lane also has an evaluator (`evaluate.nupp`), which runs a lane an
+operation at a time. It defines what a lane means, and the tests compare
+a device and the native code with it.
 
 Because an invocation writes only its own element and reads only inputs,
 the loop can be split across workers with no locking. That is allowed and
@@ -265,6 +290,71 @@ the value's bits.
 A differential test runs every kernel, routine and shader function both
 ways and compares every output element.
 
+### What deleting the old emitter removes
+
+The last phase deletes the old compiler's emitter. It deletes and adds
+nothing else there. This is the list, read at the time the routines
+landed.
+
+- `src/nupp/compiler/gpu/`: `kernels`, `lower`, `map`, `profile`,
+  `verify` and `wgsl`, about a thousand lines.
+- In `src/nupp/tools/build/`: the import and call of `kernels.checked` in
+  `modules.nupp`, the import and call of `kernels.overlay` in
+  `package.nupp`, and the `gpuKernels` field those fill in `modules.nupp`
+  and `cache.nupp`.
+- In `src/nupp/compiler/vm/graphverify.nupp`: the load of `gpu.verify`,
+  its two calls, and the branches taken only for a graph whose ABI is
+  `gpu`.
+- `tests/stdlib/io/gpu/gpumapcases.nupp` and the five cases of
+  `gpudevicetest` that call it.
+- The `^src/nupp/compiler/gpu/` rule in `.github/scripts/classify-changes.nupp`
+  and the two lines of `cichangeclassifiertest` that pin it and
+  `gpumapcases.nupp`.
+
+The runtime stays: `src/nupp/gpu/`, `src/io/gpu/` and the `wgpu`
+providers are what the new emitter's modules run on.
+
+Each of the old emitter's device cases has this answer.
+
+| Old case | On the new emitter |
+|---|---|
+| Counted maps agree with the CPU | Loops in a lane, on the CPU in `gpulanetest` and from source on a device in `gpukerneltest` |
+| Unsupported operations are refused at the source | `lane.verify` and the source lowering's refusals, in `gpulanetest` and `gpusourcetest` |
+| Scalar and vector elements round trip | `i32`, `u32`, `f32` and the float vectors, in `gpulanetest`. A span of booleans is one byte an element, as the old emitter kept it, with an atomic word under an output, in `gpulanetest`, from source in `gpusourcetest` and on a device in `gpukerneltest` |
+| A geometry projection agrees with the CPU | Vector arithmetic and `dot`, in `gpulanetest` |
+| A generated spec compiles, binds and dispatches through the public context | `kernelvalue.specify` makes the kernel value `io.gpu` binds from a lane, and `gpukerneltest` compiles, binds and dispatches one. A compiled module does not hold that value yet, so the old path stays until one does |
+
+### Where this stands
+
+Read on 2 January 2027, with spans of structs counted. No phase below has every one of its conditions
+met, so none is ticked. Of the 37 conditions, 9 are met as written.
+
+A `@gpu`, `@vertex`
+or `@fragment` function is parsed from source straight into a lane
+(`src/compiler/edit/kernelsource.nupp`), which keeps its own blocks,
+regions and read proofs. It does not pass through the portable IR or
+the bounds pass, as [Loop structure](#loop-structure) says. The lane's verifier works every read
+proof out again, so the emitter trusts nothing the front end says. The
+emitter, the evaluator and the routines (`src/compiler/gpu/`) read lanes
+only and import nothing from the old compiler.
+
+| Phase | Met | What works | What is missing |
+|---|---|---|---|
+| `gpu-number-types` | 0 of 7 | `i32`, `u32` and `f32` scalars, `//`, `%` and `~>>` in the new compiler's native functions. Every type in the table inside a kernel or shader function, with mixing refused at the operator. `lane.offsets` gives a struct's shared layout, pinned for one struct | Vectors, the matrix and the math functions outside a kernel. The types as `Array` elements and struct fields in native code. The edge tests on both targets. The layout comparison with the old `gpu/profile.nupp` table |
+| `gpu-wgsl-emitter` | 5 of 7 | A lane parsed from source that keeps its regions, in a module of its own. Positioned refusals with a test each, explicit bind groups, one named loop depth limit, and 13 device cases in `gpukerneltest`, which is in the `gpu` test group | The verifier's check of regions against edges: the emitter prints the regions it is given. A compiled module that exports its kernels: `kernelvalue.specify` makes the value `io.gpu` binds, and nothing installs it in a module |
+| `gpu-cpu-route` | 1 of 6 | A refusal that names the wrapping or saturating form for each trapping operation. The lane evaluator, compared with plain loops in `gpusourcetest` and with a device, element by element, in `gpukerneltest` | The native call of a `@gpu` function. Every bindable case of `gpusourcecases` through the one harness, and each case against a plain loop. The edge cases listed. The old emitter's counted-loop cases |
+| `gpu-gather-kernels` | 2 of 4 | Reads by a computed index with a proof the verifier re-derives, an unproved read refused at the index, lengths in the uniform block and checked at bind | The million-node tree test: the device case walks 5,300 nodes. A test in the new path that one allocation bound for reading and writing is refused |
+| `gpu-routines` | 0 of 4 | `scan` (addition over `u32` and `i32`), `compact` and a stable `sort` on a `u32` key as plans of dispatches, on the evaluator and on a device. A spike that finds byte classes and token starts with gather kernels | `scan` over a caller's associative `@gpu` function. The routines written as Nupp source: they are built as lanes in code. In-repo runs at a million elements. The tokenizer example built on the routines |
+| `gpu-shader-entry-points` | 1 of 6 | `@vertex` and `@fragment` from source in an ordinary module, with stage structs, built-ins, `@location(n)`, a uniform block, textures, samplers and `sample`, and the math functions by name. `lane.joined` refuses a pair whose fields differ, naming the field | Read-only storage spans in a shader function. The host-side packer and bind group layout from a struct, with its device test. A texel load. The render test on a device in the repository: it has run only on a software adapter from outside it. The CPU call |
+| `gpu-retire-old-emitter` | 0 of 3 | The list of what goes, above | The deletion, which waits for a compiled module to hold its kernels, buffer views with an offset, the browser provider, vector arguments at dispatch and the CPU call |
+
+What has run on hardware: the 13 cases of `gpukerneltest` on an Apple GPU
+through Metal, which cover integer and float kernels from source, the
+hand-built lanes, boolean spans, vectors and a matrix, the three
+routines, and a kernel value compiled, bound and dispatched. Vertex and
+fragment functions, spans of structs and the later source forms have run
+only on a software WebGPU adapter, outside the repository's suites.
+
 ### What this spec leaves out
 
 - Pipelines, render passes, windows and surfaces. The graphics plan owns
@@ -281,14 +371,11 @@ graph TD
   subgraph phase_gpu_number_types["gpu-number-types Add the 32-bit number types, vectors and matrices to the new compiler"]
     gpu_number_types["gpu-number-types Add the 32-bit number types, vectors and matrices to the new compiler"]
   end
-  subgraph phase_gpu_region_column["gpu-region-column Keep each block's region beside the portable IR"]
-    gpu_region_column["gpu-region-column Keep each block's region beside the portable IR"]
+  subgraph phase_gpu_wgsl_emitter["gpu-wgsl-emitter Emit WGSL for map kernels from a verified lane"]
+    gpu_wgsl_emitter["gpu-wgsl-emitter Emit WGSL for map kernels from a verified lane"]
   end
-  subgraph phase_gpu_wgsl_emitter["gpu-wgsl-emitter Emit WGSL for map kernels from the portable IR"]
-    gpu_wgsl_emitter["gpu-wgsl-emitter Emit WGSL for map kernels from the portable IR"]
-  end
-  subgraph phase_gpu_cpu_route["gpu-cpu-route Run every kernel as a CPU loop and compare"]
-    gpu_cpu_route["gpu-cpu-route Run every kernel as a CPU loop and compare"]
+  subgraph phase_gpu_cpu_route["gpu-cpu-route Run every kernel on the CPU and compare"]
+    gpu_cpu_route["gpu-cpu-route Run every kernel on the CPU and compare"]
   end
   subgraph phase_gpu_gather_kernels["gpu-gather-kernels Accept gather kernels"]
     gpu_gather_kernels["gpu-gather-kernels Accept gather kernels"]
@@ -302,8 +389,7 @@ graph TD
   subgraph phase_gpu_retire_old_emitter["gpu-retire-old-emitter Delete the old compiler's GPU emitter"]
     gpu_retire_old_emitter["gpu-retire-old-emitter Delete the old compiler's GPU emitter"]
   end
-  gpu_number_types --> gpu_region_column
-  gpu_region_column --> gpu_wgsl_emitter
+  gpu_number_types --> gpu_wgsl_emitter
   gpu_wgsl_emitter --> gpu_cpu_route
   gpu_cpu_route --> gpu_gather_kernels
   gpu_gather_kernels --> gpu_routines
@@ -322,22 +408,19 @@ graph TD
   - The portable IR names each of these types, so a body says which a value has without reading the source.
   - `@gpu`, `@vertex` and `@fragment` are accepted on a function and recorded on its declaration. They change nothing about how the CPU backends compile it.
   - The math functions the section lists exist as ordinary Nupp functions with tests of their own.
-- [ ] `gpu-region-column` Keep each block's region beside the portable IR (**PHASE**)
-  - A body carries, for each block, the region it belongs to and that region's kind (`if`, `else`, `while`, `for`), filled where `sourcegraph` builds the block.
-  - The verifier refuses a body whose column disagrees with its edges: a back edge that does not target its loop's header, or a block reached from outside its region other than through the header.
-  - Every pass that adds, removes or merges blocks keeps the column, and a test runs the verifier after each such pass.
-  - The column is not part of native fragment identities, so machine code and cache keys are unchanged. A test compares the bytes of a build before and after.
-- [ ] `gpu-wgsl-emitter` Emit WGSL for map kernels from the portable IR (**PHASE**)
+- [ ] `gpu-wgsl-emitter` Emit WGSL for map kernels from a verified lane (**PHASE**)
   - A `@gpu` function outside the subset in [Kernels](#kernels) is refused with a diagnostic at the source position of the offending operation. A test covers each refusal listed there.
-  - The emitter reads the verified body and its region column after the bounds pass and before machine selection. It lives in its own module and imports nothing from `src/nupp/compiler`.
+  - A `@gpu` function is parsed from source into a lane that keeps its regions. The emitter refuses a lane its verifier refuses, lives in its own module and imports nothing from `src/nupp/compiler`.
+  - The lane's verifier refuses a lane whose regions disagree with its edges: a back edge that does not target its loop's header, or a block entered from outside its region other than through the header. A test covers each.
   - The module declares explicit bind groups, one storage buffer for each span, one uniform block for scalars and the count, and one compute entry point for each kernel, as [Buffers, dispatch and readback](#buffers-dispatch-and-readback) says.
   - The maximum loop nesting depth is one named constant. A kernel at that depth compiles, and one level deeper is a positioned refusal.
   - The compiled module exports the kernel specification `io.gpu` takes today, and the example in `docs/learn/performance/ahead-of-time/gpu.md`, rewritten with `u32` spans, runs unchanged against the runtime.
   - A test runs each generated shader on a device and compares every output element with expected values. It runs on the MacBook and in `gpu-conformance` on Linux and Windows.
-- [ ] `gpu-cpu-route` Run every kernel as a CPU loop and compare (**PHASE**)
-  - A kernel called on a target without a GPU, or through its CPU entry, runs its body once for each output element through the ordinary backend.
-  - One differential harness runs a kernel both ways and compares every element. Every kernel test in this spec goes through it.
-  - The harness's cases include both signed extremes, wrapping multiplication, shifts by 31, 32 and 33, an empty output, and an output whose length is not a multiple of the workgroup size.
+- [ ] `gpu-cpu-route` Run every kernel on the CPU and compare (**PHASE**)
+  - The lane evaluator runs every operation a lane can hold, and a test compares it with the same loop written in plain code for each kernel in `gpusourcecases`.
+  - A `@gpu` function called as an ordinary function runs its verified lane, lowered to the native backend's graph, once for each output element, on ARM64 and x64.
+  - One harness runs a kernel on a device and on the evaluator and compares every element. Every kernel in `gpusourcecases` that `io.gpu` can bind goes through it, and the native call of each agrees with the evaluator the same way.
+  - The cases include both signed extremes, wrapping multiplication, shifts by 31, 32 and 33, an empty output, and an output whose length is not a multiple of the workgroup size.
   - An operation that can trap and has no proof is a positioned refusal that names the wrapping or saturating form, and a test covers each such operation.
   - The counted-loop cases the old emitter's tests hold (`bench/wgpu-spike/typed/counted.nupp`) pass through the harness.
 - [ ] `gpu-gather-kernels` Accept gather kernels (**PHASE**)

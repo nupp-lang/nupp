@@ -11,6 +11,7 @@ import compiler.edit.capacity
 import compiler.edit.control
 import compiler.edit.graphinputs
 import compiler.edit.arithmetic
+import compiler.edit.resultrange
 import compiler.edit.sourcegraph
 import compiler.edit.selection
 import compiler.edit.ir
@@ -82,6 +83,10 @@ local type Index = {
     structures: {[string]: {string}},
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
+    -- Callees whose write boundary keeps the length of every array.
+    keptLengths: {[string]: boolean},
+    -- The range each callee's `@ensures` lines state for its result.
+    resultRanges: {[string]: bounds.Range},
     digestCount: integer,
     digestRangeCount: integer,
     fileReadCount: integer,
@@ -256,7 +261,7 @@ local function identity(
         parts[#parts + 1] = "borrowed-u8-v1"
     end
     if d.textInput then
-        parts[#parts + 1] = "borrowed-utf8-v1"
+        parts[#parts + 1] = #d.parameters == 2 and "borrowed-utf8-pair-v1" or "borrowed-utf8-v2"
     end
     for _, input in ipairs(d.inputs) do
         parts[#parts + 1] = input
@@ -281,6 +286,14 @@ local function identity(
         end
         parts[#parts + 1] = tostring(masks[name])
         parts[#parts + 1] = tostring(effects[name])
+        -- The caller's length facts survive a call to this callee.
+        if index.keptLengths[name] then
+            parts[#parts + 1] = "keeps-lengths-v1"
+        end
+        -- The caller's proofs may rest on the range the callee ensures.
+        if index.resultRanges[name] then
+            parts[#parts + 1] = "ensures-range-v1:" .. resultrange.key(index.resultRanges[name])
+        end
     end
 
     calltargets.visit(d, dependency)
@@ -335,6 +348,13 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
         local callee = action.callee
         if callee then
             local signature = assert(known[callee.text])
+            if (index.masks[callee.text] or 0) >> callabi.TYPED ~= 0 then
+                tokens.reject(
+                    d.source,
+                    callee.at,
+                    "a call to a function with i32 or u32 in its signature is not supported yet"
+                )
+            end
             leaves[callee.text] = action.byteCall
                 and signature == 2
                 and index.masks[callee.text] == callabi.FIRST_BYTE_ARRAY
@@ -380,14 +400,20 @@ local function prepare(
     if optimize then
         localrecords.mark(g, index.localConstructors)
     end
-    local facts = bounds.analyze(g, capacity.WORK)
+    local facts = bounds.analyze(g, capacity.WORK, index.keptLengths, index.resultRanges)
     local failedAt = bounds.failure(g, facts, safeCalls)
     if failedAt and d.noraise then
-        tokens.reject(d.source, g.body.positions[failedAt], "possible failure in @noraise function " .. d.name)
+        local why = bounds.unproved(g, facts, failedAt, index.keptLengths, index.resultRanges)
+        tokens.reject(
+            d.source,
+            g.body.positions[failedAt],
+            "possible failure in @noraise function " .. d.name .. (why and ": " .. why or "")
+        )
     end
     local checked: store.Checked = {
         facts = facts,
         fails = failedAt ~= nil,
+        keeps = not d.suspended and bounds.keeps(g, index.keptLengths),
         directRecord = localrecords.constructor(g) or nil
     }
     if key then
@@ -469,6 +495,8 @@ local function newIndex(): Index
         structures = {},
         aggregates = {},
         safeCalls = {},
+        keptLengths = {},
+        resultRanges = {},
         digestCount = 0,
         digestRangeCount = 0,
         fileReadCount = 0,
@@ -503,10 +531,14 @@ local function rememberContract(
     signature: integer,
     trackFailure: boolean,
     flags: integer,
-    directRecord: boolean?
+    directRecord: boolean?,
+    keeps: boolean
 ): nil
     if directRecord then
         index.localConstructors[d.name] = true
+    end
+    if keeps and flags & SUSPENDS == 0 then
+        index.keptLengths[d.name] = true
     end
     effects[d.name] = flags
     if trackFailure or signature >= 2 and assert(index.masks[d.name]) & 255 == 0 then
@@ -523,11 +555,11 @@ local function checkOmitted(
     index: Index,
     cache: store.Cache,
     flags: integer
-): (integer, boolean?)
+): (integer, boolean?, boolean)
     revision.checked[#revision.checked + 1] = d.name
     if d.structured and needsProofs(d) then
         local _, checked = prepare(revision, d, index, cache, nil, false, true, index.safeCalls)
-        return FRAMED | (checked.fails and FAILS or 0), checked.directRecord
+        return FRAMED | (checked.fails and FAILS or 0), checked.directRecord, checked.keeps == true
     end
     local start = os.monotonic()
     if d.structured then
@@ -539,7 +571,7 @@ local function checkOmitted(
     end
     revision.lowerMs += os.monotonic() - start
 
-    return flags, nil
+    return flags, nil, false
 end
 
 local function compileBodies(
@@ -681,8 +713,16 @@ local function compileBodies(
             end
         end
         local flags, growth = calleffects.summary(d, effects, index)
+        local ensured = resultrange.of(d.ensures)
+        if reuse and resultrange.key(index.resultRanges[d.name]) ~= resultrange.key(ensured) then
+            -- Callers outside this batch read the range.
+            return nil
+        end
         if not reuse then
             masks[d.name] = callabi.parameterMask(d)
+            if ensured then
+                index.resultRanges[d.name] = ensured
+            end
             if recordInput then
                 index.recordInputs[d.name] = recordInput
             end
@@ -706,8 +746,8 @@ local function compileBodies(
             end
         end
         if plan and not plan.live[d.name] then
-            local summary, direct = checkOmitted(revision, d, index, cache, flags)
-            rememberContract(index, effects, d, signature, trackFailure, summary, direct)
+            local summary, direct, kept = checkOmitted(revision, d, index, cache, flags)
+            rememberContract(index, effects, d, signature, trackFailure, summary, direct, kept)
             known[d.name] = signature
             if d.nilResult then
                 plan.omittedNil[d.name] = true
@@ -722,12 +762,14 @@ local function compileBodies(
             code, saved = nil, nil
         end
         local directRecord: boolean? = nil
+        local keepsLengths = false
         local prepared: control.Graph? = nil
         local verified: control.Facts? = nil
         local old = previous and previous.entries[i]
         if d.structured and needsProofs(d) then
             local graph, checked, facts = prepare(revision, d, index, cache, key, code ~= nil, share, index.safeCalls)
             prepared, directRecord, verified = graph, checked.directRecord, facts
+            keepsLengths = checked.keeps == true and flags & SUSPENDS == 0
             if previous and revision.proofs == previous.proofs then
                 revision.proofs = table.clone(previous.proofs)
             end
@@ -743,11 +785,12 @@ local function compileBodies(
                 or old.growth ~= growth
                 or effects[d.name] ~= flags
                 or index.localConstructors[d.name] ~= directRecord
+                or (index.keptLengths[d.name] == true) ~= keepsLengths
             then
                 return nil
             end
         else
-            rememberContract(index, effects, d, signature, trackFailure, flags, directRecord)
+            rememberContract(index, effects, d, signature, trackFailure, flags, directRecord, keepsLengths)
             if d.digest then
                 index.digestCount += 1
                 if #d.parameters == 3 then

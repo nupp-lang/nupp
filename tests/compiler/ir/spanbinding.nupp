@@ -58,7 +58,79 @@ local function rejectUses(): nil
     end
 end
 
+local function explicitInstances(): nil
+    local files: modules.Sources = {app = CALLERS, live = TEMPLATE, slots = "export const COUNT: i64 = 8"}
+    local stage = modules.stage("app", files, {})
+    local explicit = CALLERS:gsub("live%.position%(values%)", "live.position::<i64>(values)")
+    local spaced = explicit:gsub("::<i64>%(", "::<i64> (")
+    for _, text in ipairs({explicit, spaced, CALLERS}) do
+        files.app = text
+        local edit = modules.prepareEdit("app", text, stage.units)
+        stage = assert(modules.stageEdit("app", files, stage.units, nil, edit))
+        local clean = modules.resolve("app", files)
+        assert(#stage.declarations == 3 and #clean == 3)
+        assert(stage.declarations[1].name == "live.position<i64>")
+        for i, d in ipairs(stage.declarations) do
+            assert(d.name == clean[i].name and d.text == clean[i].text)
+            assert.deepeq(d.inputs, clean[i].inputs)
+            assert(#d.actions == #clean[i].actions)
+            if i > 1 then
+                local call = d.actions[#d.actions]
+                local fresh = clean[i].actions[#d.actions]
+                assert(call.span and fresh.span and assert(call.callee).text == stage.declarations[1].name)
+                assert.deepeq(call.callee, fresh.callee)
+                assert(
+                    call.args[1].left.text == fresh.args[1].left.text and call.args[1].left.at == fresh.args[1].left.at
+                )
+            end
+        end
+    end
+
+    local template = TEMPLATE:gsub("export function", "local function")
+    files.app = template .. "\n" .. explicit:gsub("import live\n", ""):gsub("live%.position", "position")
+    local bound = modules.resolve("app", files)
+    assert(#bound == 3 and bound[1].name == "app.position<i64>")
+    for i = 2, 3 do
+        local actions = bound[i].actions
+        assert(actions[#actions].span and assert(actions[#actions].callee).text == bound[1].name)
+    end
+end
+
+local function rejectExplicit(): nil
+    local files: modules.Sources = {live = TEMPLATE, slots = "export const COUNT: i64 = 8"}
+
+    local function reject(call: string): nil
+        files.app = "import live\nexport function run(values: Array<i64>): i64 local n = " .. call .. " return n end"
+        assert.raises(function()
+            modules.resolve("app", files)
+        end)
+    end
+
+    for _, call in ipairs({
+        "live.position<i64>(values)",
+        "live.position::<>(values)",
+        "live.position::<i64>()",
+        "live.position::<i64>",
+        "live.position::<i64>\r\n(values)",
+        "live.position::<u8>(values)",
+        "live.position::<i64, i64>(values)",
+        "live.position::<i64>(values, values)",
+        "live.position ::<i64>(values)",
+        "live.position: :<i64>(values)",
+        "live.position:: <i64>(values)",
+        "live.position::<i64>\n(values)",
+        "live.position::<i64>(values[0])",
+        "live.position::<i64>(1)"
+    }) do
+        reject(call)
+    end
+    files.live = "export function position(values: Array<i64>): i64 return #values end"
+    reject("live.position::<i64>(values)")
+end
+
 function M.inferredInstances(): nil
+    explicitInstances()
+    rejectExplicit()
     rejectUses()
     local files: modules.Sources = {app = CALLERS, live = TEMPLATE, slots = "export const COUNT: i64 = 8"}
     local first = modules.stage("app", files, {})

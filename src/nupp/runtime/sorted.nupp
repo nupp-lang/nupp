@@ -218,11 +218,11 @@ end
 
 --- What a loop over a `SortedMap` steps. The loop may change values and take keys out.
 export record Entries<K, V> is Steps<K, V>
-    @private cursor: Cursor
+    _cursor: Cursor
 end
 
 function Entries.__next(self): (K?, V)
-    local cursor = self.cursor
+    local cursor = self._cursor
     local run = cursor:step()
     if run == nil then
         return nil, (nil as any) as V
@@ -233,11 +233,11 @@ end
 
 --- What a loop over a `SortedSet` steps. The loop may take elements out.
 export record Elements<T> is set.Steps<T>
-    @private cursor: Cursor
+    _cursor: Cursor
 end
 
 function Elements.__next(self): T?
-    local cursor = self.cursor
+    local cursor = self._cursor
     if cursor:step() == nil then
         return nil
     end
@@ -247,16 +247,16 @@ end
 
 --- A map that keeps its keys in their own order.
 export record SortedMap<K, V> is Map<K, V>, Ordered
-    @private runs: Runs
+    _runs: Runs
 end
 
 --- An empty map.
 function SortedMap.__literal<K, V>(count: integer): SortedMap<K, V>
-    return SortedMap<K, V>(runs = empty())
+    return SortedMap<K, V>(_runs = empty())
 end
 
 function SortedMap.__index(self, key: K): V?
-    local run, at = find(self.runs, key)
+    local run, at = find(self._runs, key)
     if run == nil then
         return nil
     end
@@ -265,44 +265,44 @@ function SortedMap.__index(self, key: K): V?
 end
 
 function SortedMap.__newindex(self, key: K, value: V): nil
-    put(self.runs, key, value, "a map key")
+    put(self._runs, key, value, "a map key")
 end
 
 function SortedMap.__len(self): integer
-    return self.runs.count
+    return self._runs.count
 end
 
 function SortedMap.__iter(self): Steps<K, V>
-    return Entries<K, V>(cursor = start(self.runs))
+    return Entries<K, V>(_cursor = start(self._runs))
 end
 
 function SortedMap.contains(self, key: K): boolean
-    local run = find(self.runs, key)
+    local run = find(self._runs, key)
 
     return run ~= nil
 end
 
 function SortedMap.remove(self, key: K): V?
-    local _, value = take(self.runs, key)
+    local _, value = take(self._runs, key)
 
     return valueOf(value) as V?
 end
 
 function SortedMap.clear(self): nil
-    clear(self.runs)
+    clear(self._runs)
 end
 
 --- The value of `key`, which `make` makes and the map stores first when it doesn't
 --- hold the key. `make` is called with the key, once, and only then: a key the
 --- map holds costs one lookup. A `make` that raises stores nothing.
 function SortedMap.getorinsert(self, key: K, make: function(K): V): V
-    local run, at = find(self.runs, key)
+    local run, at = find(self._runs, key)
     if run ~= nil then
         return valueOf(run.values[at]) as V
     end
     local made = make(key)
     -- `make` may have changed the map, so the key is placed again.
-    put(self.runs, key, made, "a map key")
+    put(self._runs, key, made, "a map key")
 
     return made
 end
@@ -314,35 +314,35 @@ end
 
 --- A set that keeps its elements in their own order.
 export record SortedSet<T> is Set<T>, Ordered
-    @private runs: Runs
+    _runs: Runs
 end
 
 --- An empty set.
 function SortedSet.__literal<T>(count: integer): SortedSet<T>
-    return SortedSet<T>(runs = empty())
+    return SortedSet<T>(_runs = empty())
 end
 
 function SortedSet.__push(self, element: T): nil
-    put(self.runs, element, true, "a set element")
+    put(self._runs, element, true, "a set element")
 end
 
 function SortedSet.__contains(self, element: T): boolean
-    local run = find(self.runs, element)
+    local run = find(self._runs, element)
 
     return run ~= nil
 end
 
 function SortedSet.__len(self): integer
-    return self.runs.count
+    return self._runs.count
 end
 
 function SortedSet.__iter(self): set.Steps<T>
-    return Elements<T>(cursor = start(self.runs))
+    return Elements<T>(_cursor = start(self._runs))
 end
 
 -- How the operators and an edition 1 loop walk a set.
 function SortedSet.__pairs(self): (function(any, any): ((T, true) | (nil)), nil, nil)
-    local cursor = start(self.runs)
+    local cursor = start(self._runs)
 
     local function step(_: any, _previous: any): ((T, true) | (nil))
         if cursor:step() == nil then
@@ -356,23 +356,23 @@ function SortedSet.__pairs(self): (function(any, any): ((T, true) | (nil)), nil,
 end
 
 function SortedSet.contains(self, element: T): boolean
-    local run = find(self.runs, element)
+    local run = find(self._runs, element)
 
     return run ~= nil
 end
 
 function SortedSet.add(self, element: T): boolean
-    return put(self.runs, element, true, "a set element")
+    return put(self._runs, element, true, "a set element")
 end
 
 function SortedSet.remove(self, element: T): boolean
-    local held = take(self.runs, element)
+    local held = take(self._runs, element)
 
     return held
 end
 
 function SortedSet.clear(self): nil
-    clear(self.runs)
+    clear(self._runs)
 end
 
 --- Always `"sorted"`.
@@ -382,7 +382,7 @@ end
 
 --- The elements of either set.
 function SortedSet.union(self, other: SortedSet<T>): SortedSet<T>
-    local result = SortedSet<T>(runs = empty())
+    local result = SortedSet<T>(_runs = empty())
     set.copyInto(result, self)
     set.copyInto(result, other)
 
@@ -395,7 +395,7 @@ end
 
 --- The elements both sets hold.
 function SortedSet.intersection(self, other: SortedSet<T>): SortedSet<T>
-    local result = SortedSet<T>(runs = empty())
+    local result = SortedSet<T>(_runs = empty())
     set.copyWhere(result, self, other, true)
 
     return result
@@ -407,7 +407,7 @@ end
 
 --- The elements `other` doesn't hold.
 function SortedSet.difference(self, other: SortedSet<T>): SortedSet<T>
-    local result = SortedSet<T>(runs = empty())
+    local result = SortedSet<T>(_runs = empty())
     set.copyWhere(result, self, other, false)
 
     return result
@@ -419,7 +419,7 @@ end
 
 --- The elements only one of the sets holds.
 function SortedSet.__bxor(self, other: SortedSet<T>): SortedSet<T>
-    local result = SortedSet<T>(runs = empty())
+    local result = SortedSet<T>(_runs = empty())
     set.copyWhere(result, self, other, false)
     set.copyWhere(result, other, self, false)
 

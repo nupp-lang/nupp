@@ -105,8 +105,9 @@ saturating operations are the way to ask for modular or clamped arithmetic.
 
 `^` is defined on floats only, and `math.<width>.pow` raises an integer.
 `>>` is a logical shift and `~>>` an arithmetic one. A count at or past the
-width gives 0, and a negative count traps. `math.floor` and `math.ceil`
-return `i64` and trap when the result does not fit.
+width gives 0 for `<<` and `>>`, and for `~>>` the sign fill: 0, or -1 for a
+negative value. A negative count traps. `math.floor` and `math.ceil` return
+`i64` and trap when the result does not fit.
 
 Integer division by zero traps.
 

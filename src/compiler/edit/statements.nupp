@@ -5,10 +5,13 @@ import compiler.edit.bitwise
 import compiler.edit.digitspan
 import compiler.edit.literals
 import compiler.edit.infix
+import compiler.edit.guardedges
+import compiler.edit.guardpaths
 import compiler.edit.regionrows
 import compiler.edit.tokens
 import compiler.edit.tokenvalue
 import compiler.edit.typesyntax
+import compiler.edit.widths
 
 local type Cursor = tokens.Cursor
 const take = tokens.take
@@ -20,14 +23,11 @@ const operand = tokens.operand
 const reject = tokens.reject
 
 local type Expression = infix.Expression
-export type GuardTerm = {
-    join: string,
-    test: infix.Expression
-}
 -- Nested statements occupy half-open ranges in declaration order.
 export type Region = {
     test: Expression,
-    tail: {GuardTerm}?,
+    tail: {Expression}?,
+    paths: guardedges.Columns?,
     id: integer
 }
 
@@ -47,15 +47,15 @@ end
 -- Predicate calls and optional narrowing are bound on the first test.
 -- Remaining terms can only contain scalar comparisons or booleans.
 export function bindRegion(region: Region, test: Expression, resolve: function(tokens.Token): tokens.Token): Region
-    local bound: Region = {test = test, id = region.id}
+    local bound: Region = {test = test, id = region.id, paths = region.paths}
     local tail = region.tail
     if tail then
-        local terms: {GuardTerm} = {}
+        local terms: {Expression} = {}
         for i, term in ipairs(tail) do
-            local part: Expression = table.clone(term.test)
+            local part: Expression = table.clone(term)
             part.left = resolve(part.left)
             part.right = resolve(part.right)
-            terms[i] = {join = term.join, test = part}
+            terms[i] = part
         end
         bound.tail = terms
     end
@@ -101,8 +101,11 @@ export type Action = {
     span: boolean?,
     region: Region?,
     callee: tokens.Token?,
+    callTypes: {tokens.Token}?,
     methodAt: integer?,
     scalar: boolean?,
+    -- An annotated i32 or u32 local, by the numbers in widths.nupp.
+    width: integer?,
     kind: string,
     key: tokens.Token,
     fields: {string},
@@ -124,23 +127,36 @@ local function requireChainTerm(c: Cursor, test: Expression): nil
     end
 end
 
-local function guardTail(c: Cursor, first: Expression, scalarOnly: boolean?): {GuardTerm}?
-    if not infix.guardJoin(c.text) then
-        return nil
-    end
-    requireChainTerm(c, first)
-    local tail: {GuardTerm} = {}
-    repeat
-        local join = advance(c)
-        if #tail == MAX_GUARD_TERMS - 1 then
-            reject(c.source, join.at, "guard chain exceeds 32 terms")
+local function guardRegion(c: Cursor, id: integer): (Region, tokens.Token?, {Expression}?)
+    local first: Expression? = nil
+    local started = c.text ~= "not" and not guardpaths.grouped(c)
+    if started then
+        local test, callee, args = infix.guard(c)
+        if not infix.guardJoin(c.text) then
+            return {test = test, id = id}, callee, args
         end
-        local test = scalarOnly and comparison(c) or infix.guard(c)
         requireChainTerm(c, test)
-        tail[#tail + 1] = {join = join.text, test = test}
-    until not infix.guardJoin(c.text)
+        first = test
+    end
+    local paths = guardedges.new()
+    if started then
+        guardedges.append(paths)
+    end
+    local tail: {Expression} = {}
+    guardpaths.parse(c, paths, MAX_GUARD_TERMS, started, function(negate: integer): nil
+        local test = infix.guard(c)
+        requireChainTerm(c, test)
+        if negate > 0 and test.op ~= "boolean" then
+            reject(c.source, test.left.at, "expected a boolean after not")
+        end
+        if first then
+            tail[#tail + 1] = test
+        else
+            first = test
+        end
+    end)
 
-    return tail
+    return {test = assert(first), id = id, tail = tail, paths = paths}, nil, nil
 end
 
 -- A qualified call with named initializers can be parsed before we
@@ -280,11 +296,7 @@ local function callArguments(c: Cursor, action: Action): nil
     end
 end
 
--- Each comparison in the last and-group must succeed. Emit a guard
--- for earlier alternatives so any success skips the entire final group.
-local function assertion(c: Cursor, key: tokens.Token, actions: {Action}, builder: Builder): ({Expression}, string?)
-    local first = comparison(c)
-    local tail = guardTail(c, first, true)
+local function assertionMessage(c: Cursor): string?
     local message: string? = nil
     if take(c, ",") then
         if c.literal == nil then
@@ -293,35 +305,73 @@ local function assertion(c: Cursor, key: tokens.Token, actions: {Action}, builde
         message = advance(c).literal
     end
     expect(c, ")")
-    if not tail then
-        return {first}, message
-    end
-    local lastOr: integer = 0
-    for i, term in ipairs(tail) do
-        if term.join == "or" then
-            lastOr = i
-        end
-    end
-    if lastOr > 0 then
-        local prefix: {GuardTerm} = {}
-        for i = 1, lastOr - 1 do
-            prefix[i] = tail[i]
-        end
-        local at = #actions + 1
-        local id = reserve(builder, at)
-        local rows = assert(builder.ranges)
-        regionrows.split(rows, id, at + 1)
-        regionrows.close(rows, id, at + 2)
-        local region: Region = {test = first, tail = prefix, id = id}
-        actions[at] = {kind = "if", key = key, region = region, fields = {}, args = {}}
-        first = tail[lastOr].test
+
+    return message
+end
+
+-- Each comparison in the last and-group must succeed. Emit a guard
+-- for earlier alternatives so any success skips the entire final group.
+local function assertion(c: Cursor, key: tokens.Token, actions: {Action}, builder: Builder): ({Expression}, string?)
+    local first = comparison(c)
+    if not infix.guardJoin(c.text) then
+        return {first}, assertionMessage(c)
     end
     local tests: {Expression} = {first}
-    for i = lastOr + 1, #tail do
-        tests[#tests + 1] = tail[i].test
+    local lastOr: integer = 0
+    local groups: {integer} = {}
+    while infix.guardJoin(c.text) do
+        local join = advance(c)
+        if #tests == MAX_GUARD_TERMS then
+            reject(c.source, join.at, "guard chain exceeds 32 terms")
+        end
+        if join.text == "or" then
+            lastOr = #tests
+            groups[#groups + 1] = lastOr
+        end
+        tests[#tests + 1] = comparison(c)
+    end
+    local message = assertionMessage(c)
+    if lastOr == 0 then
+        return tests, message
+    end
+    local prefix: {Expression} = {}
+    local paths = guardedges.new()
+    local start: integer = 1
+    for _, stop in ipairs(groups) do
+        for i = start, stop do
+            if i > 1 then
+                prefix[i - 1] = tests[i]
+            end
+            paths.yes[i] = i == stop and guardedges.YES or i + 1
+            paths.no[i] = stop == lastOr and guardedges.NO or stop + 1
+        end
+        start = stop + 1
+    end
+    local at = #actions + 1
+    local id = reserve(builder, at)
+    local rows = assert(builder.ranges)
+    regionrows.split(rows, id, at + 1)
+    regionrows.close(rows, id, at + 2)
+    local region: Region = {test = first, tail = prefix, paths = paths, id = id}
+    actions[at] = {kind = "if", key = key, region = region, fields = {}, args = {}}
+    local remaining: {Expression} = {}
+    for i = lastOr + 1, #tests do
+        remaining[#remaining + 1] = tests[i]
     end
 
-    return tests, message
+    return remaining, message
+end
+
+--- Parse the predicate of a `@requires` line, with the cursor after its
+--- `(`, as the assertion that enforces it at entry. `at` is the position
+--- a failure reports.
+export function requirement(c: Cursor, at: integer, actions: {Action}, builder: Builder): nil
+    local key: tokens.Token = {text = "assert", at = at}
+    local args, message = assertion(c, key, actions, builder)
+    if message then
+        reject(c.source, at, "a contract takes no message")
+    end
+    actions[#actions + 1] = {kind = "assert", key = key, fields = {}, args = args}
 end
 
 export function arrayMethod(kind: string): boolean
@@ -331,6 +381,7 @@ end
 local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}, builder: Builder): Action
     local binding = take(c, "local")
     local scalar = false
+    local width: integer? = nil
     local byteArray: boolean? = nil
     local arrayType: tokens.Token? = nil
     local key = operand(c)
@@ -362,6 +413,10 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         end
         local annotated = take(c, ":")
         scalar = annotated and take(c, "i64")
+        if annotated and not scalar and widths.named(c.text) then
+            width = widths.named(advance(c).text)
+            scalar, c.typedScalars = true, true
+        end
         if annotated and not scalar then
             if take(c, "Map") or take(c, "HashMap") then
                 tokens.wordMapType(c)
@@ -404,13 +459,10 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
                 end
                 if take(c, "(") then
                     if not take(c, ")") then
-                        args[1] = expression(c)
-                        if take(c, ",") then
-                            args[2] = expression(c)
-                            if stringResult and take(c, ",") then
-                                args[3] = expression(c)
-                            end
-                        end
+                        local limit = stringResult and 3 or immutable and 4 or 2
+                        repeat
+                            args[#args + 1] = expression(c)
+                        until #args == limit or not take(c, ",")
                         expect(c, ")")
                     end
                     if immutable and #args == 0 then
@@ -521,17 +573,23 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         fields = {},
         args = args,
         scalar = scalar,
+        width = width,
         methodAt = methodAt,
         assertionMessage = assertionMessage,
         byteArray = byteArray,
         arrayType = arrayType
     }
-    if (kind == "bind" or kind == "write")
+    local callable = (kind == "bind" or kind == "write")
         and not args[1].narrowAt
         and args[1].op == ""
         and not args[1].left.infix
-        and take(c, "(")
-    then
+    if callable and c.text == ":" then
+        if not nameguards.qualified(args[1].left.text) or nameguards.nested(args[1].left.text) then
+            reject(c.source, c.at, "expected a generic function name before ::<")
+        end
+        result.callTypes = typesyntax.callTypes(c)
+    end
+    if callable and take(c, "(") then
         if args[1].left.widenByte then
             reject(c.source, args[1].left.at, "cannot call a converted byte")
         end
@@ -556,9 +614,13 @@ end
 local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Region, function({Action}): nil)
     local header = advance(c)
     local index = name(c)
-    local element = take(c, ",") and name(c) or nil
-    expect(c, "in")
-    local input = name(c)
+    local numeric = take(c, "=")
+    local element = not numeric and take(c, ",") and name(c) or nil
+    local input = index
+    if not numeric then
+        expect(c, "in")
+        input = name(c)
+    end
     local at = header.at
     local suffix = tostring(#actions)
     local limit: tokens.Token = {text = "$limit" .. suffix, at = at, internal = true}
@@ -572,7 +634,36 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
         actions[#actions + 1] = {kind = "bind", key = key, scalar = true, fields = {}, args = {expr}}
     end
 
-    if element then
+    -- A step is a literal, so the direction of the loop is known here.
+    local function readStep(): nil
+        local sign = take(c, "-") and "-" or ""
+        local literal = tokens.current(c)
+        if digitspan.decimal(literal.text, 0) < 0 or sign ~= "" and literal.text:sub(1, 1) == "-" then
+            reject(c.source, literal.at, "expected an integer literal as the step")
+        end
+        tokens.skip(c)
+        local value = literals.integer(sign .. literal.text)
+        if value == nil then
+            reject(c.source, literal.at, "integer outside signed 64-bit range")
+        elseif value == 0 then
+            reject(c.source, literal.at, "step cannot be zero")
+        else
+            stride = value
+        end
+    end
+
+    if numeric then
+        -- `for i = first, last` counts through `last`, as in Lua.
+        local first = infix.expression(c)
+        actions[#actions + 1] = {kind = "bind", key = counter, scalar = true, fields = {}, args = {first}}
+        started = true
+        expect(c, ",")
+        local last = infix.expression(c)
+        if take(c, ",") then
+            readStep()
+        end
+        actions[#actions + 1] = {kind = "bind", key = limit, scalar = true, fields = {}, args = {last}}
+    elseif element then
         if element.text == index.text and index.text ~= "_" then
             reject(c.source, element.at, "duplicate iteration variable")
         end
@@ -593,30 +684,21 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
             started = true
             bound = infix.expression(c)
             if take(c, ",") then
-                local sign = take(c, "-") and "-" or ""
-                local literal = tokens.current(c)
-                if digitspan.decimal(literal.text, 0) < 0 or sign ~= "" and literal.text:sub(1, 1) == "-" then
-                    reject(c.source, literal.at, "expected an integer literal as the range step")
-                end
-                tokens.skip(c)
-                local value = literals.integer(sign .. literal.text)
-                if value == nil then
-                    reject(c.source, literal.at, "integer outside signed 64-bit range")
-                elseif value == 0 then
-                    reject(c.source, literal.at, "range step cannot be zero")
-                else
-                    stride = value
-                end
+                readStep()
             end
         end
         expect(c, ")")
         actions[#actions + 1] = {kind = "bind", key = limit, scalar = true, fields = {}, args = {bound}}
     end
+    if c.text == "," then
+        reject(c.source, c.at, "a for loop takes one iterator: there is no state, control or closing value")
+    end
     expect(c, "do")
     if not started then
         bind(counter, {text = "0", at = at})
     end
-    local test: Expression = {left = counter, right = limit, op = stride > 0 and "<" or ">", operatorAt = at}
+    local order = stride > 0 and (numeric and "<=" or "<") or numeric and ">=" or ">"
+    local test: Expression = {left = counter, right = limit, op = order, operatorAt = at}
     local loop: Region = {test = test, id = reserve(builder, #actions + 1)}
     actions[
         #actions + 1
@@ -626,7 +708,7 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
         fields = {},
         args = {},
         region = loop,
-        iterator = builtin or input,
+        iterator = not numeric and (builtin or input) or nil,
         arrayIteration = element ~= nil,
         iterated = builtin and input or nil
     }
@@ -669,11 +751,12 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
     local amount: tokens.Token = {text = tostring(down and -stride or stride), at = at}
     local sum: Expression = {left = counter, right = amount, op = down and "-" or "+", operatorAt = at}
 
-    -- Only a unit step is proven by the loop test. A wider one leaves
-    -- through the extent when the next value would pass the integer edge.
+    -- Only a unit step of a half-open range is proven by the loop test.
+    -- Any other loop leaves through the extent when the next value
+    -- would pass the integer edge.
     local function step(out: {Action}): nil
         readOnly(out)
-        if stride ~= 1 and stride ~= -1 then
+        if numeric or stride ~= 1 and stride ~= -1 then
             local edge = stride > 0 and math.maxinteger - stride or math.mininteger - stride
             local last: tokens.Token = {text = tostring(edge), at = at}
             local first = #out + 1
@@ -685,8 +768,15 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
             regionrows.close(rows, id, first + 3)
             local key: tokens.Token = {text = "if", at = at}
             local extent: Expression = {left = limit, right = limit, op = ""}
+            local target = counter
+            if numeric then
+                -- The last value is included, so leave by moving the limit past it.
+                local one: tokens.Token = {text = "1", at = at}
+                extent = {left = counter, right = one, op = stride > 0 and "-" or "+", operatorAt = at}
+                target = limit
+            end
             out[first] = {kind = "if", key = key, fields = {}, args = {}, region = region}
-            out[first + 1] = {kind = "write", key = counter, fields = {}, args = {extent}}
+            out[first + 1] = {kind = "write", key = target, fields = {}, args = {extent}}
         end
         out[#out + 1] = {kind = "write", key = counter, fields = {}, args = {sum}}
     end
@@ -713,9 +803,14 @@ export function sequence(
             and not c.pairResult
             and not c.forwardWords
             and #actions == 0
+        local tailed = infix.tailMark(c)
+        if tailed and depth > 0 then
+            reject(c.source, c.at, "@tail cannot be a jump here: only the last return of a function can be one")
+        end
         if depth == 0
             and (
                 kind == "return"
+                or tailed
                 or (c.nilResult or c.forwardBytes or c.forwardWords) and kind == "end"
                 or decision and startsDecision(c)
             )
@@ -792,11 +887,9 @@ export function sequence(
                 if depth + #chain >= 16 then
                     reject(c.source, header.at, "control nesting exceeds 16")
                 end
-                local test, callee, args = infix.guard(c)
-                local tail = guardTail(c, test)
-                expect(c, kind == "while" and "do" or "then")
                 local id = reserve(builder, #actions + 1)
-                local region: Region = {test = test, tail = tail, id = id}
+                local region, callee, args = guardRegion(c, id)
+                expect(c, kind == "while" and "do" or "then")
                 chain[#chain + 1] = id
                 actions[
                     #actions + 1

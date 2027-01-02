@@ -577,8 +577,12 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
             end
         else
             local count = #d.parameters
-            if d.suspended or count ~= 1 and (count ~= 2 or d.arrayMask) then
-                tokens.reject(d.source, d.first, "expected one or two i64 parameters or one array for bytes conversion")
+            if d.suspended or count ~= 1 and (count < 2 or count > 4 or d.arrayMask or d.scalarMask) then
+                tokens.reject(
+                    d.source,
+                    d.first,
+                    "expected one to four i64 parameters or one array for bytes conversion"
+                )
             end
             for _, parameter in pairs(bound) do
                 if parameter.name ~= "i64" then

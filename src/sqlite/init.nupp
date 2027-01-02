@@ -363,8 +363,8 @@ end
 --- Parameters are numbered from one, as SQLite numbers them, and so are
 --- columns, as a sequence is.
 export record Statement is own.Closeable
-    @private handle: contracts.Statement?
-    @private guard: Guard
+    _handle: contracts.Statement?
+    _guard: Guard
 
     --- The SQL text it was prepared from.
     @readonly sql: string
@@ -372,7 +372,7 @@ end
 
 --- Finalizes it.
 function Statement.close(takes self): nil
-    local handle = self.handle
+    local handle = self._handle
     if handle ~= nil then
         handle:close()
     end
@@ -382,33 +382,33 @@ end
 --- @raises string for a parameter it does not have, or a value no
 ---     parameter binds
 function Statement.bind(exclusive self, at: integer | string, value: Value?): nil
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         finalizedStatement()
     end
-    bindvalue(self.handle, parameter(self.handle, at, 2), value, 2)
+    bindvalue(self._handle, parameter(self._handle, at, 2), value, 2)
 end
 
 --- Binds every parameter, in order: as many values as it takes.
 function Statement.bindall(exclusive self, ...: Value?): nil
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         finalizedStatement()
     end
-    bindall(self.handle, 2, ...)
+    bindall(self._handle, 2, ...)
 end
 
 --- Binds each named parameter (`:title`, `@title` or `$title`) to the
 --- member of `value` that `binding` names `title`.
 --- @raises string for a parameter no member is named for
 function Statement.bindrecord<T>(exclusive self, binding: serde.Binding<T>, borrows value: T): nil
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         finalizedStatement()
     end
     local tree = document.from(binding, value)
-    for index = 1, self.handle:parametercount() do
-        local name = self.handle:parametername(index)
+    for index = 1, self._handle:parametercount() do
+        local name = self._handle:parametername(index)
         if name == nil or name:sub(1, 1) == "?" then
             error(("sqlite: parameter %d has no name for a member to bind"):format(index), 2)
         end
@@ -416,93 +416,93 @@ function Statement.bindrecord<T>(exclusive self, binding: serde.Binding<T>, borr
         if member == nil then
             error(("sqlite: no member is named for parameter %s"):format(name), 2)
         end
-        binddocument(self.handle, index, name:sub(2), member, 2)
+        binddocument(self._handle, index, name:sub(2), member, 2)
     end
 end
 
 --- Steps it: true while a row is ready, false once it is done.
 function Statement.step(exclusive self): boolean
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         finalizedStatement()
     end
 
-    return self.handle:step()
+    return self._handle:step()
 end
 
 --- The value of column `index` in the current row: nil for NULL.
 --- @raises string for a column the result does not have
 function Statement.column(self, index: integer): Column?
-    if self.handle == nil then
+    if self._handle == nil then
         finalizedStatement()
     end
-    if index < 1 or index > self.handle:columncount() then
+    if index < 1 or index > self._handle:columncount() then
         error(("sqlite: the result has no column %d"):format(index), 2)
     end
 
-    return self.handle:column(index - 1)
+    return self._handle:column(index - 1)
 end
 
 --- The storage class of column `index` in the current row.
 --- @raises string for a column the result does not have
 function Statement.columntype(self, index: integer): StorageClass
-    if self.handle == nil then
+    if self._handle == nil then
         finalizedStatement()
     end
-    if index < 1 or index > self.handle:columncount() then
+    if index < 1 or index > self._handle:columncount() then
         error(("sqlite: the result has no column %d"):format(index), 2)
     end
 
-    return self.handle:columntype(index - 1)
+    return self._handle:columntype(index - 1)
 end
 
 --- The result's column names, in order.
 function Statement.columns(self): {string}
-    if self.handle == nil then
+    if self._handle == nil then
         finalizedStatement()
     end
 
-    return namesOf(self.handle, false, 2)
+    return namesOf(self._handle, false, 2)
 end
 
 --- The current row, keyed by column name.
 --- @raises string when two columns have one name
 function Statement.row(self): Row
-    if self.handle == nil then
+    if self._handle == nil then
         finalizedStatement()
     end
 
-    return rowOf(self.handle, namesOf(self.handle, true, 2))
+    return rowOf(self._handle, namesOf(self._handle, true, 2))
 end
 
 --- Resets it to run again, keeping its bindings.
 function Statement.reset(exclusive self): nil
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         finalizedStatement()
     end
-    self.handle:reset()
+    self._handle:reset()
 end
 
 --- Sets every parameter back to NULL.
 function Statement.clearbindings(exclusive self): nil
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         finalizedStatement()
     end
-    self.handle:clearbindings()
+    self._handle:clearbindings()
 end
 
 --- The statement a loop over rows holds, finalized when the loop ends.
 export record Rows is own.Closeable
-    @private handle: contracts.Statement?
-    @private guard: Guard
-    @private names: {string}
+    _handle: contracts.Statement?
+    _guard: Guard
+    _names: {string}
 end
 
 --- Finalizes the statement.
 function Rows.close(takes self): nil
-    local handle = self.handle
+    local handle = self._handle
     if handle ~= nil then
         handle:close()
     end
@@ -510,30 +510,30 @@ end
 
 --- Steps to the next row: false once there is none.
 function Rows.advance(exclusive self): boolean
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         return false
     end
 
-    return self.handle:step()
+    return self._handle:step()
 end
 
 --- The current row, keyed by column name.
 function Rows.current(self): Row
-    if self.handle == nil then
+    if self._handle == nil then
         finalizedStatement()
     end
 
-    return rowOf(self.handle, self.names)
+    return rowOf(self._handle, self._names)
 end
 
 --- The current row, decoded through `binding`.
 function Rows.currentas<T>(self, binding: serde.Binding<T>): T
-    if self.handle == nil then
+    if self._handle == nil then
         finalizedStatement()
     end
 
-    return decoded(binding, self.handle, self.names)
+    return decoded(binding, self._handle, self._names)
 end
 
 local function nextRow(exclusive rows: Rows, _previous: Row?): Row?
@@ -578,14 +578,14 @@ end
 --- An open connection. It closes at the end of its scope, or by
 --- [](Connection.close).
 export record Connection is own.Closeable
-    @private handle: contracts.Database?
-    @private guard: Guard
+    _handle: contracts.Database?
+    _guard: Guard
 end
 
 --- Closes it. SQLite's connection is released once every statement
 --- prepared on it is finalized.
 function Connection.close(takes self): nil
-    local handle = self.handle
+    local handle = self._handle
     if handle ~= nil then
         handle:close()
     end
@@ -593,27 +593,27 @@ end
 
 --- Runs every statement in `sql`, ignoring any rows.
 function Connection.exec(self, sql: string): nil
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         closedConnection()
     end
-    execute(self.handle, sql)
+    execute(self._handle, sql)
 end
 
 --- Runs one statement with `...` bound to its parameters, and answers
 --- how many rows it changed.
 function Connection.run(self, sql: string, ...: Value?): integer
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         closedConnection()
     end
-    local statement = single(self.handle, sql, "run", 2)
+    local statement = single(self._handle, sql, "run", 2)
     bindall(statement, 2, ...)
     while statement:step() do
     end
     statement:close()
 
-    return self.handle:changes()
+    return self._handle:changes()
 end
 
 --- The rows of one statement with `...` bound to its parameters, for a
@@ -624,25 +624,25 @@ function Connection.rows(
     sql: string,
     ...: Value?
 ): (function(exclusive rows: Rows, previous: Row?): Row?, Rows, nil)
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         closedConnection()
     end
-    local statement = single(self.handle, sql, "rows", 2)
+    local statement = single(self._handle, sql, "rows", 2)
     bindall(statement, 2, ...)
     local names = namesOf(statement, true, 2)
 
-    return nextRow, Rows(handle = statement, guard = self.guard, names = names), nil
+    return nextRow, Rows(_handle = statement, _guard = self._guard, _names = names), nil
 end
 
 --- The first row of one statement with `...` bound to its parameters, or
 --- nil when it has none.
 function Connection.first(self, sql: string, ...: Value?): Row?
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         closedConnection()
     end
-    local statement = single(self.handle, sql, "first", 2)
+    local statement = single(self._handle, sql, "first", 2)
     bindall(statement, 2, ...)
     local names = namesOf(statement, true, 2)
     local found: Row? = nil
@@ -664,11 +664,11 @@ function Connection.rowsas<T>(
     sql: string,
     ...: Value?
 ): (function(exclusive rows: Rows, previous: T?): T?, Rows, nil)
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         closedConnection()
     end
-    local statement = single(self.handle, sql, "rowsas", 2)
+    local statement = single(self._handle, sql, "rowsas", 2)
     bindall(statement, 2, ...)
     local names = namesOf(statement, true, 2)
 
@@ -680,16 +680,16 @@ function Connection.rowsas<T>(
         return rows:currentas(binding)
     end
 
-    return step, Rows(handle = statement, guard = self.guard, names = names), nil
+    return step, Rows(_handle = statement, _guard = self._guard, _names = names), nil
 end
 
 --- The first row of one statement decoded through `binding`, or nil.
 function Connection.firstas<T>(self, binding: serde.Binding<T>, sql: string, ...: Value?): T?
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         closedConnection()
     end
-    local statement = single(self.handle, sql, "firstas", 2)
+    local statement = single(self._handle, sql, "firstas", 2)
     bindall(statement, 2, ...)
     local names = namesOf(statement, true, 2)
     local found: T? = nil
@@ -703,12 +703,12 @@ end
 
 --- Prepares one statement, which cannot outlive the connection.
 function Connection.prepare(self, sql: string): affine(Statement) borrows (self)
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         closedConnection()
     end
 
-    return Statement(handle = single(self.handle, sql, "prepare", 2), guard = self.guard, sql = sql)
+    return Statement(_handle = single(self._handle, sql, "prepare", 2), _guard = self._guard, sql = sql)
 end
 
 --- Runs `body` in a transaction: it begins in `mode`, deferred by
@@ -720,55 +720,55 @@ end
 --- @raises unknown whatever `body` raised, or an Error when the
 ---     transaction cannot begin or commit
 function Connection.transaction<R>(self, borrows body: function(borrows connection: Connection): R, mode: Mode?): R
-    admit(self.guard)
-    if self.handle == nil then
+    admit(self._guard)
+    if self._handle == nil then
         closedConnection()
     end
-    local depth = self.guard.depth
+    local depth = self._guard.depth
     if depth == 0 then
         local chosen = mode or "deferred"
         if chosen ~= "deferred" and chosen ~= "immediate" and chosen ~= "exclusive" then
             error(("sqlite: a transaction begins deferred, immediate or exclusive, not %q"):format(tostring(chosen)), 2)
         end
-        execute(self.handle, "BEGIN " .. chosen:upper())
-        self.guard.owner = coroutine.running()
+        execute(self._handle, "BEGIN " .. chosen:upper())
+        self._guard.owner = coroutine.running()
     else
-        execute(self.handle, "SAVEPOINT " .. savepointName(depth))
+        execute(self._handle, "SAVEPOINT " .. savepointName(depth))
     end
-    self.guard.depth = depth + 1
+    self._guard.depth = depth + 1
     local ok, result = pcall(function(): R
         return body(self)
     end)
     if ok then
         local committed, problem = pcall(function(): nil
-            if self.handle == nil then
+            if self._handle == nil then
                 closedConnection()
             end
-            execute(self.handle, depth == 0 and "COMMIT" or "RELEASE " .. savepointName(depth))
+            execute(self._handle, depth == 0 and "COMMIT" or "RELEASE " .. savepointName(depth))
         end)
         if committed then
-            self.guard.depth = depth
+            self._guard.depth = depth
             if depth == 0 then
-                self.guard.owner = nil
+                self._guard.owner = nil
             end
             return result as R
         end
         ok, result = false, problem
     end
     local rolled, failure = pcall(function(): nil
-        if self.handle == nil then
+        if self._handle == nil then
             closedConnection()
         end
         if depth == 0 then
-            execute(self.handle, "ROLLBACK")
+            execute(self._handle, "ROLLBACK")
         else
-            execute(self.handle, "ROLLBACK TO " .. savepointName(depth))
-            execute(self.handle, "RELEASE " .. savepointName(depth))
+            execute(self._handle, "ROLLBACK TO " .. savepointName(depth))
+            execute(self._handle, "RELEASE " .. savepointName(depth))
         end
     end)
-    self.guard.depth = depth
+    self._guard.depth = depth
     if depth == 0 then
-        self.guard.owner = nil
+        self._guard.owner = nil
     end
     if not rolled then
         error(withSuppressed(result, failure), 0)
@@ -778,29 +778,29 @@ end
 
 --- How many rows the last statement changed.
 function Connection.changes(self): integer
-    if self.handle == nil then
+    if self._handle == nil then
         closedConnection()
     end
 
-    return self.handle:changes()
+    return self._handle:changes()
 end
 
 --- How many rows every statement on the connection has changed.
 function Connection.totalchanges(self): integer
-    if self.handle == nil then
+    if self._handle == nil then
         closedConnection()
     end
 
-    return self.handle:totalchanges()
+    return self._handle:totalchanges()
 end
 
 --- The rowid of the last row inserted.
 function Connection.lastrowid(self): integer
-    if self.handle == nil then
+    if self._handle == nil then
         closedConnection()
     end
 
-    return self.handle:lastrowid()
+    return self._handle:lastrowid()
 end
 
 local OPTIONS: {
@@ -842,8 +842,8 @@ export function open(path: string, options: OpenOptions?): Connection
     end
     local readonly = settings.readonly == true
     local connection = Connection(
-        handle = provider().open(path, readonly, settings.create ~= false, busytimeout as integer),
-        guard = Guard()
+        _handle = provider().open(path, readonly, settings.create ~= false, busytimeout as integer),
+        _guard = Guard()
     )
     if settings.foreignkeys ~= false then
         connection:exec("PRAGMA foreign_keys = ON")

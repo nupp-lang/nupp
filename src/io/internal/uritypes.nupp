@@ -53,16 +53,16 @@ export record URI
         fragment: string?
     end
 
-    @private _text: string
-    @private _scheme: string
-    @private _authority: string?
-    @private _username: string
-    @private _password: string?
-    @private _host: string?
-    @private _port: integer?
-    @private _path: string
-    @private _query: string?
-    @private _fragment: string?
+    _text: string
+    _scheme: string
+    _authority: string?
+    _username: string
+    _password: string?
+    _host: string?
+    _port: integer?
+    _path: string
+    _query: string?
+    _fragment: string?
 
     metamethod __tostring: function(self): string
     metamethod __eq: function(self, any): boolean

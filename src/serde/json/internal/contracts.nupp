@@ -11,7 +11,7 @@ declarations loads no implementation.]]
 --- Values come from `encoded` or `verified`; the private token prevents checked
 --- callers from manufacturing an unverified fast-path value.
 export record EncodedValue
-    @private _token: any
+    _token: any
 end
 
 --- A JSON string whose immutable encoded bytes have already been produced or
@@ -20,7 +20,7 @@ end
 --- `Writer:key` accepts this type without validating UTF-8 or escaping it again.
 --- Values produced by `encodedstring` and `verifiedstring` are interned.
 export record EncodedString
-    @private _token: any
+    _token: any
 end
 
 --- Values that can write a complete JSON value through a checked writer.

@@ -1,6 +1,7 @@
 -- Parse type declarations without resolving names. The module binder
 -- resolves aliases and imported field types against the current revision.
 import compiler.edit.tokens
+import compiler.edit.typenames
 
 local type Cursor = tokens.Cursor
 const take = tokens.take
@@ -62,21 +63,55 @@ local function fieldType(c: Cursor, depth: integer): string
     return take(c, "?") and text .. "?" or text
 end
 
-export function builtin(word: string): boolean
-    return word == "i64"
-        or word == "u8"
-        or word == "string"
-        or word == "boolean"
-        or word == "Array"
-        or word == "Map"
-        or word == "HashMap"
-        or word == "Span"
-        or word == "bytes"
+-- Only a call has the attached ::< prefix. A comparison never needs
+-- to scan for a matching > to decide what the opening < means.
+export function callTypes(c: Cursor): {tokens.Token}
+    local at = c.at
+    if at ~= c.arena.rows.stops[c.ordinal - 1] + 1 or c.source:sub(at, at + 2) ~= "::<" then
+        reject(c.source, at, "attach type arguments to the callee with ::<T>(...)")
+    end
+    expect(c, ":")
+    expect(c, ":")
+    expect(c, "<")
+    local args: {tokens.Token} = {}
+    repeat
+        local start = c.at
+        local text = fieldType(c, 0)
+        args[#args + 1] = {text = text, at = start}
+    until not take(c, ",")
+    local last = c.at
+    expect(c, ">")
+    local inline = c.text == "("
+    for i = last + 1, c.at - 1 do
+        local ch = c.source:byte(i)
+        if ch == 10 or ch == 13 then
+            inline = false
+            break
+        end
+    end
+    if not inline then
+        reject(c.source, c.at, "expected '(' on the line of '>' after call type arguments")
+    end
+
+    return args
+end
+
+export function parameter(c: Cursor): string?
+    if not take(c, "<") then
+        return nil
+    end
+    local binder = name(c)
+    if typenames.builtin(binder.text) then
+        reject(c.source, binder.at, "expected a type parameter")
+    end
+    expect(c, ">")
+
+    return binder.text
 end
 
 export function namedType(c: Cursor): tokens.Token
     local key = name(c)
-    if builtin(key.text) or key.text == "integer" or key.text == "number" then
+    if typenames.builtin(key.text) or key.text == "integer" or key.text == "number" then
         reject(c.source, key.at, "unsupported signature type " .. key.text)
     end
     if take(c, ".") then
@@ -86,7 +121,16 @@ export function namedType(c: Cursor): tokens.Token
     return key
 end
 
-export function layout(c: Cursor, kind: string, key: tokens.Token, public: boolean): Layout
+export function layout(c: Cursor, known: {[string]: boolean}, public: boolean): Layout
+    local kind = tokens.advance(c).text
+    local key = name(c)
+    if typenames.builtin(key.text) then
+        reject(c.source, key.at, "reserved type " .. key.text)
+    end
+    if known[key.text] then
+        reject(c.source, key.at, "duplicate type " .. key.text)
+    end
+    known[key.text] = true
     if kind == "type" then
         expect(c, "=")
         local at = c.at
@@ -100,15 +144,7 @@ export function layout(c: Cursor, kind: string, key: tokens.Token, public: boole
             positions = {at}
         }
     end
-    local generic: string? = nil
-    if take(c, "<") then
-        local binder = name(c)
-        if builtin(binder.text) then
-            reject(c.source, binder.at, "expected a type parameter")
-        end
-        generic = binder.text
-        expect(c, ">")
-    end
+    local generic = parameter(c)
     local fields: {string}, types: {string}, positions: {integer} = {}, {}, {}
     local used: {[string]: boolean} = {}
     repeat

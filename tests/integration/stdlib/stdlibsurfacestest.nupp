@@ -173,7 +173,7 @@ function M.bitsetsReachTheCheckedModule(): nil
 
     local array = loader("nupp.runtime.standardtable").Array
     local target = array.scalar(array.int32, 4)
-    local written, resume = set:positionsinto(target.pointer, 4, 0)
+    local written, resume = set:positionsinto(target._pointer, 4, 0)
     assert(written == 4, "positionsinto filled the destination")
     assert(target:read():get(1) == 5, "first position")
     assert(resume == 43, "and reported where to carry on")

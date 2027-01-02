@@ -63,3 +63,235 @@ export function atom(index: Index, kind: integer, target: integer, left: integer
 
     return id
 end
+
+-- A decimal prefix sorts first by itself and last before a colon (the
+-- separator sorts after every digit). Work with negative magnitudes so
+-- the most negative integer needs no special case. Pad the shorter
+-- operand with zeroes or nines to the width of the longer one.
+local function shorter(x: integer, y: integer, edge: integer, pad: integer): integer
+    local value = x
+    local limit = edge
+    while limit < 0 and y <= limit do
+        if value < -922337203685477580 or value == -922337203685477580 and pad == 9 then
+            return 1
+        end
+        value = value * 10 - pad
+        if limit == -1000000000000000000 then
+            limit = 0
+        end
+        limit = limit * 10
+    end
+    if value > y or value == y and pad == 0 then
+        return -1
+    end
+
+    return 1
+end
+
+export function decimal(left: integer, right: integer, pad: integer): integer
+    local x = left
+    local y = right
+    assert(pad == 0 or pad == 9)
+    if left == right then
+        return 0
+    end
+    if left < 0 then
+        if right >= 0 then
+            return -1
+        end
+    else
+        if right < 0 then
+            return 1
+        end
+        x = 0 - left
+        y = 0 - right
+    end
+    local edge: integer = -10
+    while x <= edge and y <= edge and edge > -1000000000000000000 do
+        edge = edge * 10
+    end
+    if x > edge and y <= edge then
+        local result = shorter(x, y, edge, pad)
+        return result
+    end
+    if x <= edge and y > edge then
+        local result = shorter(y, x, edge, pad)
+        return 0 - result
+    end
+    if x > y then
+        return -1
+    end
+
+    return 1
+end
+
+-- One key per interned atom. A numeric test carries two pairs of
+-- (parameter, literal). A text test carries bytes biased by one with
+-- a zero terminator. Terminals all have the same one-word key.
+export type Order = {
+    starts: {integer},
+    keys: {integer},
+    sorted: {integer},
+    ranks: {integer}
+}
+
+export function order(): Order
+    return {starts = {}, keys = {}, sorted = {}, ranks = {}}
+end
+
+local function compare(o: Order, a: integer, b: integer): integer
+    local starts = o.starts
+    local keys = o.keys
+    local x = starts[a + 1]
+    local y = starts[b + 1]
+    local left = keys[x + 1]
+    local right = keys[y + 1]
+    if left ~= right then
+        return left - right
+    end
+    if left == CALL then
+        return 0
+    end
+    x += 1
+    y += 1
+    if left == TEXT_EQUAL then
+        while keys[x + 1] == keys[y + 1] do
+            if keys[x + 1] == 0 then
+                return 0
+            end
+            x += 1
+            y += 1
+        end
+        return keys[x + 1] - keys[y + 1]
+    end
+    local i: integer = 0
+    while i < 2 do
+        if keys[x + 1] ~= keys[y + 1] then
+            return keys[x + 1] - keys[y + 1]
+        end
+        x += 1
+        y += 1
+        if keys[x + 1] ~= keys[y + 1] then
+            local l = keys[x + 1]
+            local r = keys[y + 1]
+            local result = decimal(l, r, 9)
+            return result
+        end
+        x += 1
+        y += 1
+        i += 1
+    end
+
+    return 0
+end
+
+local function initialize(o: Order): integer
+    local starts = o.starts
+    local sorted = o.sorted
+    local ranks = o.ranks
+    local i: integer = 0
+    while i < #starts do
+        sorted[#sorted + 1] = i
+        ranks[#ranks + 1] = 0
+        i += 1
+    end
+
+    return i
+end
+
+local function item(o: Order, at: integer): integer
+    local sorted = o.sorted
+    return sorted[at + 1]
+end
+
+local function place(o: Order, at: integer, value: integer): integer
+    local ranks = o.ranks
+    ranks[at + 1] = value
+    return 0
+end
+
+local function merge(o: Order, start: integer, middle: integer, stop: integer): integer
+    local x = start
+    local y = middle
+    local i = start
+    while i < stop do
+        local chosen: integer = 0
+        if x == middle then
+            local right = item(o, y)
+            chosen = right
+            y += 1
+        elseif y == stop then
+            local left = item(o, x)
+            chosen = left
+            x += 1
+        else
+            local a = item(o, x)
+            local b = item(o, y)
+            local difference = compare(o, a, b)
+            if difference <= 0 then
+                chosen = a
+                x += 1
+            else
+                chosen = b
+                y += 1
+            end
+        end
+        local _saved = place(o, i, chosen)
+        i += 1
+    end
+
+    return i
+end
+
+local function advance(o: Order): integer
+    local sorted = o.sorted
+    local ranks = o.ranks
+    local i: integer = 0
+    while i < #sorted do
+        sorted[i + 1] = ranks[i + 1]
+        i += 1
+    end
+
+    return i
+end
+
+-- Bottom-up merge sort reuses the result column for scratch. Walk
+-- backwards to give each tie the last position in its equal run.
+export function rank(o: Order): integer
+    local size = initialize(o)
+    local width: integer = 1
+    while width < size do
+        local start: integer = 0
+        while start < size do
+            local middle = start + width
+            if middle > size then
+                middle = size
+            end
+            local stop = middle + width
+            if stop > size then
+                stop = size
+            end
+            local finish = merge(o, start, middle, stop)
+            start = finish
+        end
+        local _count = advance(o)
+        width = width * 2
+    end
+    local i = size
+    local prior: integer = 0
+    local position = size
+    while i > 0 do
+        i -= 1
+        local id = item(o, i)
+        if i + 1 < size then
+            local difference = compare(o, id, prior)
+            if difference ~= 0 then
+                position = i + 1
+            end
+        end
+        local _saved = place(o, id, position)
+        prior = id
+    end
+
+    return size
+end

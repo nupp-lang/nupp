@@ -1,6 +1,7 @@
 -- Lower suspension at a checked edge. Only the encoder knows about SP,
 -- the x2/rdx frame argument and the x3/rcx cancellation input.
-import compiler.edit.armfields
+import compiler.edit.memorybytes
+import compiler.edit.memoryfields
 import compiler.edit.packedfields
 import compiler.edit.native
 import compiler.edit.recovery
@@ -28,27 +29,20 @@ export type Writer = {
 }
 
 export function stack(arm: boolean, slot: integer, reg: integer, load: boolean): string
+    local op = load and memoryfields.LOAD or memoryfields.STORE
     if arm then
-        return word((load and 0xf94003e0 or 0xf90003e0) | armfields.scaled(slot, reg))
-    end
-    local op = load and 0x8b or 0x89
-    local prefix = reg >= 8 and 0x4c or 0x48
-    reg = reg & 7
-    if slot < 16 then
-        return byte(prefix, op, 0x44 + 8 * reg, 0x24, slot * 8)
+        return memorybytes.arm(slot, 31, reg, op)
     end
 
-    return byte(prefix, op, 0x84 + 8 * reg, 0x24) .. word(slot * 8)
+    return memorybytes.x64(slot, 4, reg, memoryfields.EXPLICIT | op)
 end
 
 local function access(w: Writer, slot: integer, reg: integer, load: boolean): nil
+    local op = load and memoryfields.LOAD or memoryfields.STORE
     if w.arm then
-        w.put(word((load and 0xf9400040 or 0xf9000040) | armfields.scaled(slot, reg)))
+        w.put(memorybytes.arm(slot, 2, reg, op))
     else
-        local op = load and 0x8b or 0x89
-        w.put(
-            slot < 16 and byte(0x48, op, 0x42 + 8 * reg, slot * 8) or byte(0x48, op, 0x82 + 8 * reg) .. word(slot * 8)
-        )
+        w.put(memorybytes.x64(slot, 2, reg, memoryfields.EXPLICIT | op))
     end
 end
 

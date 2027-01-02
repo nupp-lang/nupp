@@ -487,10 +487,10 @@ do
     do local writing = buffer:write(); writing[1] = 23 end
     local raw: any = @unsafe own.release(buffer)
     local status, unsent = sender:trysend(raw)
-    assert(status == "full" and raw.closed)
+    assert(status == "full" and raw._closed)
     assert(unsent:read():get(1) == 23)
     assert(receiver:receive() == "value")
-    assert(sender:trysend(unsent) == "sent" and unsent.closed)
+    assert(sender:trysend(unsent) == "sent" and unsent._closed)
     local kind, arrived = receiver:receive()
     assert(kind == "value" and arrived:read():get(1) == 23)
     storage.channeldrop(arrived)
@@ -522,11 +522,11 @@ do
     local message: any = {systemArray, arenaArray}
     local okay, problem = pcall(bridge.prepare, message)
     assert(not okay and tostring(problem):find("allocator-backed storage", 1, true))
-    assert(not systemArray.closed and not arenaArray.closed)
+    assert(not systemArray._closed and not arenaArray._closed)
     assert(not pcall(arena.reset, arena))
     okay, problem = pcall(sender.trysend, sender, message)
     assert(not okay and tostring(problem):find("allocator-backed storage", 1, true))
-    assert(systemArray.closed and arenaArray.closed)
+    assert(systemArray._closed and arenaArray._closed)
     arena:reset()
     local kind, received = receiver:tryreceive()
     assert(kind == "value" and received == 1)
@@ -595,7 +595,7 @@ do
             local raw: any = @unsafe own.release(custom)
             began:send(true)
             local okay, problem = pcall(sender.send, sender, raw)
-            rejected = not okay and tostring(problem):find("allocator-backed storage", 1, true) ~= nil and raw.closed
+            rejected = not okay and tostring(problem):find("allocator-backed storage", 1, true) ~= nil and raw._closed
         end)
         assert(started:receive() == "value")
         child:cancel()

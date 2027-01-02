@@ -1,0 +1,355 @@
+import assert
+import bench.realmodules
+import compiler.edit.allocation
+import compiler.edit.bounds
+import compiler.edit.callabi
+import compiler.edit.control
+import compiler.edit.encoding
+import compiler.edit.evaluator
+import compiler.edit.locationcheck
+import compiler.edit.machine
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.widths
+import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
+
+const I32_MIN = -2147483648
+const I32_MAX = 2147483647
+const U32_MAX = 4294967295
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function lower(text: string): (source.Declaration, control.Graph)
+    local d = source.parse(text)[1]
+    local g = sourcegraph.lower(d)
+    control.verify(g, {})
+
+    return d, g
+end
+
+-- Both targets take the same graph. Nothing here runs the machine code.
+local function encodes(g: control.Graph): nil
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local target: native.Target = name == "arm64" and "arm64" or "x86_64"
+        local f = machine.select(g, target, control.verify(g, {}))
+        for _, plan in ipairs({allocation.allocate(f), allocation.allocate(f, 4)}) do
+            locationcheck.check(f, plan)
+            assert(#encoding.encode(f, plan, 0, {}).code > 0, name)
+        end
+    end
+end
+
+-- The value and the failure site, on the graph and on its reduced form.
+local function check(text: string, x: integer, y: integer, expected: integer, marker: string?): nil
+    local d, g = lower(text)
+    local facts = bounds.analyze(g, 8192)
+    assert(not facts.exhausted)
+    boundscheck.check(g, facts)
+    local reduced = bounds.reduce(g, facts)
+    control.verify(reduced, {})
+    local site = marker and assert(d.text:find(marker, 1, true), marker) or 0
+    for _, variant in ipairs({g, reduced}) do
+        local value, failure = evaluator.evaluate(variant, x, y, noLeaf)
+        assert(
+            value == expected and failure == site,
+            ("%s with %d, %d gave %d at %d, expected %d at %d"):format(d.text, x, y, value, failure, expected, site)
+        )
+    end
+end
+
+local function binary(kind: string, expr: string): string
+    return ("export function f(x: %s, y: %s): %s return %s end"):format(kind, kind, kind, expr)
+end
+
+local function refused(text: string, message: string): nil
+    local ok, problem = pcall(function(): nil
+        local d = source.parse(text)[1]
+        control.verify(sourcegraph.lower(d), {})
+    end)
+    assert(not ok, "expected a refusal of " .. text)
+    assert(tostring(problem):find(message, 1, true), tostring(problem) .. " lacks " .. message)
+end
+
+export function signed(): nil
+    local add, sub, mul = binary("i32", "x + y"), binary("i32", "x - y"), binary("i32", "x * y")
+    check(add, 3, 4, 7)
+    check(add, I32_MAX, 0, I32_MAX)
+    check(add, I32_MAX - 1, 1, I32_MAX)
+    check(add, I32_MIN, 0, I32_MIN)
+    check(add, I32_MIN + 1, -1, I32_MIN)
+    check(add, I32_MAX, 1, 0, "+ y")
+    check(add, I32_MIN, -1, 0, "+ y")
+    check(add, I32_MIN, I32_MIN, 0, "+ y")
+    check(sub, I32_MIN, -1, I32_MIN + 1)
+    check(sub, I32_MIN + 1, 1, I32_MIN)
+    check(sub, I32_MAX, -1, 0, "- y")
+    check(sub, I32_MIN, 1, 0, "- y")
+    check(sub, 0, I32_MIN, 0, "- y")
+    check(mul, -1, I32_MAX, -I32_MAX)
+    check(mul, 46340, 46340, 2147395600)
+    check(mul, 1, I32_MIN, I32_MIN)
+    check(mul, -1073741824, 2, I32_MIN)
+    check(mul, 46341, 46341, 0, "* y")
+    check(mul, -1, I32_MIN, 0, "* y")
+    check(mul, I32_MIN, I32_MIN, 0, "* y")
+    check(mul, 65536, 32768, 0, "* y")
+    local negate = binary("i32", "-x")
+    check(negate, 5, 0, -5)
+    check(negate, I32_MAX, 0, -I32_MAX)
+    check(negate, I32_MIN, 0, 0, "-x")
+    check(binary("i32", "-(x + y) * 2"), 3, 4, -14)
+    check(binary("i32", "x - -y"), 3, 4, 7)
+    check(binary("i32", "x * 2 + 1"), 1073741823, 0, I32_MAX)
+    check(binary("i32", "x * 2 + 2"), 1073741823, 0, 0, "+ 2")
+    check(binary("i32", "x + 1 - 1"), I32_MAX, 0, 0, "+ 1")
+    encodes(select(2, lower(add)))
+    encodes(select(2, lower(mul)))
+    encodes(select(2, lower(negate)))
+end
+
+export function unsigned(): nil
+    local add, sub, mul = binary("u32", "x + y"), binary("u32", "x - y"), binary("u32", "x * y")
+    check(add, U32_MAX, 0, U32_MAX)
+    check(add, U32_MAX - 1, 1, U32_MAX)
+    check(add, 2147483648, 2147483647, U32_MAX)
+    check(add, U32_MAX, 1, 0, "+ y")
+    check(add, U32_MAX, U32_MAX, 0, "+ y")
+    check(sub, 7, 7, 0)
+    check(sub, U32_MAX, U32_MAX, 0)
+    check(sub, 0, 1, 0, "- y")
+    check(sub, 0, U32_MAX, 0, "- y")
+    check(mul, 65535, 65537, U32_MAX)
+    check(mul, 65536, 65535, 4294901760)
+    check(mul, 65536, 65536, 0, "* y")
+    check(mul, U32_MAX, U32_MAX, 0, "* y")
+    check(mul, U32_MAX, 2, 0, "* y")
+    check(binary("u32", "x - 1"), 0, 0, 0, "- 1")
+    check(binary("u32", "x + 4294967295"), 0, 0, U32_MAX)
+    encodes(select(2, lower(add)))
+    encodes(select(2, lower(mul)))
+    refused(binary("u32", "-x"), "u32 has no sign")
+end
+
+-- A count at or past 32 gives 0 whether the compiler knows it or not,
+-- and a negative one traps.
+export function shifts(): nil
+    for _, kind in ipairs({"i32", "u32"}) do
+        local negative = kind == "i32" and -1 or U32_MAX
+        local top = kind == "i32" and I32_MIN or 2147483648
+        for _, count in ipairs({0, 1, 31, 32, 33, 63, 64, 1000}) do
+            local left = binary(kind, "x << " .. tostring(count))
+            local right = binary(kind, "x >> " .. tostring(count))
+            local low = count < 32 and (1 << count) & U32_MAX or 0
+            check(left, 1, 0, kind == "i32" and count == 31 and I32_MIN or low)
+            check(
+                left,
+                negative,
+                0,
+                count == 0 and negative
+                or count < 32 and (kind == "i32" and -(1 << count) or (U32_MAX << count) & U32_MAX)
+                or 0
+            )
+            check(right, negative, 0, count == 0 and negative or count < 32 and U32_MAX >> count or 0)
+            check(right, top, 0, count == 0 and top or count < 32 and 2147483648 >> count or 0)
+            check(right, 5, 0, count < 32 and 5 >> count or 0)
+        end
+        local open = binary(kind, "x << y")
+        check(open, 3, 30, kind == "i32" and -1073741824 or 3221225472)
+        check(open, 3, 32, 0)
+        check(open, 3, 33, 0)
+        check(open, 3, 64, 0)
+        check(binary(kind, "x >> y"), negative, 31, 1)
+        check(binary(kind, "x >> y"), negative, 32, 0)
+        check(binary(kind, "x >> y"), negative, 65, 0)
+        local dynamic = binary(kind, "x << (y & 63)")
+        check(dynamic, 3, 31, kind == "i32" and I32_MIN or 2147483648)
+        check(dynamic, 3, 32, 0)
+        check(binary(kind, "x >> (y & 63)"), negative, 28, 15)
+        encodes(select(2, lower(dynamic)))
+        encodes(select(2, lower(binary(kind, "x >> 31"))))
+    end
+    check(binary("i32", "(x << 24) >> 24"), 255, 0, 255)
+    check(binary("i32", "x << 24"), 255, 0, -16777216)
+    check(binary("i32", "x >> 1"), I32_MIN, 0, 1073741824)
+    check(binary("i32", "x << y"), 1, -1, 0, "<< y")
+    check(binary("i32", "x >> y"), 1, I32_MIN, 0, ">> y")
+    check("export function f(x: u32, y: i64): u32 return x << y end", 1, 31, 2147483648)
+    check("export function f(x: u32, y: i64): u32 return x << y end", 1, -1, 0, "<< y")
+end
+
+export function bits(): nil
+    check(binary("i32", "x & y"), -1, I32_MIN, I32_MIN)
+    check(binary("i32", "x | y"), I32_MIN, I32_MAX, -1)
+    check(binary("i32", "x ~ y"), -1, I32_MAX, I32_MIN)
+    check(binary("i32", "x & 255"), -1, 0, 255)
+    check(binary("u32", "x & y"), U32_MAX, 2147483648, 2147483648)
+    check(binary("u32", "x | y"), 2147483648, I32_MAX, U32_MAX)
+    check(binary("u32", "x ~ 4294967295"), 1, 0, U32_MAX - 1)
+end
+
+local function convert(from: string, to: string): string
+    return ("export function f(x: %s, y: %s): %s return %s(x) end"):format(from, from, to, to)
+end
+
+export function conversions(): nil
+    local narrow = convert("i64", "i32")
+    check(narrow, I32_MAX, 0, I32_MAX)
+    check(narrow, I32_MIN, 0, I32_MIN)
+    check(narrow, I32_MAX + 1, 0, 0, "i32(x)")
+    check(narrow, I32_MIN - 1, 0, 0, "i32(x)")
+    check(narrow, math.maxinteger, 0, 0, "i32(x)")
+    check(narrow, math.mininteger, 0, 0, "i32(x)")
+    local natural = convert("i64", "u32")
+    check(natural, 0, 0, 0)
+    check(natural, U32_MAX, 0, U32_MAX)
+    check(natural, -1, 0, 0, "u32(x)")
+    check(natural, U32_MAX + 1, 0, 0, "u32(x)")
+    check(convert("i32", "u32"), I32_MAX, 0, I32_MAX)
+    check(convert("i32", "u32"), -1, 0, 0, "u32(x)")
+    check(convert("i32", "u32"), I32_MIN, 0, 0, "u32(x)")
+    check(convert("u32", "i32"), I32_MAX, 0, I32_MAX)
+    check(convert("u32", "i32"), 2147483648, 0, 0, "i32(x)")
+    check(convert("u32", "i32"), U32_MAX, 0, 0, "i32(x)")
+    check(convert("i32", "i64"), I32_MIN, 0, I32_MIN)
+    check(convert("u32", "i64"), U32_MAX, 0, U32_MAX)
+    check(convert("i32", "i32"), -7, 0, -7)
+    check("export function f(x: i32, y: u32): i64 return i64(x) + i64(y) end", I32_MIN, U32_MAX, I32_MAX)
+    check("export function f(x: i32, y: u32): u32 return u32(x) + y end", 1, U32_MAX - 1, U32_MAX)
+    check("export function f(x: i64, y: i64): i32 return i32(x + y) * i32(2) end", 1, 2, 6)
+    check("export function f(x: i64, y: i64): i32 return i32(x * y) end", 65536, 65536, 0, "i32(x")
+    check("export function f(x: i64, y: i64): i64 return i64(i32(7)) + x end", 1, 0, 8)
+    encodes(select(2, lower(narrow)))
+    encodes(select(2, lower(convert("i32", "u32"))))
+end
+
+export function locals(): nil
+    local loop = [[export function f(x: i32, y: i32): i32
+    local total: i32 = 0
+    local i: i32 = 0
+    while i < y do
+        total = total + x
+        i += 1
+    end
+    return total
+end]]
+    check(loop, 7, 6, 42)
+    check(loop, 7, 0, 0)
+    check(loop, 1073741824, 2, 0, "+ x")
+    encodes(select(2, lower(loop)))
+    local join = [[export function f(x: u32, y: u32): u32
+    local big = x
+    if x < y then
+        big = y - x
+    else
+        big = x - y
+    end
+    return big * 2
+end]]
+    check(join, 3, 10, 14)
+    check(join, 10, 3, 14)
+    check(join, 0, U32_MAX, 0, "* 2")
+    local inferred = [[export function f(x: i32, y: i64): i64
+    local twice = x * 2
+    local wide = i64(twice) + y
+    return wide
+end]]
+    check(inferred, 1073741823, 1, I32_MAX)
+    check(inferred, 1073741824, 1, 0, "* 2")
+    check(
+        "export function f(x: i32, y: i32): i32 if x + 1 > y * 2 then return x end return y end",
+        I32_MAX,
+        0,
+        0,
+        "+ 1"
+    )
+    check("export function f(x: u32, y: u32): u32 assert(x + y > 3) return x end", 2, 2, 2)
+    check("export function f(x: u32, y: u32): u32 assert(x + y > 3) return x end", 2, 1, 0, "assert")
+end
+
+local function signatures(): nil
+    local types = {widths.I64, widths.I32, widths.U32, widths.F32}
+    for mask = 0, 4095 do
+        local restored = 0
+        for slot = 0, 5 do
+            local kind = widths.parameter(mask, slot)
+            assert(kind == types[((mask >> (slot * 2)) & 3) + 1])
+            restored = restored | widths.bits(kind, slot)
+        end
+        assert(restored == mask)
+    end
+    local d, graph = lower("export function pick(x: u32, y: i64, z: i32, w: f32): i32 return z end")
+    local mask = 2 | (1 << 4) | (3 << 6)
+    assert(d.scalarMask == mask and callabi.parameterMask(d) >> callabi.TYPED == mask | (1 << 10))
+    local kinds = assert(graph.body.scalars)
+    assert(kinds[0] == widths.U32 and not kinds[1] and kinds[2] == widths.I32 and kinds[3] == widths.F32)
+    local plain = source.parse("export function plain(x: i64): i64 return x end")[1]
+    assert(plain.scalarMask == nil and callabi.parameterMask(plain) == 0)
+
+    local root = "compiler.edit.widths"
+    local files = realmodules.capture(root)
+    for _, arch in ipairs({"arm64", "x86_64"}) do
+        local w = workspace.open(root, arch == "arm64" and "arm64" or "x86_64", 1)
+        local revision = assert(workspace.refresh(w, files))
+        assert(#revision.entries == 7)
+        workspace.close(w)
+    end
+end
+
+export function refusals(): nil
+    signatures()
+    local mix = "cannot mix i32 and i64"
+    refused("export function f(x: i32, y: i64): i64 return x + y end", mix)
+    refused("export function f(x: i32, y: i64): i64 if x < y then return 1 end return 2 end", mix)
+    refused("export function f(x: i32, y: u32): i32 return x & y end", "cannot mix i32 and u32")
+    refused("export function f(x: i32, y: i32): i64 return x + y end", "expected i64, got i32")
+    refused("export function f(x: i64, y: i64): i32 return x + y end", "expected i32, got i64")
+    refused("export function f(x: i32, y: i32): u32 return x end", "expected u32, got i32")
+    refused("export function f(x: i32, y: i32): i32 return x + 2147483648 end", "does not fit i32")
+    refused("export function f(x: u32, y: u32): u32 return x + -1 end", "does not fit u32")
+    refused("export function f(x: u32, y: u32): u32 return 4294967296 end", "does not fit u32")
+    refused("export function f(x: i64, y: i64): i64 local a: i32 = 2147483648 return x end", "does not fit i32")
+    refused("export function f(x: i64, y: i64): i32 return i32(2147483648) end", "does not fit i32")
+    refused("export function f(x: i64, y: i64): i64 local a: i32 = x return y end", "expected i32, got i64")
+    refused("export function f(x: i32, y: i64): i64 local a: i64 = x return y end", "expected i64, got i32")
+    refused("export function f(x: i32, y: i64): i32 local a = x a = y return a end", "expected i32, got i64")
+    refused("export function f(x: i32, y: i64): i64 local a = 0 a = x return a end", "expected i64, got i32")
+    refused("export function f(x: i32, y: i64): i64 local xs: Array<i64> = {x} return y end", "expected i64, got i32")
+    refused("export function f(x: i32, y: i32): i32? return x end", "not supported yet")
+    local d = source.parse("export function f(x: i32, y: u32, z: i64): u32 return y end")[1]
+    assert(callabi.parameterMask(d) >> callabi.TYPED == (1 | 2 << 2 | 2 << 10))
+    assert(d.structured and d.scalarResult == widths.U32)
+    local _, g = lower("export function f(x: i32, y: u32): u32 local a = x + 1 return y end")
+    local scalars = assert(g.body.scalars)
+    assert(scalars[0] == widths.I32 and scalars[1] == widths.U32)
+end
+
+-- A caller cannot yet say which types it passes, so the call is refused
+-- and the workspace keeps its last good revision.
+export function calls(): nil
+    local files: modules.Sources = {
+        app = "export function calc(x: i64, y: i64): i64 local a = x + y return a end",
+        narrow = "export function clamp(x: i32, y: i32): i32 return x + y end"
+    }
+    local w = workspace.open("app", "arm64", 1)
+    local first = assert(workspace.refresh(w, files))
+    assert.raises(function()
+        workspace.edit(
+            w,
+            "app",
+            "import narrow\nexport function calc(x: i64, y: i64): i64 local a = narrow.clamp(x) return a end"
+        )
+    end)
+    assert(w.current == first)
+    workspace.close(w)
+    for _, target in ipairs({"arm64", "x86_64"}) do
+        local typed = workspace.open("narrow", target == "arm64" and "arm64" or "x86_64", 1)
+        local revision = assert(workspace.refresh(typed, files))
+        assert(#revision.entries[1].code > 0)
+        workspace.close(typed)
+    end
+end

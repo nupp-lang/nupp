@@ -14,8 +14,10 @@ import compiler.edit.source
 import compiler.edit.sourceoperands
 import compiler.edit.statements
 import compiler.edit.infix
+import compiler.edit.ifvalue
 import compiler.edit.textslice
 import compiler.edit.tokens
+import compiler.edit.widths
 import compiler.edit.widecall
 import compiler.edit.emptiness
 
@@ -29,6 +31,20 @@ export function lower(
     masks: {[string]: integer}?,
     recordInputs: {[string]: string}?
 ): control.Graph
+    if d.ensures
+        and (
+            d.arrayResult
+            or d.pairResult
+            or d.optionalResult
+            or d.nilResult
+            or d.textSlice
+            or d.resultType
+            or d.boolResult
+            or d.generic
+        )
+    then
+        tokens.reject(d.source, d.ensuresAt or d.first, "@ensures is supported on a single integer result for now")
+    end
     local g, lengthWord = graphbuilder.start(d)
     local actions, regions = d.actions, d.ranges
     if d.textSlice then
@@ -98,6 +114,7 @@ export function lower(
         byteArrays = byteArrays,
         immutable = immutable,
         literals = literals,
+        untyped = {},
         constants = constants,
         counts = counts,
         offsets = offsets
@@ -127,6 +144,29 @@ export function lower(
         return flip and no or yes, flip and yes or no
     end
 
+    operandContext.choose = function(s: Scope, terms: tokens.Range, id: integer): integer
+        return ifvalue.lower(g, operandContext, s, terms, id, branch, jump)
+    end
+
+    -- A float comparison returns a boolean word and a new comparison
+    -- against zero. Assertions and contracts must use that operator.
+    local function assertions(s: Scope, tests: {infix.Expression}): nil
+        for _, test in ipairs(tests) do
+            local left, right, op = sourceoperands.compare(
+                operandContext,
+                at,
+                s,
+                test.left,
+                test.right,
+                test.operatorAt or at,
+                test.op
+            )
+            local name, x, y, flip = ir.comparison(op, left, right)
+            local predicate = flip and (name == "lt" and "ge" or "ne") or name
+            emit(flow.ASSERT, x, y, predicate, at, -1)
+        end
+    end
+
     local function bound(s: Scope, name: string): boolean
         return lexicalscope.contains(s, name) or booleans[name] ~= nil or ownedLocals[name] ~= nil
     end
@@ -153,6 +193,9 @@ export function lower(
             kind = "arrayCall"
         end
         local frozen = a.immutable == true or bytesPair
+        if a.width and callee then
+            tokens.reject(d.source, callee.at, "a call gives an i64; convert it to bind it as " .. widths.name(a.width))
+        end
         if booleans[key] ~= nil then
             tokens.reject(d.source, a.key.at, "cannot shadow or assign a boolean parameter")
         end
@@ -197,7 +240,12 @@ export function lower(
                 immutable[owner] = true
             end
             if operands then
-                call(s, assert(a.callee), operands.x, operands.kind, operands.y)
+                local target = assert(a.callee)
+                local words = operands.words
+                if words then
+                    widecall.stageInputs(b, d.source, constants, words, #words, target.at)
+                end
+                call(s, target, operands.x, operands.kind, operands.y)
                 b.numbers[#b.operations] = owner
                 growing[owner] = true
                 if extra then
@@ -244,15 +292,7 @@ export function lower(
             if s.values[key] ~= nil or s.arrays[key] ~= nil then
                 tokens.reject(d.source, at, "cannot call a local value")
             end
-            for _, test in ipairs(a.args) do
-                local name, x, y, flip = ir.comparison(
-                    test.op,
-                    sourceoperands.read(operandContext, at, s, test.left),
-                    sourceoperands.read(operandContext, at, s, test.right)
-                )
-                local predicate = flip and (name == "lt" and "ge" or "ne") or name
-                emit(flow.ASSERT, x, y, predicate, at, -1)
-            end
+            assertions(s, a.args)
         elseif a.recordCall or callee and leaves and control.takesRecord(leaves[callee.text]) then
             local e = a.args[1]
             local target = assert(callee)
@@ -424,10 +464,14 @@ export function lower(
                 s.arrays[key] = alias
             elseif kind == "alias" then
                 tokens.reject(d.source, e.left.at, "expected an array alias")
-            else
+            elseif callee then
                 local x = sourceoperands.evaluate(operandContext, at, s, e)
                 s.order[#s.order + 1] = key
-                s.values[key] = callee and call(s, callee, x) or x
+                s.values[key] = call(s, callee, x)
+            else
+                local x = sourceoperands.bind(operandContext, at, s, e, a.width, a.scalar == true)
+                s.order[#s.order + 1] = key
+                s.values[key] = x
             end
         elseif kind == "write" then
             local bracket, callee = a.key.bracket, a.callee
@@ -473,8 +517,17 @@ export function lower(
                 sourceoperands.bounds(operandContext, owner, index, bracket)
                 sourceoperands.arrayOp(operandContext, flow.STORE, owner, index, item, bracket)
             elseif s.values[key] ~= nil then
-                local x = sourceoperands.evaluate(operandContext, at, s, a.args[1])
-                s.values[key] = callee and call(s, callee, x) or x
+                local old = assert(s.values[key])
+                if callee then
+                    local x = sourceoperands.evaluate(operandContext, at, s, a.args[1])
+                    local item = call(s, callee, x)
+                    if sourceoperands.kindOf(operandContext, old) ~= widths.I64 then
+                        tokens.reject(d.source, callee.at, "a call gives an i64; convert it to assign it here")
+                    end
+                    s.values[key] = item
+                else
+                    s.values[key] = sourceoperands.assign(operandContext, at, s, a.args[1], old)
+                end
             else
                 tokens.reject(d.source, at, "expected a scalar assignment")
             end
@@ -567,10 +620,15 @@ export function lower(
             return
         end
         assert((second ~= nil) == (d.pairResult == true))
+        local terms = e and e.op == "" and e.left.infix or nil
+        if terms and terms.syntax.nodes.children[terms.last] == 3 and not second and not d.ensures then
+            ifvalue.tail(g, operandContext, s, terms, branch, finishWith)
+            return
+        end
         local tag = d.optionalResult and ir.PRESENT or 0
         local first: integer
         if e then
-            first = sourceoperands.evaluate(operandContext, at, s, e)
+            first = sourceoperands.returned(operandContext, at, s, e, d.scalarResult)
         else
             if not d.optionalResult and not d.nilResult then
                 tokens.reject(d.source, at, "nil requires an optional result")
@@ -579,6 +637,17 @@ export function lower(
             -- A procedure has no presence flag. Its return register
             -- carries zero solely for the native task protocol.
             tag = d.nilResult and 0 or ir.ABSENT
+        end
+        local ensures = d.ensures
+        if ensures then
+            if s.values.result ~= nil or s.arrays.result ~= nil then
+                tokens.reject(d.source, at, "a local named result hides the result in @ensures")
+            end
+            -- The postcondition is tested on the value about to be
+            -- returned, after everything else the return evaluates.
+            local within = lexicalscope.fork(s, true)
+            within.values.result = first
+            assertions(within, ensures)
         end
         if second then
             local extra = sourceoperands.read(operandContext, at, s, second)
@@ -757,6 +826,7 @@ export function lower(
                         local j = #params + 1
                         carried[j], g.arguments[incoming][j] = key, assert(s.values[key])
                         params[j] = value(ir.I64)
+                        sourceoperands.inherit(operandContext, params[j], assert(s.values[key]))
                         s.values[key] = params[j]
                     end
                 end
@@ -779,7 +849,8 @@ export function lower(
                 local ranges = assert(regions)
                 local alternate, after = ranges.alternates[region.id], ranges.finishes[region.id]
                 local yes, no = graphbuilder.guard(g, d.source, at, s, region, a, branch)
-                local left, right = fork(s), fork(s)
+                local left = graphbuilder.arm(s, actions, i + 1, alternate)
+                local right = graphbuilder.arm(s, actions, alternate, after)
                 graphbuilder.target(b, yes)
                 open({})
                 local leftDone = sequence(left, i + 1, alternate, false)
@@ -798,9 +869,7 @@ export function lower(
                         b.edges[aEdge] = #b.blocks
                         open({})
                     end
-                    for _, key in ipairs(s.order) do
-                        s.values[key] = assert(live.values[key])
-                    end
+                    graphbuilder.inherit(s, live)
                 else
                     graphbuilder.join(g, d.source, at, s, left, right, aEdge, jump())
                 end
@@ -836,6 +905,13 @@ export function lower(
             booleans[key] = args[word]
         elseif not recordWidths or not recordWidths[i] then
             scope.order[#scope.order + 1], scope.values[key] = key, args[word]
+            local maskBits = d.scalarMask
+            local kind = maskBits and widths.parameter(maskBits, i - 1)
+            if kind and kind ~= widths.I64 then
+                local scalars = b.scalars or {}
+                b.scalars = scalars
+                scalars[args[word]] = kind
+            end
         end
     end
     local arrayFields: {[integer]: integer} = {}

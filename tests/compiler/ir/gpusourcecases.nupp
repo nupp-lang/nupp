@@ -1,0 +1,174 @@
+-- The `@gpu` functions the source and device suites both compile.
+
+export const BRIGHTEN = [[
+@gpu
+export function brighten(exclusive out: Span<u32>, pixels: Span<u32>, amount: u32): nil
+    assert(#out == #pixels)
+    for i in range(#out) do
+        out[i] = math.u32.wrapadd(pixels[i], amount)
+    end
+end
+]]
+
+export const ROOTS = [[
+@gpu
+export function roots(exclusive out: Span<u32>, parents: Span<u32>, hops: u32): nil
+    for i in range(#out) do
+        local at = i
+        for hop in range(hops) do
+            if at < #parents then
+                at = parents[at]
+            end
+        end
+        out[i] = at
+    end
+end
+]]
+
+export const SHADE = [[
+@gpu
+local function shade(exclusive out: Span<f32>, light: Span<f32>, gain: f32, steps: u32): nil
+    assert(#light == #out)
+    for i in range(#out) do
+        local x = light[i] * gain + 0.5
+        if x > 1 then
+            x = 1.0
+        elseif x < 0.0 then
+            x = -x / 2
+        else
+            x = math.sqrt(x) - f32(steps)
+        end
+        out[i] = x
+    end
+end
+]]
+
+export const MIX = [[
+@gpu
+export function mix(exclusive out: Span<i32>, keys: Span<u32>, table: Span<i32>, bias: i32): nil
+    assert(#out == #keys)
+    for i in range(#out) do
+        local key = keys[i]
+        local bits: u32 = 0
+        local rest = key
+        while rest ~= 0 do
+            bits = math.u32.wrapadd(bits, rest & 1)
+            rest = rest >> 1
+        end
+        local slot = key % 8
+        local found = bias
+        if slot < #table and table[slot] ~= 0 then
+            found = math.i32.wrapmul(table[slot], math.i32.wrap(bits))
+        elseif not (key // 3 >= 2) or bits == 31 then
+            found = math.i32.wrapsub(bias, 7) ~>> 1
+        end
+        out[i] = (found ~ -1) | i32(0) & math.i32.saturate(key << 2)
+    end
+end
+]]
+
+export const MARK = [[
+@gpu
+export function mark(exclusive out: Span<boolean>, seen: Span<boolean>, ages: Span<u32>, limit: u32): nil
+    assert(#seen == #out)
+    assert(#ages == #out)
+    for i in range(#out) do
+        local fresh = not seen[i] or ages[i] < limit
+        if ages[i] == limit then
+            fresh = fresh ~= seen[i]
+        end
+        out[i] = fresh
+    end
+end
+]]
+
+export const ORBIT = [[
+@gpu
+export function orbit(exclusive out: Span<f32x3>, points: Span<f32x3>, weights: Span<f32>, turn: f32x4x4, pull: f32x3, gain: f32): nil
+    assert(#points == #out)
+    assert(#weights == #out)
+    for i in range(#out) do
+        local p = points[i]
+        local moved = turn * f32x4(p.x, p.y, p.z, 1.0)
+        local q = f32x3(moved.x, moved.y, moved.z) * gain + pull
+        if math.length(q) > 4.0 then
+            q = math.normalize(q) * 4
+        end
+        local w = weights[i]
+        q = math.mix(q, -p, w) / f32x3(2.0)
+        if q == p then
+            q = math.cross(q, pull)
+        end
+        out[i] = math.max(q, 0.0) - f32x3(w, math.dot(p, pull), 0.25)
+    end
+end
+]]
+
+-- A span of structs: each particle moves, ages, and follows its leader.
+export const STEP = [[
+local struct Particle
+    position: f32x3
+    age: f32
+    velocity: f32x3
+    kind: u32
+    alive: boolean
+end
+
+@gpu
+export function step(exclusive to: Span<Particle>, from: Span<Particle>, leaders: Span<u32>, dt: f32): nil
+    assert(#from == #to)
+    assert(#leaders == #to)
+    for i in range(#to) do
+        local p = from[i]
+        p.position = p.position + p.velocity * dt
+        p.age = p.age + dt
+        if p.age > 2.0 then
+            p.alive = false
+        end
+        local leader = leaders[i]
+        if leader < #from and from[leader].alive then
+            p.velocity.y = from[leader].velocity.y
+            p.kind = math.u32.wrapadd(from[leader].kind, 1)
+        end
+        to[i] = p
+        to[i].age = p.age * 0.5
+    end
+end
+]]
+
+-- A shader module: the structs its functions name, a vertex function
+-- and a fragment function that follows it.
+export const QUAD = [[
+local struct Camera
+    transform: f32x4x4
+end
+
+local struct VertexIn
+    position: f32x3
+    uv: f32x2
+end
+
+local struct VertexOut
+    @position clip: f32x4
+    uv: f32x2
+end
+
+local struct Material
+    tint: f32x4
+end
+
+@vertex
+export function project(input: VertexIn, camera: Camera): VertexOut
+    return VertexOut(clip = camera.transform * f32x4(input.position, 1.0), uv = input.uv)
+end
+
+@fragment
+export function paint(input: VertexOut, material: Material, image: Texture2D, filter: Sampler): f32x4
+    local texel = sample(image, filter, input.uv)
+    local color = texel * material.tint
+    if input.uv.y > 2.0 then
+        color = -color
+    end
+    return math.mix(color, material.tint, input.uv.x)
+end
+]]

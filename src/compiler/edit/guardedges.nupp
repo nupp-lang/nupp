@@ -1,0 +1,40 @@
+-- Positive destinations name later tests. Negative destinations are
+-- unresolved exits, including the two exits of a parenthesized group.
+export const YES: integer = -1
+export const NO: integer = -2
+
+export type Columns = {
+    yes: {integer},
+    no: {integer}
+}
+
+export function new(): Columns
+    return {yes = {}, no = {}}
+end
+
+export function append(rows: Columns): nil
+    local row = #rows.yes + 1
+    rows.yes[row] = YES
+    rows.no[row] = NO
+end
+
+-- A negation swaps exits. Read each old edge once so a replacement is
+-- never interpreted as a second unresolved destination in the same pass.
+export function connect(rows: Columns, first: integer, last: integer, yes: integer, no: integer): nil
+    local id = first
+    while id <= last do
+        local a = rows.yes[id]
+        if a == YES then
+            rows.yes[id] = yes
+        elseif a == NO then
+            rows.yes[id] = no
+        end
+        local b = rows.no[id]
+        if b == YES then
+            rows.no[id] = yes
+        elseif b == NO then
+            rows.no[id] = no
+        end
+        id += 1
+    end
+end

@@ -49,7 +49,7 @@ local function provenCount(parts: tokens.Range, id: integer): boolean
 end
 
 local function shiftFails(op: string, count: tokens.Token): boolean
-    return (op == "<<" or op == ">>") and not literalCount(count)
+    return (op == "<<" or op == ">>" or op == "~>>") and not literalCount(count)
 end
 
 local function mayFail(t: tokens.Token?): boolean
@@ -65,7 +65,7 @@ local function mayFail(t: tokens.Token?): boolean
                 return true
             end
             if nodes.children[id] == 2
-                and (term.text == "<<" or term.text == ">>")
+                and (term.text == "<<" or term.text == ">>" or term.text == "~>>")
                 and not provenCount(parts, id - 1)
             then
                 return true
@@ -178,14 +178,15 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 elseif a.immutable or bytesPair then
                     local sized = signature == control.SPAN_BYTES or signature == control.SPAN_WORD_BYTES
                     local span = sized or signature == control.WHOLE_SPAN_BYTES
+                    local scalar = not a.unpack and signature == control.bytesSignature(nil, #a.args)
                     local snapshot = span
+                        or scalar
                         or signature == control.BYTES_RESULT
                         or signature == control.WORD_BYTES
-                        or signature == control.SCALAR_BYTES
                     if d.suspended
                         or not synchronous
                         or span and not d.byteSpan
-                        or #a.args ~= (sized and 2 or 1)
+                        or not scalar and #a.args ~= (sized and 2 or 1)
                         or a.unpack and signature ~= control.BYTES_PAIR
                         or not a.unpack and not snapshot
                     then
@@ -301,7 +302,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
         local tail = region and region.tail
         if tail then
             for _, term in ipairs(tail) do
-                if mayFail(term.test.left) or mayFail(term.test.right) then
+                if mayFail(term.left) or mayFail(term.right) then
                     flags = flags | FAILS
                 end
             end
@@ -348,11 +349,17 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 tokens.reject(d.source, s.left.at, "array parameter mismatch in call to " .. s.left.text)
             end
             local called = effects[s.left.text] or 0
+            local blocked: string? = nil
             if called & FRAMED ~= 0 and (wide or (known[s.left.text] or 0) > 2) then
-                tokens.reject(d.source, s.left.at, "cannot tail transfer across the wide frame ABI")
+                blocked = "cannot tail transfer across the wide frame ABI"
+            elseif called ~= 0 and #d.body ~= 1 then
+                blocked = "a framed call requires an unconditional tail transfer"
             end
-            if called ~= 0 and #d.body ~= 1 then
-                tokens.reject(d.source, s.left.at, "a framed call requires an unconditional tail transfer")
+            if blocked then
+                if s.tail then
+                    tokens.reject(d.source, s.tail, "@tail cannot be a jump here: " .. blocked)
+                end
+                tokens.reject(d.source, s.left.at, blocked)
             end
             flags = flags | called
         end

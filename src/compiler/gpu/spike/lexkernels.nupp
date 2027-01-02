@@ -95,6 +95,9 @@ local function start(name: string, parameters: {lane.Parameter}): lane.Lane
         numbers = {},
         names = {},
         proved = {},
+        reads = {},
+        classes = {},
+        least = {},
         operands = {},
         edges = {},
         arguments = {},
@@ -123,6 +126,13 @@ local function emit(k: lane.Lane, kind: integer, x: integer, y: integer, number:
     end
     k.operations[#k.operations + 1] = {kind = kind, result = result, x = x, y = y}
     k.numbers[#k.operations] = number
+    -- The verifier works out that each read at a computed index here is
+    -- inside its span.
+    if kind == lane.LOAD and x ~= 0 then
+        k.reads[
+            #k.operations
+        ] = {operation = #k.operations, owner = number, version = lane.ENTRY_VERSION, width = lane.INDEX_WIDTH}
+    end
     k.blocks[#k.blocks].count += 1
     if kind == lane.BRANCH or kind == lane.JUMP then
         for _ = 1, kind == lane.BRANCH and 2 or 1 do
@@ -137,9 +147,20 @@ end
 -- classes[i] = table[byte i of text]
 export function classify(): lane.Lane
     local k = start("classify", {span("classes", true), span("text", false), span("table", false)})
+    -- The text has a word for every four bytes, so at least one, and the
+    -- table has an entry for every byte value.
+    k.least[2], k.least[3] = 1, 256
     open(k, {})
     local two = emit(k, lane.CONSTANT, 0, 0, 2)
-    local word = emit(k, lane.LOAD, emit(k, lane.SHR, 0, two, 0), 0, 2)
+    local zero = emit(k, lane.CONSTANT, 0, 0, 0)
+    local at = emit(k, lane.SHR, 0, two, 0)
+    local packed = emit(k, lane.COMPARE, at, emit(k, lane.LENGTH, 0, 0, 2), 0)
+    k.names[#k.operations] = "lt"
+    -- A word past the padded text cannot be asked for, and reads as the
+    -- first word if it is.
+    local inside = emit(k, lane.SELECT, packed, 0, 0)
+    k.operands[#k.operations] = {at, zero}
+    local word = emit(k, lane.LOAD, inside, 0, 2)
     local three = emit(k, lane.CONSTANT, 0, 0, 3)
     local bits = emit(k, lane.SHL, emit(k, lane.BAND, 0, three, 0), three, 0)
     local mask = emit(k, lane.CONSTANT, 0, 0, 255)
@@ -154,6 +175,8 @@ end
 -- the first byte
 export function starts(): lane.Lane
     local k = start("starts", {span("kinds", true), span("classes", false), span("rules", false)})
+    -- A class for every byte, and a rule for every pair of classes.
+    k.classes[2], k.least[3] = 1, 16
     open(k, {})
     local zero = emit(k, lane.CONSTANT, 0, 0, 0)
     local first = emit(k, lane.COMPARE, 0, zero, 0)
@@ -173,7 +196,8 @@ export function starts(): lane.Lane
     local join = open(k, {before})
     local class = emit(k, lane.LOAD, 0, 0, 2)
     local two = emit(k, lane.CONSTANT, 0, 0, 2)
-    local rule = emit(k, lane.BOR, emit(k, lane.SHL, class, two, 0), before, 0)
+    local pairs = emit(k, lane.CONSTANT, 0, 0, 15)
+    local rule = emit(k, lane.BAND, emit(k, lane.BOR, emit(k, lane.SHL, class, two, 0), before, 0), pairs, 0)
     emit(k, lane.STORE, 0, emit(k, lane.LOAD, rule, 0, 3), 1)
     emit(k, lane.RETURN, 0, 0, 0)
     k.edges = {yes, no, join, join}

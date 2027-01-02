@@ -1,0 +1,98 @@
+import assert
+import compiler.edit.guardedges
+import compiler.edit.guardpaths
+import compiler.edit.tokens
+
+local function parse(text: string, started: boolean): guardedges.Columns
+    local c = tokens.cursor(text .. " then")
+    tokens.skip(c)
+    local paths = guardedges.new()
+    if started then
+        tokens.expect(c, "p1")
+        guardedges.append(paths)
+    end
+
+    local function read(_: integer): nil
+        tokens.expect(c, "p" .. tostring(#paths.yes + 1))
+    end
+
+    guardpaths.parse(c, paths, 128, started, read, nil)
+    assert(c.text == "then", text)
+
+    return paths
+end
+
+local type Visit = function(integer): boolean
+
+-- The reference evaluator asks for each operand in turn. The parsed
+-- graph must name that exact operand next, then reach the same exit.
+local function check(text: string, count: integer, evaluate: function(Visit): boolean): nil
+    for _, started in ipairs({false, true}) do
+        local paths = parse(text, started)
+        assert(#paths.yes == count and #paths.no == count, text)
+        for bits = 0, (1 << count) - 1 do
+            local row: integer = 1
+
+            local function visit(i: integer): boolean
+                assert(row == i, text)
+                local value = bits & (1 << (i - 1)) ~= 0
+                row = value and paths.yes[i] or paths.no[i]
+                return value
+            end
+
+            local expected = evaluate(visit)
+            assert(row == (expected and guardedges.YES or guardedges.NO), text)
+        end
+    end
+end
+
+local function chains(): nil
+    for joins = 0, 31 do
+        local text = "p1"
+        for i = 2, 6 do
+            text ..= (joins & (1 << (i - 2)) == 0 and " and p" or " or p") .. tostring(i)
+        end
+
+        -- Each disjunction starts a new run of conjunctions.
+        check(text, 6, function(visit: Visit): boolean
+            local run = visit(1)
+            for i = 2, 6 do
+                if joins & (1 << (i - 2)) ~= 0 then
+                    if run then
+                        return true
+                    end
+                    run = visit(i)
+                elseif run then
+                    run = visit(i)
+                end
+            end
+
+            return run
+        end)
+    end
+end
+
+local function limit(): nil
+    local text = "p1"
+    for i = 2, 128 do
+        text ..= " and p" .. tostring(i)
+    end
+    local paths = parse(text, false)
+    assert(#paths.yes == 128 and #paths.no == 128)
+    for i = 1, 128 do
+        assert(paths.yes[i] == (i == 128 and guardedges.YES or i + 1))
+        assert(paths.no[i] == guardedges.NO)
+    end
+    local reason = assert.raises(function()
+        parse(text .. " and p129", false)
+    end)
+    assert(tostring(reason):find("predicate expression too large", 1, true), tostring(reason))
+end
+
+export function run(): nil
+    chains()
+    check("p1 or not (p2 and (not p3 or p4)) and not not p5", 5, function(visit: Visit): boolean
+        return visit(1) or not (visit(2) and (not visit(3) or visit(4))) and not not visit(5)
+    end)
+    limit()
+end
