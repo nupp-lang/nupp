@@ -19,8 +19,10 @@ export const TEXT_LITERAL: integer = 40
 -- A lookup reads one borrowed string and returns a tagged integer
 -- or a nullable pointer to static text. The branch consumes only its tag.
 export const LOOKUP_PRESENT: integer = 50
-export const STRING_LOOKUP: integer = -76
-export const INTEGER_LOOKUP: integer = -77
+-- Keep dictionary and text call shapes together, away from the
+-- optional scalar signatures in control. A caller keys on this tag.
+export const STRING_LOOKUP: integer = -128
+export const INTEGER_LOOKUP: integer = -129
 export const CALL: integer = opcodes.CALL
 export const BRANCH: integer = 125
 export const RETURN: integer = 127

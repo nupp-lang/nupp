@@ -90,8 +90,8 @@ export const WORD_PAIR_THREE: integer = -33
 export const WORD_PAIR_FOUR: integer = -34
 export const WORD_MAP: integer = -35
 export const WORD_MAP_KEY: integer = -36
-export const MAP_PREDICATE: integer = -80
-export const MAP_KEY_PREDICATE: integer = -81
+export const MAP_PREDICATE: integer = -132
+export const MAP_KEY_PREDICATE: integer = -133
 export const SPAN_BYTES: integer = -37
 export const WIDE_RECORD_CALL: integer = -38
 export const RECORD_RESULT: integer = -39
@@ -105,8 +105,8 @@ export const EMPTY_RECORD: integer = -48
 export const WORD_DESTINATION_PAIR: integer = -50
 -- A leaf borrows two pointer/length pairs and returns one boolean.
 -- A reader has a frame and may fail while computing those arguments.
-export const TEXT_TEST: integer = -78
-export const TEXT_GUARD: integer = -79
+export const TEXT_TEST: integer = -130
+export const TEXT_GUARD: integer = -131
 export const TEXT_READER: integer = -54
 export const TEXT_UNARY: integer = -55
 export const SPAN_WRITE: integer = -56
