@@ -93,6 +93,7 @@ export type Action = {
     -- A unary call whose i64? result is tested for nil right after it.
     optionalCall: boolean?,
     nilArgument: boolean?,
+    flagArgument: string?,
     truth: tokens.Token?,
     narrowed: boolean?,
     byteCall: boolean?,
@@ -258,7 +259,8 @@ end
 -- `f(nil)` passes an absent i64?. The callee's signature decides later
 -- whether it takes one.
 local function nilOperand(c: Cursor, action: Action): Expression?
-    if action.kind ~= "bind" or c.text ~= "nil" then
+    local text = c.text
+    if action.kind ~= "bind" or text ~= "nil" and text ~= "true" and text ~= "false" then
         return nil
     end
     local look = tokens.lookahead(c)
@@ -266,10 +268,16 @@ local function nilOperand(c: Cursor, action: Action): Expression?
     if look.text ~= ")" then
         return nil
     end
-    local zero: tokens.Token = {text = "0", at = advance(c).at}
-    action.nilArgument = true
+    -- `f(true)` and `f(false)` pass a boolean? as a word. The literal
+    -- becomes that word here, so no later pass reads it as a name.
+    local word: tokens.Token = {text = text == "true" and "1" or "0", at = advance(c).at}
+    if text == "nil" then
+        action.nilArgument = true
+    else
+        action.flagArgument = text
+    end
 
-    return {left = zero, right = zero, op = ""}
+    return {left = word, right = word, op = ""}
 end
 
 local function callArguments(c: Cursor, action: Action, id: integer): nil

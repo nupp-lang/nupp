@@ -3,10 +3,12 @@ import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.graphinputs
 import compiler.edit.ir
+import compiler.edit.native
 import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.sourcegraph
 import compiler.edit.store
+import compiler.edit.workspace
 
 const CODE = [[export function pick(b: boolean?): i64
     local t = 10
@@ -108,5 +110,126 @@ export function conditions(): nil
         int .. "export function g(a: i64): i64 local r = h(true) return r end",
         "true is not an i64: h takes an i64?"
     )
+    assert(#misses == 0, table.concat(misses, "\n"))
+end
+
+const ROOT = "optionalmodule"
+const MODULE = [[export function orZero(x: i64?): i64
+    if x == nil then return 0 end
+    return x
+end
+export function either(x: i64?): i64
+    local t = 0
+    if x then
+        t = x * 2
+    else
+        t = 7
+    end
+    return t
+end
+export function present(a: i64): i64
+    local r = either(a + 1)
+    return r
+end
+export function absent(a: i64): i64
+    local r = either(nil)
+    return r + a
+end
+export function both(a: i64): i64
+    local t = 0
+    if a > 0 then
+        local r = orZero(a)
+        t = r
+    else
+        local r = orZero(nil)
+        t = r - 1
+    end
+    return t
+end
+export function three(b: boolean?): i64
+    if b == nil then return 0 end
+    local t = 1
+    if b then t = 2 end
+    return t
+end
+export function yes(a: i64): i64
+    local r = three(true)
+    return r + a
+end
+export function no(a: i64): i64
+    local r = three(false)
+    return r + a
+end
+export function none(a: i64): i64
+    local r = three(nil)
+    return r + a
+end
+export function small(x: i64): boolean?
+    local t = x * 2
+    if t > 2 then
+        return false
+    elseif t == 2 then
+        return nil
+    end
+    return true
+end
+export function grade(a: i64): i64
+    local t = 0
+    local v = small(a)
+    if v then
+        t = 1
+    else
+        t = 2
+    end
+    return t
+end
+export function known(a: i64): i64
+    local t = 0
+    local v = small(a)
+    if v ~= nil then
+        t = 5
+    end
+    return t
+end
+export function guarded(a: i64): i64
+    local v = small(a)
+    if v == nil then return -1 end
+    return 3
+end
+export function half(x: i64): i64?
+    local t = x // 2
+    if t * 2 == x then return t end
+    return nil
+end
+export function halved(a: i64): i64
+    local t = -7
+    local v = half(a)
+    if v then
+        t = v + 100
+    end
+    return t
+end
+export function halfOr(a: i64): i64
+    local v = half(a)
+    if v == nil then return -9 end
+    return v
+end]]
+
+-- A module build binds names before it lowers. The hidden names of an
+-- optional call and the literal arguments have to pass that step too.
+local function build(target: native.Target): nil
+    local work = workspace.open(ROOT, target, 1)
+    local revision = assert(workspace.refresh(work, {[ROOT] = MODULE}))
+    assert(#revision.entries == 16, "entries " .. #revision.entries)
+    workspace.close(work)
+end
+
+export function modules(): nil
+    build("arm64")
+    build("x86_64")
+    local misses: {string} = {}
+    local plain = "export function g(x: i64): i64 local y = x + 1 return y end\n"
+    local caller = "export function f(a: i64): i64 local r = g(true) return r end"
+    refused(misses, plain .. caller, "true is not an i64: g does not take a boolean?")
     assert(#misses == 0, table.concat(misses, "\n"))
 end

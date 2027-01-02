@@ -122,6 +122,14 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
         if callee and a.nilArgument and not optional then
             tokens.reject(d.source, callee.at, "nil is not an i64: " .. callee.text .. " does not take an i64?")
         end
+        local literal = a.flagArgument
+        if callee and literal and not optional then
+            tokens.reject(
+                d.source,
+                callee.at,
+                literal .. " is not an i64: " .. callee.text .. " does not take a boolean?"
+            )
+        end
         if a.sliceAt and (not callee or known[callee.text] ~= control.SPAN_WRITE) then
             tokens.reject(d.source, a.sliceAt, "expected a synchronous (Span<u8>, Array<i64>) helper")
         end
