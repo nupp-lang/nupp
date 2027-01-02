@@ -315,9 +315,41 @@ Each of the old emitter's device cases has this answer.
 |---|---|
 | Counted maps agree with the CPU | Loops in a lane, on the CPU in `gpulanetest` and from source on a device in `gpukerneltest` |
 | Unsupported operations are refused at the source | `lane.verify` and the source lowering's refusals, in `gpulanetest` and `gpusourcetest` |
-| Scalar and vector elements round trip | `i32`, `u32`, `f32` and the float vectors, in `gpulanetest`. A span of booleans is one byte an element, as the old emitter kept it, with an atomic word under an output, in `gpulanetest`. The source front end still refuses one |
+| Scalar and vector elements round trip | `i32`, `u32`, `f32` and the float vectors, in `gpulanetest`. A span of booleans is one byte an element, as the old emitter kept it, with an atomic word under an output, in `gpulanetest`, from source in `gpusourcetest` and on a device in `gpukerneltest` |
 | A geometry projection agrees with the CPU | Vector arithmetic and `dot`, in `gpulanetest` |
-| A generated spec compiles, binds and dispatches through the public context | Needs a build that turns a `@gpu` function into a kernel value for `io.gpu`. The new compiler has no such build step yet, so this case moves only when it does |
+| A generated spec compiles, binds and dispatches through the public context | `kernelvalue.specify` makes the kernel value `io.gpu` binds from a lane, and `gpukerneltest` compiles, binds and dispatches one. A compiled module does not hold that value yet, so the old path stays until one does |
+
+### Where this stands
+
+Read on 2 January 2027, with spans of structs counted. No phase below has every one of its conditions
+met, so none is ticked. Of the 39 conditions, 8 are met as written.
+
+The built path is not the one the phases describe. A `@gpu`, `@vertex`
+or `@fragment` function is parsed from source straight into a lane
+(`src/compiler/edit/kernelsource.nupp`), which keeps its own blocks,
+regions and read proofs. It does not pass through the portable IR, the
+region column or the bounds pass. The lane's verifier works every read
+proof out again, so the emitter trusts nothing the front end says. The
+emitter, the evaluator and the routines (`src/compiler/gpu/`) read lanes
+only and import nothing from the old compiler.
+
+| Phase | Met | What works | What is missing |
+|---|---|---|---|
+| `gpu-number-types` | 0 of 7 | `i32`, `u32` and `f32` scalars, `//`, `%` and `~>>` in the new compiler's native functions. Every type in the table inside a kernel or shader function, with mixing refused at the operator. `lane.offsets` gives a struct's shared layout, pinned for one struct | Vectors, the matrix and the math functions outside a kernel. The types as `Array` elements and struct fields in native code. The edge tests on both targets. The layout comparison with the old `gpu/profile.nupp` table |
+| `gpu-region-column` | 0 of 4 | Nothing. The lane takes its regions from the source, so nothing built so far reads a column | The whole phase. It is needed only if kernels are to be lowered from `rows.Body` |
+| `gpu-wgsl-emitter` | 4 of 6 | Positioned refusals with a test each, explicit bind groups, one named loop depth limit, and 13 device cases in `gpukerneltest`, which is in the `gpu` test group | The emitter reading the portable IR after the bounds pass. A compiled module that exports its kernels: `kernelvalue.specify` makes the value `io.gpu` binds, and nothing installs it in a module. The user document's kernels are compiled by `gpusourcetest`, and none runs from a build |
+| `gpu-cpu-route` | 1 of 5 | A refusal that names the wrapping or saturating form for each trapping operation. The lane evaluator is the CPU side of every comparison, and `gpukerneltest` compares a device with it element by element | A kernel called as an ordinary function through the native backend. One harness that every kernel test goes through. The old emitter's counted-loop cases |
+| `gpu-gather-kernels` | 2 of 4 | Reads by a computed index with a proof the verifier re-derives, an unproved read refused at the index, lengths in the uniform block and checked at bind | The million-node tree test: the device case walks 5,300 nodes. A test in the new path that one allocation bound for reading and writing is refused |
+| `gpu-routines` | 0 of 4 | `scan` (addition over `u32` and `i32`), `compact` and a stable `sort` on a `u32` key as plans of dispatches, on the evaluator and on a device. A spike that finds byte classes and token starts with gather kernels | `scan` over a caller's associative `@gpu` function. The routines written as Nupp source: they are built as lanes in code. In-repo runs at a million elements. The tokenizer example built on the routines |
+| `gpu-shader-entry-points` | 1 of 6 | `@vertex` and `@fragment` from source in an ordinary module, with stage structs, built-ins, `@location(n)`, a uniform block, textures, samplers and `sample`, and the math functions by name. `lane.joined` refuses a pair whose fields differ, naming the field | Read-only storage spans in a shader function. The host-side packer and bind group layout from a struct, with its device test. A texel load. The render test on a device in the repository: it has run only on a software adapter from outside it. The CPU call |
+| `gpu-retire-old-emitter` | 0 of 3 | The list of what goes, above | The deletion, which waits for a compiled module to hold its kernels, buffer views with an offset, the browser provider, vector arguments at dispatch and the CPU call |
+
+What has run on hardware: the 13 cases of `gpukerneltest` on an Apple GPU
+through Metal, which cover integer and float kernels from source, the
+hand-built lanes, boolean spans, vectors and a matrix, the three
+routines, and a kernel value compiled, bound and dispatched. Vertex and
+fragment functions, spans of structs and the later source forms have run
+only on a software WebGPU adapter, outside the repository's suites.
 
 ### What this spec leaves out
 
