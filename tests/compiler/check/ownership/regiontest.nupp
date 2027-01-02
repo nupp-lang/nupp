@@ -66,7 +66,7 @@ own.drop(level)
 return count, hp
 ]]
     )
-    local count, hp = program.run(result, "region")
+    local count, hp = program.run(result, "regionprogram")
     assert.eq(count, 2)
     assert.eq(hp, 8)
 end
@@ -327,7 +327,7 @@ change(game, "keep")
 return game.level ~= nil and game.level.root.name or "none"
 ]]
     )
-    assert.eq(program.run(result, "region"), "keep")
+    assert.eq(program.run(result, "regionprogram"), "keep")
 end
 
 function M.aHeldRegionCannotBeOverwritten(): nil
@@ -382,7 +382,7 @@ end
 return run(false), run(true)
 ]]
     )
-    local swapped, failed = program.run(result, "region")
+    local swapped, failed = program.run(result, "regionprogram")
     assert.eq(swapped, 12, "the old part closes at the drop, and the new one with its holder")
     assert.eq(failed, 1, "a raise leaves nothing in the field")
 end
@@ -433,7 +433,7 @@ local child = scope:spawn("cave", visit)
 return child:await()
 ]]
     )
-    assert.eq(program.run(result, "region"), 4)
+    assert.eq(program.run(result, "regionprogram"), 4)
 end
 
 function M.aRawYieldCannotStrandTheRegion(): nil
@@ -467,7 +467,7 @@ own.drop(level)
 return back
 ]]
     )
-    assert.eq(program.run(result, "region"), 3)
+    assert.eq(program.run(result, "regionprogram"), 3)
 end
 
 local PART = [[
