@@ -358,7 +358,7 @@ export function returnValues(
     c: Cursor,
     booleanResult: boolean?,
     allowForward: boolean?
-): (Expression, tokens.Token?, tokens.Token?, tokens.Token?)
+): (Expression, tokens.Token?, tokens.Token?, tokens.Token?, tokens.Token?)
     if booleanResult then
         if nameguards.identifier(c.text) and c.text ~= "true" and c.text ~= "false" then
             local flag = tokens.name(c)
@@ -400,7 +400,12 @@ export function returnValues(
     end
     if c.pairResult then
         expect(c, ",")
-        return first, parse(c), nil, nil
+        local second = parse(c)
+        if c.tripleResult then
+            expect(c, ",")
+            return first, second, nil, nil, parse(c)
+        end
+        return first, second, nil, nil
     end
 
     return first, nil, nil, nil
@@ -737,7 +742,7 @@ tree = function(
         return id
     end
     if not branch and (c.pairResult or booleanResult or c.forwardWords) then
-        local first, second, operand, input = returnValues(c, booleanResult, true)
+        local first, second, operand, input, third = returnValues(c, booleanResult, true)
         if operand then
             body[
                 id
@@ -757,6 +762,7 @@ tree = function(
             right = first.right,
             op = first.op == "" and "return" or first.op,
             second = second,
+            third = third,
             arguments = {}
         }
         return id

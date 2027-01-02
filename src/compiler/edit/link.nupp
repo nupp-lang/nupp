@@ -349,7 +349,8 @@ local function recordArraysKey(
     width: integer,
     mask: integer,
     maps: integer,
-    strings: integer
+    strings: integer,
+    bytes: integer
 ): string
     if not arrays then
         assert(mask == 0, "missing record arrays for " .. name)
@@ -360,7 +361,9 @@ local function recordArraysKey(
         assert(field >= 1 and field <= width)
         assert(mask & (1 << (field - 1)) ~= 0, "unexpected array field for " .. name)
     end
-    local data = packedfields.word(mask) .. packedfields.word(maps) .. packedfields.word(strings)
+    local data = packedfields.word(
+        mask
+    ) .. packedfields.word(maps) .. packedfields.word(strings) .. packedfields.word(bytes)
     for field = 1, width do
         if mask & (1 << (field - 1)) ~= 0 then
             local items = assert(arrays[field], "missing array field for " .. name)
@@ -374,8 +377,10 @@ local function recordArraysKey(
                     assert(items[i] ~= nil, "expected an i64 element for " .. name)
                 end
             end
-            if strings & (1 << (field - 1)) ~= 0 then
+            if (strings | bytes) & (1 << (field - 1)) ~= 0 then
                 validateBytes(items, name)
+            end
+            if strings & (1 << (field - 1)) ~= 0 then
                 assert(utf8scan.invalidOffset(storage.pack(items)) == #items, "invalid UTF-8 field for " .. name)
             end
             data ..= argumentKey(items)
@@ -394,6 +399,13 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
     for position, mask in pairs(strings) do
         assert(mask > 0 and mask & assert(assert(arrayMasks)[position]) == mask)
         assert((entry.recordMaps and entry.recordMaps[position] or 0) & mask == 0)
+    end
+    local bytes = entry.recordBytes or {}
+    assert(p.bytesX == bytes[1] and p.bytesY == (not p.alias and bytes[2] or nil), "wrong byte array fields")
+    assert(not p.alias or bytes[1] == bytes[2], "incompatible byte array field aliases")
+    for position, mask in pairs(bytes) do
+        assert(mask > 0 and mask & assert(assert(arrayMasks)[position]) == mask)
+        assert(((entry.recordMaps and entry.recordMaps[position] or 0) | (strings[position] or 0)) & mask == 0)
     end
     local bools = entry.boolMask or 0
     assert(not (p.childrenX or p.arraysX) or p.recordX, "unexpected first record children for " .. p.name)
@@ -482,7 +494,15 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
             assert((mask | fieldsMask) & arrayMask == 0, "array overlaps scalar field")
             parts[
                 #parts + 1
-            ] = recordArraysKey(p.name, arrays, width, arrayMask, maps[position] or 0, strings[position] or 0)
+            ] = recordArraysKey(
+                p.name,
+                arrays,
+                width,
+                arrayMask,
+                maps[position] or 0,
+                strings[position] or 0,
+                bytes[position] or 0
+            )
             local fields = links and links[position]
             assert((fields ~= nil) == (children ~= nil), "wrong record children for " .. p.name)
             if fields and children then
@@ -604,6 +624,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         assert((p.textResult == true) == (entry.textResult == true), "wrong text result ABI for " .. p.name)
         assert((p.optionalResult == true) == (entry.optionalResult == true), "wrong optional result ABI for " .. p.name)
         assert((p.pairResult == true) == (entry.pairResult == true), "wrong result pair ABI for " .. p.name)
+        assert((p.tripleResult == true) == (entry.tripleResult == true), "wrong result triple ABI for " .. p.name)
         assert(entry.name == p.name and mask == (entry.arrayMask or 0), "wrong array arguments for " .. p.name)
         assert(not p.alias or p.recordX or (p.xs and not p.ys), "invalid argument alias")
         assert(mask == 0 or (p.mode == "finish" and not p.transfer))
@@ -654,7 +675,15 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
             )
             extra = "optional" .. extra
         end
-        if p.pairResult then
+        if p.tripleResult then
+            macho.requireTripleResult(p)
+            local arity = entry.arity
+            assert(
+                (arity == 2 or arity == 1 and not p.recordX and p.y == 0) and (entry.boolMask or 0) == 0,
+                "expected one or two integers or a record and integer for " .. p.name
+            )
+            extra = "triple result" .. extra
+        elseif p.pairResult then
             local arity = entry.arity
             local scalar = arity ~= nil
                 and (arity == 1 or arity == 2)

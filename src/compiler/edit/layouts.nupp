@@ -280,6 +280,7 @@ local function measure(text: string, root: Definition, definitions: Definitions,
             child = payloads[name:sub(1, -2)]
         end
         if name == "Array<i64>"
+            or name == "Array<u8>"
             or name == "HashMap<i64,i64>"
             or child and (child.kind == "record" or nested and child.nested)
         then

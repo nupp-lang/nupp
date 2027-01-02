@@ -68,6 +68,7 @@ end
 export type ScanMiss = {
     first: Expression?,
     second: tokens.Token?,
+    third: tokens.Token?,
     at: integer
 }
 -- A record field's collection type can be unknown until module binding.
@@ -128,7 +129,9 @@ export type Action = {
     stringResult: boolean?,
     arrayType: tokens.Token?,
     unpack: tokens.Token?,
+    unpackThird: tokens.Token?,
     second: tokens.Token?,
+    third: tokens.Token?,
     constructor: tokens.Token?,
     span: boolean?,
     region: Region?,
@@ -426,6 +429,12 @@ local function callArguments(c: Cursor, action: Action, id: integer): nil
         end
     end
     expect(c, ")")
+    if action.unpackThird then
+        if #action.args ~= 2 or action.scan or action.sliceAt or not span then
+            reject(c.source, argument.left.at, "expected a record and an i64 for a three-result call")
+        end
+        return
+    end
     if action.kind == "bind"
         and not action.unpack
         and not action.scan
@@ -440,23 +449,45 @@ local function callArguments(c: Cursor, action: Action, id: integer): nil
         local key = action.key
         local at = tokens.scanGuard(c, key.text)
         if at then
-            local first, second = returnValues(c)
+            local first, second, _, _, third = returnValues(c)
             if tokens.references(first.left, key.text)
                 or tokens.references(first.right, key.text)
                 or second and tokens.references(second, key.text)
+                or third and tokens.references(third, key.text)
             then
                 reject(c.source, at, "cannot use an absent result")
             end
             expect(c, "end")
             action.unpack = {text = "$present" .. id, at = at}
             action.optionalCall = true
-            action.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, at = at}
+            action.scanMiss = {
+                first = first.left.text ~= "nil" and first or nil,
+                second = second,
+                third = third,
+                at = at
+            }
             return
         end
         if optionalBlock(c, action, id) then
             action.optionalCall = true
             return
         end
+    end
+    -- A record descriptor is resolved during binding. Parse the same
+    -- optional-result guard as a decoder receiving a span parameter.
+    if action.unpack
+        and not action.scan
+        and #action.args == 3
+        and argument.op == ""
+        and nameguards.qualified(argument.left.text)
+        and not nameguards.identifier(argument.left.text)
+        and not argument.left.index
+        and not argument.left.infix
+        and action.args[2].op == ""
+        and nameguards.qualified(action.args[2].left.text)
+        and not nameguards.identifier(action.args[2].left.text)
+    then
+        action.scan, action.scanField, action.decode = true, true, true
     end
     if action.unpack and not action.scan and #action.args > 1 then
         if #action.args < 3 then
@@ -479,15 +510,16 @@ local function callArguments(c: Cursor, action: Action, id: integer): nil
         if action.scalar then
             reject(c.source, key.at, "cannot assign an optional result to i64")
         end
-        local first, second = returnValues(c)
+        local first, second, _, _, third = returnValues(c)
         if tokens.references(first.left, key.text)
             or tokens.references(first.right, key.text)
             or second and tokens.references(second, key.text)
+            or third and tokens.references(third, key.text)
         then
             reject(c.source, at, "cannot use an absent scan result")
         end
         expect(c, "end")
-        action.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, at = at}
+        action.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, third = third, at = at}
     end
 end
 
@@ -657,13 +689,27 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             if second.text == key.text or (c.booleans and c.booleans[second.text]) then
                 reject(c.source, second.at, "expected two distinct local names")
             end
+            local third = take(c, ",") and name(c) or nil
+            if third
+                and (third.text == key.text or third.text == second.text or c.booleans and c.booleans[third.text])
+            then
+                reject(c.source, third.at, "expected three distinct local names")
+            end
             expect(c, "=")
             local callee = name(c)
             if take(c, ".") then
                 callee = {text = callee.text .. "." .. name(c).text, at = callee.at}
             end
             expect(c, "(")
-            local result: Action = {kind = "bind", key = key, unpack = second, callee = callee, fields = {}, args = {}}
+            local result: Action = {
+                kind = "bind",
+                key = key,
+                unpack = second,
+                unpackThird = third,
+                callee = callee,
+                fields = {},
+                args = {}
+            }
             callArguments(c, result, #actions + 1)
             return result
         end
@@ -1259,7 +1305,7 @@ export function sequence(
                 local items = infix.structLiteral(c)
                 actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = {}, structItems = items}
             else
-                local first, second, argument, input = returnValues(c, booleanResult, true)
+                local first, second, argument, input, third = returnValues(c, booleanResult, true)
                 if argument then
                     local args: {Expression} = {}
                     if input then
@@ -1280,7 +1326,9 @@ export function sequence(
                     if first.left.text ~= "nil" then
                         args[1] = first
                     end
-                    actions[#actions + 1] = {kind = "return", key = token, fields = {}, args = args, second = second}
+                    actions[
+                        #actions + 1
+                    ] = {kind = "return", key = token, fields = {}, args = args, second = second, third = third}
                 end
             end
             if c.text ~= "else" and c.text ~= "elseif" and c.text ~= "end" then

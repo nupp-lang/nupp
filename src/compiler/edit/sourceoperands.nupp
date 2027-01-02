@@ -136,14 +136,19 @@ export function bindViews(
         parent: integer,
         slot: integer
     }} = g.fieldViews or {}
+    local bytes = assert(a.managedResult).bytes or 0
     for slot, member in ipairs(a.fields) do
-        if fields & (1 << (slot - 1)) ~= 0 then
+        local bit = 1 << (slot - 1)
+        if fields & bit ~= 0 then
             if #arrays >= flow.MAX_FIELDS then
                 tokens.reject(ctx.text, at, "too many array owners")
             end
             local view = #arrays + 1
             views[view] = {parent = parent, slot = slot}
             arrays[view], s.arrays[a.key.text .. "." .. member] = 0, view
+            if bytes & bit ~= 0 then
+                ctx.byteArrays[view] = true
+            end
             arrayOp(ctx, flow.LIST, view, -1, -1, at)
         end
     end

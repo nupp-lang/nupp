@@ -17,9 +17,10 @@ const byte = string.char
 -- Result metadata, failure site and optional payload presence.
 export const PRESENCE: integer = 5
 const HEADER = 6
--- Synchronous pair functions never suspend. Their second result can
--- reuse the first saved-value slot without growing the caller's frame.
+-- Synchronous results reuse saved-value slots. A numeric triple
+-- cannot also publish an array descriptor.
 export const SECOND: integer = HEADER
+export const THIRD: integer = HEADER + 1
 -- Only a synchronous array return publishes this four-word descriptor.
 export const ARRAY_RESULT: integer = HEADER + 1
 -- The argument words of a call to an `@gpu` function: the rest of the

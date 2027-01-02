@@ -1,0 +1,154 @@
+import assert
+import bench.realmodules
+import compiler.edit.arenafactory
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.graphinputs
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.tokenarena
+import compiler.edit.tokenscan
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+
+const ROOT = "compiler.edit.tokenscan"
+const ARENA = "compiler.edit.arenafactory"
+const ENTRY = ROOT .. ".read"
+
+local function verify(g: graphinputs.Graph, calls: ir.Signatures, src: integer, dst: integer): nil
+    for i, op in ipairs(g.body.operations) do
+        if op.kind == flow.DECODE then
+            assert(g.body.numbers[i] == src and op.y == dst)
+            op.y = src
+            assert.raises(function()
+                control.verify(g, calls)
+            end)
+            op.y = dst
+            g.body.numbers[i] = dst
+            assert.raises(function()
+                control.verify(g, calls)
+            end)
+            g.body.numbers[i] = src
+            control.verify(g, calls)
+            return
+        end
+    end
+    error("expected the decoder call")
+end
+
+-- Reuse the scratch array across tokens. A malformed quote can leave a
+-- prefix in it, but the next quoted token must replace that prefix.
+local function read(work: workspace.Workspace, src: integer): nil
+    local graphs, calls, _, leaf = mapgraphs.resolve(ROOT, work.files, assert(work.current))
+    local g = assert(graphs[ENTRY])
+    local scan = assert(graphs[ROOT .. ".scan"])
+    local dst = 3 - src
+    verify(g, calls, src, dst)
+    for _, text in ipairs({"", "  ident + 0x2", "--[[", "\"\\xq\"", "\"abc\" 1 \"é\\n\" \"\"", "-- tail\nx"}) do
+        local a = arenafactory.new(text)
+        local input: {integer} = {}
+        for i = 1, #text do
+            input[i] = assert(text:byte(i))
+        end
+        local scratch: {integer} = {}
+        local fields = {[src] = input, [dst] = scratch}
+        local at: integer = 0
+        while at <= #text do
+            local kind, start, stop = tokenscan.read(a, at)
+            local tag, first, last, site = evaluator.triple(g, 0, at, leaf, {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0}}, graphs, {
+                fields
+            })
+            assert(site == 0 and tag == kind and first == start and last == stop)
+            assert(#scratch == #a.scratch)
+            for i, byte in ipairs(scratch) do
+                assert(byte == a.scratch[i])
+            end
+            local expected, left, right = tokenscan.scan(a, at)
+            local result, lo, hi, fault = evaluator.triple(
+                scan,
+                0,
+                at,
+                leaf,
+                {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
+                graphs,
+                {fields}
+            )
+            assert(fault == 0 and result == expected and lo == left and hi == right)
+            if kind == 0 or start == stop then
+                break
+            end
+            assert(stop > at)
+            at = stop
+        end
+    end
+end
+
+-- A successful check before decoding cannot justify a read afterward.
+-- The output can alias another mutable field even when the names differ.
+local function aliases(): nil
+    local files = realmodules.capture("compiler.edit.tokenstep")
+    files[
+        "client"
+    ] = [[import compiler.edit.tokenstep
+export record Input
+    text: string
+    output: Array<u8>
+    other: Array<u8>
+end
+export function after(a: Input, at: i64): i64
+    assert(#a.other > 0)
+    local first, stop = tokenstep.scan(a.text, a.output, at)
+    if first == nil then
+        return stop
+    end
+    return i64(a.other[0])
+end]]
+    local work = workspace.open("client", "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local graphs, _, _, leaf = mapgraphs.resolve("client", files, revision)
+    local g = assert(graphs["client.after"])
+    local facts = assert(revision.proofs["client.after"])
+    local checked: integer = 0
+    for i, op in ipairs(g.body.operations) do
+        if op.kind == flow.BOUNDS then
+            assert(not facts.removed[i])
+            checked += 1
+        end
+    end
+    assert(checked == 1 and not facts.exhausted)
+    assert(session.replay(revision, modules.resolve("client", files)) > 0)
+    local buffer: {integer} = {91}
+    local fields: {{[integer]: {integer}}} = {{[1] = {34, 34}, [2] = buffer, [3] = buffer}}
+    local _, site = evaluator.evaluate(g, 0, 0, leaf, {{0, 0, 0}}, graphs, nil, nil, nil, nil, fields)
+    assert(site > 0 and #buffer == 0)
+    workspace.close(work)
+end
+
+export function run(): nil
+    aliases()
+    local files = realmodules.capture(ROOT)
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    assert(session.replay(revision, modules.resolve(ROOT, files)) > 0)
+    read(work, 1)
+    local original = assert(files[ARENA])
+    local swapped, count = original:gsub("(text: string)(%s+)(scratch: Array<u8>)", "%3%2%1")
+    assert(count == 1)
+    local changed = assert(workspace.edit(work, ARENA, swapped))
+    assert(changed.proofs[ENTRY] ~= revision.proofs[ENTRY])
+    read(work, 2)
+    local undo = assert(workspace.edit(work, ARENA, original))
+    assert(#undo.selected == 0)
+    local wrong = original:gsub("scratch: Array<u8>", "scratch: Array<i64>")
+    assert.raises(function()
+        workspace.edit(work, ARENA, wrong)
+    end)
+    assert(work.current == undo)
+    workspace.close(work)
+
+    local a = arenafactory.new([["first" "second" ""]])
+    tokenarena.read(a, 100)
+    assert(a.literals[1] == "first" and a.literals[2] == "second" and a.literals[3] == "")
+end

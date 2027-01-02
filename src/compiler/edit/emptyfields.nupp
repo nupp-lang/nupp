@@ -38,7 +38,11 @@ export function emptyArray(d: source.Declaration): boolean
 end
 
 local function collection(ty: string): boolean
-    return ty == "Array<i64>" or ty == "HashMap<i64,i64>" or ty == "Array<string>" or ty == "HashMap<i64,string>"
+    return ty == "Array<i64>"
+        or ty == "Array<u8>"
+        or ty == "HashMap<i64,i64>"
+        or ty == "Array<string>"
+        or ty == "HashMap<i64,string>"
 end
 
 export function bind(d: source.Declaration, names: constantbindings.Scope, reads: bindingreads.Set): nil

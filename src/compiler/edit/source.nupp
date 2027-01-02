@@ -58,6 +58,7 @@ export type RecordField = {
     array: boolean?,
     map: boolean?,
     stringField: boolean?,
+    byteArray: boolean?,
     flag: boolean?,
     parameter: integer,
     offset: integer
@@ -79,6 +80,7 @@ export type Declaration = {
     recordArrays: {[integer]: integer}?,
     recordMaps: {[integer]: integer}?,
     recordStrings: {[integer]: integer}?,
+    recordBytes: {[integer]: integer}?,
     recordLinks: {[integer]: {[integer]: RecordLink}}?,
     recordKeys: {[integer]: string}?,
     recordFields: {[string]: RecordField}?,
@@ -98,6 +100,7 @@ export type Declaration = {
     -- The positions of the parameters that are an Array<i64?>.
     cellMask: integer?,
     pairResult: boolean?,
+    tripleResult: boolean?,
     textInput: boolean?,
     textSlice: boolean?,
     textJoin: {string}?,
@@ -191,8 +194,10 @@ export function requireScalarGraph(d: Declaration): nil
         and not d.parameterTypes
         and not d.resultType
     local arrayPair = d.pairResult and leadingArray
+    local recordTriple = d.tripleResult and d.recordWidths and d.recordWidths[1] ~= nil
     if d.pairResult
         and not arrayPair
+        and not recordTriple
         and (#d.parameters < 1 or #d.parameters > 2 or d.parameterTypes or d.resultType)
     then
         reject(
@@ -205,7 +210,7 @@ export function requireScalarGraph(d: Declaration): nil
     local optionalArray = d.optionalResult and not d.pairResult and not d.arrayResult
     if d.arrayMask and not leadingArray and not optionalArray
         or d.byteSpan
-        or d.recordWidths and #d.parameters <= 2 and not d.boolMask
+        or d.recordWidths and #d.parameters <= 2 and not d.boolMask and not recordTriple
         or d.structInputs
         or d.textInput
         or d.textResult
@@ -739,7 +744,23 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         if suspended and framed then
             reject(text, fn.at, "a function that takes a typed span must be synchronous")
         end
-        local optionalPair, bytesPair = tokens.resultPair(c)
+        local optionalPair, bytesPair, tripleResult = tokens.resultPair(c)
+        if tripleResult
+            and (
+                suspended
+                or generic
+                or textInput
+                or byteSpan
+                or borrowedMap
+                or #params > 2
+                or arrayMask ~= 0
+                or boolMask ~= 0
+                or scalarMask
+                or optionalInput
+            )
+        then
+            reject(text, fn.at, "three i64 results need one or two synchronous i64 inputs or a record and an i64")
+        end
         local pairResult = optionalPair ~= nil
         local booleanResult = not pairResult and take(c, "boolean")
         -- A boolean? result is an optional whose value is 1 or 0.
@@ -915,7 +936,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local actions: {Action}, inputs: {string} = {}, {}
         local structured = false
         local wide = #params > 2 and not byteSpan
-        c.byteSpan, c.pairResult = byteSpan, pairResult or nil
+        c.byteSpan, c.pairResult, c.tripleResult = byteSpan, pairResult or nil, tripleResult
         c.optionals = optionalInput and {[optionalInput.name.text] = optionalInput} or nil
         c.forwardBytes = bytesPair and optionalResult or nil
         local wordBody = #params == 2
@@ -1122,6 +1143,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         end
         assert(#edges.operators == #body)
         c.byteSpan, c.pairResult, c.booleans, c.textSlice, c.nilResult = nil, nil, nil, nil, nil
+        c.tripleResult = nil
         c.flagResult = nil
         c.optionals = nil
         local cells = c.optionalCells ~= nil
@@ -1180,6 +1202,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 or structuredOperand(s.left)
                 or structuredOperand(s.right)
                 or s.second ~= nil and structuredOperand(s.second)
+                or s.third ~= nil and structuredOperand(s.third)
         end
         if generic then
             checkSpan(text, params[1], actions, body)
@@ -1302,6 +1325,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             wordMapMask = borrowedMap and 1 or nil,
             cellMask = cellMask ~= 0 and cellMask or nil,
             pairResult = pairResult or nil,
+            tripleResult = tripleResult,
             parameterTypes = parameterTypes,
             scalarMask = scalarMask,
             scalarResult = scalarResult,

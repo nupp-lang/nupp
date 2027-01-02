@@ -25,6 +25,7 @@ export type Instruction = {
     argument: integer?,
     arity: integer?,
     returnTag: integer?,
+    resultOffset: integer?,
     aliasOwner: integer?,
     scanOptional: boolean?,
     -- A plain call whose callee can fail: its status is tested.
@@ -192,9 +193,8 @@ export function select(g: graphinputs.Graph, target: native.Target, facts: contr
                     elseif k == flow.SPAN_WRITE then
                         ins.secondOwner, ins.y = op.y, -1
                     elseif k == flow.DECODE then
-                        -- The destination is an owner. The live scalar inputs
-                        -- are the offset and the original byte span length.
-                        ins.secondOwner, ins.y, ins.scanOptional = op.y, 1, true
+                        -- A record field supplies its length through the descriptor.
+                        ins.secondOwner, ins.y, ins.scanOptional = op.y, g.byteSpan and 1 or -1, true
                     elseif k == flow.SCAN_RANGE then
                         ins.x, ins.y = op.y, g.byteSpan and 1 or -1
                     elseif k == flow.FORWARD_BYTES or k == flow.STRUCT_CALL then
@@ -227,10 +227,12 @@ export function select(g: graphinputs.Graph, target: native.Target, facts: contr
                     end
                 elseif machinekinds.frameRead(k) then
                     ins.result = op.result
+                    if k == flow.UNPACK and op.y >= 0 then
+                        ins.resultOffset = op.y
+                    end
                 elseif k == flow.SECOND then
-                    -- Only x is a use. The following return's payload
-                    -- remains live across this store.
-                    ins.x = op.x
+                    -- The frame offset is metadata. Only x is an SSA use.
+                    ins.x, ins.resultOffset = op.x, op.y
                 elseif k == ir.RETURN then
                     ins.x, ins.returnTag = op.x, op.y
                     if g.aliasResult then
@@ -374,11 +376,10 @@ export function listing(f: Function): string
                     ins.owner
                 ) .. ", array" .. tostring(ins.secondOwner) .. ")"
             elseif ins.kind == flow.DECODE then
+                local span = ins.y >= 0 and "span1, " .. y or "array" .. tostring(ins.owner)
                 s = (
                     ins.result >= 0 and s or ""
-                ) .. "decode " .. ins.name .. "(span1, " .. y .. ", array" .. tostring(
-                    ins.secondOwner
-                ) .. ", " .. x .. ")"
+                ) .. "decode " .. ins.name .. "(" .. span .. ", array" .. tostring(ins.secondOwner) .. ", " .. x .. ")"
             elseif ins.kind == flow.SCAN_RANGE or ins.kind == flow.SCAN then
                 local action = ins.kind == flow.SCAN_RANGE and "range " or ins.scanOptional and "scan " or "offset "
                 local span = ins.y >= 0 and "span1, " .. y or "array" .. tostring(ins.owner)
@@ -480,9 +481,9 @@ export function listing(f: Function): string
                     ins.kind == flow.PAIR_CALL and "call.pair " or ins.checked and "call.checked " or "call "
                 ) .. ins.name .. "(" .. x .. ")"
             elseif machinekinds.frameRead(ins.kind) then
-                s ..= ins.kind == flow.UNPACK and "unpack" or "presence"
+                s ..= ins.kind == flow.PRESENCE and "presence" or ins.resultOffset == 1 and "unpack.third" or "unpack"
             elseif ins.kind == flow.SECOND then
-                s = "second " .. x
+                s = (ins.resultOffset == 1 and "third " or "second ") .. x
             elseif ins.kind == ir.RETURN and ins.aliasOwner then
                 s = "return.alias array" .. tostring(ins.aliasOwner) .. ", " .. x
             elseif ins.kind == ir.RETURN then

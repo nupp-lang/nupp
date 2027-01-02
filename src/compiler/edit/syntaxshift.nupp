@@ -139,6 +139,7 @@ export function body(s: Shift, items: {tokens.Statement}): {tokens.Statement}
             op = item.op,
             arguments = arguments(s, item.arguments),
             second = optional(s, item.second),
+            third = optional(s, item.third),
             tail = item.tail and item.tail + s.delta or nil,
             structItems = item.structItems and fields(s, item.structItems) or nil
         }
@@ -156,7 +157,9 @@ export function actions(s: Shift, items: {statements.Action}): {statements.Actio
         a.iterator = optional(s, item.iterator)
         a.iterated = optional(s, item.iterated)
         a.second = optional(s, item.second)
+        a.third = optional(s, item.third)
         a.unpack = optional(s, item.unpack)
+        a.unpackThird = optional(s, item.unpackThird)
         a.arrayType = optional(s, item.arrayType)
         a.constructor = optional(s, item.constructor)
         a.callee = optional(s, item.callee)
@@ -169,7 +172,8 @@ export function actions(s: Shift, items: {statements.Action}): {statements.Actio
             a.scanMiss = {
                 at = miss.at + s.delta,
                 first = miss.first and expression(s, miss.first) or nil,
-                second = optional(s, miss.second)
+                second = optional(s, miss.second),
+                third = optional(s, miss.third)
             }
         end
         local region = item.region

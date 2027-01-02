@@ -1,0 +1,139 @@
+import assert
+import compiler.edit.allocation
+import compiler.edit.control
+import compiler.edit.encoding
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.graphinputs
+import compiler.edit.ir
+import compiler.edit.locationcheck
+import compiler.edit.machine
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.sourcegraph
+import compiler.edit.valueset
+
+local function lower(text: string): graphinputs.Graph
+    return sourcegraph.lower(modules.resolve("app", {app = text})[1])
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function stores(g: graphinputs.Graph, target: native.Target): nil
+    local f = machine.select(g, target, control.verify(g, {}))
+    local plan = allocation.allocate(f)
+    locationcheck.check(f, plan)
+    locationcheck.check(f, allocation.allocate(f, 4))
+    -- The block allocator stores x0/rax through the frame pointer x2/rdx.
+    -- Pin both byte offsets independently of the encoder's slot constants.
+    local code = encoding.encode(f, plan, 0, {}).code
+    local second = target == "arm64" and packedfields.word(0xf9001840) or string.char(0x48, 0x89, 0x42, 48)
+    local third = target == "arm64" and packedfields.word(0xf9001c40) or string.char(0x48, 0x89, 0x42, 56)
+    local at = assert(code:find(second, 1, true))
+    assert((code:find(third, at + 4, true) ~= nil) == (g.tripleResult == true))
+    if not g.tripleResult then
+        return
+    end
+
+    local block = f.blocks[1]
+    local a, b, ret = block[#block - 2], block[#block - 1], block[#block]
+    assert(a.kind == flow.SECOND and b.kind == flow.SECOND and ret.kind == ir.RETURN)
+    assert(a.resultOffset == 0 and b.resultOffset == 1 and b.x ~= ret.x)
+
+    local function refused(): nil
+        assert.raises(function()
+            locationcheck.check(f, plan)
+        end)
+    end
+
+    b.resultOffset = 0
+    refused()
+    b.resultOffset = 1
+    local live = a.after
+    a.after = valueset.remove(live, b.x)
+    refused()
+    a.after = valueset.remove(live, ret.x)
+    refused()
+    a.after = live
+    locationcheck.check(f, plan)
+end
+
+local function corrupt(g: graphinputs.Graph): nil
+    local ops = g.body.operations
+    local second, third = ops[#ops - 2], ops[#ops - 1]
+
+    local function refused(): nil
+        assert.raises(function()
+            control.verify(g, {})
+        end)
+    end
+
+    third.y = 0
+    refused()
+    second.y, third.y = 1, 0
+    refused()
+    second.y, third.y = 0, 1
+    local value = third.x
+    third.x = #g.body.types
+    refused()
+    third.x = value
+    g.tripleResult = nil
+    refused()
+    g.tripleResult, g.pairResult = true, nil
+    refused()
+    g.pairResult = true
+    control.verify(g, {})
+end
+
+export function run(): nil
+    local order = lower(
+        [[export function order(x: i64, y: i64): (i64, i64, i64)
+    if x < y then return x, y, 1 end
+    return y, x, 0
+end]]
+    )
+    control.verify(order, {})
+    for _, x in ipairs({math.mininteger, 0, math.maxinteger}) do
+        local low, high, ascending, site = evaluator.triple(order, x, 0, unreachable)
+        assert(site == 0 and low == math.min(x, 0) and high == math.max(x, 0))
+        assert(ascending == (x < 0 and 1 or 0))
+    end
+    local text = "export function split(x: i64): (i64, i64, i64) return x, x + 1, x - 2 end"
+    local g = lower(text)
+    assert(control.triple(g) and g.pairResult)
+    local first, second, third, site = evaluator.triple(g, 7, 0, unreachable)
+    assert(first == 7 and second == 8 and third == 5 and site == 0)
+    first, second, third, site = evaluator.triple(g, math.mininteger, 0, unreachable)
+    assert(site == text:find("- 2", 1, true))
+    corrupt(g)
+
+    local pair = lower("export function pair(x: i64): (i64, i64) return x, x + 1 end")
+    local a, b, status = evaluator.evaluateScalarPair(pair, 7, nil, unreachable)
+    assert(a == 7 and b == 8 and status == 0)
+    assert.raises(function()
+        evaluator.triple(pair, 7, 0, unreachable)
+    end)
+    assert.raises(function()
+        evaluator.evaluateScalarPair(g, 7, nil, unreachable)
+    end)
+    stores(g, "arm64")
+    stores(g, "x86_64")
+    stores(pair, "arm64")
+    stores(pair, "x86_64")
+
+    for _, bad in ipairs({
+        "export function f(x: i64): (i64, i64, i64) return x, x end",
+        "export function f(x: i64): (i64, i64, i64) return x, x, x, x end",
+        "export function f(x: i64): (i64, i64, boolean) return x, x, true end",
+        "export function f(x: i64): (i64?, i64, i64) return x, x, x end",
+        "export function f(x: boolean): (i64, i64, i64) return 0, 1, 2 end",
+        "export function f(x: i64, y: i64, z: i64): (i64, i64, i64) return x, y, z end"
+    }) do
+        assert.raises(function()
+            control.verify(lower(bad), {})
+        end)
+    end
+end

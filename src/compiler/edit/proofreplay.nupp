@@ -838,8 +838,18 @@ local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: 
         end
     elseif k == flow.DECODE or k == flow.SPAN_WRITE or k == flow.SLICE_WRITE then
         local output = k == flow.SLICE_WRITE and b.numbers[at] or y
-        invalidate(s, output, false, false)
-        setRange(s, -output, 0, maxLength(g, output))
+        for id in ipairs(g.arrays or {}) do
+            local alias = k == flow.DECODE
+                and g.arrayFields
+                and g.arrayFields[id]
+                and g.byteArrays
+                and g.byteArrays[id]
+                and not (g.immutable and g.immutable[id])
+            if id == output or alias then
+                invalidate(s, id, false, false)
+                setRange(s, -id, 0, maxLength(g, id))
+            end
+        end
     elseif k == flow.ARRAY_PRODUCER
         or flow.spanProducer(k)
         or k == flow.RESULT_CALL
@@ -995,7 +1005,9 @@ export function check(g: graphinputs.Graph, facts: bounds.Facts, signatures: ir.
         elseif op.kind == flow.WORD_PAIR_CALL then
             leaves[b.names[at]] = b.numbers[at] == 3 and control.WORD_PAIR_THREE or control.WORD_PAIR_FOUR
         elseif op.kind == flow.SCALAR_CALL then
-            leaves[b.names[at]] = b.types[op.x + 1] == ir.RECORD
+            local nextOp = b.operations[at + 1]
+            leaves[b.names[at]] = nextOp and nextOp.kind == flow.UNPACK and control.RECORD_TRIPLE
+                or b.types[op.x + 1] == ir.RECORD
                 and control.recordHelper(b.numbers[at], b.types[op.y + 1] == ir.RECORD)
                 or b.numbers[at]
         elseif op.kind == flow.WORD_PRODUCER or op.kind == flow.FORWARD_WORDS then
