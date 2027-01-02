@@ -1,10 +1,9 @@
-const assert2 = require("assert")
+import assert
+import serde.json
 
 -- Shared process, transcript, filesystem, and accounting support for agent
 -- evaluations. The tiers own their tasks and graders; this module owns how an
 -- agent is run and how its work is recorded.
-
-local json = require("serde.json")
 
 local harness = {}
 
@@ -185,7 +184,7 @@ function harness.run(
         stdout = "pipe",
         stderr = "pipe",
         timeoutms = timeoutSeconds ~= nil
-        and assert2(
+        and assert(
             math.tointeger(math.floor(timeoutSeconds * 1000)),
             "eval command timeout must fit a finite integer number of milliseconds"
         )

@@ -119,7 +119,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
     local records, managed = g.ownedRecords or {}, g.ownedManaged or {}
     local localRecords = g.localRecords or {}
     for owner, localRecord in pairs(localRecords) do
-        assert(localRecord == true and math.type(owner) == "integer" and owner >= 1 and owner <= #arrays)
+        assert(localRecord == true and owner >= 1 and owner <= #arrays)
         assert(not g.waits and f.facts.calls and owner ~= g.resultOwner)
         assert(arrays[owner] == 0 and growing[owner] and not params[owner] and not managed[owner])
         assert(records[owner] and assert(g.ownedWidths)[owner] == 1)
@@ -502,7 +502,12 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 assert(j > 1)
                 local previous = block[j - 1].kind
                 if ins.kind == flow.PRESENCE then
-                    assert(previous == flow.SCAN or previous == flow.DECODE or previous == flow.PAIR_CALL)
+                    assert(
+                        previous == flow.SCAN
+                        or previous == flow.DECODE
+                        or previous == flow.PAIR_CALL
+                        or previous == flow.WORD_VALUE
+                    )
                 else
                     assert(
                         previous == flow.PAIR_CALL

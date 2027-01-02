@@ -14,6 +14,7 @@ import compiler.edit.kernelsource
 import compiler.edit.grammarparser
 import compiler.edit.literals
 import compiler.edit.mapliteral
+import compiler.edit.spanparameters
 import compiler.edit.statements
 import compiler.edit.tokenarena
 import compiler.edit.tokens
@@ -59,6 +60,9 @@ export type Declaration = {
     -- An `@gpu` function compiled as a native loop over its output. Its
     -- graph comes from the kernel's lane, not from `body`.
     kernel: kernelsource.Kernel?,
+    -- The parameters of a function that takes a typed span. They ride in
+    -- the task frame, and `parameters` names two unread register words.
+    frameParameters: {spanparameters.Parameter}?,
     recordWidths: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,
@@ -533,8 +537,17 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local borrowedMap: tokens.Token? = nil
         local byteSpan: string? = nil
         local seen: {[string]: boolean} = {}
+        local framed: {spanparameters.Parameter}? = nil
 
         while grammarparser.parameter(c, #params == 0, generic ~= nil) do
+            if #params == 0 and not generic and spanparameters.listed(text, c.at) then
+                local list = spanparameters.parse(c, text)
+                for _, p in ipairs(list) do
+                    seen[p.name] = true
+                end
+                framed, params = list, table.clone(spanparameters.REGISTERS)
+                break
+            end
             local param = name(c)
             if seen[param.text] then
                 reject(text, param.at, "expected distinct parameters")
@@ -610,6 +623,9 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         end
 
         local suspended = grammarparser.result(c, generic ~= nil, byteMask, fn.at)
+        if suspended and framed then
+            reject(text, fn.at, "a function that takes a typed span must be synchronous")
+        end
         local optionalPair, bytesPair = tokens.resultPair(c)
         local pairResult = optionalPair ~= nil
         local booleanResult = not pairResult and take(c, "boolean")
@@ -1033,6 +1049,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             generic = generic,
             public = public,
             parameters = params,
+            frameParameters = framed,
             textInput = textInput and true or nil,
             textResult = textResult or nil,
             byteSpan = byteSpan and true or nil,

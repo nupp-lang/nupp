@@ -288,7 +288,7 @@ local function callArguments(c: Cursor, action: Action): nil
         and not action.scan
         and not action.byteView
         and not action.scalar
-        and #action.args == 1
+        and (#action.args == 1 or #action.args == 2 and action.byteCall)
         and not c.byteSpan
         and not c.localMaps
     then

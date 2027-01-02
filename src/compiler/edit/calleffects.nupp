@@ -1,5 +1,6 @@
 -- Summarize the operations and synchronous calls that affect a caller's
 -- frame, error exits and suspension behavior.
+import compiler.gpu.lane
 import compiler.edit.arithmetic
 import compiler.edit.callabi
 import compiler.edit.callmasks
@@ -16,7 +17,8 @@ local type Index = {
     known: ir.Signatures,
     masks: {[string]: integer},
     recordInputs: {[string]: string},
-    recordSizes: {[string]: integer}
+    recordSizes: {[string]: integer},
+    kernels: {[string]: lane.Lane}
 }
 
 export const FRAMED: integer = 1
@@ -116,7 +118,11 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
         if a.sliceAt and (not callee or known[callee.text] ~= control.SPAN_WRITE) then
             tokens.reject(d.source, a.sliceAt, "expected a synchronous (Span<u8>, Array<i64>) helper")
         end
-        if callee and control.recordProducer(known[callee.text]) and not a.recordResult then
+        if callee and index.kernels[callee.text] then
+            -- The session refuses the call unless this function takes
+            -- typed spans. The loop's entry checks can fail.
+            flags = flags | (effects[callee.text] or 0)
+        elseif callee and control.recordProducer(known[callee.text]) and not a.recordResult then
             tokens.reject(d.source, callee.at, "owned records require an inferred local binding")
         elseif callee and a.region then
             local signature = known[callee.text]
@@ -258,6 +264,29 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
             elseif a.byteCall and known[name] == control.SPAN_WRITE then
                 if not d.byteSpan or not synchronous or #a.args ~= (a.sliceAt and 4 or 2) or a.unpack then
                     tokens.reject(d.source, callee.at, "expected a synchronous (Span<u8>, Array<i64>) helper")
+                end
+                growth = true
+            elseif a.byteCall and a.optionalCall then
+                if d.suspended
+                    or called & SUSPENDS ~= 0
+                    or known[name] ~= control.OPTIONAL_ARRAYS
+                    or masks[name] ~= 1
+                then
+                    tokens.reject(
+                        d.source,
+                        callee.at,
+                        "a nil test needs an optional result: "
+                        .. name
+                        .. " does not take an Array<i64> and an i64 and return an i64?"
+                    )
+                elseif not synchronous then
+                    tokens.reject(
+                        d.source,
+                        callee.at,
+                        "cannot bind the i64? of "
+                        .. name
+                        .. " yet: it has no statements, so it keeps no frame for its tag"
+                    )
                 end
                 growth = true
             elseif a.byteCall then

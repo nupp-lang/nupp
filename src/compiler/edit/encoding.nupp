@@ -294,6 +294,8 @@ local function float(arm: boolean, k: integer, left: integer, right: integer, ds
         elseif k == bitwise.FTOI then
             -- FCVTZS gives 0 for a NaN and the nearest end of a word.
             return word(0x1e270000 | (left << 5)) .. word(0x9e380000 | dst)
+        elseif k == bitwise.FSQRT then
+            return word(0x1e270000 | (left << 5)) .. word(0x1e21c000) .. out
         end
         local load = word(0x1e270000 | (left << 5)) .. word(0x1e270001 | (right << 5))
         if k >= bitwise.FLT then
@@ -319,6 +321,8 @@ local function float(arm: boolean, k: integer, left: integer, right: integer, ds
     end
     if k == bitwise.FTOI then
         return truncate(left, dst)
+    elseif k == bitwise.FSQRT then
+        return wide(left, 0x6e, 0) .. byte(0xf3, 0x0f, 0x51, 0xc0) .. out
     end
     local load = wide(left, 0x6e, 0) .. wide(right, 0x6e, 1)
     if k >= bitwise.FLT then

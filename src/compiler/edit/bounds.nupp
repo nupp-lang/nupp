@@ -282,27 +282,71 @@ end
 --- A range a callee's contract states: for its result, or for its argument.
 export type Range = {
     lo: integer,
-    hi: integer
+    hi: integer,
+    -- In a demand: the parameter, an array, whose length the argument has
+    -- to be below.
+    below: integer?
 }
 
 --- The range a callee's `@requires` lines demand of each argument, in
 --- parameter order.
 export type Demands = {[string]: {Range}}
 
--- The values a scalar call passes, in parameter order. The third and
--- fourth are staged directly before the call.
-local function passed(b: rows.Body, i: integer): {integer}
+-- The values a call passes, by parameter, and how many parameters it
+-- fills. The third and fourth of a scalar call are staged directly before
+-- it. A call with an array passes it first, and the array has no value:
+-- the second result is its owner.
+local function passed(b: rows.Body, i: integer): ({[integer]: integer}, integer, integer?)
     local op = b.operations[i]
     if op.kind == ir.CALL then
-        return {op.x}
+        return {op.x}, 1, nil
+    elseif op.kind == flow.WORD_VALUE then
+        return {[2] = op.x}, 2, b.numbers[i]
     end
     local arity = b.numbers[i]
-    local values: {integer} = {op.x, op.y}
+    local values: {[integer]: integer} = {op.x, op.y}
     for n = 3, arity do
         values[n] = b.operations[i - arity + n - 1].x
     end
 
-    return values
+    return values, arity, nil
+end
+
+local function demandedCall(k: integer): boolean
+    return k == ir.CALL or k == flow.SCALAR_CALL or k == flow.WORD_VALUE
+end
+
+-- Whether the facts put every argument of call `i` inside the range its
+-- parameter demands, and below the length it demands.
+local function meets(s: State, b: rows.Body, i: integer, need: {Range}): boolean
+    local values, count, owner = passed(b, i)
+    if count ~= #need then
+        return false
+    end
+    for n, range in ipairs(need) do
+        local value = values[n]
+        if value then
+            local low, high = s.lo[value] or MIN, s.hi[value] or MAX
+            if low < range.lo or high > range.hi then
+                return false
+            end
+            if range.below then
+                if range.below ~= 1 or not owner then
+                    return false
+                end
+                local margin = s.margins[value]
+                local relation = (s.below[value] or 0) & (1 << (owner - 1)) ~= 0
+                    or (margin ~= nil and margin.owner == owner)
+                if not relation and high >= (s.lo[-owner] or MIN) then
+                    return false
+                end
+            end
+        elseif range.lo ~= MIN or range.hi ~= MAX or range.below then
+            return false
+        end
+    end
+
+    return true
 end
 
 --- Whether a function leaves the length of every array it can reach as it
@@ -351,6 +395,13 @@ local function step(
     local b = g.body
     local op = b.operations[i]
     local k, v, x, y = op.kind, op.result, op.x, op.y
+    -- Decided on the facts before the call, which may end some of them.
+    local need = demands and demandedCall(k) and demands[b.names[i]] or nil
+    if need and facts and meets(s, b, i, need) then
+        local met = facts.met or {}
+        met[i] = true
+        facts.met = met
+    end
     if k == ir.BRANCH
         or k == control.JUMP
         or k == ir.RETURN
@@ -477,22 +528,21 @@ local function step(
         s.hi[x] = math.min(high, lengthHigh == MIN and MIN or lengthHigh - 1)
         s.below[x] = (s.below[x] or 0) | (1 << (owner - 1))
     end
-    local need = demands and (k == ir.CALL or k == flow.SCALAR_CALL) and demands[b.names[i]]
-    local values = need and passed(b, i)
-    if need and values and #values == #need then
-        local proved = true
-        for n, value in ipairs(values) do
-            proved = proved and (s.lo[value] or MIN) >= need[n].lo and (s.hi[value] or MAX) <= need[n].hi
-        end
-        if facts and proved then
-            local met = facts.met or {}
-            met[i] = true
-            facts.met = met
-        end
+    if need then
         -- The callee returns only when its precondition held.
-        for n, value in ipairs(values) do
-            s.lo[value] = math.max(s.lo[value] or MIN, need[n].lo)
-            s.hi[value] = math.min(s.hi[value] or MAX, need[n].hi)
+        local values, count, owner = passed(b, i)
+        if count == #need then
+            for n, range in ipairs(need) do
+                local value = values[n]
+                if value then
+                    s.lo[value] = math.max(s.lo[value] or MIN, range.lo)
+                    s.hi[value] = math.min(s.hi[value] or MAX, range.hi)
+                    -- And stays below a length the callee keeps.
+                    if range.below == 1 and owner and kept and kept[b.names[i]] then
+                        s.below[value] = (s.below[value] or 0) | (1 << (owner - 1))
+                    end
+                end
+            end
         end
     end
 end
@@ -645,19 +695,31 @@ end
 local function unmet(g: graphinputs.Graph, facts: Facts, at: integer, s: State, need: {Range}): string
     local b = g.body
     local name = b.names[at]
-    for n, value in ipairs(passed(b, at)) do
-        local low, high = s.lo[value] or MIN, s.hi[value] or MAX
-        local range = need[n]
-        if range and (low < range.lo or high > range.hi) then
-            return "the call does not prove the @requires of "
-                .. name
-                .. ": argument "
-                .. tostring(n)
-                .. " "
-                .. between(low, high)
-                .. ", and its parameter "
-                .. "has to be"
-                .. between(range.lo, range.hi):sub(3)
+    local values, count = passed(b, at)
+    for n = 1, count do
+        local value, range = values[n], need[n]
+        if value and range then
+            local low, high = s.lo[value] or MIN, s.hi[value] or MAX
+            if low < range.lo or high > range.hi then
+                return "the call does not prove the @requires of "
+                    .. name
+                    .. ": argument "
+                    .. tostring(n)
+                    .. " "
+                    .. between(low, high)
+                    .. ", and its parameter "
+                    .. "has to be"
+                    .. between(range.lo, range.hi):sub(3)
+            end
+        end
+    end
+    if not meets(s, b, at, need) then
+        for n, range in ipairs(need) do
+            if range.below then
+                return "the call does not prove the @requires of " .. name .. ": nothing puts argument " .. tostring(
+                    n
+                ) .. " below the length of argument " .. tostring(range.below)
+            end
         end
     end
 
@@ -688,7 +750,7 @@ export function unproved(
 ): string?
     local b = g.body
     local op = b.operations[at]
-    local need = op and (op.kind == ir.CALL or op.kind == flow.SCALAR_CALL) and demands and demands[b.names[at]]
+    local need = op and demandedCall(op.kind) and demands and demands[b.names[at]]
     if need and not g.waits and not facts.exhausted then
         for id, block in ipairs(b.blocks) do
             local entry = facts.entries[id]
@@ -787,7 +849,7 @@ export function failure(
                 or k == flow.VIEW
             )
             and not (safeCalls and safeCalls[g.body.names[i]])
-            and not (k == flow.SCALAR_CALL and met and met[i] and entryOnly and entryOnly[g.body.names[i]])
+            and not (demandedCall(k) and met and met[i] and entryOnly and entryOnly[g.body.names[i]])
             or k == flow.PUSH
             or (k == arithmetic.ADD or k == arithmetic.SUB or k == arithmetic.MUL) and not facts.safe[i]
         then
