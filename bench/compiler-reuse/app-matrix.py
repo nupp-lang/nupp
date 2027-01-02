@@ -27,10 +27,10 @@ Path(env["NUPP_CACHE_HOME"]).mkdir(exist_ok=True)
     'return Manifest(edition = 1, include = {"src"}, build = {kind = "binary", stub = "nupp", entries = {"src/main.nupp"}, output = "build/demo"})\n'
 )
 (src / "main.nupp").write_text(
-    'local reader = require("reader")\nprint(reader.value())\n'
+    'import reader\nprint(reader.value())\n'
 )
 (src / "reader.nupp").write_text(
-    'local provider = require("provider")\n\nexport function value(): integer\n    return provider.point().x\nend\n'
+    'import provider\n\nexport function value(): integer\n    return provider.point().x\nend\n'
 )
 provider = src / "provider.nupp"
 original = """export record Point
