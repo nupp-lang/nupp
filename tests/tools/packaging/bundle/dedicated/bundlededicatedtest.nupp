@@ -202,7 +202,7 @@ do
     local values = table.Array.alloc(ffi.typeof<uint8>(), 4)
     local moved: any = @unsafe own.release(values)
     assert(not pcall(raw.work, raw, servicejobs.service, moved))
-    assert(moved.closed)
+    assert(moved._closed)
 end
 
 -- Runtime checks back up the static scope and transfer restrictions.
@@ -270,7 +270,7 @@ do
     local raw: any = @unsafe own.release(values)
     local accepted = pcall(services.spawn, services, servicejobs.bounceArray, raw)
     services.raw.fork = fork
-    assert(not accepted and raw.closed)
+    assert(not accepted and raw._closed)
     assert(services:spawn(servicejobs.echo, 17):await() == 17)
     services:close()
 end

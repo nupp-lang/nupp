@@ -37,7 +37,7 @@ end
 local HERE: any = debug.getinfo(1, "S").source:match("^@(/.*)/[^/]*$") or cwd()
 -- Another spelling of the root runs this again under its own (compilerroot).
 local ROOT: any = loader("nupp.core.compilerroot").resolve(arg[0], arg)
-local shardplan: any = dofile(ROOT .. "/tests/core/guests/shardplan.nupp")
+local shardplan: any = loader("tests.core.guests.shardplan")
 local OUT: any = ROOT .. "/build/core-guests"
 local TESTS: any = ROOT .. "/tests/core"
 -- The C fixtures build with the warnings the bridge builds with.
@@ -541,7 +541,7 @@ OUTPUT.compilercheck = function(printed: any): ...any
     return printed:find("compilercheck%-broken%.nupp:1:%d+: error: NUPP%d+") ~= nil
 end
 
-OUTPUT.compilerselfbuild = dofile(ROOT .. "/tests/core/guests/selfbuildoutput.nupp").compilerselfbuild
+OUTPUT.compilerselfbuild = loader("tests.core.guests.selfbuildoutput").compilerselfbuild
 
 -- A nested binary build reports its progress on stderr, and nothing else.
 local function nestedBuildProgress(printed: any): ...any

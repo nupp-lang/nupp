@@ -43,6 +43,7 @@
 -- deal alike, and a rerun of the same commit finds its programs in the same
 -- part's store.
 import serde.json
+import tests.helpers.byname
 
 const INVENTORY_SCHEMA = 1
 const COSTS_SCHEMA = 1
@@ -497,7 +498,7 @@ if options.parts > 1 then
     for index, selection in ipairs(chosen) do
         ids[index] = selection.kind .. ":" .. selection.name
     end
-    local shardplan: any = dofile(GUESTS .. "/shardplan.nupp")
+    local shardplan: any = byname.load("tests.core.guests.shardplan")
     local held: any = shardplan.slice(ids, RECORDED, options.jobs, options.part, options.parts)
     local slice: {Selection} = {}
     for index, selection in ipairs(chosen) do
