@@ -2,6 +2,7 @@
 -- into the revision, including the minus sign on a signed literal.
 import compiler.edit.statementrows
 import compiler.edit.regionrows
+import compiler.edit.removed
 import compiler.edit.declarationrows
 import compiler.edit.nametext
 import compiler.edit.textslice
@@ -463,6 +464,10 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         end
         expect(c, "function")
         local fn = name(c)
+        local gone = removed.method(fn.text)
+        if gone then
+            reject(text, fn.at, gone)
+        end
         if known[fn.text] then
             reject(text, fn.at, "duplicate function " .. fn.text)
         end

@@ -385,3 +385,143 @@ export function ranges(): nil
         assert(value == 23 and site == 0)
     end
 end
+
+export const NUMERIC = [[export function up(a: i64, n: i64): i64
+    local sum = 0
+    for i = a, n do
+        sum += i
+    end
+    return sum
+end
+
+export function down(a: i64, n: i64): i64
+    local sum = 0
+    for i = a, n, -1 do
+        sum += i
+    end
+    return sum
+end
+
+export function counted(a: i64, n: i64): i64
+    local sum = 0
+    for _ = a, n do
+        sum += 1
+    end
+    return sum
+end
+
+export function countedDown(a: i64, n: i64): i64
+    local sum = 0
+    for _ = a, n, -1 do
+        sum += 1
+    end
+    return sum
+end
+
+export function thirds(a: i64, n: i64): i64
+    local sum = 0
+    for _ = a, n, 3 do
+        sum += 1
+    end
+    return sum
+end
+
+export function backThirds(a: i64, n: i64): i64
+    local sum = 0
+    for _ = a, n, -3 do
+        sum += 1
+    end
+    return sum
+end
+
+export function nested(a: i64, n: i64): i64
+    local sum = 0
+    for i = a, n do
+        for j = i, n do
+            sum += j
+        end
+    end
+    return sum
+end]]
+
+-- The numeric `for` includes its last value, as in Lua.
+export function numeric(): nil
+    local root = "numeric"
+    local files: modules.Sources = {[root] = NUMERIC}
+    local graphs: {[string]: control.Graph} = {}
+    local arm: native.Target, intel: native.Target = "arm64", "x86_64"
+    for _, target in ipairs({arm, intel}) do
+        local work = workspace.open(root, target, 1)
+        local revision = assert(workspace.refresh(work, files))
+        graphs = mapgraphs.resolve(root, files, revision)
+        for _, entry in ipairs(revision.entries) do
+            assert(#entry.code > 0, entry.name)
+        end
+        workspace.close(work)
+    end
+
+    local function run(name: string, a: integer, n: integer): integer
+        local value, site = evaluator.evaluate(assert(graphs[root .. "." .. name]), a, n, unexpected)
+        assert(site == 0, name)
+        return value
+    end
+
+    for a = -3, 6 do
+        for n = -3, 6 do
+            local up: integer, back: integer, count: integer, countBack: integer = 0, 0, 0, 0
+            local third: integer, backThird: integer, nested: integer = 0, 0, 0
+            for i = a, n do
+                up += i
+                count += 1
+                for j = i, n do
+                    nested += j
+                end
+            end
+            for i = a, n, -1 do
+                back += i
+                countBack += 1
+            end
+            for _ = a, n, 3 do
+                third += 1
+            end
+            for _ = a, n, -3 do
+                backThird += 1
+            end
+            assert(run("up", a, n) == up and run("down", a, n) == back)
+            assert(run("counted", a, n) == count and run("countedDown", a, n) == countBack)
+            assert(run("thirds", a, n) == third and run("backThirds", a, n) == backThird)
+            assert(run("nested", a, n) == nested)
+        end
+    end
+    -- The last value is an integer edge. The loop ends there and does not trap.
+    assert(run("counted", math.maxinteger - 2, math.maxinteger) == 3)
+    assert(run("counted", math.maxinteger, math.maxinteger) == 1)
+    assert(run("countedDown", math.mininteger + 2, math.mininteger) == 3)
+    assert(run("countedDown", math.mininteger, math.mininteger) == 1)
+    assert(run("thirds", math.maxinteger - 4, math.maxinteger) == 2)
+    assert(run("backThirds", math.mininteger + 4, math.mininteger) == 2)
+    assert(run("counted", math.mininteger, math.mininteger + 1) == 2)
+
+    local work = workspace.open(root, arm, 1)
+    local revision = assert(workspace.refresh(work, files))
+    for _, body in ipairs({
+        "for i = 0, n do i = 1 end return n",
+        "for i = 0, n do i += 1 end return n",
+        "for i = 0 do end return n",
+        "for i = 0, n, 0 do end return n",
+        "for i = 0, n, n do end return n",
+        "for i = 0, n, 1, 1 do end return n",
+        "for i, j = 0, n do end return n",
+        "for i = 0, n do end return i",
+        "for i, x in xs, n do end return n",
+        "for i, x in ipairs(xs), n, 0 do end return n",
+        "for i in range(n), n do end return n"
+    }) do
+        local bad = "export function invalid(xs: Array<i64>, n: i64): i64 " .. body .. " end"
+        assert.raises(function()
+            workspace.edit(work, root, bad)
+        end)
+        assert(work.current == revision)
+    end
+    workspace.close(work)
+end

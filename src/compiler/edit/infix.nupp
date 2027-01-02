@@ -56,6 +56,13 @@ end
 -- The scanner gives `//` and `~>>` as two adjacent tokens.
 local function operator(c: tokens.Cursor): (string, integer?)
     local text = c.text
+    if text == "^" then
+        tokens.reject(
+            c.source,
+            c.at,
+            "^ is defined on floats only and is not built yet: use math.i64.pow for an integer power"
+        )
+    end
     if text == "/" or text == "~" then
         local look = tokens.lookahead(c)
         tokens.skip(look)
@@ -272,7 +279,11 @@ end
 export function comparison(c: Cursor): Expression
     local left = parse(c)
     if not operatorclass.comparison(c.text) then
-        reject(c.source, c.at, "expected a signed comparison")
+        reject(
+            c.source,
+            c.at,
+            "expected a comparison: only a boolean or an optional is a condition, so compare an i64, as in x ~= 0"
+        )
     end
     local op = advance(c)
 
@@ -599,7 +610,11 @@ export function statement(
             item.op, edges.operators[id] = "boolean", boolean.at
         else
             if not operatorclass.comparison(c.text) then
-                tokens.reject(c.source, c.at, "expected a signed comparison")
+                tokens.reject(
+                    c.source,
+                    c.at,
+                    "expected a comparison: only a boolean or an optional is a condition, so compare an i64, as in x ~= 0"
+                )
             end
             local op = tokens.advance(c)
             item.op, edges.operators[id] = op.text, op.at
