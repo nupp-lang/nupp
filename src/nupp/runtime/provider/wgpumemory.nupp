@@ -732,6 +732,58 @@ export function groupentries(buffers: {any}): any
     return pin(entries)
 end
 
+--- Bind group layout entries for a draw. Each of `list` gives its
+--- `binding`, its `visibility`, and the type of the one thing it binds:
+--- `buffer`, `sampler`, or `texture` with its view `dimension`.
+export function drawlayoutentries(list: {any}): any
+    local entries = carray(WGPUBindGroupLayoutEntry, math.max(#list, 1))
+    @unsafe do
+        for index, value in ipairs(list) do
+            entries[index - 1].binding = value.binding
+            entries[index - 1].visibility = value.visibility
+            entries[index - 1].buffer.type = value.buffer or 0
+            entries[index - 1].sampler.type = value.sampler or 0
+            entries[index - 1].texture.sampleType = value.texture or 0
+            entries[index - 1].texture.viewDimension = value.dimension or 0
+        end
+    end
+
+    return pin(entries)
+end
+
+--- Bind group entries for a draw. Each of `list` gives its `binding` and
+--- a `buffer` with its `offset` and `size`, a `sampler`, or a texture `view`.
+export function drawgroupentries(list: {any}): any
+    local entries = carray(WGPUBindGroupEntry, math.max(#list, 1))
+    @unsafe do
+        for index, value in ipairs(list) do
+            entries[index - 1].binding = value.binding
+            entries[index - 1].buffer = value.buffer
+            entries[index - 1].offset = value.offset or 0
+            entries[index - 1].size = value.size or 0
+            entries[index - 1].sampler = value.sampler
+            entries[index - 1].textureView = value.view
+        end
+    end
+
+    return pin(entries)
+end
+
+--- Vertex attributes at shader locations from zero, each `{format = n,
+--- offset = n}`; at least one.
+export function vertexattributes(list: {any}): any
+    local attributes = carray(WGPUVertexAttribute, math.max(#list, 1))
+    @unsafe do
+        for index, value in ipairs(list) do
+            attributes[index - 1].format = value.format
+            attributes[index - 1].offset = value.offset
+            attributes[index - 1].shaderLocation = index - 1
+        end
+    end
+
+    return pin(attributes)
+end
+
 --- Copies `length` bytes from `source` to `destination`: storage, a struct,
 --- an address, or a string to copy from.
 export function copy(destination: any, source: any, length: integer): nil
