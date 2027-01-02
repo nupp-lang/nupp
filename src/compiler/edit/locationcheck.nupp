@@ -654,7 +654,10 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     else
                         assert(j < #block and ins.scanOptional == (block[j + 1].kind == flow.PRESENCE))
                     end
-                elseif not flow.spanProducer(ins.kind) and not machinekinds.stagedCall(ins.kind) then
+                elseif ins.kind ~= flow.TEXT_TEST
+                    and not flow.spanProducer(ins.kind)
+                    and not machinekinds.stagedCall(ins.kind)
+                then
                     assert(ins.y == -1 and s.right == 0)
                 end
                 if ins.kind == flow.TEXT_RECORD
@@ -687,15 +690,34 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     local op = g.body.operations[call]
                     assert(op.kind == ins.kind and op.result == ins.result and ins.name == g.body.names[call])
                     local packed = g.byteArrays or {}
-                    assert(ins.owner == op.x and not packed[ins.owner] and not (g.byteSpan and ins.owner == 1))
-                    assert(params[ins.owner] or growing[ins.owner])
-                    if ins.kind == flow.SET_TEST or ins.kind == flow.FORWARD_WORDS then
+                    assert(ins.owner == op.x)
+                    if ins.kind == flow.TEXT_TEST then
                         local other = assert(ins.secondOwner)
-                        assert(ins.x == -1 and s.left == 0 and other == op.y)
-                        assert(not packed[other] and not (g.byteSpan and other == 1))
-                        assert(p.arrays[other] ~= nil and (params[other] or growing[other]))
+                        assert(g.byteSpan and g.body.numbers[call] == 0 and not ins.checked)
+                        assert(other == op.y and ins.x == -1 and s.left == 0)
+                        assert(ins.arity == nil and ins.thirdOwner == nil and staged == 0)
+                        for _, owner in ipairs({ins.owner, other}) do
+                            assert(owner >= 1 and owner <= allocated and p.arrays[owner] ~= nil)
+                            if owner == 1 then
+                                assert(g.textReader and params[1] == 1 and g.body.types[2] == ir.I64)
+                            else
+                                assert(growing[owner] and not params[owner] and not results[owner])
+                                assert(packed[owner] and g.immutable and g.immutable[owner] and not records[owner])
+                            end
+                        end
+                        local original = ins.owner == 1 or other == 1
+                        assert(ins.y == (original and 1 or -1) and (s.right ~= 0) == original)
                     else
-                        assert(ins.x >= 0 and ins.x == op.y and g.body.types[ins.x + 1] == ir.I64)
+                        assert(not packed[ins.owner] and not (g.byteSpan and ins.owner == 1))
+                        assert(params[ins.owner] or growing[ins.owner])
+                        if ins.kind == flow.SET_TEST or ins.kind == flow.FORWARD_WORDS then
+                            local other = assert(ins.secondOwner)
+                            assert(ins.x == -1 and s.left == 0 and other == op.y)
+                            assert(not packed[other] and not (g.byteSpan and other == 1))
+                            assert(p.arrays[other] ~= nil and (params[other] or growing[other]))
+                        else
+                            assert(ins.x >= 0 and ins.x == op.y and g.body.types[ins.x + 1] == ir.I64)
+                        end
                     end
                 elseif ins.kind == flow.SPAN_WRITE or ins.kind == flow.SLICE_WRITE then
                     local at = assert(checkedCalls[ins.result], "unexpected span writer")

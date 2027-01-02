@@ -9,6 +9,7 @@ import compiler.edit.ir
 import compiler.edit.predicates
 import compiler.edit.literals
 import compiler.edit.removed
+import compiler.edit.removednames
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.tokens
@@ -130,6 +131,10 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
             flags = flags | (effects[callee.text] or 0)
         elseif callee and control.recordProducer(known[callee.text]) and not a.recordResult then
             tokens.reject(d.source, callee.at, "owned records require an inferred local binding")
+        elseif callee and a.region and known[callee.text] == control.TEXT_TEST then
+            if not d.textReader or d.suspended or effects[callee.text] ~= 0 or #a.args ~= 2 then
+                tokens.reject(d.source, callee.at, "expected a synchronous predicate over two strings")
+            end
         elseif callee and a.region then
             local signature = known[callee.text]
             local called = effects[callee.text] or 0
@@ -367,7 +372,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 and not (d.structured and (not wide or d.byteSpan) and effects[callee.text] == FRAMED)
             )
         then
-            if known[callee.text] == nil and removed.name(callee.text) then
+            if known[callee.text] == nil and removednames.contains(callee.text) then
                 tokens.reject(d.source, callee.at, removed.unknown("function", callee.text))
             end
             tokens.reject(d.source, callee.at, "expected a non-failing unary leaf " .. callee.text)

@@ -946,6 +946,43 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
     return loop, step
 end
 
+-- A returned predicate shares the call and borrow checks of the same
+-- predicate in a guard. Both arms exit, even inside another statement.
+local function predicateReturn(c: Cursor, actions: {Action}, builder: Builder): boolean
+    local look = tokens.lookahead(c)
+    tokens.skip(look)
+    if not nameguards.identifier(look.text) then
+        return false
+    end
+    tokens.skip(look)
+    if look.text ~= "(" and look.text ~= "." then
+        return false
+    end
+    local key = advance(c)
+    local test, callee, args = infix.guard(c)
+    if not callee or not args then
+        reject(c.source, key.at, "expected a predicate call")
+    end
+    if c.text ~= "else" and c.text ~= "elseif" and c.text ~= "end" then
+        reject(c.source, c.at, "unreachable statement after return")
+    end
+    local first = #actions + 1
+    local id = reserve(builder, first)
+    local rows = assert(builder.ranges)
+    regionrows.split(rows, id, first + 2)
+    regionrows.close(rows, id, first + 3)
+    local header: tokens.Token = {text = "if", at = key.at}
+    local region: Region = {test = test, id = id}
+    actions[first] = {kind = "if", key = header, fields = {}, args = args, region = region, callee = callee}
+    for i = 1, 2 do
+        local flag: tokens.Token = {text = i == 1 and "1" or "0", at = callee.at}
+        local result: Expression = {left = flag, right = flag, op = ""}
+        actions[first + i] = {kind = "return", key = key, fields = {}, args = {result}}
+    end
+
+    return true
+end
+
 export function sequence(
     c: Cursor,
     layouts: Layouts,
@@ -986,6 +1023,9 @@ export function sequence(
         local tailed = infix.tailMark(c)
         if tailed and depth > 0 then
             reject(c.source, c.at, "@tail cannot be a jump here: only the last return of a function can be one")
+        end
+        if kind == "return" and booleanResult and predicateReturn(c, actions, builder) then
+            return true, true
         end
         if depth == 0
             and (

@@ -292,7 +292,7 @@ export function results(
     end
     if g.textReader then
         assert(g.byteSpan and not g.byteMask and not suspended and not g.span and not g.optionalResult)
-        assert(not g.pairResult and not g.arrayResult and not g.boolResult and not g.recordWidths)
+        assert(not g.pairResult and not g.arrayResult and not g.recordWidths)
         assert(b.arity >= 2 and b.arity <= 4 and paramsByOwner[1] == 1 and not paramsByOwner[2])
     end
     if g.textSlice then

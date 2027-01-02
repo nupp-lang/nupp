@@ -1,0 +1,175 @@
+import assert
+import bench.realmodules
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.link
+import compiler.edit.modules
+import compiler.edit.removednames
+import compiler.edit.rows
+import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
+import tests.compiler.ir.mapgraphs
+
+export const ROOT = "compiler.edit.removednames"
+const DICTIONARY = "compiler.edit.removedhints"
+const LOOKUP = DICTIONARY .. ".lookup"
+const TEST = DICTIONARY .. ".contains"
+const EXTRA = [[
+local function order(a: string, b: string): boolean
+    return a == "x" and b == "x.y"
+end
+
+local function same(a: string, b: string): boolean
+    return a == b
+end
+
+export function reversed(text: string): boolean
+    local part: string = nametext.head(text)
+    assert(#text >= 0)
+    return order(part, text)
+end
+
+export function owned(text: string): boolean
+    local part: string = nametext.head(text)
+    local full: string = nametext.range(text, 0, #text)
+    return order(part, full)
+end
+
+export function repeated(text: string): boolean
+    local part: string = nametext.head(text)
+    if same(text, text) then
+        return same(part, part)
+    end
+    return false
+end
+
+export function length(text: string): i64
+    local part: string = nametext.head(text)
+    if same(text, part) then
+        return #text
+    end
+    return #part
+end
+]]
+
+export function sources(): modules.Sources
+    local files = realmodules.capture(ROOT)
+    assert(files[ROOT] == link.read("src/compiler/edit/removednames.nupp"))
+    files[ROOT] = assert(files[ROOT]) .. "\n" .. EXTRA
+    return files
+end
+
+local function invalid(files: modules.Sources): nil
+    local work = workspace.open(ROOT, "arm64", 1)
+    local first = assert(workspace.refresh(work, files))
+    local text = assert(files[ROOT])
+    for _, argument in ipairs({"0", "#text", "part[0]", "absent"}) do
+        local bad = text:gsub("return order%(part, text%)", "return order(" .. argument .. ", text)")
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
+        assert(work.current == first)
+    end
+    local buffer = text:gsub("return order%(part, text%)", "local raw: Array<u8> = {} return order(raw, text)")
+    assert.raises(function()
+        workspace.edit(work, ROOT, buffer)
+    end)
+    assert(work.current == first)
+    local bad = text:gsub("a: string, b: string", "a: i64, b: i64", 1)
+    bad = bad:gsub([[a == "x" and b == "x.y"]], "a < b")
+    assert.raises(function()
+        workspace.edit(work, ROOT, bad)
+    end)
+    assert(work.current == first)
+    workspace.close(work)
+end
+
+export function adoption(): nil
+    local files = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local graphs, signatures = mapgraphs.resolve(ROOT, files, revision)
+    local leaves: {[string]: rows.Body} = {}
+    for _, d in ipairs(modules.resolve(ROOT, files)) do
+        if not d.structured then
+            leaves[d.name] = ir.check(d.source, d, signatures)
+        end
+    end
+    assert(signatures[TEST] == control.TEXT_TEST and signatures[ROOT .. ".contains"] == control.TEXT_GUARD)
+
+    local function leaf(name: string, x: integer): integer
+        return ir.evaluate(leaves, name, x, 0)
+    end
+
+    local function predicate(name: string, a: string, b: string): integer
+        return ir.evaluateText(assert(leaves[name]), a, b, {[LOOKUP] = assert(leaves[LOOKUP])})
+    end
+
+    local function check(name: string, text: string, expected: integer): nil
+        local g = assert(graphs[ROOT .. "." .. name])
+        local input: {integer} = {}
+        for i = 1, #text do
+            input[i] = assert(text:byte(i))
+        end
+        local facts = bounds.analyze(g, 8192)
+        boundscheck.check(g, facts, signatures)
+        local reduced = bounds.reduce(g, facts)
+        if name == "reversed" then
+            assert(reduced ~= g and reduced.textReader, "lost the input string on reduction")
+        end
+        control.verify(reduced, signatures)
+        for _, graph in ipairs({g, reduced}) do
+            local result, site = evaluator.evaluate(
+                graph,
+                0,
+                0,
+                leaf,
+                {input},
+                graphs,
+                nil,
+                nil,
+                nil,
+                nil,
+                nil,
+                predicate
+            )
+            assert(site == 0 and result == expected, name .. " on " .. text)
+        end
+    end
+
+    for _, text in ipairs({"warn", "package.loaded", "string.pack", "string.packx", "", ".abc", "é.name", "x\0.y"}) do
+        check("contains", text, removednames.contains(text) and 1 or 0)
+    end
+    check("reversed", "x.y", 1)
+    check("reversed", "x", 0)
+    check("owned", "x.y", 1)
+    check("owned", "é.🌍", 0)
+    check("repeated", "x.y", 1)
+    check("length", "é.x", 2)
+    check("length", "🌍", 4)
+    local reader = assert(graphs[ROOT .. ".contains"])
+    local count = 0
+    for _, op in ipairs(reader.body.operations) do
+        if op.kind == flow.TEXT_TEST then
+            count += 1
+            assert(op.x == 1 and op.y == 2)
+            op.y = 3
+            assert.raises(function()
+                control.verify(reader, signatures)
+            end)
+            op.y = 2
+            signatures[TEST] = control.SET_TEST
+            assert.raises(function()
+                control.verify(reader, signatures)
+            end)
+            signatures[TEST] = control.TEXT_TEST
+        end
+    end
+    assert(count == 1)
+    control.verify(reader, signatures)
+    workspace.close(work)
+    invalid(files)
+end

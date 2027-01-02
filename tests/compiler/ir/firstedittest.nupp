@@ -94,6 +94,7 @@ import tests.compiler.ir.stringabi
 import tests.compiler.ir.optionalcalls
 import tests.compiler.ir.optionalarrays
 import tests.compiler.ir.lookupcalls
+import tests.compiler.ir.textguards
 import tests.compiler.ir.optionalcases
 import tests.compiler.ir.optionalflagresults
 import tests.compiler.ir.optionalflags
@@ -1422,6 +1423,7 @@ M.byteLengthAcrossCall = bytearrays.lengthAcrossCall
 M.hexadecimalSource = literalcases.moduleResolution
 M.realRowLayouts = rowlayouts.realRowLayouts
 M.lookupPresence = lookupcalls.adoption
+M.borrowedTextPredicates = textguards.adoption
 M.optionalMapLookup = optionalcases.mapLookup
 M.optionalDecisions = optionalcases.decisions
 M.optionalDependencies = optionalcases.dependencies

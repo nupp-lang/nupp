@@ -4,6 +4,10 @@ export const ADD: integer = 7
 export const SUB: integer = 8
 export const MUL: integer = 9
 
+-- Both operands name immutable string owners. Only the predicate
+-- result is an SSA value.
+export const TEXT_TEST: integer = 51
+
 export const NEW: integer = 66
 export const LIST: integer = 67
 export const INIT: integer = 68

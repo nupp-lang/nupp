@@ -3,10 +3,6 @@
 import compiler.edit.nametext
 import compiler.edit.removedhints
 
-export function name(text: string): boolean
-    return removedhints.contains(text, nametext.head(text))
-end
-
 -- The diagnostic for an unresolved name of the given kind.
 export function unknown(kind: string, text: string): string
     local head = text
