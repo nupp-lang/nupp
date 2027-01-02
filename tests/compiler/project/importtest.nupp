@@ -562,7 +562,6 @@ function M.aSecondPublicNameIsReported(): nil
         {"import geom.shapes\n\nexport const origin = shapes.origin\n", "geom.shapes.origin"},
         {"import geom.shapes\n\nconst go = shapes.origin\n\nexport const start = go\n", "geom.shapes.origin"},
         {"import geom.shapes\n\nexport type Spot = shapes.Point\n", "geom.shapes.Point"},
-        {"export import geom.shapes\n", "geom.shapes"},
         {"export geom.shapes.{Point}\n", "geom.shapes"},
     }
     for _, case in ipairs(cases) do

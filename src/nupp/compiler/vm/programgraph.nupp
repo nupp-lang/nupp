@@ -4379,11 +4379,11 @@ local function unresolvedReferences(p: any): string
     for index = 1, math.min(#p.unresolved, 5) do
         local reference = p.unresolved[index]
         local token = reference.token
-        shown[index] = ("%s (%s:%s)"):format(
-            reference.location,
-            tostring(p.owners[reference.owner + 1].scope.path),
-            tostring(token and token.line)
-        )
+        shown[
+            index
+        ] = (
+            "%s (%s:%s)"
+        ):format(reference.location, tostring(p.owners[reference.owner + 1].scope.path), tostring(token and token.line))
     end
 
     return table.concat(shown, ", ") .. " and " .. tostring(#p.unresolved - #shown) .. " more"

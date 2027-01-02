@@ -31,11 +31,10 @@ end
 function M.valueBuildingWithoutByteViewsDoesNotLoadStorage(): nil
     local output = runScript(
         [[
-        import serde.valuebuilder package.preload["nupp.mem.span"] = function()
-            error("valuebuilder loaded spans before a byte view was requested")
-        end
-        local builder = valuebuilder
-        assert(builder.len("hello") == 5)
+        import serde.valuebuilder
+        assert(valuebuilder.len("hello") == 5)
+        assert(package.loaded["serde.valuebuilder"] ~= nil, "a loaded module is listed")
+        assert(package.loaded["nupp.mem.span"] == nil, "valuebuilder loaded spans before a byte view was requested")
         print("done")
     ]]
     )

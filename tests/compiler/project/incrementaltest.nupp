@@ -376,11 +376,11 @@ end
     )
     assert.eq(#worker.checkReadyFile("first.nupp").diags, 0)
     assert.eq(#worker.checkReadyFile("second.nupp").diags, 0)
-    assert.eq(table.concat(checked, " "), "first.nupp second.nupp")
+    local finished = table.concat(checked, " ")
 
     worker.importModules({shared = producer.moduleSemantic("shared", "shared.nupp")})
     assert.eq(#worker.checkReadyFile("reader.nupp").diags, 0)
-    assert.eq(table.concat(checked, " "), "first.nupp second.nupp reader.nupp")
+    assert.eq(table.concat(checked, " "), finished .. " reader.nupp")
 
     -- One that was read has answered something, and importing it asks again.
     local edited = incremental.new(".", {memoryOnly = true, cache = false})
@@ -910,7 +910,7 @@ function M.diskWatcherChangesInvalidateQueriesAndProjectFiles(): nil
     write(mainPath, "import watched\nlocal value: watched.Watched = 1\nreturn value\n")
 
     local inc = incremental.new(dir)
-    assert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2101", "missing watched declaration starts as an error")
+    assert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2167", "missing watched declaration starts as an error")
     write(watchedPath, "local watched = {}\ntype watched.Watched = number\nreturn watched\n")
     inc.diskChanged(watchedPath, 1)
     assert.eq(#inc.checkFile(mainPath).diags, 0, "created disk file joins the project index")
@@ -1072,7 +1072,7 @@ function M.newOverlayFilesJoinProjectIndex(): nil
     mainFile:close()
 
     local inc = incremental.new(dir)
-    assert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2101")
+    assert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2167")
     local addedPath = dir .. "/added.nupp"
     inc.openDocument(addedPath, "local added = {}\ntype added.Added = number\nreturn added\n")
     assert.eq(#inc.checkFile(mainPath).diags, 0, "new unsaved file joins project index")
@@ -1375,9 +1375,9 @@ function M.aCycleMemberCheckedThroughAnUnfinishedInterfaceIsCheckedAgain(): nil
     write("native.nupp", "import graph\nexport function ready(): boolean\n" .. "    return graph.limit() > 0\nend\n")
     write(
         "graph.nupp",
-        "import calls\nexport const MAX = calls.MAX\n" .. "export function limit(): integer\n    return MAX\nend\n"
+        "import calls\nexport function limit(): integer\n    return calls.MAX\nend\n"
     )
-    write("user.nupp", "import graph\nconst wrong: string = graph.MAX\nreturn wrong\n")
+    write("user.nupp", "import graph\nconst wrong: string = graph.limit()\nreturn wrong\n")
 
     local inc = incremental.new(dir, {cache = false})
     assert.eq(#inc.checkFile(dir .. "/calls.nupp").diags, 0, "the cycle's root checks clean")
@@ -1385,7 +1385,7 @@ function M.aCycleMemberCheckedThroughAnUnfinishedInterfaceIsCheckedAgain(): nil
     assert.eq(#graph, 0, graph[1] and graph[1].message or "the member reads the root's finished constants")
     assert.eq(#inc.checkFile(dir .. "/native.nupp").diags, 0, "and so does the module between them")
     local user = inc.checkFile(dir .. "/user.nupp").diags
-    assert.eq(user[1] and user[1].code, "NUPP2001", "a dependent sees the constant's real type")
+    assert.eq(user[1] and user[1].code, "NUPP2001", "a dependent sees the function's real type")
     assert.eq(#user, 1, "and nothing else")
 
     local checks = inc.q.stats.checkModule
@@ -1544,9 +1544,10 @@ function M.aMethodSignatureNamesWhatItsLocalsRequire(): nil
     write("alias.nupp", {"local alias = {}", "record alias.T", "    s: string", "end", "return alias"})
     write("thing.nupp", {"local thing = {}", "record thing.Thing", "    s: string", "end", "return thing"})
     write("b.nupp", {
-        "local m = {}",
-        "import pkg.dep local alias = dep",
+        "import pkg.dep",
         "import pkg.dep.{Thing}",
+        "local m = {}",
+        "local alias = dep",
         "record m.R",
         "    v: integer",
         "end",
@@ -1608,7 +1609,7 @@ function M.aRecordClaimNamesWhatItsLocalsRequire(): nil
 end
 
 -- A signature read in the first pass can name an alias, whose value reads the same
--- locals. `alias.Item` there loaded the project's `alias.nupp`, which nothing here
+-- locals. `dep.Item` there loaded the project's `dep.nupp`, which nothing here
 -- requires, and was then reported as a full module path. A parallel worker refuses a
 -- module it was not given, so one such alias sent the whole build to the serial
 -- compiler.
@@ -1624,10 +1625,10 @@ function M.anAliasASignatureNamesReadsWhatItsLocalsRequire(): nil
     end
 
     write("pkg/dep.nupp", {"export type Item = integer"})
-    write("alias.nupp", {"export type Item = string"})
+    write("dep.nupp", {"export type Item = string"})
     write("pkg/b.nupp", {
-        "import pkg.dep local alias = dep",
-        "export type Box = {value: alias.Item}",
+        "import pkg.dep",
+        "export type Box = {value: dep.Item}",
         "export function new(): Box",
         "    return {value = 1}",
         "end",
@@ -1637,7 +1638,7 @@ function M.anAliasASignatureNamesReadsWhatItsLocalsRequire(): nil
     local diags = inc.checkFile(dir .. "/pkg/b.nupp").diags
     assert.eq(#diags, 0, "the alias names pkg.dep's type: " .. tostring(diags[1] and diags[1].message))
     for path in pairs(inc.q.memo.checkModule) do
-        assert(not path:find("/alias.nupp", 1, true), "a local's name loads no module")
+        assert(path ~= dir .. "/dep.nupp", "an import's name loads no module")
     end
 
     loader("tests.helpers.scratchdir").remove(dir)

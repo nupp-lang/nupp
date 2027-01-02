@@ -210,8 +210,7 @@ export const wrap = constructors.wrap
 export const suspend: Provider.["suspend"] = suspension.suspend
 
 export const sleep: ClockProvider.["sleep"] = selectedTime and selectedTime.sleep or missingClock
-export const sleepuntil: ClockProvider.["sleepuntil"] = selectedTime and selectedTime.sleepuntil
-    or missingClock
+export const sleepuntil: ClockProvider.["sleepuntil"] = selectedTime and selectedTime.sleepuntil or missingClock
 export const wakeat: ClockProvider.["wakeat"] = selectedTime and selectedTime.wakeat or missingClock
 
 --- @internal

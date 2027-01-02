@@ -464,7 +464,7 @@ local function recordOpening(text: string): (string, string)
                 local actual: any = stat.kind == "exportStmt" and stat.stat or stat
                 assert(
                     actual
-                        and (actual.kind == "localFuncStmt" or actual.kind == "funcStmt" or actual.kind == "typeAlias"),
+                    and (actual.kind == "localFuncStmt" or actual.kind == "funcStmt" or actual.kind == "typeAlias"),
                     "record factory source has a statement that is neither a function nor a type"
                 )
                 if stat.kind == "exportStmt" then
