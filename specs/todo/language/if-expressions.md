@@ -95,20 +95,13 @@ return if self.value == other.value then 0 elseif self.value < other.value then 
 The sites convert when kept code moves to the new compiler. The ternary
 leaves `docs/grammar.abnf` in the same change.
 
-### Proposed, not decided
+### Line breaks and casts
 
-These two rules are proposals. No task below builds them.
-
-- **A line break ends a statement** unless a `(`, `[` or `{` is open, a
-  header from `if`, `elseif`, `while`, `for` or `switch` to its `then` or
-  `do` is open, the line ends with a binary operator, a comma, `=` or a word
-  that needs an operand, or the next line starts with a binary operator,
-  `=`, `.` or `:`. Under it an `if` expression is open from `if` to its
-  `end`, so it wraps as a bracket does.
-- **A type in a cast or test keeps its marks attached.** After `as` or `is`,
-  a `*`, `?`, `<` or `[` belongs to the type only when it touches the type,
-  and a union or intersection takes parentheses, as in `x as (A | B)`. Then
-  `x as integer * 2` multiplies.
+The [syntax boundaries](syntax-boundaries.md) spec owns the rules on line
+breaks and on types after `as` and `is`. Under them a statement boundary
+inside a `do ... yield ... end` arm holds wherever the `if` expression
+stands, and `v is T ? a : b` has no second reading, because a `?` that
+touches a type marks it optional.
 
 <!-- task-graph -->
 ```mermaid
