@@ -532,7 +532,16 @@ end
 -- Every math call with a native form, at the values where a careless
 -- form goes wrong: zeros of both signs, halves, the last f32 with a
 -- fraction, infinities and a NaN.
-export function mathCalls(): nil
+export type Case = {
+    text: string,
+    data: evaluate.Data,
+    words: integer
+}
+
+-- Each kernel with its spans and the elements a run compares. A bench
+-- script runs the same cases as machine code.
+export function mathCases(): {Case}
+    local list: {Case} = {}
     local nan = 0.0 / 0.0
     local edges: {
         number
@@ -576,15 +585,13 @@ export function mathCalls(): nil
         calls("sqrt(x)", "inversesqrt(x)", "min(x, y)", "max(x, y)"),
         calls("clamp(x, y, z)", "step(x, y)", "mix(x, y, z)", "smoothstep(x, y, z)")
     }) do
-        assert.eq(
-            agrees(text, {
-                integers = {},
-                floats = {table.clone(out), a, b, c},
-                scalars = {},
-                reals = {}
-            }),
-            4 * count
-        )
+        list[
+            #list + 1
+        ] = {
+            text = text,
+            data = {integers = {}, floats = {table.clone(out), a, b, c}, scalars = {}, reals = {}},
+            words = 4 * count
+        }
     end
 
     local points: {number}, walls: {number}, blank: {number} = {}, {}, {}
@@ -594,26 +601,30 @@ export function mathCalls(): nil
         blank[i] = 7.0
     end
     for _, far in ipairs({0.0, 2.5, math.huge}) do
-        assert.eq(
-            agrees(BOUNCE, {
-                integers = {},
-                floats = {table.clone(blank), points, walls},
-                scalars = {},
-                reals = {[4] = far}
-            }),
-            3 * 41
-        )
+        list[
+            #list + 1
+        ] = {
+            text = BOUNCE,
+            data = {integers = {}, floats = {table.clone(blank), points, walls}, scalars = {}, reals = {[4] = far}},
+            words = 3 * 41
+        }
     end
     local shade: {number}, light: {number} = {7.0, 7.0, 7.0, 7.0, 7.0}, {0.25, -3.0, 4.0, 0.0, nan}
-    assert.eq(
-        agrees(gpusourcecases.SHADE, {
-            integers = {},
-            floats = {shade, light},
-            scalars = {[4] = 3},
-            reals = {[3] = 0.5}
-        }),
-        10
-    )
+    list[
+        #list + 1
+    ] = {
+        text = gpusourcecases.SHADE,
+        data = {integers = {}, floats = {shade, light}, scalars = {[4] = 3}, reals = {[3] = 0.5}},
+        words = 10
+    }
+
+    return list
+end
+
+export function mathCalls(): nil
+    for _, case in ipairs(mathCases()) do
+        assert.eq(agrees(case.text, case.data), case.words)
+    end
 end
 
 -- Vectors and a matrix lane by lane, and a span of structs at the
