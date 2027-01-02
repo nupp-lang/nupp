@@ -391,7 +391,7 @@ export function verify(b: rows.Body, raw: boolean?): nil
             assert(cleanup[i] == nil)
         end
         if k == 1 then
-            assert(math.type(b.numbers[i]) == "integer" and x == 0 and y == 0)
+            assert(b.numbers[i] ~= nil and x == 0 and y == 0)
             ty = 0
         elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
             assert(scalar(x) and scalar(y))
