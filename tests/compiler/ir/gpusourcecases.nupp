@@ -103,3 +103,40 @@ export function orbit(exclusive out: Span<f32x3>, points: Span<f32x3>, weights: 
     end
 end
 ]]
+
+-- A shader module: the structs its functions name, a vertex function
+-- and a fragment function that follows it.
+export const QUAD = [[
+struct Camera
+    transform: f32x4x4
+end
+
+struct VertexIn
+    position: f32x3
+    uv: f32x2
+end
+
+struct VertexOut
+    @position clip: f32x4
+    uv: f32x2
+end
+
+struct Material
+    tint: f32x4
+end
+
+@vertex
+export function project(input: VertexIn, camera: Camera): VertexOut
+    return VertexOut(clip = camera.transform * f32x4(input.position, 1.0), uv = input.uv)
+end
+
+@fragment
+export function paint(input: VertexOut, material: Material, image: Texture2D, filter: Sampler): f32x4
+    local texel = sample(image, filter, input.uv)
+    local color = texel * material.tint
+    if input.uv.y > 2.0 then
+        color = -color
+    end
+    return math.mix(color, material.tint, input.uv.x)
+end
+]]
