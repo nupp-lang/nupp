@@ -1456,6 +1456,7 @@ M.kernelEntryChecks = kernelnativecases.entryChecks
 M.kernelEncoded = kernelnativecases.encoded
 M.kernelBoundInASession = kernelnativecases.boundInASession
 M.kernelFrameSlots = kernelnativecases.frameSlots
+M.kernelCalledFromOrdinaryCode = kernelnativecases.calledFromOrdinaryCode
 M.floatPatterns = floatcases.patterns
 M.floatArithmetic = floatcases.arithmetic
 M.floatComparisons = floatcases.comparisons
