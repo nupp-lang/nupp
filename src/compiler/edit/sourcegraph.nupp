@@ -184,6 +184,12 @@ export function lower(
     -- The typed span parameters, each as the two values read from the
     -- task frame on entry, and the two register parameters.
     local frameSpans: {[string]: FrameSpan} = {}
+    -- The vector and matrix scalars, each as its type and the words of
+    -- its lanes.
+    local frameVectors: {[string]: {
+        type: string,
+        words: {integer}
+    }} = {}
     local registers: {integer} = {}
 
     local function call(s: Scope, callee: tokens.Token, argument: integer, kind: integer?, second: integer?): integer
@@ -248,7 +254,32 @@ export function lower(
             tokens.reject(d.source, callee.at, ("%s writes %s and cannot also read it"):format(k.name, written))
         end
         for i, p in ipairs(k.parameters) do
-            if not p.span then
+            local wide = spanparameters.vector(p)
+            if wide then
+                local e = a.args[i]
+                local held = e.op == "" and not e.left.index and frameVectors[e.left.text] or nil
+                if held == nil or assert(held).type ~= wide then
+                    tokens.reject(
+                        d.source,
+                        e.left.at,
+                        ("%s of %s takes a parameter of this function that is an %s"):format(p.name, k.name, wide)
+                    )
+                end
+                for _, word in ipairs(assert(held).words) do
+                    words[#words + 1] = word
+                end
+            elseif not p.span then
+                local given = a.args[i]
+                local other = given.op == "" and frameVectors[given.left.text] or nil
+                if other then
+                    tokens.reject(
+                        d.source,
+                        given.left.at,
+                        (
+                            "%s is an %s, which %s of %s does not take"
+                        ):format(given.left.text, other.type, p.name, k.name)
+                    )
+                end
                 if p.type ~= lane.I32 and p.type ~= lane.U32 and p.type ~= lane.F32 then
                     tokens.reject(
                         d.source,
@@ -1151,7 +1182,14 @@ export function lower(
             end
         end
         for _, p in ipairs(framed) do
-            if not p.element then
+            local wide = p.vector
+            if wide then
+                local lanes: {integer} = {}
+                for l = 1, assert(p.lanes) do
+                    lanes[l] = next(widths.I64, p.at)
+                end
+                frameVectors[p.name] = {type = wide, words = lanes}
+            elseif not p.element then
                 scope.order[#scope.order + 1], scope.values[p.name] = p.name, next(p.kind, p.at)
             end
         end

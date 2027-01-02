@@ -681,7 +681,8 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         expect(c, ")")
     elseif take(c, "(") then
         local inputs: {Expression} = {expression(c)}
-        while #inputs < 5 and take(c, ",") do
+        -- As many as the words of an `@gpu` function's arguments.
+        while #inputs < 16 and take(c, ",") do
             inputs[#inputs + 1] = expression(c)
         end
         expect(c, ")")

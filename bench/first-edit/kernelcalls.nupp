@@ -52,10 +52,11 @@ const GIVEN: integer = BIAS * 3 + BIAS
 local function caller(k: lane.Lane): string?
     local parameters: {string}, arguments: {string} = {}, {}
     for _, p in ipairs(k.parameters) do
-        if not p.span and p.type ~= lane.I32 and p.type ~= lane.U32 and p.type ~= lane.F32 then
+        local wide = spanparameters.vector(p)
+        if not p.span and not wide and p.type ~= lane.I32 and p.type ~= lane.U32 and p.type ~= lane.F32 then
             return nil
         end
-        local name = p.span and spanparameters.element(p) or widths.name(p.type)
+        local name = p.span and spanparameters.element(p) or wide or widths.name(p.type)
         parameters[
             #parameters + 1
         ] = (p.writable and "exclusive " or "") .. p.name .. ": " .. (p.span and "Span<" .. name .. ">" or name)

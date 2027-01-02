@@ -960,6 +960,10 @@ export function calledFromOrdinaryCode(): nil
             "pixels of brighten is not a span of boolean"
         },
         {
+            "export function run(exclusive out: Span<u32>, pixels: Span<u32>, amount: f32x3): nil\n    brighten(out, pixels, amount)\nend\n",
+            "amount is an f32x3, which amount of brighten does not take"
+        },
+        {
             "export function run(x: i64, y: i64): i64\n    brighten(x)\n    return y\nend\n",
             "only a function that takes typed spans can call the @gpu function brighten"
         }
