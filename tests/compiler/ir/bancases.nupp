@@ -141,6 +141,33 @@ export function programs(): nil
 end
 
 -- Blank out comments and quoted text so only code is searched.
+-- Lua's `c and a or b` gives b for a true c when a is false. A boolean
+-- literal in the middle is refused wherever a condition can stand.
+export function ternaries(): nil
+    local misses: {string} = {}
+    local head = "export function f(x: i64, y: i64): "
+    local yes = "c and true or b does not choose between true and b: write if c then true else b end"
+    local no = "c and false or b does not choose between false and b: write if c then false else b end"
+    refused(misses, head .. "boolean return x > 0 and true or false end", yes)
+    refused(misses, head .. "boolean return x > 0 and false or y > 0 end", no)
+    refused(misses, head .. "boolean return y > 1 or x > 0 and true or false end", yes)
+    refused(misses, head .. "i64 local t = 0 if x > 0 and true or false then t = 1 end return t end", yes)
+    refused(misses, head .. "i64 if x > 0 and true or y > 0 then return 1 end return 0 end", yes)
+    refused(misses, head .. "i64 local t = 0 while x > t and false or y > t do t += 1 end return t end", no)
+    assert(#misses == 0, table.concat(misses, "\n"))
+    -- An integer in the middle keeps Lua's meaning, and so does a
+    -- literal that no `or` follows.
+    local kept = {
+        head .. "i64 return x > 0 and y or 5 end",
+        head .. "boolean return x > 0 and true end",
+        head .. "boolean return if x > 0 then true else y > 0 end end"
+    }
+    for _, text in ipairs(kept) do
+        session.compile(text, "arm64", store.new(), nil, true, 1)
+        session.compile(text, "x86_64", store.new(), nil, true, 1)
+    end
+end
+
 local function code(text: string): string
     text = text:gsub("%[%[.-%]%]", "")
     text = text:gsub("\"[^\"\n]*\"", "\"\"")
