@@ -306,6 +306,25 @@ export function lower(
                 tokens.reject(d.source, at, "duplicate local " .. key)
             end
         end
+        -- Keep source types on names. A join may share the very same
+        -- word between a boolean and an integer with equal inputs.
+        if (kind == "bind" or kind == "write") and a.args[1] and a.args[1].op == "flag" then
+            if kind == "bind" then
+                if a.scalar or a.width then
+                    tokens.reject(d.source, at, "expected an integer initializer")
+                end
+                local flags = s.flags or {}
+                s.flags = flags
+                flags[key] = true
+                s.order[#s.order + 1] = key
+            elseif not (s.flags and s.flags[key]) or a.key.index then
+                tokens.reject(d.source, at, "expected a boolean local")
+            end
+            s.values[key] = sourceoperands.readScalar(operandContext, at, s, a.args[1].left)
+            return
+        elseif kind == "write" and s.flags and s.flags[key] then
+            tokens.reject(d.source, at, "expected a boolean assignment")
+        end
         if kind == "list" or kind == "arrayCall" then
             if not top or #b.blocks ~= 1 then
                 tokens.reject(d.source, at, "array literals must precede control flow")
@@ -800,7 +819,13 @@ export function lower(
         end
         local tag = d.optionalResult and ir.PRESENT or 0
         local first: integer
-        if e then
+        if e and e.op == "returnFlag" then
+            local key = e.left.text
+            if not d.boolResult or not s.flags or not s.flags[key] then
+                tokens.reject(d.source, e.left.at, "expected a boolean result")
+            end
+            first = assert(s.values[key])
+        elseif e then
             first = sourceoperands.returned(operandContext, at, s, e, d.scalarResult)
         else
             if not d.optionalResult and not d.nilResult then

@@ -5,6 +5,7 @@ import compiler.edit.bitwise
 import compiler.edit.digitspan
 import compiler.edit.literals
 import compiler.edit.infix
+import compiler.edit.predicates
 import compiler.edit.grammarparser
 import compiler.edit.guardedges
 import compiler.edit.guardpaths
@@ -519,6 +520,15 @@ export function byteReturn(c: Cursor, actions: {Action}): tokens.Statement?
     return {op = "return", left = key, right = key, arguments = {}}
 end
 
+local function initializer(c: Cursor): Expression
+    if c.text == "true" or c.text == "false" then
+        local flag = predicates.literal(c)
+        return {left = flag, right = flag, op = "flag"}
+    end
+
+    return expression(c)
+end
+
 local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}, builder: Builder): Action
     local binding = take(c, "local")
     local scalar = false
@@ -638,7 +648,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
                 reject(c.source, c.at, "expected named field initializers")
             end
             kind = "bind"
-            args[1] = expression(c)
+            args[1] = initializer(c)
         end
     elseif key.text == "coroutine.yield" then
         if c.byteSpan then
@@ -690,7 +700,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             local flag = advance(c)
             args[1] = {left = flag, right = flag, op = ""}
         else
-            args[1] = key.index and arrayElement(c) or expression(c)
+            args[1] = key.index and arrayElement(c) or initializer(c)
         end
     end
 
@@ -1138,6 +1148,7 @@ export function sequence(
             for _, arg in ipairs(a.args) do
                 structured = structured
                     or arg.narrowAt ~= nil
+                    or arg.op == "flag"
                     or bitwise.classify(arg.op) ~= nil
                     or structuredOperand(arg.left)
                     or structuredOperand(arg.right)

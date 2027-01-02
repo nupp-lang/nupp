@@ -579,7 +579,7 @@ export function verify(
         assert(g.wordMapMask == 1 and (arity == 1 or arity == 2))
         assert(paramsByOwner[1] == 1 and not paramsByOwner[2] and (g.byteMask or 0) == 0)
         assert(not g.span and not g.byteSpan and not g.recordWidths and not suspended)
-        assert(not g.optionalResult and not g.pairResult and not g.arrayResult and not g.boolResult)
+        assert(not g.optionalResult and not g.pairResult and not g.arrayResult)
     end
 
     return borrowed, mapOwners

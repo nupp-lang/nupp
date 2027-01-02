@@ -703,6 +703,10 @@ now unpacks that pair and appends the bytes to a
   a key directly. A lookup can return early on a hit, including zero.
   [Iteration](unified-backend.md#iterating-integer-maps) visits those
   maps in insertion order and reads each value at its turn.
+  [Map predicates](unified-backend.md#boolean-results-from-map-loops)
+  carry a boolean through the loop. Capture specializes the seed's
+  empty and singleton checks to integer keys and values. The compiler
+  still needs to instantiate generic maps at their call sites.
   The [index](unified-backend.md#compiling-the-hash-consing-index)
   uses an integer map of bucket heads and a flat array of entries.
   Lookup, insertion, exact comparison and budget exhaustion compile

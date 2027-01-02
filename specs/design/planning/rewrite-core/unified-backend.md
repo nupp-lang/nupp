@@ -2717,6 +2717,53 @@ launch and reports the median of five runs after one warmup.
 | ARM64 | 33.39 ms | 2.13 ms | 284 B | 3,476 B | 4.23 ms |
 | x64 under Rosetta | 87.01 ms | 2.35 ms | 241 B | 3,878 B | 10.02 ms |
 
+### Boolean results from map loops
+
+The [singleton check](../../../../src/compiler/edit/emptiness.nupp)
+returns true when the requested key is present and there is no other
+key. The seed needs a generic table and `pairs`. The [capture step](../../../../bench/realmodules.nupp)
+selects integer keys and values and uses direct iteration.
+
+```nupp
+export function single(t: HashMap<i64, i64>, key: i64): boolean
+    local found = false
+    for other in t do
+        if other ~= key then
+            return false
+        end
+        found = true
+    end
+    return found
+end
+```
+
+The local starts at false. An empty map sends that initial value
+straight to the return. A matching key sets it to true for the next
+iteration. The loop can return the word directly without testing it
+again. The source type belongs to the name in its scope. Two names
+can share a word at a join even when only one is a boolean.
+
+The [verifier](../../../../src/compiler/edit/flagresults.nupp) follows
+a returned block parameter through every incoming argument. It visits
+each parameter once, including those on loop back edges. Every path
+must originate in a literal zero or one. The allocation checker uses
+the verified set and checks that the selected return still names the
+same value. A [negative test](../../../../tests/compiler/ir/mappredicates.nupp)
+puts the caller's unrestricted integer key on the back edge. It
+dominates that edge but cannot supply a boolean result.
+
+The MBP run compiled the two captured functions and six map helpers.
+Changing the comparison in `single` selected only that function and
+undo restored all bytes without selecting any function. Refresh and
+edit are single observations with one worker, excluding capture and
+linking. The last column includes launch and gives the median of five
+runs after one warmup on a matching singleton with a zero value.
+
+| Target | Refresh | Edit | `none` | `single` | All bodies | 10,000 calls to `single` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | 35.66 ms | 2.51 ms | 136 B | 236 B | 3,564 B | 4.37 ms |
+| x64 under Rosetta | 37.71 ms | 2.45 ms | 118 B | 216 B | 3,971 B | 10.64 ms |
+
 ### Compiling the hash-consing index
 
 The [index](../../../../src/compiler/edit/interning.nupp) gives the BDD,

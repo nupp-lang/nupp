@@ -326,7 +326,9 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 if g.arrayResult or g.optionalResult or g.boolResult then
                     assert(terminator.kind == ir.RETURN and ins.returnTag == terminator.y and ins.x == terminator.x)
                     if g.boolResult then
-                        assert(f.facts.literals[ins.x] == 0 or f.facts.literals[ins.x] == 1)
+                        local word = f.facts.literals[ins.x]
+                        local normalized = f.facts.normalized
+                        assert(word == 0 or word == 1 or normalized and normalized[ins.x], "unproved boolean return")
                     end
                     if g.arrayResult and g.optionalResult then
                         if ins.returnTag == ir.ABSENT then
