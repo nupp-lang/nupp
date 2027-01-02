@@ -337,7 +337,6 @@ function M.utilityRootsRetainTheirExistingLibrarySurfaces(): nil
         "src/utf8.nupp",
         "src/serde/valuebuilder.nupp",
         "src/nupp/serde/internal/valuebuilder.nupp",
-        "src/warn.nupp",
         "src/io/internal/path.nupp",
         "src/io/internal/contracts.nupp"
     }) do

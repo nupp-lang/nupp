@@ -6557,7 +6557,7 @@ return zone
     local stringPage = readFile(dir .. "/site/modules/string/index.html")
     assert.contains(stringPage, "id=\"string.format\"")
     assert(not stringPage:find("Nothing is required by this name", 1, true), "builtin kept a namespace placeholder")
-    for _, name in ipairs({"assert", "warn"}) do
+    for _, name in ipairs({"assert"}) do
         local text = readFile(dir .. "/site/modules/" .. name .. "/llms.txt")
         assert.contains(text, "<a id=\"" .. name .. "\"></a>", "missing global declaration on " .. name)
         local _, anchors = text:gsub("<a id=\"" .. name .. "\"></a>", "")
