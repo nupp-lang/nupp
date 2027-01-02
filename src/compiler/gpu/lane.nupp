@@ -914,3 +914,28 @@ export function verify(k: Lane): (string?, integer?)
 
     return nil, nil
 end
+
+-- Why a fragment lane cannot follow a vertex lane in one pipeline, or
+-- nil. What the vertex function returns is what the fragment function
+-- takes: the same fields by name and type in the same order, which
+-- gives each the same location.
+export function joined(vertex: Lane, fragment: Lane): string?
+    if vertex.stage ~= VERTEX or fragment.stage ~= FRAGMENT then
+        return "a pipeline is a vertex function and a fragment function"
+    end
+    if #vertex.outputs ~= #fragment.inputs then
+        return "the fragment function takes another number of fields than the vertex function returns"
+    end
+    for j, f in ipairs(vertex.outputs) do
+        local g = fragment.inputs[j]
+        if f.name ~= g.name or f.type ~= g.type or f.builtin ~= g.builtin then
+            return "field "
+                .. f.name
+                .. " of the vertex result does not match field "
+                .. g.name
+                .. " the fragment function takes"
+        end
+    end
+
+    return nil
+end

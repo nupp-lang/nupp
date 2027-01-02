@@ -197,6 +197,92 @@ function M.aVectorRefusesWhatItCannotDo(): nil
     refused(vector("out[i] = 1.0"), "a number is not f32x3", "1.0")
 end
 
+function M.shaderFunctionsCompileFromSource(): nil
+    local kernels = kernelsource.parseAll(gpusourcecases.QUAD)
+    assert.eq(#kernels, 2)
+    local project, paint = kernels[1].lane, kernels[2].lane
+    assert.eq(project.stage, lane.VERTEX)
+    assert.eq(paint.stage, lane.FRAGMENT)
+    assert.eq(lane.joined(project, paint), nil)
+    assert.eq(lane.joined(paint, project), "a pipeline is a vertex function and a fragment function")
+
+    local vertex = wgsl.emit(project).text
+    has(vertex, "  @location(0) position: vec3<f32>,\n  @location(1) uv: vec2<f32>,\n")
+    has(vertex, "  @builtin(position) clip: vec4<f32>,\n  @location(0) uv: vec2<f32>,\n")
+    has(vertex, "param_1: mat4x4<f32>,")
+    has(vertex, "@vertex\nfn project(")
+    local fragment = wgsl.emit(paint)
+    has(fragment.text, "@group(1) @binding(0) var<uniform> uniforms: Uniforms;")
+    has(fragment.text, "@group(1) @binding(1) var texture_2: texture_2d<f32>;")
+    has(fragment.text, "@group(1) @binding(2) var sampler_3: sampler;")
+    has(fragment.text, "textureSampleLevel(texture_2, sampler_3, ")
+    has(fragment.text, "@fragment\nfn paint(")
+
+    -- A move by (1, 2, 3), column-major.
+    local move: {number} = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1}
+    local placed = evaluate.shade(project, {{0.5, -1, 2}, {0.25, 0.75}}, {
+        integers = {},
+        floats = {[1] = move},
+        scalars = {},
+        reals = {}
+    })
+    assert.eq(table.concat(placed[1], " "), table.concat({1.5, 1.0, 5.0, 1.0}, " "))
+    assert.eq(table.concat(placed[2], " "), table.concat({0.25, 0.75}, " "))
+
+    -- A 2 by 1 image, nearest: the right texel, times the tint, mixed a
+    -- quarter of the way to the tint.
+    local colors = evaluate.shade(paint, {{0, 0, 0, 1}, {0.75, 0.5}}, {
+        integers = {},
+        floats = {[1] = {0.5, 1, 2, 1}, [2] = {1, 1, 1, 1, 4, 2, 0, 1}},
+        scalars = {[2] = 2},
+        reals = {}
+    })
+    local want: {number} = {2 * 0.25 + 0.5 * 0.75, 2 * 0.25 + 1 * 0.75, 0 * 0.25 + 2 * 0.75, 1}
+    for j, n in ipairs(want) do
+        assert(math.abs(colors[1][j] - n) < 1e-6, ("lane %d: %.9g, expected %.9g"):format(j, colors[1][j], n))
+    end
+end
+
+function M.aShaderFunctionRefusesWhatItCannotDo(): nil
+    local structs = "struct In\n    uv: f32x2\nend\nstruct Out\n    @position clip: f32x4\n    uv: f32x2\nend\n"
+    refused(
+        structs .. "@vertex\nfunction f(input: In): Out\n    return Out(clip = f32x4(0.0))\nend\n",
+        "the result has no value for uv",
+        "Out(clip"
+    )
+    refused(
+        structs .. "@vertex\nfunction f(input: In): Out\n    return Out(clip = f32x4(0.0), uv = input.st)\nend\n",
+        "input has no field st",
+        "st)"
+    )
+    refused(
+        structs .. "@vertex\nfunction f(input: In): In\n    return In(uv = input.uv)\nend\n",
+        "a vertex function returns an f32x4 position",
+        "f(input"
+    )
+    refused(
+        structs .. "@fragment\nfunction f(input: Out, rows: Span<f32>): f32x4\n    return f32x4(0.0)\nend\n",
+        "a shader function has no spans yet",
+        "Span<f32>"
+    )
+    refused(
+        structs
+        .. "@fragment\nfunction f(input: Out, image: Texture2D): f32x4\n    return sample(image, image, input.uv)\nend\n",
+        "sample takes a Texture2D parameter, a Sampler parameter and an f32x2",
+        "image, input"
+    )
+    refused(
+        structs .. "@fragment\nfunction f(input: Out): f32x4\n    local c = f32x4(input.uv, 0.0, 1.0) end\n",
+        "a shader function ends in its one return",
+        "local c"
+    )
+    refused(
+        structs .. "@compute\nfunction f(input: Out): f32x4\nend\n",
+        "expected @gpu, @vertex or @fragment",
+        "compute"
+    )
+end
+
 function M.aModuleKeepsItsKernelsApart(): nil
     local unit = source.parseModule(
         gpusourcecases.BRIGHTEN
