@@ -3260,6 +3260,29 @@ selection, register allocation, linking and execution.
 | ARM64 layout function | 19.91 | 22.33 |
 | x64 layout function | 20.94 | 23.03 |
 
+### Calling a byte writer with scalar inputs
+
+An immutable `bytes` binding can call a writer with one to four
+`i64` arguments. The compiler evaluates the arguments in source order
+before creating the destination. As with scalar calls, the third and
+fourth inputs go immediately before the call in the graph. The call
+keeps the destination owner. Its signature distinguishes the argument
+counts. On success the caller takes the descriptor. A failed conversion
+keeps the writer’s failure site.
+
+The [memory instruction writers](../../../../src/compiler/edit/memorybytes.nupp)
+take a slot, a base register, a register and an instruction form.
+The [call cases](../../../../tests/compiler/ir/bytecallcases.nupp) check
+ARM64 and x64 encodings against assembler bytes and deliberately reorder
+the inputs. They also check failure of the fourth conversion and reject
+an interrupted argument sequence.
+
+A signed MBP probe compiled both writers, their dependencies and six
+fixture functions. Its 20 bodies occupied 5,728 bytes on ARM64 and
+6,185 on x64 before linking. Editing a multiplier selected one caller.
+Undoing the edit selected no functions. The probe used the seed to
+translate the array and byte types, compile the graph and link the image.
+
 ### Emitting the array release stubs
 
 The [release writers](../../../../src/compiler/edit/releasebytes.nupp)

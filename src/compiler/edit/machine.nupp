@@ -274,7 +274,11 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     elseif k == flow.RECORD_CALL then
                         ins.field = b.numbers[i]
                     elseif k == flow.RESULT_CALL then
-                        ins.owner = b.numbers[i]
+                        ins.owner, ins.y = b.numbers[i], op.y
+                        if op.y >= 0 then
+                            local previous = b.operations[i - 1]
+                            ins.arity = previous.kind == flow.CALL_INPUT and previous.y or 2
+                        end
                     end
                 elseif frameRead(k) then
                     ins.result = op.result
@@ -444,6 +448,8 @@ export function listing(f: Function): string
                     input ..= ", array" .. tostring(ins.thirdOwner)
                 elseif ins.kind == flow.WORD_UPDATE then
                     input ..= ", " .. x
+                elseif ins.kind == flow.RESULT_CALL and ins.y >= 0 then
+                    input ..= ", " .. y
                 end
                 s ..= "call.array " .. ins.name .. "(" .. input .. ") -> array" .. tostring(ins.owner)
             elseif arrayTest(ins.kind) or forwardWords(ins.kind) then

@@ -681,6 +681,7 @@ const BYTE_RESULTS: {
     ["compiler.edit.branchpatch"] = 1,
     ["compiler.edit.branchsplice"] = 1,
     ["compiler.edit.registerbytes"] = 10,
+    ["compiler.edit.memorybytes"] = 2,
     ["compiler.edit.digestruntime"] = 2,
     ["compiler.edit.digestrange"] = 3,
     ["compiler.edit.sourcefileruntime"] = 2,

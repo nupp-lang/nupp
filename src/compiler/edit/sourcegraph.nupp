@@ -240,7 +240,12 @@ export function lower(
                 immutable[owner] = true
             end
             if operands then
-                call(s, assert(a.callee), operands.x, operands.kind, operands.y)
+                local target = assert(a.callee)
+                local words = operands.words
+                if words then
+                    widecall.stageInputs(b, d.source, constants, words, #words, target.at)
+                end
+                call(s, target, operands.x, operands.kind, operands.y)
                 b.numbers[#b.operations] = owner
                 growing[owner] = true
                 if extra then

@@ -473,10 +473,16 @@ export function verify(
             assert(arity <= 4)
         end
         if g.arrays and not g.byteSpan and not g.recordWidths and g.arrayResult ~= "bytes" then
-            assert(
-                g.arrayParams and g.arrayParams[1] == 1 and (g.byteMask or 0) == 0,
-                "expected a leading Array<i64> in a wide frame"
-            )
+            if g.arrayParams then
+                assert(
+                    g.arrayParams[1] == 1 and (g.byteMask or 0) == 0,
+                    "expected a leading Array<i64> in a wide frame"
+                )
+            else
+                for owner in ipairs(g.arrays) do
+                    assert(g.immutable and g.immutable[owner], "expected only bytes locals in a wide scalar frame")
+                end
+            end
         end
     end
     local arrays = g.arrays or {}

@@ -178,14 +178,15 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 elseif a.immutable or bytesPair then
                     local sized = signature == control.SPAN_BYTES or signature == control.SPAN_WORD_BYTES
                     local span = sized or signature == control.WHOLE_SPAN_BYTES
+                    local scalar = not a.unpack and signature == control.bytesSignature(nil, #a.args)
                     local snapshot = span
+                        or scalar
                         or signature == control.BYTES_RESULT
                         or signature == control.WORD_BYTES
-                        or signature == control.SCALAR_BYTES
                     if d.suspended
                         or not synchronous
                         or span and not d.byteSpan
-                        or #a.args ~= (sized and 2 or 1)
+                        or not scalar and #a.args ~= (sized and 2 or 1)
                         or a.unpack and signature ~= control.BYTES_PAIR
                         or not a.unpack and not snapshot
                     then
