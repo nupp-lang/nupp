@@ -67,10 +67,7 @@ export const value: table = rawget(_G, "os") as table
     )
     local inc = incremental.new(directory, {config = {include = {"src"}}, cache = false})
     loader("nupp.compiler.builtinextensions").type({env = inc.env}, "io")
-    local consumers = {
-        "return os.monotonic()",
-        "local system = os\nreturn system.monotonic()",
-    }
+    local consumers = {"return os.monotonic()", "local system = os\nreturn system.monotonic()",}
     for index, source in ipairs(consumers) do
         local path = directory .. "/src/user" .. index .. ".nupp"
         write(path, source)
@@ -442,7 +439,7 @@ function M.aRequireChainDeeperThanTheStackIsChecked(): nil
     local function module(index: any, body: any): any
         local lines = {}
         if index > 0 then
-            lines[#lines + 1] = ("const below = require(\"m%d\")"):format(index - 1)
+            lines[#lines + 1] = ("import m%d\nconst below = m%d"):format(index - 1, index - 1)
         end
         lines[#lines + 1] = "export function value(): number"
         lines[#lines + 1] = "    return " .. body
@@ -1544,9 +1541,9 @@ function M.aMethodSignatureNamesWhatItsLocalsRequire(): nil
     write("alias.nupp", {"local alias = {}", "record alias.T", "    s: string", "end", "return alias"})
     write("thing.nupp", {"local thing = {}", "record thing.Thing", "    s: string", "end", "return thing"})
     write("b.nupp", {
-        "local m = {}",
         "import pkg.dep local alias = dep",
         "import pkg.dep.{Thing}",
+        "local m = {}",
         "record m.R",
         "    v: integer",
         "end",

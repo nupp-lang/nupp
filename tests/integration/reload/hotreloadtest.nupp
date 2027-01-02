@@ -267,9 +267,9 @@ print(watched.withLiteral(2))
 
     files[
         "main.nupp"
-    ] = work .. (
+    ] = "import writer\n" .. work .. (
         [[
-import writer const write = writer
+const write = writer
 write("src/watched.nupp", %s)
 assert(debug.reload.poll().kind == "prepared")
 write("src/watched.nupp", %s)
@@ -361,8 +361,8 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement(): nil
                 dir .. "/main.nupp",
                 table.concat(
                     {
-                        "cdef function hot_native_value(): int32 from \"mini\"",
                         "import replace",
+                        "cdef function hot_native_value(): int32 from \"mini\"",
                         "debug.reload.poll()",
                         "print(hot_native_value())",
                         ("replace(%q, %q)"):format(replacement, current),
