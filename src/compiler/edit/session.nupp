@@ -422,10 +422,7 @@ local function inferredChecks(d: source.Declaration, index: Index): {bounds.Rang
     end)
     local ranges: {bounds.Range}? = nil
     if not calls then
-        local ok, graph = pcall(sourcegraph.lower, d, {})
-        if ok then
-            ranges = bounds.entryChecks(graph)
-        end
+        ranges = bounds.entryChecks(sourcegraph.lower(d, {}))
     end
     index.inferredFrom[d.name] = {text = d.text, ranges = ranges}
 
