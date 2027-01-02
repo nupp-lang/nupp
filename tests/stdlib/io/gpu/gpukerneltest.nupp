@@ -7,6 +7,8 @@
 import assert
 import compiler.edit.kernelsource
 import compiler.edit.kernelvalue
+import compiler.edit.session
+import compiler.edit.store
 import compiler.gpu.evaluate
 import compiler.gpu.lane
 import compiler.gpu.routines
@@ -737,6 +739,70 @@ function M.aKernelValueCompilesBindsAndDispatches(): nil
             {-12}
         )
     end
+end
+
+-- A module compiled by a session exports its kernels, and the calling
+-- side the guide shows runs one: open a device, upload, compile the
+-- module's kernel on the context, bind in span order, dispatch with the
+-- scalar, and download.
+function M.aCompiledModuleExportsItsKernels(): nil
+    -- A skip when the machine has no adapter.
+    check(device.close(gpusupport.open()))
+    local gpu: any = loader("io.gpu.device")
+    local array: any = loader("nupp.array")
+    local revision = session.compile(
+        "export function twice(x: i64): i64\n    return x + x\nend\n"
+        .. gpusourcecases.BRIGHTEN
+        .. gpusourcecases.ROOTS,
+        "arm64",
+        store.new(),
+        nil,
+        true,
+        1
+    )
+    local kernels: any = kernelvalue.installed(assert(revision.kernels), loader("nupp.gpu.internal").generated)
+
+    local context: any = gpu.open()
+    local input: any = context:buffer(array.uint32, 1024)
+    local output: any = context:buffer(array.uint32, 1024)
+    local source: any = array.scalar(array.uint32, 1024)
+    local result: any = array.scalar(array.uint32, 1024)
+    local filled: any = source:write()
+    for i = 1, 1024 do
+        filled:set(i, (i * 2654435761) & 0xffffffff)
+    end
+    context:upload(input, source:read())
+    local kernel: any = kernels.brighten:compile(context)
+    local binding: any = kernel:bind(output, input)
+    binding:dispatch(5)
+    context:download(output, result:write())
+    local read: any = result:read()
+    for i = 1, 1024 do
+        local got: integer = read:get(i)
+        local want = ((i * 2654435761) + 5) & 0xffffffff
+        assert(got == want, ("element %d: %d, not %d"):format(i, got, want))
+    end
+
+    -- The second kernel of the same module, on the same context: a
+    -- chain of 1024 nodes, each the parent of the next, walked 3 hops.
+    for i = 1, 1024 do
+        filled:set(i, math.max(i - 2, 0))
+    end
+    context:upload(input, source:read())
+    local walk: any = kernels.roots:compile(context)
+    local walked: any = walk:bind(output, input)
+    walked:dispatch(3)
+    context:download(output, result:write())
+    read = result:read()
+    for i = 1, 1024 do
+        local got: integer = read:get(i)
+        assert(got == math.max(i - 4, 0), ("node %d: %d"):format(i, got))
+    end
+    walked:close()
+    walk:close()
+    binding:close()
+    kernel:close()
+    context:close()
 end
 
 -- `bind` refuses buffers the kernel's reads were not proved for.

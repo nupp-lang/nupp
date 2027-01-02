@@ -119,3 +119,49 @@ export function specify(kernel: kernelsource.Kernel): (Specification?, string?)
         uniforms = uniforms
     }, nil
 end
+
+-- What a module exports for a device: the specification of each
+-- exported kernel by its name, and for each the runtime cannot take,
+-- why. A vertex or fragment function is drawn, not dispatched, and is in
+-- neither.
+export function exported(kernels: {kernelsource.Kernel}): ({[string]: Specification}, {[string]: string})
+    local result: {[string]: Specification} = {}
+    local refused: {[string]: string} = {}
+    for _, kernel in ipairs(kernels) do
+        if kernel.public and kernel.lane.stage == lane.COMPUTE then
+            local s, why = specify(kernel)
+            if s then
+                result[kernel.name] = s
+            else
+                refused[kernel.name] = assert(why)
+            end
+        end
+    end
+
+    return result, refused
+end
+
+-- The module a program imports: each exported kernel's value under its
+-- name. `generated` is the runtime's constructor of a kernel value,
+-- which a compiler does not load.
+export function installed(kernels: {[string]: Specification}, generated: any): {[string]: any}
+    local module: {[string]: any} = {}
+    for name, s in pairs(kernels) do
+        module[
+            name
+        ] = generated(
+            s.shader,
+            s.entrypoint,
+            s.readonly,
+            s.writable,
+            s.countSource,
+            s.uniformBytes,
+            s.threads,
+            s.uniforms,
+            s.classes,
+            s.least
+        )
+    end
+
+    return module
+end
