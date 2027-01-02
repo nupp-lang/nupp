@@ -44,6 +44,35 @@ export function tone(input: Toned): f32x4
 end
 ]]
 
+-- The quad's pair as a person writes it in WGSL, with the bindings the
+-- compiled pair has: the image it draws is the one the compiled pair
+-- must draw.
+const QUAD_VERTEX = [[
+struct Camera { transform: mat4x4<f32> }
+@group(0) @binding(0) var<uniform> camera: Camera;
+struct Placed { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> }
+@vertex
+fn project(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>) -> Placed {
+  return Placed(camera.transform * vec4<f32>(position, 1.0), uv);
+}
+]]
+
+const QUAD_FRAGMENT = [[
+struct Material { tint: vec4<f32> }
+@group(1) @binding(0) var<uniform> material: Material;
+@group(1) @binding(1) var image: texture_2d<f32>;
+@group(1) @binding(2) var filtering: sampler;
+@fragment
+fn paint(@builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+  let texel = textureSampleLevel(image, filtering, uv, 0.0);
+  var color = texel * material.tint;
+  if (uv.y > 2.0) {
+    color = -color;
+  }
+  return mix(color, material.tint, uv.x);
+}
+]]
+
 -- What one stage of a draw binds: its lane, the data its parameters
 -- hold, and for each span how many elements it reads and how many
 -- leading elements of the buffer it skips.
@@ -256,16 +285,16 @@ function M.aTexturedTriangleIsDrawn(): nil
     local size: integer = 4
     -- A move by (0.5, -0.5), column-major, which the vertices undo.
     local move: {number} = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.5, -0.5, 0, 1}
-    local image: {number} = {}
+    local picture: {number} = {}
     for texel = 0, size * size - 1 do
-        image[texel * 4 + 1] = texel % 6 / 5
-        image[texel * 4 + 2] = (texel + 2) % 6 / 5
-        image[texel * 4 + 3] = texel // 6 / 5
-        image[texel * 4 + 4] = 1
+        picture[texel * 4 + 1] = texel % 6 / 5
+        picture[texel * 4 + 2] = (texel + 2) % 6 / 5
+        picture[texel * 4 + 3] = texel // 6 / 5
+        picture[texel * 4 + 4] = 1
     end
     local material: evaluate.Data = {
         integers = {},
-        floats = {[1] = {0.5, 1, 2, 1}, [2] = image},
+        floats = {[1] = {0.5, 1, 2, 1}, [2] = picture},
         scalars = {[2] = size},
         reals = {}
     }
@@ -290,21 +319,47 @@ function M.aTexturedTriangleIsDrawn(): nil
     assert.eq(#bound[2], 3)
     local words, attributes, stride = vertexBuffer(project, vertices)
     assert.eq(stride, 20)
-    local drawn: {integer} = check(
-        drawing.draw(context, {
-            vertex = {wgsl = modules[1].text, entryPoint = modules[1].entry},
-            fragment = {wgsl = modules[2].text, entryPoint = modules[2].entry},
-            groups = bound,
-            vertices = words,
-            attributes = attributes,
-            stride = stride,
-            count = 3,
-            width = size,
-            height = size,
-            float = true,
-            clear = {-1, -1, -1, -1}
-        })
-    )
+
+    local function image(vertex: any, fragment: any): {integer}
+        return check(
+            drawing.draw(context, {
+                vertex = vertex,
+                fragment = fragment,
+                groups = bound,
+                vertices = words,
+                attributes = attributes,
+                stride = stride,
+                count = 3,
+                width = size,
+                height = size,
+                float = true,
+                clear = {-1, -1, -1, -1}
+            })
+        )
+    end
+
+    local drawn = image({wgsl = modules[1].text, entryPoint = modules[1].entry}, {
+        wgsl = modules[2].text,
+        entryPoint = modules[2].entry
+    })
+    -- The same draw with the hand-written pair, each function in turn
+    -- and then both: every word of each image is the compiled pair's.
+    for turn, pair in ipairs({
+        {{wgsl = QUAD_VERTEX, entryPoint = "project"}, {wgsl = modules[2].text, entryPoint = modules[2].entry}},
+        {{wgsl = modules[1].text, entryPoint = modules[1].entry}, {wgsl = QUAD_FRAGMENT, entryPoint = "paint"}},
+        {{wgsl = QUAD_VERTEX, entryPoint = "project"}, {wgsl = QUAD_FRAGMENT, entryPoint = "paint"}},
+    }) do
+        local written = image(pair[1], pair[2])
+        assert.eq(#written, #drawn)
+        for i, word in ipairs(written) do
+            assert(
+                word == drawn[i],
+                (
+                    "image %d word %d: %.9g from the written pair, %.9g compiled"
+                ):format(turn, i, real(word), real(drawn[i]))
+            )
+        end
+    end
     assert.eq(#drawn, size * size * 4)
     local distinct: {[string]: boolean} = {}
     local colors: integer = 0
