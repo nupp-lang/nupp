@@ -33,6 +33,8 @@ export type Facts = {
     safe: {[integer]: boolean},
     -- The calls whose callee's precondition the argument proves.
     met: {[integer]: boolean}?,
+    -- The count of leading assertions that every caller proved.
+    assumed: integer?,
     exhausted: boolean,
     work: integer
 }
@@ -792,6 +794,25 @@ export function failure(
     return nil
 end
 
+--- Take the first `tests` assertions of the body as proved: they are the
+--- `@requires` lines, and every caller of this copy proved them. False
+--- when the body has fewer.
+export function assume(g: graphinputs.Graph, facts: Facts, tests: integer): boolean
+    local left = tests
+    for i, op in ipairs(g.body.operations) do
+        if left == 0 then
+            break
+        end
+        if op.kind == flow.ASSERT then
+            facts.safe[i] = true
+            left -= 1
+        end
+    end
+    facts.assumed = tests
+
+    return left == 0
+end
+
 --- Whether a function can fail in its entry tests and nowhere else: the
 --- first `tests` assertions of the body, which are its `@requires` lines.
 --- A caller that proves them then calls something that cannot fail.
@@ -804,18 +825,8 @@ export function failsAtEntryOnly(
 ): boolean
     local assumed: Facts = table.clone(facts)
     assumed.safe = table.clone(facts.safe)
-    local left = tests
-    for i, op in ipairs(g.body.operations) do
-        if left == 0 then
-            break
-        end
-        if op.kind == flow.ASSERT then
-            assumed.safe[i] = true
-            left -= 1
-        end
-    end
 
-    return left == 0 and failure(g, assumed, safeCalls, entryOnly) == nil
+    return assume(g, assumed, tests) and failure(g, assumed, safeCalls, entryOnly) == nil
 end
 
 export function reduce(g: graphinputs.Graph, facts: Facts): graphinputs.Graph
