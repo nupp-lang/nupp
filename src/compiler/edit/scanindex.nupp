@@ -1,0 +1,63 @@
+-- A complete scan owns its words until the arena has read the trailer.
+-- Pending ordinals identify the names and literals that need text.
+import compiler.edit.tokenrows
+
+export type Batch = {
+    words: {integer},
+    pending: {integer},
+    prefix: integer,
+    count: integer,
+    size: integer
+}
+
+-- Fill a fresh set of columns. The first use of each name establishes
+-- its ID. Quoted tokens use the reference as a trailer offset instead.
+-- Return the zero-based word offset where the literal trailer begins.
+export function load(input: Batch, rows: tokenrows.Columns): integer
+    local base = input.prefix
+    local count = input.count
+    local size = input.size
+    assert(base >= 0 and base <= #input.words)
+    assert(count >= 0 and count <= ((#input.words - base) >> 2) and size >= 0)
+    assert(#input.pending == 0 and #rows.kinds == 0 and #rows.starts == 0)
+    assert(#rows.stops == 0 and #rows.nameIds == 0)
+    local trailer = base + count * 4
+    local previous: integer = 0
+    local seen: integer = 0
+    local row: integer = 1
+    while base < trailer do
+        local kind = input.words[base + 1]
+        local first = input.words[base + 2]
+        local stop = input.words[base + 3]
+        local ref = input.words[base + 4]
+        assert(kind >= tokenrows.WORD and kind < tokenrows.EOF)
+        assert(first >= previous and first < stop and stop <= size)
+        local name: integer = 0
+        if kind == tokenrows.WORD then
+            assert(ref > 0 and ref <= seen + 1)
+            if ref > seen then
+                seen = ref
+                input.pending[#input.pending + 1] = row
+            end
+            name = ref
+        elseif kind == tokenrows.QUOTED then
+            assert(ref > 0 and ref <= #input.words - trailer)
+            input.pending[#input.pending + 1] = row
+        else
+            assert(ref == 0)
+        end
+        rows.kinds[row] = kind
+        rows.starts[row] = first
+        rows.stops[row] = stop
+        rows.nameIds[row] = name
+        previous = stop
+        row += 1
+        base += 4
+    end
+    rows.kinds[row] = tokenrows.EOF
+    rows.starts[row] = size
+    rows.stops[row] = size
+    rows.nameIds[row] = 0
+
+    return trailer
+end

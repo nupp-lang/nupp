@@ -20,6 +20,7 @@ import tests.compiler.ir.filepublishcases
 import tests.compiler.ir.filewriters
 import tests.compiler.ir.sourcefilecases
 import tests.compiler.ir.sourcetokencases
+import tests.compiler.ir.scanindexcases
 import tests.compiler.ir.tokenstepcases
 import tests.compiler.ir.importcases
 import tests.compiler.ir.scannercases
@@ -1559,6 +1560,7 @@ M.fileWriters = filewriters.adoption
 M.editionFileReader = sourcefilecases.adoption
 M.nativeImportHeaders = importcases.adoption
 M.nativeSourceTokens = sourcetokencases.adoption
+M.packedScanIndex = scanindexcases.adoption
 M.nativeTokenStep = tokenstepcases.run
 M.typedScanners = scannercases.adoption
 M.spanGuards = guardcases.adoption

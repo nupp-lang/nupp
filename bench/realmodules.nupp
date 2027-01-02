@@ -692,6 +692,17 @@ export function read(path: string): string
         return buffers(text, true, nil)
     elseif path == "compiler.edit.fieldwriter" then
         return buffers(text, true, "fields")
+    elseif path == "compiler.edit.scanindex" then
+        local indexed, reads = migrate(text):gsub("input%.words%[base %+ (%d)%]", function(offset: string): string
+            if offset == "1" then
+                return "input.words[base]"
+            end
+            return "input.words[base + " .. tostring(assert(math.tointeger(tonumber(offset))) - 1) .. "]"
+        end)
+        local queued, pending = indexed:gsub("input%.pending%[#input%.pending %+ 1%] = row", "input.pending:push(row)")
+        local result, writes = queued:gsub("rows%.(%a+)%[row%] = ([%w%.]+)", "rows.%1:push(%2)")
+        assert(reads == 4 and pending == 2 and writes == 8)
+        return result
     elseif path == "compiler.edit.scanrows" then
         local typed, count = text:gsub("(export function unpackLiteral%([^\n]+%): )%{integer%}", "%1Array<u8>")
         assert(count == 1)

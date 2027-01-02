@@ -1,0 +1,205 @@
+-- Check the packed scanner to parser handoff against independent lazy
+-- lookahead. Test both sides of the bounds pass on the same snapshot.
+import assert
+import bench.realmodules
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.graphinputs
+import compiler.edit.modules
+import compiler.edit.scanindex
+import compiler.edit.sourcegraph
+import compiler.edit.sourcetokens
+import compiler.edit.tokenarena
+import compiler.edit.tokenrows
+import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
+import tests.compiler.ir.mapgraphs
+
+const ROOT = "compiler.edit.scanindex"
+
+export const SAMPLE = [[x x "" + y]]
+-- Run the real loader as a callee. Inspect the output through the
+-- original descriptors, including the work list on the mixed record.
+export const CLIENT = [[
+export function verify(input: Batch, rows: tokenrows.Columns): i64
+    local trailer = load(input, rows)
+    assert(trailer == 21)
+    assert(#input.pending == 3)
+    assert(input.pending[0] == 1 and input.pending[1] == 3 and input.pending[2] == 5)
+    assert(#rows.kinds == 6 and rows.kinds[2] == tokenrows.QUOTED)
+    assert(rows.kinds[5] == tokenrows.EOF)
+    assert(rows.starts[1] == 2 and rows.stops[1] == 3)
+    assert(rows.starts[5] == input.size and rows.stops[5] == input.size)
+    assert(rows.nameIds[0] == 1 and rows.nameIds[1] == 1 and rows.nameIds[4] == 2)
+    return trailer
+end
+
+local function truncate(input: Batch): i64
+    input.pending:clear()
+    input.count = 0
+    return 1
+end
+export function shrink(input: Batch): i64
+    if #input.pending > 0 then
+        local value = truncate(input)
+        return input.pending[0] + value
+    end
+    return 0
+end]]
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call " .. name)
+end
+
+local function check(
+    g: graphinputs.Graph,
+    batch: scanindex.Batch,
+    expected: tokenrows.Columns?,
+    pending: {integer}?
+): integer
+    local queue: {integer} = {}
+    local output: {{integer}} = {{}, {}, {}, {}}
+    local trailer, site = evaluator.evaluate(
+        g,
+        0,
+        0,
+        unexpected,
+        {{0, 0, batch.prefix, batch.count, batch.size}, {0, 0, 0, 0}},
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        {[1] = {batch.words, queue}, [2] = output}
+    )
+    if expected then
+        assert(site == 0 and trailer == batch.prefix + batch.count * 4)
+        assert.deepeq(queue, pending)
+        assert.deepeq(output, {expected.kinds, expected.starts, expected.stops, expected.nameIds})
+    else
+        assert(site > 0)
+    end
+
+    return site
+end
+
+local function valid(graphs: {graphinputs.Graph}, text: string, prefix: integer): nil
+    local words: {integer} = {}
+    for i = 1, prefix do
+        words[i] = -i
+    end
+    local count = sourcetokens.scan(text, words)
+    assert(count >= 0)
+    local lazy = tokenarena.new(text)
+    tokenarena.read(lazy, count + 1)
+    local pending: {integer} = {}
+    local seen: {[integer]: boolean} = {}
+    for i, kind in ipairs(lazy.rows.kinds) do
+        local name = lazy.rows.nameIds[i]
+        if kind == tokenrows.QUOTED or name ~= 0 and not seen[name] then
+            pending[#pending + 1] = i
+            seen[name] = true
+        end
+    end
+    local original = table.clone(words)
+    local batch: scanindex.Batch = {words = words, pending = {}, prefix = prefix, count = count, size = #text}
+    for _, g in ipairs(graphs) do
+        check(g, batch, lazy.rows, pending)
+    end
+    local imported = tokenarena.fromScan(text, words, prefix, count)
+    assert.deepeq(imported.rows, lazy.rows)
+    assert.deepeq(imported.values, lazy.values)
+    assert.deepeq(imported.literals, lazy.literals)
+    assert.deepeq(original, words)
+end
+
+local function malformed(graphs: {graphinputs.Graph}): nil
+    local function reject(words: {integer}, prefix: integer, count: integer, size: integer): nil
+        local batch: scanindex.Batch = {words = words, pending = {}, prefix = prefix, count = count, size = size}
+        assert.raises(function()
+            scanindex.load(batch, tokenrows.new())
+        end)
+        local site = check(graphs[1], batch)
+        assert(check(graphs[2], batch) == site)
+    end
+
+    reject({}, -1, 0, 0)
+    reject({}, 0, -1, 0)
+    reject({}, 0, math.maxinteger, 0)
+    reject({}, 0, 0, -1)
+    reject({1, 0, 1}, 0, 1, 1)
+    reject({tokenrows.EOF, 0, 1, 0}, 0, 1, 1)
+    reject({tokenrows.NUMBER, 0, 1, 1}, 0, 1, 1)
+    reject({tokenrows.WORD, 0, 1, 2}, 0, 1, 1)
+    reject({tokenrows.WORD, 0, 1, 0}, 0, 1, 1)
+    reject({tokenrows.WORD, 0, 2, 1, tokenrows.WORD, 1, 2, 1}, 0, 2, 2)
+    reject({tokenrows.WORD, 0, 2, 1}, 0, 1, 1)
+    reject({tokenrows.QUOTED, 0, 2, 1}, 0, 1, 2)
+end
+
+local function calls(files: modules.Sources): nil
+    files[ROOT] = assert(files[ROOT]) .. "\n" .. CLIENT
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local graphs, leaves = mapgraphs.resolve(ROOT, files, revision)
+    local words: {integer} = {99}
+    local count = sourcetokens.scan(SAMPLE, words)
+    assert(count == 5)
+    local pending: {integer} = {}
+    local input = {0, 0, 1, count, #SAMPLE}
+    local description = {0, 0, 0, 0}
+    local arrays: {
+        [integer]: {[integer]: {integer}}
+    } = {[1] = {[1] = words, [2] = pending}, [2] = {[1] = {}, [2] = {}, [3] = {}, [4] = {}}}
+    local caller = assert(graphs[ROOT .. ".verify"])
+    local trailer, at = evaluator.evaluate(
+        caller,
+        0,
+        0,
+        unexpected,
+        {input, description},
+        graphs,
+        nil,
+        nil,
+        nil,
+        nil,
+        arrays
+    )
+    assert(trailer == 21 and at == 0)
+    local shrink = assert(graphs[ROOT .. ".shrink"])
+    local facts = bounds.analyze(shrink, 8192)
+    boundscheck.check(shrink, facts, leaves, graphs)
+    local pos = assert(CLIENT:find("export function shrink", 1, true))
+    local site = assert(CLIENT:find("[0]", pos, true)) - pos + 1
+    for _, body in ipairs({shrink, bounds.reduce(shrink, facts)}) do
+        control.verify(body, leaves)
+        local fields = {0, 0, 0, 1, 0}
+        local list = {42}
+        local _, fault = evaluator.evaluate(body, 0, 0, unexpected, {fields}, graphs, nil, nil, nil, nil, {
+            [1] = {[1] = {}, [2] = list}
+        })
+        assert(fault == site and #list == 0 and fields[4] == 0)
+    end
+    workspace.close(work)
+end
+
+export function adoption(): nil
+    local files = realmodules.capture(ROOT)
+    local declarations = modules.resolve(ROOT, files)
+    local d = declarations[#declarations]
+    assert(d.name == ROOT .. ".load")
+    local g = sourcegraph.lower(d, {})
+    control.verify(g, {})
+    local facts = bounds.analyze(g, 8192)
+    boundscheck.check(g, facts)
+    local reduced = bounds.reduce(g, facts)
+    control.verify(reduced, {})
+    local graphs = {g, reduced}
+    valid(graphs, "", 0)
+    valid(graphs, " -- comment", 3)
+    valid(graphs, [[a "a" b a 42 + "" b "\x61" "123456789" -- trailing]], 1)
+    valid(graphs, [[a b c d e f g h i j k l m n a n]], 0)
+    malformed(graphs)
+    calls(files)
+end
