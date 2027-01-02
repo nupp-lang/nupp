@@ -76,6 +76,7 @@ import tests.compiler.ir.bucketcalls
 import tests.compiler.ir.wordmapcases
 import tests.compiler.ir.maplocals
 import tests.compiler.ir.mapremoval
+import tests.compiler.ir.optionalelements
 import tests.compiler.ir.mapinputs
 import tests.compiler.ir.mapiteration
 import tests.compiler.ir.mappredicates
@@ -1583,6 +1584,7 @@ M.bucketCalls = bucketcalls.adoption
 M.orderedWordMaps = wordmapcases.adoption
 M.localMaps = maplocals.adoption
 M.mapRemoval = mapremoval.adoption
+M.optionalElements = optionalelements.adoption
 M.borrowedMaps = mapinputs.adoption
 M.mapIteration = mapiteration.adoption
 M.mapPredicates = mappredicates.adoption

@@ -212,3 +212,25 @@ export function entry(cells: {integer}, index: integer, seed: integer): (integer
 
     return cells[keyAt + 1], cells[valueAt + 1]
 end
+
+-- An Array<i64?> of n elements is 2n words: each value, then a tag that
+-- is 0 for nil. The seed is not used.
+export function cell(cells: {integer}, index: integer, seed: integer): (integer, integer)
+    assert(index >= 0)
+    local valueAt = index << 1
+    local tagAt = valueAt + 1
+    assert(tagAt < #cells)
+
+    return cells[valueAt + 1], cells[tagAt + 1]
+end
+
+export function store(cells: {integer}, index: integer, value: integer, tag: integer): (integer, integer)
+    assert(index >= 0)
+    local valueAt = index << 1
+    local tagAt = valueAt + 1
+    assert(tagAt < #cells)
+    cells[valueAt + 1] = value
+    cells[tagAt + 1] = tag
+
+    return 0, 0
+end

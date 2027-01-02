@@ -1097,6 +1097,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         c.byteSpan, c.pairResult, c.booleans, c.textSlice, c.nilResult = nil, nil, nil, nil, nil
         c.flagResult = nil
         c.optionals = nil
+        local cells = c.optionalCells ~= nil
+        c.optionalCells = nil
         local maps = borrowedMap ~= nil
         if c.localMaps and not maps then
             for _, action in ipairs(actions) do
@@ -1119,6 +1121,11 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 reject(text, fn.at, "local word maps require a synchronous i64 or aggregate predicate result")
             end
             localmaps.lower(text, params, actions, builder.ranges, body, borrowedMap, nil)
+            structured = true
+        elseif cells then
+            if suspended or generic or pairResult or optionalResult or booleanResult or textResult or arrayResult then
+                reject(text, fn.at, "a function with a local Array<i64?> needs a synchronous i64 result for now")
+            end
             structured = true
         end
         if byteMask ~= 0 or arrayPredicate or borrowedMap then
@@ -1262,7 +1269,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             textReader = reader or nil,
             digest = digest or nil,
             fileRead = fileRead or nil,
-            localMaps = maps or nil,
+            localMaps = (maps or cells) or nil,
             wordMapMask = borrowedMap and 1 or nil,
             pairResult = pairResult or nil,
             parameterTypes = parameterTypes,
