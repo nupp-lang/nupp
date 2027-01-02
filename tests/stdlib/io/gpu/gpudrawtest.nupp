@@ -2,8 +2,8 @@
 -- compiler, drawn on a real device where the machine has one. The shader
 -- text, the bind group entries, the packed span words and the uniform
 -- words all come from the one declaration, and each texel the device
--- answers is compared with the CPU evaluator's for the same function and
--- data.
+-- answers is compared with the CPU call of the same function on the
+-- same data: its native graph, which gives the lane evaluator's bits.
 -- NUPP_REQUIRE_GPU turns a missing adapter from a skip into a failure.
 import assert
 import compiler.edit.kernelsource
@@ -12,6 +12,7 @@ import compiler.gpu.evaluate
 import compiler.gpu.lane
 import compiler.gpu.wgsl
 import tests.compiler.ir.gpusourcecases
+import tests.compiler.ir.kernelstagecases
 import tests.stdlib.io.gpu.gpusupport
 
 local loader: any = require
@@ -220,9 +221,15 @@ function M.aStructSpanIsPackedForADraw(): nil
         local cx, cy = centers[(i - 1) * 3 + 1] or 0, centers[(i - 1) * 3 + 2] or 0
         local vertex: {{number}} = {{(x - cx) / scale, (y - cy) / scale, 0}, {i - 1}}
         vertices[i] = vertex
-        local placed = evaluate.shade(scatter, vertex, plain)
+        -- The CPU call of each function: the vertex function's places the
+        -- point, and the fragment function's shades it from what that gave.
+        local placed = kernelstagecases.called(scatter, vertex, plain)
         assert(math.abs(placed[1][1] - x) < 1e-6 and math.abs(placed[1][2] - y) < 1e-6)
-        want[target[2] * size + target[1]] = bits(placed[2][1])
+        local toned: {{number}} = {{target[1] + 0.5, target[2] + 0.5, 0, 1}, {placed[2][1]}}
+        local shade = kernelstagecases.called(tone, toned, {integers = {}, floats = {}, scalars = {}, reals = {}})[1]
+        assert.eq(shade[4], 1)
+        assert.eq(bits(shade[1]), bits(evaluate.shade(scatter, vertex, plain)[2][1]))
+        want[target[2] * size + target[1]] = bits(shade[1])
     end
 
     local context = gpusupport.open()
@@ -361,12 +368,43 @@ function M.aTexturedTriangleIsDrawn(): nil
         end
     end
     assert.eq(#drawn, size * size * 4)
+    -- The CPU call of the vertex function for each corner, which the
+    -- device's rasterizer is stood in for below: a texel's uv is the
+    -- corners' weighted by where its center falls in the triangle.
+    local corners: {{{number}}} = {}
+    for i, vertex in ipairs(vertices) do
+        corners[i] = kernelstagecases.called(project, vertex, {
+            integers = {},
+            floats = {[1] = move},
+            scalars = {},
+            reals = {}
+        })
+        assert.eq(corners[i][1][4], 1)
+    end
+
+    local function edge(a: {number}, b: {number}, px: number, py: number): number
+        return (b[1] - a[1]) * (py - a[2]) - (b[2] - a[2]) * (px - a[1])
+    end
+
+    local a, b, c = corners[1][1], corners[2][1], corners[3][1]
+    local whole = edge(a, b, c[1], c[2])
     local distinct: {[string]: boolean} = {}
     local colors: integer = 0
     for y = 0, size - 1 do
         for x = 0, size - 1 do
-            local uv: {number} = {(x + 0.5) / size, (y + 0.5) / size}
-            local want = evaluate.shade(paint, {{x + 0.5, y + 0.5, 0, 1}, uv}, material)[1]
+            local px, py = (x + 0.5) / size * 2 - 1, 1 - (y + 0.5) / size * 2
+            local wa, wb, wc = edge(b, c, px, py) / whole, edge(c, a, px, py) / whole, edge(a, b, px, py) / whole
+            assert(wa >= 0 and wb >= 0 and wc >= 0, "a texel outside the triangle")
+            local uv: {number} = {}
+            for j = 1, 2 do
+                uv[j] = wa * corners[1][2][j] + wb * corners[2][2][j] + wc * corners[3][2][j]
+            end
+            assert(math.abs(uv[1] - (x + 0.5) / size) < 1e-6 and math.abs(uv[2] - (y + 0.5) / size) < 1e-6)
+            local want = kernelstagecases.called(paint, {{x + 0.5, y + 0.5, 0, 1}, uv}, material)[1]
+            local evaluated = evaluate.shade(paint, {{x + 0.5, y + 0.5, 0, 1}, uv}, material)[1]
+            for j = 1, 4 do
+                assert.eq(bits(want[j]), bits(evaluated[j]))
+            end
             local got: {string} = {}
             for j = 1, 4 do
                 local n = real(drawn[(y * size + x) * 4 + j])

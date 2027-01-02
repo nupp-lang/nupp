@@ -6,6 +6,7 @@ import compiler.edit.control
 import compiler.edit.graphinputs
 import compiler.edit.encoding
 import compiler.edit.evaluator
+import compiler.edit.floatbits
 import compiler.edit.frame
 import compiler.edit.kernelnative
 import compiler.edit.kernelsource
@@ -133,6 +134,29 @@ local function layout(k: lane.Lane, inputs: {{number}}, data: evaluate.Data): {[
     put(cells, ARGUMENTS + 16, 8, module.uniformWords > 0 and UNIFORM or 0)
 
     return cells
+end
+
+-- One call of a vertex or fragment function on its native graph: the
+-- value of each output, as `evaluate.shade` gives them.
+export function called(k: lane.Lane, inputs: {{number}}, data: evaluate.Data): {{number}}
+    local g = assert(kernelnative.shader(k))
+    control.verify(g, {})
+    local cells = layout(k, inputs, data)
+    evaluator.remember(cells)
+    local value, site = evaluator.evaluate(g, 0, 0, noLeaf)
+    assert(value == 0 and site == 0, ("%s stopped at %d"):format(k.name, site))
+    local starts = lane.offsets(k.outputs)
+    local outputs: {{number}} = {}
+    for j, f in ipairs(k.outputs) do
+        local each: {number} = {}
+        for l = 1, math.max(1, lane.lanes(f.type)) do
+            local word = get(cells, OUTPUT + starts[j] + (l - 1) * 4)
+            each[l] = lane.float(f.type) and floatbits.decode(word) or word
+        end
+        outputs[j] = each
+    end
+
+    return outputs
 end
 
 -- Whether the bits are a NaN's.
