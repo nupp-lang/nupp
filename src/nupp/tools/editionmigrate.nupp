@@ -629,12 +629,11 @@ local function moveBytes(p: any, root: any, env: any, parents: {[any]: any}, sou
         end
         local chosen = module
         if not chosen then
-            chosen = "bytes"
-            local index = 1
-            while names[chosen as string] do
-                index += 1
-                chosen = "bytes" .. tostring(index)
+            -- An import binds the module's own name, which the file already uses.
+            if names.bytes then
+                return
             end
+            chosen = "bytes"
         end
         local start: any = cst.firstToken(node)
         local lineStart = source:sub(1, start.offset - 1):match("()[^\n]*$") as integer
@@ -656,8 +655,7 @@ local function moveBytes(p: any, root: any, env: any, parents: {[any]: any}, sou
         rewritten[made] = true
     end)
     if needsImport and module then
-        -- An import binds the module's own name; any other name needs the older form.
-        local line = module == "bytes" and "import bytes" or ("local %s = require(\"bytes\")"):format(module as string)
+        const line = "import bytes"
         if moduleStmt then
             p.append(moduleStmt, "\n\n" .. line)
         elseif first then

@@ -83,7 +83,9 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
         return name
     end
 
-    local serdeName, jsonName, decodeName = fresh("serde"), fresh("serdeJSON"), fresh("decodeJSON")
+    -- An import binds the last part of its module's path and nothing else, so these are
+    -- the names the modules have.
+    local serdeName, jsonName, decodeName = "serde", "json", fresh("decodeJSON")
     local needsSerde, needsJSON, needsDecode = false, false, false
 
     local function refuse(node: any, message: string): nil
@@ -469,21 +471,57 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
             end
         end
     end
+    -- The modules the file imports whole, and the last of its imports, after which its
+    -- other statements stand.
+    local imported: {[string]: boolean} = {}
+    local lastImport: any = nil
+    for _, node in ipairs(nodes) do
+        if node.kind == "localStmt" and node.importTok ~= nil then
+            lastImport = node
+            if node.pattern == nil then
+                imported[node.exprs[1].requiredModule as string] = true
+            end
+        end
+    end
+    local imports: {string} = {}
+
+    -- Imports `module` as `name`, unless the file does. A file that gives the name to
+    -- something else can't have the import beside it.
+    local function need(module: string, name: string): nil
+        if imported[module] then
+            return
+        end
+        for _, token in ipairs(parsed.tokens) do
+            local definition: any = token.definition
+            if token.text == name and definition and definition.token == token then
+                problem = problem
+                    or diagnosticMod.at(
+                        path,
+                        token.offset,
+                        #token.text,
+                        "NUPP0003",
+                        (
+                            "the migration imports `%s`, whose name `%s` the file gives to something else; rename it first"
+                        ):format(module, name)
+                    )
+                return
+            end
+        end
+        imports[#imports + 1] = "import " .. module
+    end
+
+    if needsSerde or needsDecode then
+        need("serde", serdeName)
+    end
+    if needsJSON then
+        need("serde.json", jsonName)
+    end
     if problem ~= nil then
         return nil, problem.message, problem
     end
-    local imports: {string} = {}
-    if needsSerde then
-        imports[#imports + 1] = serdeName == "serde" and "import serde"
-            or "local " .. serdeName .. " = require(\"serde\")"
-    end
-    if needsJSON then
-        imports[#imports + 1] = "local " .. jsonName .. " = require(\"serde.json\")"
-    end
+    local helper: string? = nil
     if needsDecode then
-        imports[
-            #imports + 1
-        ] = "local function "
+        helper = "local function "
             .. decodeName
             .. "<T>(binding: "
             .. serdeName
@@ -494,7 +532,7 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
             .. "    if not ok then return nil, tostring(result) end\n"
             .. "    return result as T, nil\nend"
     end
-    if #imports > 0 then
+    if #imports > 0 or helper then
         local offset = source:match("^#![^\n]*\n") and (assert(source:find("\n", 1, true)) + 1) or 1
         for _, node in ipairs(nodes) do
             if node.kind == "moduleStmt" then
@@ -503,7 +541,16 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
                 break
             end
         end
-        addEdit(edits, offset, "\n" .. table.concat(imports, "\n") .. "\n")
+        local above = #imports > 0 and "\n" .. table.concat(imports, "\n") .. "\n" or ""
+        if helper and lastImport then
+            local last = assert(cst.lastToken(lastImport))
+            addEdit(edits, last.offset + #last.text, "\n" .. helper .. "\n")
+        elseif helper then
+            above = above .. "\n" .. helper .. "\n"
+        end
+        if above ~= "" then
+            addEdit(edits, offset, above)
+        end
     end
     -- Replacements of an entire call include its arguments. Overlapping rewrites
     -- need a second pass rather than silently dropping one of their operations.

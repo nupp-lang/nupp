@@ -18,7 +18,7 @@ local function fixture(run: any): any
     fs.mkdir(root .. "/tests/helpers")
     fs.writeFile(
         root .. "/tests/one/alphatest.lua",
-        "import helpers.helper\nreturn {passes = function() assert(helper) end}\n"
+        "return {passes = function() assert(require(\"helpers.helper\")) end}\n"
     )
     fs.writeFile(root .. "/tests/one/fixture", "first")
     fs.writeFile(root .. "/tests/helpers/helper.lua", "return true\n")

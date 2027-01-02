@@ -247,6 +247,7 @@ end
 
     local work = [[
 import watched
+%s
 do local scope = coroutine.scope(1) ;
     print(scope:work(10, watched.value):await())
 end
@@ -257,7 +258,7 @@ print(watched.withLiteral(2))
         ["writer.lua"] = WRITER,
         ["src/dependency.nupp"] = "export function value(): integer return 5 end\n",
         ["src/watched.nupp"] = generation(1),
-        ["main.nupp"] = work,
+        ["main.nupp"] = work:format(""),
     }
     withProject(files, function(dir: any)
         local status, output, stderr = runCli(nupp, dir)
@@ -267,9 +268,10 @@ print(watched.withLiteral(2))
 
     files[
         "main.nupp"
-    ] = work .. (
+    ] = work:format(
+        "import writer const write = writer"
+    ) .. (
         [[
-import writer const write = writer
 write("src/watched.nupp", %s)
 assert(debug.reload.poll().kind == "prepared")
 write("src/watched.nupp", %s)
