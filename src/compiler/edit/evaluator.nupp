@@ -19,6 +19,32 @@ const hasSpanDestination = control.hasSpanDestination
 const scanPair = control.scanPair
 const scalarPair = control.scalarPair
 
+-- The bytes a body lowered from a kernel reads and writes, by address.
+-- A test lays out its spans here before it evaluates such a body.
+local memory: {[integer]: integer} = {}
+
+export function remember(cells: {[integer]: integer}): nil
+    memory = cells
+end
+
+local function peek(address: integer, size: integer): integer
+    local value: integer = 0
+    for j = size - 1, 0, -1 do
+        value = value << 8 | assert(memory[address + j], "a read outside the laid-out memory")
+    end
+
+    return value
+end
+
+local function poke(address: integer, size: integer, value: integer): integer
+    for j = 0, size - 1 do
+        assert(memory[address + j], "a write outside the laid-out memory")
+        memory[address + j] = value >> j * 8 & 0xff
+    end
+
+    return value
+end
+
 local function helperSite(caller: Graph, callee: Graph, site: integer): integer
     local distance = assert(caller.slot, "missing caller slot") - assert(callee.slot, "missing helper slot")
     assert(distance > 0, "expected a helper before its caller")
@@ -251,6 +277,14 @@ local function interpret(
                     case "f<=" -> floatbits.decode(a) <= floatbits.decode(c) and 1 or 0
                     case "f==" -> floatbits.decode(a) == floatbits.decode(c) and 1 or 0
                     case "f32" -> floatbits.encode(a + 0.0)
+                    case "w+" -> a + c
+                    case "w-" -> a - c
+                    case "w*" -> a * c
+                    case "peek64" -> peek(a + c * 8, 8)
+                    case "peek32" -> peek(a + c * 4, 4)
+                    case "peek8" -> peek(a + c, 1)
+                    case "poke32" -> poke(a, 4, c)
+                    case "poke8" -> poke(a, 1, c)
                     else -> error("invalid bit operation")
                 end
             elseif k >= arithmetic.ADD and k <= arithmetic.MUL then

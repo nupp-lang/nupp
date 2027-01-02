@@ -1,0 +1,397 @@
+-- An `@gpu` function as a plain CPU call: the kernel's verified lane
+-- lowered to the native graph as one loop over its output.
+--
+-- The native entry takes one word, the address of an argument block of
+-- 8-byte words: for each span in parameter order its data address and
+-- its length in elements, then each scalar in parameter order. An i32
+-- is sign-extended in its word and a u32 or a boolean zero-extended,
+-- in the block as in the body. A span of i32 or u32 holds 4 bytes an
+-- element and a span of booleans 1.
+--
+-- The body reads and writes elements with the raw memory operations.
+-- What makes that safe is what the lane already carries and what the
+-- entry checks: every gather read has a proof the lane verifier worked
+-- out again, and the entry refuses spans that differ in length inside
+-- a length class or are shorter than the lane's least.
+import compiler.edit.bitwise
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.rows
+import compiler.gpu.lane
+
+local type State = {
+    g: control.Graph,
+    k: lane.Lane,
+    -- The native value of each lane value.
+    values: {[integer]: integer},
+    constants: {[integer]: integer},
+    next: integer
+}
+
+local function fresh(st: State): integer
+    local v = st.next
+    st.next += 1
+    st.g.body.types[v + 1] = ir.I64
+
+    return v
+end
+
+local function open(st: State, params: {integer}): nil
+    local b = st.g.body
+    st.g.parameters[#st.g.parameters + 1] = params
+    b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
+end
+
+local function emit(st: State, kind: integer, result: integer, x: integer, y: integer, name: string, n: integer): nil
+    local b = st.g.body
+    local i = #b.operations + 1
+    b.blocks[#b.blocks].count += 1
+    b.operations[i] = {kind = kind, result = result, x = x, y = y}
+    -- Each operation is its own failure site.
+    b.positions[i], b.names[i], b.numbers[i] = i, name, n
+end
+
+local function constant(st: State, n: integer): integer
+    local known = st.constants[n]
+    if known ~= nil then
+        return known
+    end
+    local v = fresh(st)
+    emit(st, ir.CONSTANT, v, 0, 0, "", n)
+    st.constants[n] = v
+
+    return v
+end
+
+local function apply(st: State, name: string, x: integer, y: integer): integer
+    local v = fresh(st)
+    emit(st, assert(bitwise.classify(name)), v, x, y, name, 0)
+
+    return v
+end
+
+local function edge(st: State, dest: integer, args: {integer}): nil
+    local e = #st.g.arguments + 1
+    st.g.body.edges[e], st.g.arguments[e] = dest, args
+end
+
+local function jump(st: State, dest: integer, args: {integer}): nil
+    emit(st, control.JUMP, 0, 0, #st.g.arguments, "", 0)
+    edge(st, dest, args)
+end
+
+-- Goes to `yes` when x `name` y holds.
+local function test(
+    st: State,
+    x: integer,
+    y: integer,
+    name: string,
+    yes: integer,
+    yesArgs: {integer},
+    no: integer,
+    noArgs: {integer}
+): nil
+    local v = st.next
+    st.next += 1
+    st.g.body.types[v + 1] = ir.BOOL
+    emit(st, ir.COMPARE, v, x, y, name, 0)
+    emit(st, ir.BRANCH, 0, v, #st.g.arguments, "", 0)
+    edge(st, yes, yesArgs)
+    edge(st, no, noArgs)
+end
+
+-- 1 when the word is negative, else 0.
+local function negative(st: State, x: integer): integer
+    return apply(st, ">>", x, constant(st, 63))
+end
+
+-- 1 when x is not zero, for an x of at most 33 bits.
+local function nonzero(st: State, x: integer): integer
+    local low = apply(st, "&", x, constant(st, 0xffffffff))
+    return negative(st, apply(st, "w-", constant(st, 0), low))
+end
+
+-- All ones when the 0 or 1 in x is 1, else zero.
+local function mask(st: State, x: integer): integer
+    return apply(st, "w-", constant(st, 0), x)
+end
+
+-- The value as its type holds it: an i32 sign-extended, a u32 zero-extended.
+local function wrap(st: State, t: integer, x: integer): integer
+    if t == lane.I32 then
+        local shift = constant(st, 32)
+        return apply(st, "~>>", apply(st, "<<", x, shift), shift)
+    end
+
+    return apply(st, "&", x, constant(st, 0xffffffff))
+end
+
+local function compare(st: State, name: string, x: integer, y: integer): integer
+    if name == "lt" then
+        return negative(st, apply(st, "w-", x, y))
+    elseif name == "le" then
+        return apply(st, "~", negative(st, apply(st, "w-", y, x)), constant(st, 1))
+    end
+    local differs = nonzero(st, apply(st, "~", x, y))
+
+    return name == "ne" and differs or apply(st, "~", differs, constant(st, 1))
+end
+
+local function shift(st: State, kind: integer, t: integer, x: integer, y: integer): integer
+    -- 1 when the count is past the width.
+    local past = negative(st, apply(st, "w-", constant(st, 31), y))
+    local low = apply(st, "&", y, constant(st, 31))
+    if kind == lane.ASHR and t == lane.I32 then
+        -- Past the width every bit is the sign, which a count of 31 gives.
+        local count = apply(st, "&", apply(st, "|", low, mask(st, past)), constant(st, 31))
+        return apply(st, "~>>", x, count)
+    end
+    local keep = apply(st, "w-", past, constant(st, 1))
+    if kind == lane.SHL then
+        return apply(st, "&", wrap(st, t, apply(st, "<<", x, low)), keep)
+    end
+    local moved = apply(st, ">>", apply(st, "&", x, constant(st, 0xffffffff)), low)
+
+    return apply(st, "&", wrap(st, t, moved), keep)
+end
+
+local function saturate(st: State, t: integer, x: integer): integer
+    if t == lane.U32 then
+        -- A negative i32 becomes 0.
+        return apply(st, "&", x, apply(st, "w-", negative(st, x), constant(st, 1)))
+    end
+    local most = constant(st, 2147483647)
+    local past = negative(st, apply(st, "w-", most, x))
+    local kept = apply(st, "&", x, apply(st, "w-", past, constant(st, 1)))
+
+    return apply(st, "|", kept, apply(st, "&", mask(st, past), most))
+end
+
+local function integral(t: integer): boolean
+    return t == lane.I32 or t == lane.U32 or t == lane.BOOL
+end
+
+-- One lane operation that is not a terminator, or why it has no native form yet.
+local function operation(st: State, i: integer, spans: {[integer]: {integer}}): string?
+    local k = st.k
+    local op = k.operations[i]
+    local kind = op.kind
+    local t = k.types[op.result + 1]
+    -- An operand that is not a value is never read below.
+    local x, y = st.values[op.x] or -1, st.values[op.y] or -1
+    local result: integer
+    if kind == lane.LOAD or kind == lane.STORE or kind == lane.LENGTH then
+        local position = assert(math.tointeger(k.numbers[i]))
+        local p = k.parameters[position]
+        if not integral(p.type) then
+            return "a span of " .. p.name .. "'s type has no native form yet"
+        end
+        local span = assert(spans[position])
+        if kind == lane.LENGTH then
+            result = span[2]
+        elseif kind == lane.LOAD and p.type == lane.BOOL then
+            -- Any byte but zero is true.
+            result = nonzero(st, apply(st, "peek8", span[1], x))
+        elseif kind == lane.LOAD then
+            local word = apply(st, "peek32", span[1], x)
+            result = p.type == lane.I32 and wrap(st, lane.I32, word) or word
+        elseif p.type == lane.BOOL then
+            apply(st, "poke8", apply(st, "w+", span[1], x), y)
+            return nil
+        else
+            local offset = apply(st, "<<", x, constant(st, 2))
+            apply(st, "poke32", apply(st, "w+", span[1], offset), y)
+            return nil
+        end
+    elseif not integral(t) or kind ~= lane.CONSTANT and kind ~= lane.SELECT and not integral(k.types[op.x + 1]) then
+        return "an f32 or a vector has no native form in a kernel yet"
+    elseif kind == lane.CONSTANT then
+        result = constant(st, assert(math.tointeger(k.numbers[i])))
+    elseif kind == lane.ADD or kind == lane.WRAPADD then
+        result = wrap(st, t, apply(st, "w+", x, y))
+    elseif kind == lane.SUB or kind == lane.WRAPSUB then
+        result = wrap(st, t, apply(st, "w-", x, y))
+    elseif kind == lane.MUL or kind == lane.WRAPMUL then
+        result = wrap(st, t, apply(st, "w*", x, y))
+    elseif kind == lane.BAND then
+        result = apply(st, "&", x, y)
+    elseif kind == lane.BOR then
+        result = apply(st, "|", x, y)
+    elseif kind == lane.BXOR then
+        result = apply(st, "~", x, y)
+    elseif lane.shift(kind) then
+        result = shift(st, kind, t, x, y)
+    elseif kind == lane.DIV then
+        -- The lane proved the divisor above zero.
+        result = apply(st, "//", x, y)
+    elseif kind == lane.MOD then
+        result = apply(st, "%", x, y)
+    elseif kind == lane.NEG then
+        result = wrap(st, t, apply(st, "w-", constant(st, 0), x))
+    elseif kind == lane.NOT then
+        result = apply(st, "~", x, constant(st, 1))
+    elseif kind == lane.CONVERT or kind == lane.WRAPCONVERT then
+        result = wrap(st, t, x)
+    elseif kind == lane.SATURATE then
+        result = saturate(st, t, x)
+    elseif kind == lane.COMPARE then
+        result = compare(st, assert(k.names[i]), x, y)
+    elseif kind == lane.SELECT then
+        local choices = assert(k.operands[i])
+        local chosen = mask(st, x)
+        local first = apply(st, "&", assert(st.values[choices[1]]), chosen)
+        local second = apply(st, "&", assert(st.values[choices[2]]), apply(st, "~", chosen, constant(st, -1)))
+        result = apply(st, "|", first, second)
+    else
+        return "operation " .. tostring(kind) .. " has no native form in a kernel yet"
+    end
+    st.values[op.result] = result
+
+    return nil
+end
+
+-- The native graph of a compute kernel, or why it has none yet.
+export function lower(k: lane.Lane): (control.Graph?, string?)
+    if k.stage ~= lane.COMPUTE then
+        return nil, "only a compute kernel runs as a loop"
+    end
+    local body: rows.Body = {
+        arity = 2,
+        blocks = {},
+        types = {ir.I64, ir.I64},
+        operations = {},
+        positions = {},
+        numbers = {},
+        names = {},
+        edges = {},
+        framed = true,
+        first = 1
+    }
+    local st: State = {g = {body = body, parameters = {}, arguments = {}}, k = k, values = {}, constants = {}, next = 2}
+    -- Every lane value has a native value before any block is lowered,
+    -- so an edge can name one a later block defines.
+    for v = 0, #k.types - 1 do
+        if not integral(k.types[v + 1]) then
+            return nil, "an f32 or a vector has no native form in a kernel yet"
+        end
+    end
+    local output = assert(lane.output(k))
+
+    -- Entry: read the argument block and refuse spans the lane was not proved for.
+    open(st, {0, 1})
+    local spans: {[integer]: {integer}} = {}
+    local words: integer = 0
+    for position, p in ipairs(k.parameters) do
+        if p.span then
+            local data = apply(st, "peek64", 0, constant(st, words))
+            local length = apply(st, "peek64", 0, constant(st, words + 1))
+            spans[position] = {data, length}
+            words += 2
+        end
+    end
+    local slot: integer = lane.entryValues(k)
+    for _, p in ipairs(k.parameters) do
+        if lane.scalar(p) then
+            st.values[slot] = apply(st, "peek64", 0, constant(st, words))
+            slot += 1
+            words += 1
+        end
+    end
+    for position in ipairs(k.parameters) do
+        local span = spans[position]
+        if span == nil then
+            continue
+        end
+        local root = lane.class(k, position)
+        if root ~= position then
+            emit(st, flow.ASSERT, -1, span[2], assert(spans[root])[2], "eq", 0)
+        end
+        local least = lane.fewest(k, root)
+        if least > 0 then
+            emit(st, flow.ASSERT, -1, span[2], constant(st, least), "ge", 0)
+        end
+        -- An index is a u32.
+        emit(st, flow.ASSERT, -1, span[2], constant(st, 0x100000000), "lt", 0)
+        emit(st, flow.ASSERT, -1, span[2], constant(st, 0), "ge", 0)
+    end
+    -- The constants every block may use are defined here, where they
+    -- reach every block.
+    for _, n in ipairs({0, 1, 2, 31, 32, 63, -1, 0xffffffff, 2147483647}) do
+        constant(st, n)
+    end
+    for i, op in ipairs(k.operations) do
+        if op.kind == lane.CONSTANT and integral(k.types[op.result + 1]) then
+            constant(st, assert(math.tointeger(k.numbers[i])))
+        end
+    end
+    local count = assert(spans[output])[2]
+    local header: integer = 1
+    local first: integer = 2
+    local finish = first + #k.blocks
+    jump(st, header, {constant(st, 0)})
+
+    -- The loop over the output. Lane value 0 is the element index.
+    local index = fresh(st)
+    st.values[0] = index
+    open(st, {index})
+    test(st, index, count, "lt", first, {}, finish, {})
+
+    -- A block parameter is defined by its block, before any block runs.
+    for b = 1, #k.blocks do
+        for _, v in ipairs(k.params[b] or {}) do
+            st.values[v] = fresh(st)
+        end
+    end
+    -- A lane value an edge passes may be defined in a block lowered
+    -- later only when it is a block parameter, which the loop above
+    -- covers: every other value is defined before its use in block order.
+    for b, block in ipairs(k.blocks) do
+        local params: {integer} = {}
+        for j, v in ipairs(k.params[b] or {}) do
+            params[j] = assert(st.values[v])
+        end
+        open(st, params)
+        local last = block.first + block.count
+        for i = block.first + 1, last - 1 do
+            local problem = operation(st, i, spans)
+            if problem then
+                return nil, problem
+            end
+        end
+        local exit = k.operations[last]
+
+        local function passed(e: integer): {integer}
+            local list: {integer} = {}
+            for j, v in ipairs(k.arguments[e] or {}) do
+                list[j] = assert(st.values[v], "an edge passes a value no block has defined")
+            end
+
+            return list
+        end
+
+        if exit.kind == lane.RETURN then
+            jump(st, header, {apply(st, "w+", index, constant(st, 1))})
+        elseif exit.kind == lane.JUMP then
+            jump(st, k.edges[exit.y + 1] + first, passed(exit.y + 1))
+        else
+            assert(exit.kind == lane.BRANCH)
+            local yes, no = exit.y + 1, exit.y + 2
+            -- A comparison is `eq` or `lt`, so the test is of a false condition.
+            test(
+                st,
+                assert(st.values[exit.x]),
+                constant(st, 0),
+                "eq",
+                k.edges[no] + first,
+                passed(no),
+                k.edges[yes] + first,
+                passed(yes)
+            )
+        end
+    end
+    open(st, {})
+    emit(st, ir.RETURN, 0, constant(st, 0), 0, "", 0)
+
+    return st.g, nil
+end

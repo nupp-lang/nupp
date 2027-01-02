@@ -88,6 +88,7 @@ import tests.compiler.ir.bitops
 import tests.compiler.ir.infixcases
 import tests.compiler.ir.divisioncases
 import tests.compiler.ir.floatcases
+import tests.compiler.ir.kernelnativecases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
@@ -1415,6 +1416,11 @@ M.requiresCases = requirescases.run
 M.ensuresCases = ensurescases.run
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
+M.kernelMapsAndGathers = kernelnativecases.mapsAndGathers
+M.kernelIntegerBodies = kernelnativecases.integerBodies
+M.kernelBooleanSpans = kernelnativecases.booleanSpans
+M.kernelEntryChecks = kernelnativecases.entryChecks
+M.kernelEncoded = kernelnativecases.encoded
 M.floatPatterns = floatcases.patterns
 M.floatArithmetic = floatcases.arithmetic
 M.floatComparisons = floatcases.comparisons
