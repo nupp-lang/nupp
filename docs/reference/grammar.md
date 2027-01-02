@@ -8,10 +8,17 @@ The grammar describes the syntax of Nupp source files. Each rule names a
 construct and the characters that form it.
 
 ```abnf
-call            = [type-args] inline call-args
+call            = ["::" type-args] inline call-args
 return-stmt     = %s"return" [spacing (expr-list [gap "," gap "..."] / "...")
                               / paren-expr *(gap "," gap expr)]
 ```
+
+Write `decode::<Point>(bytes)` to supply a type argument at a call.
+Leave it out when inference suffices, as in `decode(bytes)`.
+The `::<` touches the callee, including in `reader:read::<u8>(4)`.
+Declarations and types keep `function decode<T>(...)` and `Box<T>`.
+Both `f(a<b,c>(d))` and `f(a < b, c > (d))` pass two comparisons.
+Write `f(a::<b,c>(d))` to pass a single call.
 
 Notation is ABNF per RFC 5234 with the case-sensitive strings of RFC 7405.
 The rules are written over source characters, so nothing is implied

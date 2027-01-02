@@ -256,8 +256,7 @@ exit-suffix     = separation %s"or" spacing (%s"return" [spacing qualified
                                 / %s"break" / %s"continue")
 
 ; One comparison per expression. Parentheses nest comparisons.
-; The "<" of type arguments touches the callee, so f(a < b, c > (d))
-; passes two comparisons. f(a<b,c>(d)) fits both readings (note 2).
+; Both f(a<b,c>(d)) and f(a < b, c > (d)) pass two comparisons.
 comparison      = bit-or compare-tail
 compare-tail    = [gap relop gap bit-or / spacing %s"is" separation target]
 relop           = "<=" / ">=" / "==" / "~=" / "<" / ">"
@@ -321,7 +320,9 @@ suffix          = gap "." gap name
                 / gap "?." gap (name / "[" gap expr gap "]"
                                 / ":" gap name call / call)
 ; The "(" shares a line with the callee or with the closing ">".
-call            = [type-args] inline call-args
+; Only explicit type arguments on a call need the double colon. A generic
+; declaration or a type application keeps its angle brackets alone.
+call            = ["::" type-args] inline call-args
 call-args       = "(" gap [arguments gap] ")"
 arguments       = argument *(gap "," gap argument)
 ; A bare `...` and a named pack `args...` can only be passed on.
@@ -819,8 +820,7 @@ plain-name-whil = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
 ;    `continue` only inside a loop, `satisfies` only in an interface, and
 ;    an import only at the top of a file.
 ; 2. Two readings. ABNF alternatives have no order, so these choices
-;    are stated here. When both readings of `f(a<b,c>(d))` fit, the
-;    call with attached type arguments wins. Where the next statement
+;    are stated here. Where the next statement
 ;    could also continue the one before it on the same line, it
 ;    continues it: `x = a is (T)` tests, `x = f() or return E(a)`
 ;    wraps, `local type A = B` declares an alias, `x = new T()`
