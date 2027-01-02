@@ -2,6 +2,7 @@
 -- into the revision, including the minus sign on a signed literal.
 import compiler.edit.statementrows
 import compiler.edit.regionrows
+import compiler.edit.removed
 import compiler.edit.declarationrows
 import compiler.edit.nametext
 import compiler.edit.textslice
@@ -360,9 +361,11 @@ local function parseCursor(c: Cursor, previous: Module?): Module
     )
     local bodyStart = c.ordinal
     local kernels: {kernelsource.Kernel} = {}
+    -- The structs a shader function may name, from the structs above it.
+    local shapes: kernelsource.Shapes = {}
     while c.text ~= "" do
         if kernelsource.starts(c) then
-            local kernel = kernelsource.parse(c)
+            local kernel = kernelsource.declaration(c, shapes)
             if known[kernel.name] then
                 reject(text, kernel.first, "duplicate declaration " .. kernel.name)
             end
@@ -464,13 +467,29 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             if noraise then
                 reject(text, first, "expected @noraise on a function")
             end
+            if c.text == "struct" and kernelsource.shaderStruct(c) then
+                -- Its fields are types only a shader holds, so it is
+                -- laid out for the device and not for the CPU.
+                local at = c.at
+                local shader = kernelsource.shape(c, shapes)
+                if known[shader] then
+                    reject(text, at, "duplicate type " .. shader)
+                end
+                known[shader] = true
+                continue
+            end
             local item = typesyntax.layout(c, known, public)
+            kernelsource.adopt(shapes, item.name.text, item.fields, item.types)
             layouts[item.name.text] = item
             ordered[#ordered + 1] = item
             continue
         end
         expect(c, "function")
         local fn = name(c)
+        local gone = removed.method(fn.text)
+        if gone then
+            reject(text, fn.at, gone)
+        end
         if known[fn.text] then
             reject(text, fn.at, "duplicate function " .. fn.text)
         end
@@ -933,7 +952,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local typed = scalarMask ~= nil or scalarResult ~= nil or c.typedScalars == true
         local children = c.syntax.nodes.children
         for i = firstNode + 1, #children do
-            typed = typed or children[i] == 1
+            typed = typed or children[i] == 1 or children[i] == 3
         end
         c.typedScalars = nil
         structured = structured

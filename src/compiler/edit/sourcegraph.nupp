@@ -14,6 +14,7 @@ import compiler.edit.source
 import compiler.edit.sourceoperands
 import compiler.edit.statements
 import compiler.edit.infix
+import compiler.edit.ifvalue
 import compiler.edit.textslice
 import compiler.edit.tokens
 import compiler.edit.widths
@@ -141,6 +142,10 @@ export function lower(
         local no = edge()
 
         return flip and no or yes, flip and yes or no
+    end
+
+    operandContext.choose = function(s: Scope, terms: tokens.Range, id: integer): integer
+        return ifvalue.lower(g, operandContext, s, terms, id, branch, jump)
     end
 
     -- A float comparison returns a boolean word and a new comparison
@@ -610,6 +615,11 @@ export function lower(
             return
         end
         assert((second ~= nil) == (d.pairResult == true))
+        local terms = e and e.op == "" and e.left.infix or nil
+        if terms and terms.syntax.nodes.children[terms.last] == 3 and not second and not d.ensures then
+            ifvalue.tail(g, operandContext, s, terms, branch, finishWith)
+            return
+        end
         local tag = d.optionalResult and ir.PRESENT or 0
         local first: integer
         if e then

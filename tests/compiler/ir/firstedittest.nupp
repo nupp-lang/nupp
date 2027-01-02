@@ -91,11 +91,16 @@ import tests.compiler.ir.floatcases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
+import tests.compiler.ir.guardedgecases
+import tests.compiler.ir.guardorder
+import tests.compiler.ir.ifvalues
+import tests.compiler.ir.ifpredicates
 import tests.compiler.ir.assertionchains
 import tests.compiler.ir.keptlengths
 import tests.compiler.ir.assertreasons
 import tests.compiler.ir.requirescases
 import tests.compiler.ir.ensurescases
+import tests.compiler.ir.resultfacts
 import tests.compiler.ir.moduleedits
 import tests.compiler.ir.iteration
 import tests.compiler.ir.bancases
@@ -1315,6 +1320,7 @@ M.literalBoundsProofs = literalbounds.certificates
 M.literalBoundsCleanup = literalbounds.cleanup
 M.zeroBasedIteration = iteration.adoption
 M.rangeLoops = iteration.ranges
+M.numericLoops = iteration.numeric
 M.removedNames = bancases.programs
 M.removedNamesInSource = bancases.sources
 M.sourceLoopValues = sourceloops.values
@@ -1399,11 +1405,16 @@ M.procedures = procedures.adoption
 M.recordProcedures = recordprocedures.adoption
 M.postorderExpressions = postordercases.adoption
 M.logicalGuards = logicalguards.adoption
+M.guardEdges = guardedgecases.run
+M.guardOrder = guardorder.run
+M.ifValues = ifvalues.run
+M.ifPredicates = ifpredicates.run
 M.assertionChains = assertionchains.adoption
 M.keptLengths = keptlengths.run
 M.assertReasons = assertreasons.run
 M.requiresCases = requirescases.run
 M.ensuresCases = ensurescases.run
+M.resultFacts = resultfacts.run
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
 M.floatPatterns = floatcases.patterns

@@ -1,0 +1,60 @@
+-- The range of a result that a function's `@ensures` lines state against
+-- integer literals. A caller may assume it, because every return of the
+-- function tests or proves each line.
+import compiler.edit.bounds
+import compiler.edit.infix
+import compiler.edit.tokens
+
+const MIN: integer, MAX: integer = math.mininteger, math.maxinteger
+
+local function literal(t: tokens.Token): integer?
+    if t.infix or t.index or t.widenByte or t.literal ~= nil or not t.text:match("^%d+$") then
+        return nil
+    end
+
+    local value = tonumber(t.text)
+
+    return value and math.tointeger(value) or nil
+end
+
+local function plain(t: tokens.Token): boolean
+    return t.text == "result" and not t.infix and not t.index and not t.widenByte
+end
+
+--- Nil when no line bounds `result` by a literal.
+export function of(ensures: {infix.Expression}?): bounds.Range?
+    local lo, hi = MIN, MAX
+    for _, test in ipairs(ensures or {}) do
+        local op = test.op
+        local value = literal(test.right)
+        if not (value and plain(test.left)) then
+            -- `3 <= result` states what `result >= 3` states.
+            value = literal(test.left)
+            if not (value and plain(test.right)) then
+                continue
+            end
+            op = op == "<" and ">" or op == ">" and "<" or op == "<=" and ">=" or op == ">=" and "<=" or op
+        end
+        if op == ">=" then
+            lo = math.max(lo, value)
+        elseif op == ">" and value < MAX then
+            lo = math.max(lo, value + 1)
+        elseif op == "<=" then
+            hi = math.min(hi, value)
+        elseif op == "<" and value > MIN then
+            hi = math.min(hi, value - 1)
+        elseif op == "==" then
+            lo, hi = math.max(lo, value), math.min(hi, value)
+        end
+    end
+    if lo == MIN and hi == MAX then
+        return nil
+    end
+
+    return {lo = lo, hi = hi}
+end
+
+--- The text a caller's key holds for a callee's range.
+export function key(range: bounds.Range?): string
+    return range and tostring(range.lo) .. ".." .. tostring(range.hi) or ""
+end

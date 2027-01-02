@@ -1,5 +1,6 @@
 -- Adopted precedence, lowest first. All supported binary operators associate left.
 import compiler.edit.operatorclass
+import compiler.edit.guardedges
 import compiler.edit.guardpaths
 import compiler.edit.statementrows
 import compiler.edit.nameguards
@@ -56,6 +57,15 @@ end
 -- The scanner gives `//` and `~>>` as two adjacent tokens.
 local function operator(c: tokens.Cursor): (string, integer?)
     local text = c.text
+    if text == "^" then
+        tokens.reject(
+            c.source,
+            c.at,
+            "^ is defined on floats only and is not built yet: use math.i64.pow for an integer power"
+        )
+    elseif text == "?" then
+        tokens.rejectTernary(c)
+    end
     if text == "/" or text == "~" then
         local look = tokens.lookahead(c)
         tokens.skip(look)
@@ -71,6 +81,73 @@ local function operator(c: tokens.Cursor): (string, integer?)
     return text, operatorclass.precedence(text)
 end
 
+-- The three children of an if are the guard, selected value and fallback.
+-- Keep every leaf in the ordinary syntax columns for binding and dependency
+-- tracking. Only a guard needs separate short-circuit destinations.
+local type Descend = function(tokens.Cursor, integer, integer, integer): tokens.Token
+
+local function arm(c: tokens.Cursor, first: integer, depth: integer, read: Descend): nil
+    if c.text == "nil" then
+        append(c, first, c.at, c.text, 0)
+        tokens.skip(c)
+    else
+        read(c, first, 1, depth + 1)
+    end
+end
+
+local function choice(c: tokens.Cursor, first: integer, depth: integer, read: Descend): tokens.Token
+    if depth > MAX_DEPTH then
+        tokens.reject(c.source, c.at, "scalar expression nesting exceeds 32")
+    end
+    local at = c.at
+    tokens.skip(c)
+    local paths = guardedges.new()
+    guardpaths.parse(c, paths, 32, false, function(negate: integer): nil
+        local start = c.at
+        if c.text == "true" or c.text == "false" then
+            local flag = predicates.literal(c)
+            append(c, first, start, flag.text, 0)
+            append(c, first, start, "1", 0)
+            append(c, first, start, "==", 2)
+        elseif c.booleans and c.booleans[c.text] then
+            append(c, first, start, c.text, 0)
+            tokens.skip(c)
+            append(c, first, start, "boolean", 1)
+        else
+            if negate > 0 then
+                tokens.reject(c.source, start, "expected a boolean after not")
+            end
+            local left = read(c, first, 1, depth + 1)
+            if not operatorclass.comparison(c.text) then
+                if not left.text:find(".", 1, true) then
+                    tokens.reject(c.source, start, "expected a comparison or boolean")
+                end
+                append(c, first, start, "boolean", 1)
+                return
+            end
+            local op = tokens.advance(c)
+            read(c, first, 1, depth + 1)
+            append(c, first, op.at, op.text, 2)
+        end
+    end)
+    tokens.expect(c, "then")
+    local guard = append(c, first, at, "@guard", #paths.yes)
+    local guards = c.syntax.guards or {}
+    guards[guard] = paths
+    c.syntax.guards = guards
+    arm(c, first, depth, read)
+    if c.text == "elseif" then
+        choice(c, first, depth + 1, read)
+    elseif tokens.take(c, "else") then
+        arm(c, first, depth, read)
+    else
+        tokens.reject(c.source, c.at, "an if expression needs an else arm: write `else nil`")
+    end
+    append(c, first, at, "if", 3)
+
+    return {text = "@if", at = at}
+end
+
 local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth: integer): tokens.Token
     if depth > MAX_DEPTH then
         tokens.reject(c.source, c.at, "scalar expression nesting exceeds 32")
@@ -79,7 +156,11 @@ local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth
     local op: string = ""
     local precedence: integer? = nil
     local prefix = unary(c)
-    if prefix then
+    if c.text == "if" then
+        value = choice(c, first, depth, descend)
+        tokens.expect(c, "end")
+        op, precedence = operator(c)
+    elseif prefix then
         -- One child: a conversion of the expression in its parentheses, or
         -- a negation, which binds tighter than any binary operator.
         local at = c.at
@@ -272,7 +353,11 @@ end
 export function comparison(c: Cursor): Expression
     local left = parse(c)
     if not operatorclass.comparison(c.text) then
-        reject(c.source, c.at, "expected a signed comparison")
+        reject(
+            c.source,
+            c.at,
+            "expected a comparison: only a boolean or an optional is a condition, so compare an i64, as in x ~= 0"
+        )
     end
     local op = advance(c)
 
@@ -571,6 +656,7 @@ export function statement(
     local value: tokens.Token
     local returned: Expression? = nil
     local boolean = not parameter and takeBooleanGuard(c) or nil
+    tokens.rejectTernary(c)
     local conditional = boolean ~= nil
     if boolean then
         value = boolean
@@ -599,7 +685,11 @@ export function statement(
             item.op, edges.operators[id] = "boolean", boolean.at
         else
             if not operatorclass.comparison(c.text) then
-                tokens.reject(c.source, c.at, "expected a signed comparison")
+                tokens.reject(
+                    c.source,
+                    c.at,
+                    "expected a comparison: only a boolean or an optional is a condition, so compare an i64, as in x ~= 0"
+                )
             end
             local op = tokens.advance(c)
             item.op, edges.operators[id] = op.text, op.at

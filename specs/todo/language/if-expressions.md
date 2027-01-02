@@ -80,35 +80,27 @@ gives it. Where that spec refuses it, the fix is the `if` expression.
 
 ### Kept code
 
-`docs/grammar.abnf` and the parser under `src/nupp/compiler` describe the
-old compiler, which still reads the ternary. About 71 lines outside the old
-compiler use one by text match: 20 in `src`, 34 in `tests` and 15 in
-`bench`. Each converts by rule. `c ? a : b` becomes
-`if c then a else b end`, a ternary nested in the last arm becomes an
-`elseif`, and parentheses that only the ternary needed go:
+The parser under `src/nupp/compiler` still reads the ternary.
+`docs/grammar.abnf` describes the language without it. About 71 lines
+outside the old compiler use one by text match: 20 in `src`, 34 in `tests`
+and 15 in `bench`. Each converts by rule. `c ? a : b` becomes `if c then a
+else b end`, a ternary nested in the last arm becomes an `elseif`, and
+parentheses that only the ternary needed go:
 
 ```nupp
 return self.value == other.value ? 0 : (self.value < other.value ? -1 : 1)
 return if self.value == other.value then 0 elseif self.value < other.value then -1 else 1 end
 ```
 
-The sites convert when kept code moves to the new compiler. The ternary
-leaves `docs/grammar.abnf` in the same change.
+The sites convert when kept code moves to the new compiler.
 
-### Proposed, not decided
+### Line breaks and casts
 
-These two rules are proposals. No task below builds them.
-
-- **A line break ends a statement** unless a `(`, `[` or `{` is open, a
-  header from `if`, `elseif`, `while`, `for` or `switch` to its `then` or
-  `do` is open, the line ends with a binary operator, a comma, `=` or a word
-  that needs an operand, or the next line starts with a binary operator,
-  `=`, `.` or `:`. Under it an `if` expression is open from `if` to its
-  `end`, so it wraps as a bracket does.
-- **A type in a cast or test keeps its marks attached.** After `as` or `is`,
-  a `*`, `?`, `<` or `[` belongs to the type only when it touches the type,
-  and a union or intersection takes parentheses, as in `x as (A | B)`. Then
-  `x as integer * 2` multiplies.
+The [syntax boundaries](syntax-boundaries.md) spec owns the rules on line
+breaks and on types after `as` and `is`. Under them a statement boundary
+inside a `do ... yield ... end` arm holds wherever the `if` expression
+stands, and `v is T ? a : b` has no second reading, because a `?` that
+touches a type marks it optional.
 
 <!-- task-graph -->
 ```mermaid
@@ -128,14 +120,14 @@ graph TD
 ## Tasks
 
 - [ ] `if-expressions` If expressions in the new compiler (**PHASE**)
-  - [ ] `if-expressions-value` Give a value from an `if` (R1, R2, R3)
+  - [x] `if-expressions-value` Give a value from an `if` (R1, R2, R3)
     - Door: one-way: adds an expression form that source outside this repository can hold.
     - `src/compiler/edit` compiles an `if` expression with and without
       `elseif` arms, in in-process tests that run the result.
     - An `if` expression with no `else` is refused with the message that
       says to write `else nil`.
     - A statement `if` compiles as before.
-  - [ ] `if-expressions-ternary` Refuse the ternary (R4)
+  - [x] `if-expressions-ternary` Refuse the ternary (R4)
     - Door: one-way: refuses source that packages outside this repository can hold.
     - `c ? a : b` is refused by `src/compiler/edit` with the message the
       design gives, in an in-process test.

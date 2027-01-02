@@ -123,11 +123,13 @@ export type Parameter = {
 }
 -- One field of a stage's input or output. A builtin is WGSL's name for
 -- it, such as position or vertex_index, and empty for a numbered
--- location. Locations count the other fields in order.
+-- location. Locations count the other fields in order, and a field
+-- that gives its own location moves the count to it.
 export type Field = {
     name: string,
     type: integer,
-    builtin: string
+    builtin: string,
+    location: integer?
 }
 -- The proof that a gather read is inside its span, as the bounds pass
 -- hands it over. It names the LOAD it is for, the span parameter whose
@@ -747,6 +749,10 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
         if typeOf(op.x) ~= F32X2 or typeOf(op.result) ~= F32X4 then
             return "a sample reads an f32x4 at an f32x2"
         end
+    elseif kind == EXTRACT and typeOf(op.x) == F32X4X4 then
+        if typeOf(op.result) ~= F32X4 or op.y < 0 or op.y >= 4 then
+            return "a column read names one of a matrix's four columns"
+        end
     elseif kind == EXTRACT then
         if typeOf(op.result) ~= F32 or op.y < 0 or op.y >= lanes(typeOf(op.x)) then
             return "a lane read names a lane the vector has"
@@ -818,6 +824,23 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
     return nil
 end
 
+-- The location of each field of a stage's inputs or outputs, and -1 for
+-- a built-in.
+export function locations(list: {Field}): {integer}
+    local result: {integer} = {}
+    local following: integer = 0
+    for j, f in ipairs(list) do
+        if f.builtin ~= "" then
+            result[j] = -1
+        else
+            result[j] = f.location or following
+            following = result[j] + 1
+        end
+    end
+
+    return result
+end
+
 -- What is wrong with a vertex or fragment lane's inputs and outputs.
 local function signature(k: Lane): string?
     local position = false
@@ -826,6 +849,15 @@ local function signature(k: Lane): string?
             if not numeric(f.type) and lanes(f.type) == 0 then
                 return "field " .. f.name .. " is not i32, u32, f32 or a vector"
             end
+        end
+    end
+    for _, list in ipairs({k.inputs, k.outputs}) do
+        local taken: {[integer]: boolean} = {}
+        for _, at in ipairs(locations(list)) do
+            if at >= 0 and taken[at] then
+                return "two fields share location " .. tostring(at)
+            end
+            taken[at] = true
         end
     end
     for j, f in ipairs(k.inputs) do
@@ -868,7 +900,7 @@ export function verify(k: Lane): (string?, integer?)
         end
     end
     for _, p in ipairs(k.parameters) do
-        local known = numeric(p.type) or lanes(p.type) > 0 or p.type == BOOL
+        local known = numeric(p.type) or lanes(p.type) > 0 or p.type == BOOL or p.type == F32X4X4 and not p.span
         if k.stage ~= COMPUTE then
             known = not p.span and (known or p.type == F32X4X4 or p.type == TEXTURE or p.type == SAMPLER)
         end
@@ -913,4 +945,30 @@ export function verify(k: Lane): (string?, integer?)
     end
 
     return nil, nil
+end
+
+-- Why a fragment lane cannot follow a vertex lane in one pipeline, or
+-- nil. What the vertex function returns is what the fragment function
+-- takes: the same fields by name and type in the same order, which
+-- gives each the same location.
+export function joined(vertex: Lane, fragment: Lane): string?
+    if vertex.stage ~= VERTEX or fragment.stage ~= FRAGMENT then
+        return "a pipeline is a vertex function and a fragment function"
+    end
+    if #vertex.outputs ~= #fragment.inputs then
+        return "the fragment function takes another number of fields than the vertex function returns"
+    end
+    local from, to = locations(vertex.outputs), locations(fragment.inputs)
+    for j, f in ipairs(vertex.outputs) do
+        local g = fragment.inputs[j]
+        if f.name ~= g.name or f.type ~= g.type or f.builtin ~= g.builtin or from[j] ~= to[j] then
+            return "field "
+                .. f.name
+                .. " of the vertex result does not match field "
+                .. g.name
+                .. " the fragment function takes"
+        end
+    end
+
+    return nil
 end

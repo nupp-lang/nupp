@@ -81,3 +81,62 @@ export function mark(exclusive out: Span<boolean>, seen: Span<boolean>, ages: Sp
     end
 end
 ]]
+
+export const ORBIT = [[
+@gpu
+export function orbit(exclusive out: Span<f32x3>, points: Span<f32x3>, weights: Span<f32>, turn: f32x4x4, pull: f32x3, gain: f32): nil
+    assert(#points == #out)
+    assert(#weights == #out)
+    for i in range(#out) do
+        local p = points[i]
+        local moved = turn * f32x4(p.x, p.y, p.z, 1.0)
+        local q = f32x3(moved.x, moved.y, moved.z) * gain + pull
+        if math.length(q) > 4.0 then
+            q = math.normalize(q) * 4
+        end
+        local w = weights[i]
+        q = math.mix(q, -p, w) / f32x3(2.0)
+        if q == p then
+            q = math.cross(q, pull)
+        end
+        out[i] = math.max(q, 0.0) - f32x3(w, math.dot(p, pull), 0.25)
+    end
+end
+]]
+
+-- A shader module: the structs its functions name, a vertex function
+-- and a fragment function that follows it.
+export const QUAD = [[
+local struct Camera
+    transform: f32x4x4
+end
+
+local struct VertexIn
+    position: f32x3
+    uv: f32x2
+end
+
+local struct VertexOut
+    @position clip: f32x4
+    uv: f32x2
+end
+
+local struct Material
+    tint: f32x4
+end
+
+@vertex
+export function project(input: VertexIn, camera: Camera): VertexOut
+    return VertexOut(clip = camera.transform * f32x4(input.position, 1.0), uv = input.uv)
+end
+
+@fragment
+export function paint(input: VertexOut, material: Material, image: Texture2D, filter: Sampler): f32x4
+    local texel = sample(image, filter, input.uv)
+    local color = texel * material.tint
+    if input.uv.y > 2.0 then
+        color = -color
+    end
+    return math.mix(color, material.tint, input.uv.x)
+end
+]]

@@ -22,6 +22,7 @@ import compiler.edit.widths
 local type Scope = lexicalscope.Scope
 
 export type Context = {
+    choose: (function(Scope, tokens.Range, integer): integer)?,
     body: rows.Body,
     text: string,
     byteSpan: boolean?,
@@ -595,41 +596,56 @@ local function binary(
     return ranged(ctx, origin, s, apply(ctx, kind, x, y, op, at), width, at)
 end
 
+-- Descend by subtree boundaries so an if can place its children in
+-- separate blocks. Evaluate ordinary operands strictly left to right.
+export function subtree(ctx: Context, origin: integer, s: Scope, terms: tokens.Range, id: integer): integer
+    local nodes = terms.syntax.nodes
+    local children = nodes.children[id]
+    if children == 3 then
+        return assert(ctx.choose)(s, terms, id)
+    end
+    local term = tokens.term(terms, id)
+    if children == 0 then
+        return operand(ctx, origin, s, term)
+    elseif children == 1 then
+        local x = subtree(ctx, origin, s, terms, id - 1)
+        if term.text == infix.NEGATE then
+            return negate(ctx, origin, s, x, term.at)
+        end
+        return convert(ctx, origin, s, widths.named(term.text) or widths.I64, x, term.at)
+    end
+    local kind = assert(arithmetic.classify(term.text) or bitwise.classify(term.text))
+    local x = subtree(ctx, origin, s, terms, nodes.first[id - 1] - 1)
+    local y = subtree(ctx, origin, s, terms, id - 1)
+
+    return binary(ctx, origin, s, kind, x, y, term.text, term.at, tokens.term(terms, id - 1))
+end
+
 local function readTyped(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer
     local terms = t.infix
     if not terms then
         return operand(ctx, origin, s, t)
     end
-    -- Emit in source evaluation order. Every checked operation keeps
-    -- its own site, even when an enclosing operation discards its value.
-    local stack: {integer} = {}
-    local depth: integer = 0
-    local previous = t
-    for id = terms.first, terms.last do
-        local term = tokens.term(terms, id)
-        local children = terms.syntax.nodes.children[id]
-        if children == 2 then
-            local kind = assert(arithmetic.classify(term.text) or bitwise.classify(term.text))
-            assert(depth >= 2)
-            depth -= 1
-            stack[depth] = binary(ctx, origin, s, kind, stack[depth], stack[depth + 1], term.text, term.at, previous)
-        elseif children == 1 then
-            assert(depth >= 1)
-            if term.text == infix.NEGATE then
-                stack[depth] = negate(ctx, origin, s, stack[depth], term.at)
-            else
-                local kind = widths.named(term.text) or widths.I64
-                stack[depth] = convert(ctx, origin, s, kind, stack[depth], term.at)
-            end
-        else
-            depth += 1
-            stack[depth] = operand(ctx, origin, s, term)
-        end
-        previous = term
-    end
-    assert(depth == 1)
 
-    return stack[1]
+    return subtree(ctx, origin, s, terms, terms.last)
+end
+
+-- Both arms have already jumped. An integer literal taking the other
+-- arm's f32 type needs its bit pattern in the shared entry constant pool.
+export function join(ctx: Context, s: Scope, at: integer, x: integer, y: integer): (integer, integer, integer)
+    local kind = common(ctx, x, y, at)
+    local result = graphbuilder.value(ctx.body, ctx.text, at, ir.I64)
+    if kind == widths.F32 then
+        local a, b = ctx.untyped[x], ctx.untyped[y]
+        if a ~= nil then
+            x = constant(ctx, at, s, floatbits.encode(a + 0.0), at)
+        end
+        if b ~= nil then
+            y = constant(ctx, at, s, floatbits.encode(b + 0.0), at)
+        end
+    end
+
+    return mark(ctx, result, kind), x, y
 end
 
 -- Every reader but the typed ones below gives an i64, which is what an

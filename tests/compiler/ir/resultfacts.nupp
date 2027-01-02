@@ -1,0 +1,210 @@
+-- A caller may assume the range a callee's `@ensures` lines state for its
+-- result. The range is part of the caller's key, and the independent
+-- checker reads it from the tests in the callee's body.
+import assert
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.resultrange
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.workspace
+import tests.compiler.ir.boundscheck
+
+export const ROOT = "resultfacts"
+const HELP = "resultfactshelp"
+
+const HELPERS = [[
+@ensures(result >= 0)
+@ensures(result < 4)
+export function slot(x: i64): i64
+    if x < 0 then
+        return 0
+    end
+    if x < 4 then
+        return x
+    end
+    return 3
+end
+
+@ensures(result >= x)
+export function loose(x: i64): i64
+    if x < 0 then
+        return 0
+    end
+    return x
+end]]
+
+const CLIENT = "import "
+    .. HELP
+    .. "\n"
+    .. [[
+export function pick(xs: Array<i64>, x: i64): i64
+    local i = resultfactshelp.slot(x)
+    if i < #xs then
+        return xs[i]
+    end
+    return -1
+end
+
+export function guess(xs: Array<i64>, x: i64): i64
+    local i = resultfactshelp.loose(x)
+    if i < #xs then
+        return xs[i]
+    end
+    return -1
+end]]
+
+local type Graphs = {[string]: control.Graph}
+
+const LEAVES: ir.Signatures = {[HELP .. ".slot"] = 1, [HELP .. ".loose"] = 1}
+
+-- The evaluator asks for the result of a scalar call.
+local function slot(name: string, x: integer): integer
+    assert(name == HELP .. ".slot", name)
+    return x < 0 and 0 or x < 4 and x or 3
+end
+
+local function sources(helpers: string): modules.Sources
+    return {[ROOT] = CLIENT, [HELP] = helpers}
+end
+
+local function removedIn(revision: session.Revision, short: string): integer
+    local facts = assert(revision.proofs[ROOT .. "." .. short], short)
+    local count: integer = 0
+    for _ in pairs(facts.removed) do
+        count += 1
+    end
+
+    return count
+end
+
+-- The range is part of a caller's key. A body edit that keeps the contract
+-- reruns no caller's proof, and a changed contract reruns the callers that
+-- read it.
+local function edits(): nil
+    local work = workspace.open(ROOT, "arm64", 1)
+    local original = assert(workspace.refresh(work, sources(HELPERS)))
+    assert(removedIn(original, "pick") == 1, "pick keeps its check")
+    assert(removedIn(original, "guess") == 0, "guess lost its check")
+
+    local sameContract = HELPERS:gsub("if x < 4 then", "if 4 > x then")
+    assert(sameContract ~= HELPERS)
+    local edited = assert(workspace.edit(work, HELP, sameContract))
+    for _, short in ipairs({"pick", "guess"}) do
+        local name = ROOT .. "." .. short
+        assert(edited.proofs[name] == original.proofs[name], short)
+    end
+
+    local wider = HELPERS:gsub("@ensures%(result < 4%)", "@ensures(result < 5)")
+    assert(wider ~= HELPERS)
+    local changed = assert(workspace.edit(work, HELP, wider))
+    assert(changed.proofs[ROOT .. ".pick"] ~= original.proofs[ROOT .. ".pick"])
+    assert(changed.proofs[ROOT .. ".guess"] == original.proofs[ROOT .. ".guess"])
+    assert(removedIn(changed, "pick") == 1)
+
+    local unsigned = HELPERS:gsub("@ensures%(result >= 0%)\n", "")
+    assert(unsigned ~= HELPERS)
+    local dropped = assert(workspace.edit(work, HELP, unsigned))
+    assert(removedIn(dropped, "pick") == 0, "pick proved without a lower bound")
+
+    local restored = assert(workspace.edit(work, HELP, HELPERS))
+    assert(removedIn(restored, "pick") == 1)
+    workspace.close(work)
+end
+
+local function guards(graph: control.Graph, facts: bounds.Facts): (integer, integer)
+    local found: integer, removed: integer = 0, 0
+    for i, op in ipairs(graph.body.operations) do
+        if op.kind == flow.BOUNDS then
+            found += 1
+            if facts.removed[i] then
+                removed += 1
+            end
+        end
+    end
+
+    return found, removed
+end
+
+local function ranges(): nil
+    local parsed = source.parse(HELPERS)
+    local slot = assert(resultrange.of(parsed[1].ensures))
+    assert(slot.lo == 0 and slot.hi == 3)
+    assert(resultrange.of(parsed[2].ensures) == nil)
+    assert(resultrange.key(slot) == "0..3" and resultrange.key(nil) == "")
+
+    local function stated(lines: string): bounds.Range?
+        return resultrange.of(source.parse(lines .. "\nexport function f(x: i64): i64\n    return x\nend")[1].ensures)
+    end
+
+    local both = assert(stated("@ensures(2 <= result and result <= 9)"))
+    assert(both.lo == 2 and both.hi == 9)
+    local exact = assert(stated("@ensures(result == 7)"))
+    assert(exact.lo == 7 and exact.hi == 7)
+    local above = assert(stated("@ensures(result > 5)"))
+    assert(above.lo == 6 and above.hi == math.maxinteger)
+    -- A comparison with another value states no range.
+    assert(stated("@ensures(result >= x)") == nil)
+    assert(stated("@ensures(result ~= 3)") == nil)
+end
+
+local function checked(): nil
+    local graphs: Graphs = {}
+    local results: {[string]: bounds.Range} = {}
+    for _, d in ipairs(modules.resolve(ROOT, sources(HELPERS))) do
+        local graph = sourcegraph.lower(d, LEAVES)
+        control.verify(graph, LEAVES)
+        graphs[d.name] = graph
+        local range = resultrange.of(d.ensures)
+        if range then
+            results[d.name] = range
+        end
+    end
+    local pick = assert(graphs[ROOT .. ".pick"])
+    local facts = bounds.analyze(pick, 8192, nil, results)
+    local found, removed = guards(pick, facts)
+    assert(found == 1 and removed == 1)
+    -- The checker finds the same range in the callee's body, and refuses
+    -- the proof when it is given no callee to read.
+    boundscheck.check(pick, facts, nil, graphs)
+    assert.raises(function()
+        boundscheck.check(pick, facts)
+    end)
+
+    local alone = bounds.analyze(pick, 8192)
+    local _, without = guards(pick, alone)
+    assert(without == 0)
+    boundscheck.check(pick, alone)
+
+    -- A range the callee's body does not test is refused.
+    local guess = assert(graphs[ROOT .. ".guess"])
+    local forged = bounds.analyze(guess, 8192, nil, {[HELP .. ".loose"] = {lo = 0, hi = 3}})
+    local _, claimed = guards(guess, forged)
+    assert(claimed == 1)
+    assert.raises(function()
+        boundscheck.check(guess, forged, nil, graphs)
+    end)
+
+    local reduced = bounds.reduce(pick, facts)
+    for _, g in ipairs({pick, reduced}) do
+        local value, site = evaluator.evaluate(g, 0, 1, slot, {{42, 7}}, graphs)
+        assert(value == 7 and site == 0)
+        value, site = evaluator.evaluate(g, 0, -5, slot, {{42, 7}}, graphs)
+        assert(value == 42 and site == 0)
+        value, site = evaluator.evaluate(g, 0, 9, slot, {{42, 7}}, graphs)
+        assert(value == -1 and site == 0)
+        value, site = evaluator.evaluate(g, 0, 9, slot, {{}}, graphs)
+        assert(value == -1 and site == 0)
+    end
+end
+
+export function run(): nil
+    ranges()
+    edits()
+    checked()
+end

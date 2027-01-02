@@ -1,0 +1,63 @@
+import assert
+import compiler.edit.decisions
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.rows
+
+local function check(body: string): rows.Body
+    local text = "export function f(a: boolean, b: boolean, c: boolean): boolean " .. body .. " end"
+    local declarations = modules.resolve("app", {app = text})
+    local declaration = declarations[1]
+    local result = ir.check(declaration.source, declaration, {})
+    ir.verify(result, {})
+
+    return result
+end
+
+export function run(): nil
+    local choice = check("return if a then b elseif b then c else not c end")
+    local grouped = check("return not (if a then b else c end) and b")
+    local nested = check("return if (if a then b else c end) then not a else c end")
+    local statement = check("if a then return if b then a else c end end return b")
+    for a = 0, 1 do
+        for b = 0, 1 do
+            for c = 0, 1 do
+                local expected: integer
+                if a == 1 then
+                    expected = b
+                elseif b == 1 then
+                    expected = c
+                else
+                    expected = 1 - c
+                end
+                local selected = a == 1 and b or c
+                assert(ir.evaluate({f = choice}, "f", a, b, c) == expected)
+                assert(ir.evaluate({f = grouped}, "f", a, b, c) == (1 - selected) * b)
+                assert(ir.evaluate({f = nested}, "f", a, b, c) == (selected == 1 and 1 - a or c))
+                assert(ir.evaluate({f = statement}, "f", a, b, c) == (a == 1 and (b == 1 and a or c) or b))
+            end
+        end
+    end
+    local text = [[export function match(s: string): boolean
+        return if true and s == "a" then true else not (if s == "b" then true else false end) end
+    end]]
+    local d = modules.resolve("app", {app = text})[1]
+    local match = ir.check(d.source, d, {})
+    ir.verify(match, {})
+    for _, node in ipairs(decisions.reduce(match, true, false, 8192).nodes) do
+        assert(node.order ~= "text" or node.target ~= "")
+    end
+    assert(ir.evaluateText(match, "a") == 1)
+    assert(ir.evaluateText(match, "b") == 0)
+    assert(ir.evaluateText(match, "c") == 1)
+    assert.raises(
+        function()
+            check("return if a then b elseif b then c end")
+        end,
+        "write `else nil`"
+    )
+    local diagnostic = assert.raises(function()
+        check("return (a ? b : c)")
+    end)
+    assert(tostring(diagnostic):find("write `if c then a else b end`", 1, true))
+end

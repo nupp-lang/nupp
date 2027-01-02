@@ -5,6 +5,7 @@ import compiler.edit.bitwise
 import compiler.edit.digitspan
 import compiler.edit.literals
 import compiler.edit.infix
+import compiler.edit.guardedges
 import compiler.edit.guardpaths
 import compiler.edit.regionrows
 import compiler.edit.tokens
@@ -26,7 +27,7 @@ local type Expression = infix.Expression
 export type Region = {
     test: Expression,
     tail: {Expression}?,
-    paths: guardpaths.Paths?,
+    paths: guardedges.Columns?,
     id: integer
 }
 
@@ -136,9 +137,9 @@ local function guardRegion(c: Cursor, id: integer): (Region, tokens.Token?, {Exp
         requireChainTerm(c, test)
         first = test
     end
-    local paths = guardpaths.new()
+    local paths = guardedges.new()
     if started then
-        guardpaths.append(paths)
+        guardedges.append(paths)
     end
     local tail: {Expression} = {}
     guardpaths.parse(c, paths, MAX_GUARD_TERMS, started, function(negate: integer): nil
@@ -333,15 +334,15 @@ local function assertion(c: Cursor, key: tokens.Token, actions: {Action}, builde
         return tests, message
     end
     local prefix: {Expression} = {}
-    local paths = guardpaths.new()
+    local paths = guardedges.new()
     local start: integer = 1
     for _, stop in ipairs(groups) do
         for i = start, stop do
             if i > 1 then
                 prefix[i - 1] = tests[i]
             end
-            paths.yes[i] = i == stop and guardpaths.YES or i + 1
-            paths.no[i] = stop == lastOr and guardpaths.NO or stop + 1
+            paths.yes[i] = i == stop and guardedges.YES or i + 1
+            paths.no[i] = stop == lastOr and guardedges.NO or stop + 1
         end
         start = stop + 1
     end
@@ -610,9 +611,13 @@ end
 local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Region, function({Action}): nil)
     local header = advance(c)
     local index = name(c)
-    local element = take(c, ",") and name(c) or nil
-    expect(c, "in")
-    local input = name(c)
+    local numeric = take(c, "=")
+    local element = not numeric and take(c, ",") and name(c) or nil
+    local input = index
+    if not numeric then
+        expect(c, "in")
+        input = name(c)
+    end
     local at = header.at
     local suffix = tostring(#actions)
     local limit: tokens.Token = {text = "$limit" .. suffix, at = at, internal = true}
@@ -626,7 +631,36 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
         actions[#actions + 1] = {kind = "bind", key = key, scalar = true, fields = {}, args = {expr}}
     end
 
-    if element then
+    -- A step is a literal, so the direction of the loop is known here.
+    local function readStep(): nil
+        local sign = take(c, "-") and "-" or ""
+        local literal = tokens.current(c)
+        if digitspan.decimal(literal.text, 0) < 0 or sign ~= "" and literal.text:sub(1, 1) == "-" then
+            reject(c.source, literal.at, "expected an integer literal as the step")
+        end
+        tokens.skip(c)
+        local value = literals.integer(sign .. literal.text)
+        if value == nil then
+            reject(c.source, literal.at, "integer outside signed 64-bit range")
+        elseif value == 0 then
+            reject(c.source, literal.at, "step cannot be zero")
+        else
+            stride = value
+        end
+    end
+
+    if numeric then
+        -- `for i = first, last` counts through `last`, as in Lua.
+        local first = infix.expression(c)
+        actions[#actions + 1] = {kind = "bind", key = counter, scalar = true, fields = {}, args = {first}}
+        started = true
+        expect(c, ",")
+        local last = infix.expression(c)
+        if take(c, ",") then
+            readStep()
+        end
+        actions[#actions + 1] = {kind = "bind", key = limit, scalar = true, fields = {}, args = {last}}
+    elseif element then
         if element.text == index.text and index.text ~= "_" then
             reject(c.source, element.at, "duplicate iteration variable")
         end
@@ -647,30 +681,21 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
             started = true
             bound = infix.expression(c)
             if take(c, ",") then
-                local sign = take(c, "-") and "-" or ""
-                local literal = tokens.current(c)
-                if digitspan.decimal(literal.text, 0) < 0 or sign ~= "" and literal.text:sub(1, 1) == "-" then
-                    reject(c.source, literal.at, "expected an integer literal as the range step")
-                end
-                tokens.skip(c)
-                local value = literals.integer(sign .. literal.text)
-                if value == nil then
-                    reject(c.source, literal.at, "integer outside signed 64-bit range")
-                elseif value == 0 then
-                    reject(c.source, literal.at, "range step cannot be zero")
-                else
-                    stride = value
-                end
+                readStep()
             end
         end
         expect(c, ")")
         actions[#actions + 1] = {kind = "bind", key = limit, scalar = true, fields = {}, args = {bound}}
     end
+    if c.text == "," then
+        reject(c.source, c.at, "a for loop takes one iterator: there is no state, control or closing value")
+    end
     expect(c, "do")
     if not started then
         bind(counter, {text = "0", at = at})
     end
-    local test: Expression = {left = counter, right = limit, op = stride > 0 and "<" or ">", operatorAt = at}
+    local order = stride > 0 and (numeric and "<=" or "<") or numeric and ">=" or ">"
+    local test: Expression = {left = counter, right = limit, op = order, operatorAt = at}
     local loop: Region = {test = test, id = reserve(builder, #actions + 1)}
     actions[
         #actions + 1
@@ -680,7 +705,7 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
         fields = {},
         args = {},
         region = loop,
-        iterator = builtin or input,
+        iterator = not numeric and (builtin or input) or nil,
         arrayIteration = element ~= nil,
         iterated = builtin and input or nil
     }
@@ -723,11 +748,12 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
     local amount: tokens.Token = {text = tostring(down and -stride or stride), at = at}
     local sum: Expression = {left = counter, right = amount, op = down and "-" or "+", operatorAt = at}
 
-    -- Only a unit step is proven by the loop test. A wider one leaves
-    -- through the extent when the next value would pass the integer edge.
+    -- Only a unit step of a half-open range is proven by the loop test.
+    -- Any other loop leaves through the extent when the next value
+    -- would pass the integer edge.
     local function step(out: {Action}): nil
         readOnly(out)
-        if stride ~= 1 and stride ~= -1 then
+        if numeric or stride ~= 1 and stride ~= -1 then
             local edge = stride > 0 and math.maxinteger - stride or math.mininteger - stride
             local last: tokens.Token = {text = tostring(edge), at = at}
             local first = #out + 1
@@ -739,8 +765,15 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
             regionrows.close(rows, id, first + 3)
             local key: tokens.Token = {text = "if", at = at}
             local extent: Expression = {left = limit, right = limit, op = ""}
+            local target = counter
+            if numeric then
+                -- The last value is included, so leave by moving the limit past it.
+                local one: tokens.Token = {text = "1", at = at}
+                extent = {left = counter, right = one, op = stride > 0 and "-" or "+", operatorAt = at}
+                target = limit
+            end
             out[first] = {kind = "if", key = key, fields = {}, args = {}, region = region}
-            out[first + 1] = {kind = "write", key = counter, fields = {}, args = {extent}}
+            out[first + 1] = {kind = "write", key = target, fields = {}, args = {extent}}
         end
         out[#out + 1] = {kind = "write", key = counter, fields = {}, args = {sum}}
     end

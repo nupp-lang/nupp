@@ -8,7 +8,7 @@ import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.infix
-import compiler.edit.guardpaths
+import compiler.edit.guardedges
 import compiler.edit.statements
 import compiler.edit.rows
 import compiler.edit.source
@@ -112,7 +112,7 @@ export function guard(
     at: integer,
     s: lexicalscope.Scope,
     region: statements.Region,
-    action: statements.Action,
+    action: statements.Action?,
     branch: function(lexicalscope.Scope, infix.Expression, statements.Action?): (integer, integer)
 ): (integer, integer)
     local b = g.body
@@ -124,19 +124,24 @@ export function guard(
     local tail = assert(region.tail)
     local success: integer, failure: integer = -1, -1
 
+    -- A comparison operand can itself open blocks. Patch an incoming
+    -- test edge when its destination starts, never by counting tests.
+    local pending: {[integer]: integer} = {}
+
     local function route(i: integer, edge: integer, destination: integer): nil
-        if destination == guardpaths.YES then
+        if destination == guardedges.YES then
             b.edges[edge], success = success, edge
-        elseif destination == guardpaths.NO then
+        elseif destination == guardedges.NO then
             b.edges[edge], failure = failure, edge
         else
             assert(destination > i and destination <= #tail + 1)
-            b.edges[edge] = #b.blocks - 1 + destination - i
+            b.edges[edge], pending[destination] = pending[destination] or -1, edge
         end
     end
 
     for i = 1, #tail + 1 do
         if i > 1 then
+            target(b, pending[i] or -1)
             open(g, text, at, {})
             yes, no = branch(s, tail[i - 1], nil)
         end

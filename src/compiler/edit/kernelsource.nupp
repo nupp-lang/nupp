@@ -67,11 +67,45 @@ local type State = {
     lengths: {[integer]: integer},
     -- Names that cannot be assigned: scalar parameters and loop indexes.
     fixed: {[string]: integer},
+    -- A shader function's struct parameters: the value of each field.
+    records: {[string]: {[string]: integer}},
+    -- Its textures and samplers, by parameter position.
+    opaque: {[string]: integer},
+    -- The structs it may name, and the one it returns, if it returns one.
+    shapes: {[string]: {lane.Field}},
+    result: string,
+    -- Its struct locals: the struct each is. A field of one is a local
+    -- of its own, named `local.field`.
+    locals: {[string]: string},
     depth: integer
 }
 
-const TYPES: {[string]: integer} = {i32 = lane.I32, u32 = lane.U32, f32 = lane.F32, boolean = lane.BOOL}
-const NAMES: {[integer]: string} = {[lane.I32] = "i32", [lane.U32] = "u32", [lane.F32] = "f32", [lane.BOOL] = "boolean"}
+const TYPES: {
+    [string]: integer
+} = {
+    i32 = lane.I32,
+    u32 = lane.U32,
+    f32 = lane.F32,
+    boolean = lane.BOOL,
+    f32x2 = lane.F32X2,
+    f32x3 = lane.F32X3,
+    f32x4 = lane.F32X4,
+    f32x4x4 = lane.F32X4X4
+}
+const NAMES: {
+    [integer]: string
+} = {
+    [lane.I32] = "i32",
+    [lane.U32] = "u32",
+    [lane.F32] = "f32",
+    [lane.BOOL] = "boolean",
+    [lane.F32X2] = "f32x2",
+    [lane.F32X3] = "f32x3",
+    [lane.F32X4] = "f32x4",
+    [lane.F32X4X4] = "f32x4x4"
+}
+-- A vector's lanes by name.
+const LANES: {[string]: integer} = {x = 0, y = 1, z = 2, w = 3}
 const REFUSED: {
     [string]: boolean
 } = {
@@ -138,7 +172,7 @@ export function starts(c: Cursor): boolean
     local look = tokens.lookahead(c)
     tokens.skip(look)
 
-    return look.text == "gpu"
+    return look.text == "gpu" or look.text == "vertex" or look.text == "fragment"
 end
 
 local function typeName(t: integer): string
@@ -237,7 +271,7 @@ local function typed(st: State, term: Term, t: integer): integer
         return constant(st, t, n, term.at)
     end
     local whole = math.tointeger(n)
-    if t == lane.BOOL or term.fraction or whole == nil then
+    if not lane.integral(t) or term.fraction or whole == nil then
         reject(c.source, term.at, "a number is not " .. typeName(t))
     end
     local low = t == lane.I32 and -2147483648 or 0
@@ -287,18 +321,45 @@ local function plain(v: integer, at: integer): Term
     return {v = v, fraction = false, at = at}
 end
 
-local function readType(st: State): integer
-    local c = st.c
+-- As `typed`, and an f32 where a vector is expected fills every lane.
+local function spread(st: State, term: Term, t: integer): integer
+    if lane.lanes(t) > 0 and (term.literal ~= nil or typeOf(st, term.v) == lane.F32) then
+        return emit(st, lane.SPLAT, t, typed(st, term, lane.F32), 0, term.at)
+    end
+
+    return typed(st, term, t)
+end
+
+-- The vector or matrix type among some terms, or f32.
+local function widest(st: State, list: {Term}): integer
+    for _, term in ipairs(list) do
+        if term.literal == nil and typeOf(st, term.v) ~= lane.F32 and lane.float(typeOf(st, term.v)) then
+            return typeOf(st, term.v)
+        end
+    end
+
+    return lane.F32
+end
+
+local function typeAt(c: Cursor): integer
     local t = TYPES[c.text]
     if t == nil then
         if REFUSED[c.text] then
-            reject(c.source, c.at, c.text .. " is refused in a kernel: it takes i32, u32, f32 and boolean")
+            reject(
+                c.source,
+                c.at,
+                c.text .. " is refused in a kernel: it takes i32, u32, f32, boolean and the f32 vectors"
+            )
         end
-        reject(c.source, c.at, "expected i32, u32, f32 or boolean")
+        reject(c.source, c.at, "expected i32, u32, f32, boolean or an f32 vector")
     end
     tokens.skip(c)
 
     return t
+end
+
+local function readType(st: State): integer
+    return typeAt(st.c)
 end
 
 -- The scanner gives `//` as two tokens and `~>>` as two. They are one
@@ -368,8 +429,52 @@ local function arguments(st: State, s: Scope, count: integer, what: string): {Te
     return list
 end
 
+-- `f32x3(x, y, z)`, one f32 to fill every lane, or a matrix from its
+-- four columns.
+local function construct(st: State, s: Scope, t: integer, at: integer): Term
+    local what = typeName(t) .. "(...)"
+    local list = arguments(st, s, -1, what)
+    local count = t == lane.F32X4X4 and 4 or lane.lanes(t)
+    if #list == 1 and t ~= lane.F32X4X4 then
+        if list[1].literal == nil and typeOf(st, list[1].v) == t then
+            return plain(list[1].v, at)
+        end
+        return plain(emit(st, lane.SPLAT, t, typed(st, list[1], lane.F32), 0, at), at)
+    end
+    local parts: {integer} = {}
+    for _, term in ipairs(list) do
+        local from = term.literal == nil and typeOf(st, term.v) or lane.F32
+        if t == lane.F32X4X4 then
+            parts[#parts + 1] = typed(st, term, lane.F32X4)
+        elseif lane.lanes(from) > 0 then
+            -- A vector among the values gives each of its lanes.
+            for index = 0, lane.lanes(from) - 1 do
+                parts[#parts + 1] = emit(st, lane.EXTRACT, lane.F32, term.v, index, term.at)
+            end
+        else
+            parts[#parts + 1] = typed(st, term, lane.F32)
+        end
+    end
+    if #parts ~= count then
+        reject(
+            st.c.source,
+            at,
+            what .. " takes " .. (
+                t == lane.F32X4X4 and "four f32x4 columns" or tostring(count) .. " f32 values, or one for every lane"
+            )
+        )
+    end
+    local v = emit(st, lane.VECTOR, t, 0, 0, at)
+    st.k.operands[#st.k.operations] = parts
+
+    return plain(v, at)
+end
+
 -- The checked conversion. Only the ones that cannot trap are in a kernel.
 local function conversion(st: State, s: Scope, t: integer, at: integer): Term
+    if t ~= lane.F32 and lane.float(t) then
+        return construct(st, s, t, at)
+    end
     local term = arguments(st, s, 1, typeName(t) .. "(...)")[1]
     if term.literal ~= nil then
         return plain(typed(st, term, t), at)
@@ -405,10 +510,12 @@ local function mathCall(st: State, s: Scope, at: integer): Term
     if t == nil or t == lane.BOOL or c.text ~= "." then
         local list = arguments(st, s, -1, "math." .. first.text)
         local values: {integer} = {}
+        local over = widest(st, list)
         for i, term in ipairs(list) do
-            values[i] = typed(st, term, lane.F32)
+            values[i] = spread(st, term, over)
         end
-        local v = emit(st, lane.CALL, lane.F32, 0, 0, at)
+        local whole = first.text == "dot" or first.text == "length"
+        local v = emit(st, lane.CALL, whole and lane.F32 or over, 0, 0, at)
         st.k.names[#st.k.operations], st.k.operands[#st.k.operations] = first.text, values
         return plain(v, at)
     end
@@ -449,7 +556,31 @@ local function inside(st: State, s: Scope, index: integer, position: integer): b
     return s.inside[tostring(index) .. ":" .. tostring(class(st, position))] == true
 end
 
-local function primary(st: State, s: Scope): Term
+local primary: function(State, Scope): Term
+
+-- `sample(texture, sampler, uv)`: the texture's color at a point.
+local function sampled(st: State, s: Scope, at: integer): Term
+    local c = st.c
+    expect(c, "(")
+    local places: {integer} = {}
+    for i, want in ipairs({lane.TEXTURE, lane.SAMPLER}) do
+        local name = tokens.name(c)
+        local position = st.opaque[name.text]
+        if position == nil or st.k.parameters[position].type ~= want then
+            reject(c.source, name.at, "sample takes a Texture2D parameter, a Sampler parameter and an f32x2")
+        end
+        places[i] = position
+        expect(c, ",")
+    end
+    local uv = typed(st, expression(st, s, 1), lane.F32X2)
+    expect(c, ")")
+    local v = emit(st, lane.SAMPLE, lane.F32X4, uv, places[2], at)
+    st.k.numbers[#st.k.operations] = places[1]
+
+    return plain(v, at)
+end
+
+local function atom(st: State, s: Scope): Term
     local c = st.c
     local at = c.at
     if take(c, "(") then
@@ -461,10 +592,11 @@ local function primary(st: State, s: Scope): Term
             return number(st, true)
         end
         local x = known(st, primary(st, s))
-        if typeOf(st, x) ~= lane.F32 then
+        local t = typeOf(st, x)
+        if t ~= lane.F32 and lane.lanes(t) == 0 then
             reject(c.source, at, "a shader cannot trap: unary - is for f32 here; write math.i32.wrapsub(0, x)")
         end
-        return plain(emit(st, lane.NEG, lane.F32, x, 0, at), at)
+        return plain(emit(st, lane.NEG, t, x, 0, at), at)
     elseif take(c, "not") then
         local x = typed(st, primary(st, s), lane.BOOL)
         return plain(emit(st, lane.NOT, lane.BOOL, x, 0, at), at)
@@ -498,6 +630,26 @@ local function primary(st: State, s: Scope): Term
     end
     local name = tokens.name(c)
     local t = TYPES[name.text]
+    local fields = st.records[name.text]
+    if fields ~= nil then
+        expect(c, ".")
+        local field = tokens.name(c)
+        local v = fields[field.text]
+        if v == nil then
+            reject(c.source, field.at, name.text .. " has no field " .. field.text)
+        end
+        return plain(v, at)
+    elseif st.locals[name.text] ~= nil then
+        expect(c, ".")
+        local field = tokens.name(c)
+        local v = s.values[name.text .. "." .. field.text]
+        if v == nil then
+            reject(c.source, field.at, name.text .. " has no field " .. field.text .. " here")
+        end
+        return plain(v, at)
+    elseif name.text == "sample" and c.text == "(" and st.k.stage ~= lane.COMPUTE then
+        return sampled(st, s, at)
+    end
     if c.text == "(" then
         if t == nil then
             reject(c.source, at, "a kernel calls only conversions and math functions")
@@ -551,6 +703,81 @@ local function primary(st: State, s: Scope): Term
 end
 
 -- `a and b` runs b only when a holds, so a test in a guards a read in b.
+-- A value, then any lane reads of it: `v.x`.
+local function member(st: State, s: Scope): Term
+    local c = st.c
+    local term = atom(st, s)
+    while term.literal == nil do
+        local from = typeOf(st, term.v)
+        if c.text == "[" and from == lane.F32X4X4 then
+            -- A matrix is its four columns.
+            local at = c.at
+            tokens.skip(c)
+            local column = math.tointeger(expression(st, s, 1).literal or -1)
+            if column == nil or column < 0 or column > 3 then
+                reject(c.source, at, "a matrix column is read by a number from 0 to 3")
+            end
+            expect(c, "]")
+            term = plain(emit(st, lane.EXTRACT, lane.F32X4, term.v, column, at), term.at)
+            continue
+        end
+        if c.text ~= "." or lane.lanes(from) == 0 then
+            break
+        end
+        local at = c.at
+        tokens.skip(c)
+        local name = tokens.name(c)
+        local t = typeOf(st, term.v)
+        -- One lane is an f32. Two to four, in any order, are a vector.
+        local picked: {integer} = {}
+        for offset = 1, #name.text do
+            local index = LANES[name.text:sub(offset, offset)]
+            if index == nil or index >= lane.lanes(t) or offset > 4 then
+                local last = ({"", "y", "z", "w"})[lane.lanes(t)]
+                reject(c.source, name.at, typeName(t) .. " has lanes x to " .. last .. ", up to four at a time")
+            end
+            picked[offset] = emit(st, lane.EXTRACT, lane.F32, term.v, index, at)
+        end
+        if #picked == 1 then
+            term = plain(picked[1], term.at)
+        else
+            local v = emit(st, lane.VECTOR, ({0, lane.F32X2, lane.F32X3, lane.F32X4})[#picked], 0, 0, at)
+            st.k.operands[#st.k.operations] = picked
+            term = plain(v, term.at)
+        end
+    end
+
+    return term
+end
+
+primary = member
+
+-- Arithmetic where a side is a vector or a matrix. An f32 on the other
+-- side of a vector fills every lane.
+local function wide(st: State, left: Term, right: Term, op: string, at: integer): Term
+    local c = st.c
+    local a = left.literal == nil and typeOf(st, left.v) or lane.F32
+    local b = right.literal == nil and typeOf(st, right.v) or lane.F32
+    if a == lane.F32X4X4 or b == lane.F32X4X4 then
+        if op ~= "*" or a ~= lane.F32X4X4 or b ~= lane.F32X4X4 and b ~= lane.F32X4 then
+            reject(c.source, at, "a matrix has only *, with an f32x4 or another matrix on its right")
+        end
+        return plain(emit(st, lane.MUL, b, left.v, right.v, at), left.at)
+    end
+    local t = lane.lanes(a) > 0 and a or b
+    if op ~= "+" and op ~= "-" and op ~= "*" and op ~= "/" then
+        reject(c.source, at, "a vector has only + - * and /")
+    end
+    for _, side in ipairs({a, b}) do
+        if side ~= t and side ~= lane.F32 then
+            reject(c.source, at, "cannot mix " .. typeName(a) .. " and " .. typeName(b))
+        end
+    end
+    local x = spread(st, left, t)
+
+    return plain(emit(st, assert(KINDS[op]), t, x, spread(st, right, t), at), left.at)
+end
+
 -- The lane has no boolean operator: the result is a block parameter.
 local function shortCircuit(st: State, s: Scope, left: Term, op: string, level: integer, at: integer): Term
     local k = st.k
@@ -600,6 +827,11 @@ local function compare(st: State, left: Term, right: Term, op: string, at: integ
     if t == lane.BOOL and name ~= "eq" and name ~= "ne" then
         reject(st.c.source, at, "booleans have no order")
     end
+    if t == lane.F32X4X4 then
+        reject(st.c.source, at, "a matrix is not compared")
+    elseif lane.lanes(t) > 0 and name ~= "eq" and name ~= "ne" then
+        reject(st.c.source, at, "vectors have no order: compare a lane")
+    end
     local v = emit(st, lane.COMPARE, lane.BOOL, x, y, at)
     st.k.names[#st.k.operations] = name
     local facts: {string}? = nil
@@ -622,6 +854,9 @@ local function arithmetic(st: State, left: Term, right: Term, op: string, at: in
             reject(c.source, at, op .. " shifts an i32 or a u32")
         end
         return plain(emit(st, kind, t, x, typed(st, right, lane.U32), at), left.at)
+    end
+    if widest(st, {left, right}) ~= lane.F32 then
+        return wide(st, left, right, op, at)
     end
     local divisor = right.literal
     local x, y, t = pair(st, left, right, at)
@@ -681,7 +916,76 @@ end
 expression = climb
 
 local function declared(st: State, s: Scope, name: string): boolean
-    return s.values[name] ~= nil or st.fixed[name] ~= nil or st.spans[name] ~= nil
+    return s.values[name] ~= nil
+        or st.fixed[name] ~= nil
+        or st.spans[name] ~= nil
+        or st.locals[name] ~= nil
+        or st.records[name] ~= nil
+        or st.opaque[name] ~= nil
+end
+
+-- `(field = value, ...)` after a struct's name: a value for each field.
+local function built(st: State, s: Scope, shape: string, at: integer): {[string]: integer}
+    local c = st.c
+    local fields = assert(st.shapes[shape])
+    expect(c, "(")
+    local given: {[string]: integer} = {}
+    if not take(c, ")") then
+        repeat
+            local field = tokens.name(c)
+            local t: integer? = nil
+            for _, f in ipairs(fields) do
+                if f.name == field.text then
+                    t = f.type
+                end
+            end
+            if t == nil or given[field.text] ~= nil then
+                reject(c.source, field.at, shape .. " has one field for each of its names, and not " .. field.text)
+            end
+            expect(c, "=")
+            given[field.text] = typed(st, expression(st, s, 1), t)
+        until not take(c, ",")
+        expect(c, ")")
+    end
+    for _, f in ipairs(fields) do
+        if given[f.name] == nil then
+            reject(c.source, at, "the result has no value for " .. f.name)
+        end
+    end
+
+    return given
+end
+
+-- `name = value`, or `name.x = value` for one lane of a vector, which
+-- makes the vector again with that lane changed.
+local function assign(st: State, s: Scope, key: string): nil
+    local c = st.c
+    local old = assert(s.values[key])
+    local t = typeOf(st, old)
+    if c.text == "." and lane.lanes(t) > 0 then
+        local at = c.at
+        tokens.skip(c)
+        local name = tokens.name(c)
+        local index = LANES[name.text]
+        if index == nil or index >= lane.lanes(t) then
+            reject(c.source, name.at, "one lane of " .. typeName(t) .. " is written at a time")
+        end
+        expect(c, "=")
+        local part = typed(st, expression(st, s, 1), lane.F32)
+        local parts: {integer} = {}
+        for j = 0, lane.lanes(t) - 1 do
+            parts[j + 1] = j == index and part or emit(st, lane.EXTRACT, lane.F32, old, j, at)
+        end
+        s.values[key] = emit(st, lane.VECTOR, t, 0, 0, at)
+        st.k.operands[#st.k.operations] = parts
+
+        return
+    end
+    if c.text == "+=" or c.text == "-=" then
+        reject(c.source, c.at, "a shader cannot trap: assign a wrapping or f32 result with =")
+    end
+    expect(c, "=")
+    s.values[key] = typed(st, expression(st, s, 1), t)
 end
 
 local block: function(State, Scope, integer): string
@@ -782,6 +1086,24 @@ local function counted(st: State, s: Scope, output: integer): nil
     table.remove(s.order)
 end
 
+local returned: function(State, Scope): {integer}
+
+-- An arm that stopped at `return`: the values it returns, and the word
+-- that closes the arm. Nothing follows a return in its block.
+local function leaves(st: State, s: Scope): string
+    local c = st.c
+    local at = c.at
+    tokens.skip(c)
+    local values = returned(st, s)
+    leave(st, lane.RETURN, 0, at)
+    st.k.operands[#st.k.operations] = values
+    if c.text ~= "end" and c.text ~= "else" and c.text ~= "elseif" then
+        reject(c.source, c.at, "nothing follows a return in its block")
+    end
+
+    return c.text
+end
+
 local function conditional(st: State, s: Scope, output: integer): nil
     local c, k = st.c, st.k
     local at = c.at
@@ -797,7 +1119,11 @@ local function conditional(st: State, s: Scope, output: integer): nil
     end
     connect(st, branch + 1, open(st, {}), {})
     local stop = block(st, yes, output)
-    local toJoin = leave(st, lane.JUMP, 0, at)
+    local yesOn, noOn = true, true
+    if stop == "return" then
+        yesOn, stop = false, leaves(st, yes)
+    end
+    local toJoin = yesOn and leave(st, lane.JUMP, 0, at) or 0
     local no = s
     local fromElse: integer = branch + 2
     local alternate: integer? = nil
@@ -810,27 +1136,41 @@ local function conditional(st: State, s: Scope, output: integer): nil
             conditional(st, no, output)
         else
             tokens.skip(c)
-            if block(st, no, output) ~= "end" then
+            local closing = block(st, no, output)
+            if closing == "return" then
+                noOn, closing = false, leaves(st, no)
+            end
+            if closing ~= "end" then
                 reject(c.source, c.at, "expected end")
             end
             tokens.skip(c)
         end
-        fromElse = leave(st, lane.JUMP, 0, at) + 1
+        fromElse = noOn and leave(st, lane.JUMP, 0, at) + 1 or 0
     else
         tokens.skip(c)
+    end
+    if not yesOn and not noOn then
+        reject(c.source, at, "every arm of this if returns: write the last return after the if")
     end
     local params: {integer}, left: {integer}, right: {integer} = {}, {}, {}
     for _, name in ipairs(s.order) do
         local a, b = assert(yes.values[name]), assert(no.values[name])
-        if a ~= b then
+        if not yesOn or not noOn then
+            -- One arm returned: the other's values go on as they are.
+            s.values[name] = yesOn and a or b
+        elseif a ~= b then
             local joined = value(st, typeOf(st, a))
             params[#params + 1], left[#left + 1], right[#right + 1] = joined, a, b
             s.values[name] = joined
         end
     end
     local join = open(st, params)
-    connect(st, toJoin + 1, join, left)
-    connect(st, fromElse, join, right)
+    if yesOn then
+        connect(st, toJoin + 1, join, left)
+    end
+    if noOn then
+        connect(st, fromElse, join, right)
+    end
     k.regions[#k.regions + 1] = {kind = lane.IF, header = header, alternate = alternate or join + 1, finish = join + 1}
 end
 
@@ -870,13 +1210,41 @@ block = function(st: State, s: Scope, output: integer): string
                 reject(c.source, name.at, "duplicate local " .. name.text)
             end
             local t: integer? = nil
+            local shape: string? = nil
             if take(c, ":") then
-                t = readType(st)
+                if st.shapes[c.text] ~= nil then
+                    shape = c.text
+                    tokens.skip(c)
+                else
+                    t = readType(st)
+                end
             end
             expect(c, "=")
-            local term = expression(st, s, 1)
-            local v = t and typed(st, term, t) or known(st, term)
-            s.order[#s.order + 1], s.values[name.text] = name.text, v
+            if st.shapes[c.text] ~= nil then
+                -- A struct local is a local for each field.
+                local made = tokens.name(c)
+                if shape ~= nil and shape ~= made.text then
+                    reject(c.source, made.at, "expected " .. shape .. "(field = value, ...)")
+                end
+                local given = built(st, s, made.text, made.at)
+                for _, f in ipairs(assert(st.shapes[made.text])) do
+                    local key = name.text .. "." .. f.name
+                    s.order[#s.order + 1], s.values[key] = key, assert(given[f.name])
+                end
+                st.locals[name.text] = made.text
+            else
+                if shape ~= nil then
+                    reject(c.source, c.at, "expected " .. shape .. "(field = value, ...)")
+                end
+                local term = expression(st, s, 1)
+                local v = t and typed(st, term, t) or known(st, term)
+                s.order[#s.order + 1], s.values[name.text] = name.text, v
+            end
+        elseif word == "return" and st.k.stage ~= lane.COMPUTE then
+            if st.depth > 0 then
+                reject(c.source, at, "a shader function does not return from inside a loop")
+            end
+            return word
         elseif word == "return" or word == "break" or word == "continue" or word == "goto" then
             reject(c.source, at, word .. " is not in a kernel: every invocation runs to its end")
         else
@@ -895,13 +1263,16 @@ block = function(st: State, s: Scope, output: integer): string
                 local item = typed(st, expression(st, s, 1), p.type)
                 emit(st, lane.STORE, 0, 0, item, bracket)
                 st.k.numbers[#st.k.operations] = position
-            elseif s.values[name.text] ~= nil then
-                if c.text == "+=" or c.text == "-=" then
-                    reject(c.source, c.at, "a shader cannot trap: assign a wrapping or f32 result with =")
+            elseif st.locals[name.text] ~= nil then
+                expect(c, ".")
+                local field = tokens.name(c)
+                local key = name.text .. "." .. field.text
+                if s.values[key] == nil then
+                    reject(c.source, field.at, name.text .. " has no field " .. field.text .. " here")
                 end
-                expect(c, "=")
-                local old = assert(s.values[name.text])
-                s.values[name.text] = typed(st, expression(st, s, 1), typeOf(st, old))
+                assign(st, s, key)
+            elseif s.values[name.text] ~= nil then
+                assign(st, s, name.text)
             elseif st.fixed[name.text] ~= nil then
                 reject(c.source, at, "cannot assign " .. name.text .. ": a parameter and a loop index do not change")
             elseif c.text == "(" then
@@ -925,19 +1296,9 @@ local function lengthOf(st: State): (integer, integer)
     return position, name.at
 end
 
--- The cursor is at the `@` of `@gpu`. Ends after the function's `end`.
-export function parse(c: Cursor): Kernel
-    local first = c.at
-    expect(c, "@")
-    expect(c, "gpu")
-    local public = take(c, "export")
-    if not public then
-        expect(c, "local")
-    end
-    expect(c, "function")
-    local fn = tokens.name(c)
-    local k: lane.Lane = {
-        name = fn.text,
+local function blank(name: string): lane.Lane
+    return {
+        name = name,
         stage = lane.COMPUTE,
         inputs = {},
         outputs = {},
@@ -958,7 +1319,39 @@ export function parse(c: Cursor): Kernel
         params = {},
         regions = {}
     }
-    local st: State = {c = c, k = k, positions = {}, spans = {}, classes = {}, lengths = {}, fixed = {}, depth = 0}
+end
+
+local function state(c: Cursor, k: lane.Lane): State
+    return {
+        c = c,
+        k = k,
+        positions = {},
+        spans = {},
+        classes = {},
+        lengths = {},
+        fixed = {},
+        records = {},
+        opaque = {},
+        shapes = {},
+        result = "",
+        locals = {},
+        depth = 0
+    }
+end
+
+-- The cursor is at the `@` of `@gpu`. Ends after the function's `end`.
+export function parse(c: Cursor): Kernel
+    local first = c.at
+    expect(c, "@")
+    expect(c, "gpu")
+    local public = take(c, "export")
+    if not public then
+        expect(c, "local")
+    end
+    expect(c, "function")
+    local fn = tokens.name(c)
+    local k = blank(fn.text)
+    local st = state(c, k)
     expect(c, "(")
     local output: integer? = nil
     local seen: {[string]: boolean} = {}
@@ -1052,13 +1445,246 @@ export function parse(c: Cursor): Kernel
     return {name = fn.text, public = public, first = first, lane = k, positions = st.positions}
 end
 
--- Every kernel of a source text that holds nothing else.
+-- The fields of each struct a shader module declares.
+export type Shapes = {[string]: {lane.Field}}
+
+-- `struct Name` and its fields, each `name: type`. `@position` before a
+-- field makes it the clip position a vertex function writes and the
+-- pixel position a fragment function reads, and `@builtin(name)` names
+-- any other built-in. The other fields take locations in order.
+export function shape(c: Cursor, shapes: Shapes): string
+    expect(c, "struct")
+    local name = tokens.name(c)
+    if shapes[name.text] ~= nil or TYPES[name.text] ~= nil then
+        reject(c.source, name.at, "duplicate struct " .. name.text)
+    end
+    local fields: {lane.Field} = {}
+    while not take(c, "end") do
+        local builtin = ""
+        local location: integer? = nil
+        if take(c, "@") then
+            local mark = tokens.name(c)
+            if mark.text == "position" then
+                builtin = "position"
+            elseif mark.text == "builtin" then
+                expect(c, "(")
+                builtin = tokens.name(c).text
+                expect(c, ")")
+            elseif mark.text == "location" then
+                expect(c, "(")
+                location = literals.integer(c.text)
+                if location == nil or location < 0 then
+                    reject(c.source, c.at, "a location is a whole number from 0")
+                end
+                tokens.skip(c)
+                expect(c, ")")
+            else
+                reject(c.source, mark.at, "a field is marked @position, @builtin(name) or @location(n)")
+            end
+        end
+        local field = tokens.name(c)
+        expect(c, ":")
+        fields[#fields + 1] = {name = field.text, type = typeAt(c), builtin = builtin, location = location}
+    end
+    shapes[name.text] = fields
+
+    return name.text
+end
+
+-- Whether the struct at the cursor is one only a shader can hold: a
+-- field is marked, or is a vector or a matrix.
+export function shaderStruct(c: Cursor): boolean
+    local look = tokens.lookahead(c)
+    tokens.skip(look)
+    while look.text ~= "end" and look.text ~= "" do
+        local t = TYPES[look.text]
+        if look.text == "@" or t ~= nil and t ~= lane.F32 and lane.float(t) then
+            return true
+        end
+        tokens.skip(look)
+    end
+
+    return false
+end
+
+-- A struct the compiler read itself is a shader function's struct too
+-- when every field has a type a shader holds.
+export function adopt(shapes: Shapes, name: string, fields: {string}, types: {string}): nil
+    local list: {lane.Field} = {}
+    for j, field in ipairs(fields) do
+        local t = TYPES[types[j]]
+        if t == nil then
+            return
+        end
+        list[j] = {name = field, type = t, builtin = ""}
+    end
+    shapes[name] = list
+end
+
+-- One parameter after the stage input: a uniform struct, whose fields
+-- each become a parameter of the lane, a texture, a sampler, or a value.
+local function bound(st: State, shapes: Shapes): nil
+    local c, k = st.c, st.k
+    local name = tokens.name(c)
+    if st.records[name.text] ~= nil or st.opaque[name.text] ~= nil or st.fixed[name.text] ~= nil then
+        reject(c.source, name.at, "expected distinct parameters")
+    end
+    expect(c, ":")
+    local fields = shapes[c.text]
+    if fields ~= nil then
+        local record: {[string]: integer} = {}
+        for _, f in ipairs(fields) do
+            if f.builtin ~= "" then
+                reject(c.source, c.at, "a uniform struct has no built-in fields")
+            end
+            k.parameters[
+                #k.parameters + 1
+            ] = {name = name.text .. "_" .. f.name, type = f.type, span = false, writable = false}
+            record[f.name] = value(st, f.type)
+        end
+        st.records[name.text] = record
+        tokens.skip(c)
+    elseif c.text == "Texture2D" or c.text == "Sampler" then
+        local t = c.text == "Sampler" and lane.SAMPLER or lane.TEXTURE
+        k.parameters[#k.parameters + 1] = {name = name.text, type = t, span = false, writable = false}
+        st.opaque[name.text] = #k.parameters
+        tokens.skip(c)
+    elseif c.text == "Span" then
+        reject(c.source, c.at, "a shader function has no spans yet")
+    else
+        local t = readType(st)
+        k.parameters[#k.parameters + 1] = {name = name.text, type = t, span = false, writable = false}
+        st.fixed[name.text] = value(st, t)
+    end
+end
+
+-- What a shader function returns: a value for each output. A struct
+-- result is built by field name, `Name(field = value, ...)`.
+returned = function(st: State, s: Scope): {integer}
+    local c, k = st.c, st.k
+    local result = st.result
+    if st.shapes[result] == nil then
+        return {typed(st, expression(st, s, 1), k.outputs[1].type)}
+    end
+    local named = tokens.name(c)
+    local values: {integer} = {}
+    if named.text == result then
+        local given = built(st, s, result, named.at)
+        for j, f in ipairs(k.outputs) do
+            values[j] = assert(given[f.name])
+        end
+    elseif st.locals[named.text] == result then
+        for j, f in ipairs(k.outputs) do
+            local v = s.values[named.text .. "." .. f.name]
+            if v == nil then
+                reject(c.source, named.at, named.text .. " is not declared on every path to here")
+            end
+            values[j] = v
+        end
+    else
+        reject(c.source, named.at, "a shader function returns " .. result .. "(field = value, ...) or a local of it")
+    end
+
+    return values
+end
+
+-- The cursor is at the `@` of `@vertex` or `@fragment`. The function
+-- takes its stage input struct first, then what it binds, and returns a
+-- struct of its outputs or one color. Its body is a kernel's body
+-- without the loop, and ends in its one `return`.
+local function stage(c: Cursor, shapes: Shapes): Kernel
+    local first = c.at
+    expect(c, "@")
+    local mark = tokens.name(c)
+    local public = take(c, "export")
+    if not public then
+        take(c, "local")
+    end
+    expect(c, "function")
+    local fn = tokens.name(c)
+    local k = blank(fn.text)
+    k.stage = mark.text == "vertex" and lane.VERTEX or lane.FRAGMENT
+    k.types = {}
+    local st = state(c, k)
+    expect(c, "(")
+    local input = tokens.name(c)
+    expect(c, ":")
+    local fields = shapes[c.text]
+    if fields == nil then
+        reject(c.source, c.at, "a shader function takes its stage input first, a struct declared above it")
+    end
+    tokens.skip(c)
+    local record: {[string]: integer} = {}
+    for j, f in ipairs(fields) do
+        k.inputs[j], record[f.name] = f, value(st, f.type)
+    end
+    st.records[input.text] = record
+    while take(c, ",") do
+        bound(st, shapes)
+    end
+    expect(c, ")")
+    expect(c, ":")
+    local result = c.text
+    local outputs = shapes[result]
+    if outputs ~= nil then
+        k.outputs = outputs
+        tokens.skip(c)
+    else
+        k.outputs = {{name = "color", type = readType(st), builtin = ""}}
+    end
+    local scope: Scope = {order = {}, values = {}, inside = {}}
+    st.shapes, st.result = shapes, result
+    open(st, {})
+    if block(st, scope, 0) ~= "return" then
+        reject(c.source, c.at, "a shader function ends in its one return")
+    end
+    local at = c.at
+    tokens.skip(c)
+    local values = returned(st, scope)
+    leave(st, lane.RETURN, 0, at)
+    k.operands[#k.operations] = values
+    if c.text ~= "end" then
+        reject(c.source, c.at, "a shader function ends after its return: expected end")
+    end
+    tokens.skip(c)
+    local problem, where = lane.verify(k)
+    if problem then
+        reject(c.source, where and st.positions[where] or fn.at, problem)
+    end
+
+    return {name = fn.text, public = public, first = first, lane = k, positions = st.positions}
+end
+
+-- The cursor is at the `@` that `starts` saw.
+export function declaration(c: Cursor, shapes: Shapes): Kernel
+    local look = tokens.lookahead(c)
+    tokens.skip(look)
+    if look.text == "gpu" then
+        return parse(c)
+    end
+
+    return stage(c, shapes)
+end
+
+-- Every kernel and shader function of a source text that holds nothing
+-- else but the structs they name.
 export function parseAll(text: string): {Kernel}
     local c = tokens.cursor(text)
     tokens.skip(c)
     local kernels: {Kernel} = {}
+    local shapes: Shapes = {}
     while c.text ~= "" do
-        kernels[#kernels + 1] = parse(c)
+        local prefixed = take(c, "local") or take(c, "export")
+        if prefixed and c.text ~= "struct" then
+            reject(c.source, c.at, "expected struct")
+        end
+        if c.text == "struct" then
+            shape(c, shapes)
+        elseif starts(c) then
+            kernels[#kernels + 1] = declaration(c, shapes)
+        else
+            reject(c.source, c.at, "expected a struct or a function marked @gpu, @vertex or @fragment")
+        end
     end
 
     return kernels
