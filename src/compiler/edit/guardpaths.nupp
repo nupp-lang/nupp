@@ -91,6 +91,24 @@ local function expression(input: Input, minimum: integer, depth: integer, starte
         end
         tokens.skip(c)
         local last = #paths.yes
+        if op == "and" and (c.text == "true" or c.text == "false") then
+            -- Lua's ternary idiom gives b for a true c when a is false.
+            local look = tokens.lookahead(c)
+            tokens.skip(look)
+            if look.text == "or" then
+                tokens.reject(
+                    c.source,
+                    c.at,
+                    "c and "
+                    .. c.text
+                    .. " or b does not choose between "
+                    .. c.text
+                    .. " and b: write if c then "
+                    .. c.text
+                    .. " else b end"
+                )
+            end
+        end
         if op == "and" then
             guardedges.connect(paths, firstYes, last, last + 1, guardedges.NO)
             firstYes = last + 1
