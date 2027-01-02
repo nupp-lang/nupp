@@ -15,7 +15,7 @@
 --
 -- Its bundle build is a guest selection, which takes a few minutes and a few
 -- gigabytes the first time the runtime's sources change.
-import tests.helpers.byname
+import byname
 local loader: any = byname.load
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io
