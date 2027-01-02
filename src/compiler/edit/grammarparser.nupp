@@ -1,0 +1,110 @@
+-- Generated from docs/grammar.abnf by scripts/grammar/generate.nupp.
+import compiler.edit.tokens
+import compiler.edit.kernelsource
+
+local type Cursor = tokens.Cursor
+
+-- file / file-rest / block. Import rows can be shared with a prior edit.
+export function file(
+    c: Cursor,
+    known: {[string]: boolean},
+    prior: {tokens.Import}?,
+    body: integer?,
+    kernel: function(): nil,
+    prefix: function(): (boolean, boolean, boolean),
+    constant: function(integer, boolean, boolean): nil,
+    layout: function(integer, boolean, boolean): nil,
+    routine: function(integer, integer, boolean, boolean, tokens.Token): nil
+): ({tokens.Import}, integer)
+    local imports = tokens.readImports(c, known, prior, body)
+    local start = c.ordinal
+    while c.text ~= "" do
+        if c.text == "@" and kernelsource.starts(c) then
+            kernel()
+        else
+            local first, ordinal = c.at, c.ordinal
+            local noraise, public, binding = prefix()
+            if binding then
+                constant(first, noraise, public)
+            elseif c.text == "record" or c.text == "struct" or c.text == "type" then
+                layout(first, noraise, public)
+            else
+                tokens.expect(c, "function")
+                routine(first, ordinal, noraise, public, tokens.name(c))
+            end
+        end
+    end
+
+    return imports, start
+end
+
+export function finish(c: Cursor): integer
+    local last = c.at + 2
+    tokens.expect(c, "end")
+
+    return last
+end
+
+-- signature / params / protocol
+export function parameter(c: Cursor, first: boolean, generic: boolean): boolean
+    if first then
+        tokens.expect(c, "(")
+        return c.text ~= ")"
+    end
+    if generic or not tokens.take(c, ",") then
+        return false
+    end
+    if c.text == ")" then
+        tokens.reject(c.source, c.at, "expected a parameter")
+    end
+
+    return true
+end
+
+export function result(c: Cursor, generic: boolean, bytes: integer, at: integer): boolean
+    tokens.expect(c, ")")
+    local suspended = not generic and tokens.take(c, "yields")
+    if suspended then
+        if bytes ~= 0 then
+            tokens.reject(c.source, at, "Array<u8> parameters require a synchronous function")
+        end
+        tokens.expect(c, "(")
+        tokens.expect(c, ")")
+        tokens.expect(c, "resumes")
+        tokens.expect(c, "(")
+        tokens.expect(c, ")")
+    end
+    tokens.expect(c, ":")
+
+    return suspended
+end
+
+export function conditional(c: Cursor, test: function(tokens.Token): nil, body: function(boolean): nil): boolean
+    local fallback = false
+    test(tokens.advance(c))
+    tokens.expect(c, "then")
+    body(false)
+    while c.text == "elseif" do
+        test(tokens.advance(c))
+        tokens.expect(c, "then")
+        body(false)
+    end
+    if c.text == "else" then
+        tokens.expect(c, "else")
+        body(true)
+        fallback = true
+    end
+    tokens.expect(c, "end")
+
+    return fallback
+end
+
+export function loop(c: Cursor, test: function(tokens.Token): nil, body: function(boolean): nil): boolean
+    local fallback = false
+    test(tokens.advance(c))
+    tokens.expect(c, "do")
+    body(false)
+    tokens.expect(c, "end")
+
+    return fallback
+end

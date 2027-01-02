@@ -170,6 +170,8 @@ export type Cursor = {
     -- Set when a declaration names i32 or u32, converts or negates.
     typedScalars: boolean?,
     byteSpan: string?,
+    -- Set while an `@ensures` line is read: the operands of each `old(...)`.
+    olds: {Token}?,
     source: string,
     arena: tokenarena.Arena,
     syntax: Syntax,
@@ -215,7 +217,8 @@ export function lookahead(c: Cursor): Cursor
         ordinal = c.ordinal,
         text = c.text,
         at = c.at,
-        literal = c.literal
+        literal = c.literal,
+        olds = c.olds
     }
 end
 
@@ -449,18 +452,18 @@ export function readImports(c: Cursor, known: {[string]: boolean}, prior: {Impor
         bound[key], known[key] = path, true
     end
 
-    for i = 1, #rows, 3 do
+    for i = 1, #rows do
         local role = rows[i]
         if role == importrows.ROOT or role == importrows.PART then
             local segment = name(c)
             parts[#parts + 1] = segment.text
-            if rows[i + 3] ~= importrows.DOT or rows[i + 6] == importrows.OPEN then
+            if rows[i + 1] ~= importrows.DOT or rows[i + 2] == importrows.OPEN then
                 local path = table.concat(parts, ".")
                 if builtin(path) then
                     reject(c.source, segment.at, "delete the import of built-in library " .. path)
                 end
                 local types: {Token}? = nil
-                if rows[i + 3] == importrows.DOT then
+                if rows[i + 1] == importrows.DOT then
                     types = {}
                 else
                     bind(segment, path, table.concat(parts, ".", 1, #parts - 1))
@@ -681,7 +684,37 @@ export function takeNarrowing(c: Cursor): Token?
     return keyword
 end
 
+--- The token that stands for `old(name)` or `old(#name)` in a postcondition.
+export function oldName(inner: string): string
+    return "old(" .. inner .. ")"
+end
+
+-- `old(x)` in a postcondition is the value of `x` at entry. Only a name or
+-- the length of one for now.
+local function oldOperand(c: Cursor, olds: {Token}): Token
+    local at = c.at
+    skip(c)
+    skip(c)
+    local inner = scalarOperand(c)
+    local root = inner.text:sub(1, 1) == "#" and inner.text:sub(2) or inner.text
+    if not nameguards.identifier(root) or c.text ~= ")" then
+        reject(c.source, inner.at, "old takes a parameter or the length of an array parameter for now")
+    end
+    skip(c)
+    olds[#olds + 1] = inner
+
+    return {text = oldName(inner.text), at = at}
+end
+
 export function operand(c: Cursor): Token
+    local olds = c.olds
+    if olds and c.text == "old" and c.literal == nil then
+        local look = lookahead(c)
+        skip(look)
+        if look.text == "(" then
+            return oldOperand(c, olds)
+        end
+    end
     local first = scalarOperand(c)
     if first.text == "u8" and c.text == "(" then
         reject(c.source, first.at, "u8 conversion requires a byte array element")
