@@ -1,3 +1,6 @@
 -- The owned backend's code cases (run.nupp): the working tree's
 -- nupp.compiler.backend, staged under build/s0cases as nupp.s0lab, beside the core.
-return Manifest(edition = 1, include = {".", "../../../build/s0cases", "../../../src", "../../../vm/lib"})
+return Manifest(
+    edition = 1,
+    include = {".", "../../../tests/helpers", "../../../build/s0cases", "../../../src", "../../../vm/lib"}
+)
