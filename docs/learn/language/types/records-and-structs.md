@@ -224,7 +224,7 @@ The rule reads the name and nothing else:
 
 A data format whose keys start with an underscore needs no private field. Name
 the field without it and give the key in the binding's
-[](serde.Options), so `id` reads and writes `_id`.
+`serde.Options`, so `id` reads and writes `_id`.
 
 State that files in several folders share does not fit a private field. Keep
 it in a record with ordinary names in an `internal` module.
