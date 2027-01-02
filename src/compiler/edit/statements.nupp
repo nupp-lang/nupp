@@ -443,6 +443,54 @@ export function arrayMethod(kind: string): boolean
     return kind == "clear" or kind == "push" or kind == "pop"
 end
 
+local function producerArguments(
+    c: Cursor,
+    callee: tokens.Token,
+    args: {Expression},
+    stringResult: boolean,
+    immutable: boolean
+): nil
+    if not take(c, ")") then
+        local limit = stringResult and 3 or immutable and 4 or 2
+        repeat
+            args[#args + 1] = expression(c)
+        until #args == limit or not take(c, ",")
+        expect(c, ")")
+    end
+    if immutable and #args == 0 then
+        reject(
+            c.source,
+            callee.at,
+            stringResult and "expected a string producer argument" or "expected a bytes producer argument"
+        )
+    end
+end
+
+-- A final producer call has the same arguments, effects and ownership
+-- as a bytes local followed by a return of that local.
+export function byteReturn(c: Cursor, actions: {Action}): tokens.Statement?
+    local look = tokens.lookahead(c)
+    if not take(look, "return") or look.text == "bytes" or not nameguards.identifier(look.text) then
+        return nil
+    end
+    local callee = name(look)
+    if take(look, ".") then
+        callee = {text = callee.text .. "." .. name(look).text, at = callee.at}
+    end
+    if not take(look, "(") then
+        return nil
+    end
+    tokens.accept(c, look)
+    local args: {Expression} = {}
+    producerArguments(c, callee, args, false, true)
+    local key: tokens.Token = {text = "$bytes", at = callee.at, internal = true}
+    actions[
+        #actions + 1
+    ] = {kind = "arrayCall", key = key, fields = {}, args = args, callee = callee, byteArray = true, immutable = true}
+
+    return {op = "return", left = key, right = key, arguments = {}}
+end
+
 local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}, builder: Builder): Action
     local binding = take(c, "local")
     local scalar = false
@@ -523,21 +571,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
                     callee = {text = callee.text .. "." .. name(c).text, at = callee.at}
                 end
                 if take(c, "(") then
-                    if not take(c, ")") then
-                        local limit = stringResult and 3 or immutable and 4 or 2
-                        repeat
-                            args[#args + 1] = expression(c)
-                        until #args == limit or not take(c, ",")
-                        expect(c, ")")
-                    end
-                    if immutable and #args == 0 then
-                        reject(
-                            c.source,
-                            callee.at,
-                            stringResult and "expected a string producer argument"
-                            or "expected a bytes producer argument"
-                        )
-                    end
+                    producerArguments(c, callee, args, stringResult, immutable)
                     return {
                         kind = "arrayCall",
                         key = key,

@@ -730,7 +730,10 @@ now unpacks that pair and appends the bytes to a
   three set predicates and the budgeted bucket update compile with the
   adopted array syntax. Both [immediate encoders](unified-backend.md#emitting-a-load-for-the-next-image)
   now publish a register load from two integer inputs. A second signed
-  image executes that instruction sequence. The five [branch writers](unified-backend.md#milestone-16-compile-the-branch-encoders)
+  image executes that instruction sequence. The
+  [stack and task frame encoders](unified-backend.md#returning-instruction-bytes)
+  return the memory encoder's immutable bytes directly.
+  The five [branch writers](unified-backend.md#milestone-16-compile-the-branch-encoders)
   publish complete instructions. The next executable uses their bytes
   to transfer control to the displacement encoder. The [x64 layout
   pass](unified-backend.md#choosing-short-x64-branches) settles local

@@ -729,14 +729,19 @@ export function bind(
             s.structItems = bindStructItems(s.structItems, s.left.at)
         elseif s.op == "slice" then
             s.arguments = {resolve(s.arguments[1]), resolve(s.arguments[2])}
-        elseif s.op == "publishCall" then
-            local callee = call(s.left)
-            if names.arrayProducers[callee.text] ~= "byte-copy" then
-                tokens.reject(d.source, callee.at, "expected a direct Array<u8> to bytes constructor")
+        elseif s.op == "return" and s.left.internal and s.left.text == "$bytes" then
+            local producer = d.actions[#d.actions]
+            local callee = assert(producer.callee)
+            -- Only an exact conversion can freeze the buffer in place.
+            -- If an edit revokes that fact, keep the actual call.
+            if names.arrayProducers[callee.text] == "byte-copy" and #producer.args == 1 then
+                local arg = producer.args[1]
+                if statements.arrayName(arg) and not arg.left.index and not arg.left.widenByte then
+                    table.remove(d.actions)
+                    s.op, s.left, s.right, s.arguments = "publish", callee, callee, {arg.left}
+                    d.inputs[#d.inputs + 1] = callee.text .. "=byte-copy"
+                end
             end
-            -- Freeze the caller's buffer in place or copy a borrowed input.
-            s.op = "publish"
-            d.inputs[#d.inputs + 1] = callee.text .. "=byte-copy"
         elseif s.op == "readSource" then
             if path ~= "compiler.edit.sourceinput" or raw.name ~= "read" then
                 tokens.reject(d.source, s.left.at, "source reading is reserved for the compiler source loader")

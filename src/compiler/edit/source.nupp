@@ -1018,7 +1018,12 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                     end
                     body[1], digest = hash, true
                 else
-                    infix.statement(c, body, edges, 1, textInput, textResult, nil, arrayPredicate)
+                    local result = arrayResult == "bytes" and not bytesPair and statements.byteReturn(c, actions)
+                    if result then
+                        body[1] = result
+                    else
+                        infix.statement(c, body, edges, 1, textInput, textResult, nil, arrayPredicate)
+                    end
                 end
             end
         end
@@ -1106,15 +1111,21 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             end
         elseif arrayResult == "bytes" and not digest and not fileRead then
             local call = body[1]
-            if #body ~= 1
-                or call.op ~= "call"
-                or #call.arguments ~= 1
-                or call.left.index
-                or call.left.text == "bytes" and (seen.bytes or known.bytes)
-            then
-                reject(text, fn.at, "expected a final bytes conversion of an Array<u8> buffer")
+            if #body ~= 1 or call.op ~= "return" and call.op ~= "call" then
+                reject(text, fn.at, "expected a final bytes value")
             end
-            call.op = call.left.text == "bytes" and "publish" or "publishCall"
+            if call.op == "call" then
+                if call.tail
+                    or call.left.text ~= "bytes"
+                    or #call.arguments ~= 1
+                    or call.left.index
+                    or seen.bytes
+                    or known.bytes
+                then
+                    reject(text, call.left.at, "expected a bytes conversion of an Array<u8> buffer")
+                end
+                call.op = "publish"
+            end
         end
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         -- The typed forms are lowered only by the graph.

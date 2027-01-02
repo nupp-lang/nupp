@@ -3,6 +3,7 @@ import compiler.edit.armfields
 import compiler.edit.branchbytes
 import compiler.edit.arrayabi
 import compiler.edit.packedfields
+import compiler.edit.framebytes
 import compiler.edit.memorybytes
 import compiler.edit.memoryfields
 import compiler.edit.native
@@ -25,9 +26,9 @@ end
 
 local function address(arm: boolean, slot: integer, reg: integer): string
     if arm then
-        return memorybytes.arm(slot, 31, reg, memoryfields.ADDRESS)
+        return framebytes.armStack(slot, reg, memoryfields.ADDRESS)
     end
-    return memorybytes.x64(slot, 4, reg, memoryfields.EXPLICIT | memoryfields.ADDRESS)
+    return framebytes.x64Stack(slot, reg, memoryfields.ADDRESS)
 end
 
 -- Borrowed storage has a descriptor pointer in its frame slot. An
@@ -62,10 +63,10 @@ local function frameWord(arm: boolean, index: integer, reg: integer, read: boole
     assert(index >= 0 and index < 16)
     local op = read and memoryfields.LOAD or memoryfields.STORE
     if arm then
-        return memorybytes.arm(index, 2, reg, op)
+        return framebytes.armFrame(index, reg, op)
     end
 
-    return memorybytes.x64(index, 2, reg, memoryfields.EXPLICIT | op)
+    return framebytes.x64Frame(index, reg, op)
 end
 
 export function recordWord(arm: boolean, read: boolean, base: integer, value: integer, field: integer): string
