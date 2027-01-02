@@ -321,6 +321,7 @@ local function interpret(
                     case "poke32" -> poke(a, 4, c)
                     case "poke8" -> poke(a, 1, c)
                     case "i64" -> truncated(floatbits.decode(a))
+                    case "sqrt" -> floatbits.encode(math.sqrt(floatbits.decode(a)))
                     case "frame@" -> peek(FRAME + c, 8)
                     case "frame=" -> poke(FRAME + a, 8, c)
                     else -> error("invalid bit operation")

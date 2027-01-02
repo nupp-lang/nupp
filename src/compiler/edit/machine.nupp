@@ -327,6 +327,7 @@ export function listing(f: Function): string
                     or ins.kind == bitwise.FEQ and "feq"
                     or ins.kind == bitwise.ITOF and "itof"
                     or ins.kind == bitwise.FTOI and "ftoi"
+                    or ins.kind == bitwise.FSQRT and "fsqrt"
                     or bitwise.raw(ins.kind) and ins.name
                     or "shr"
                 s ..= operation .. " " .. x .. ", " .. y

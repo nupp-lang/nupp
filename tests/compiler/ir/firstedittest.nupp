@@ -1451,6 +1451,7 @@ M.kernelBooleanSpans = kernelnativecases.booleanSpans
 M.kernelFloatBodies = kernelnativecases.floatBodies
 M.kernelVectorsAndStructs = kernelnativecases.vectorsAndStructs
 M.kernelFloatsToIntegers = kernelnativecases.floatsToIntegers
+M.kernelMathCalls = kernelnativecases.mathCalls
 M.kernelEntryChecks = kernelnativecases.entryChecks
 M.kernelEncoded = kernelnativecases.encoded
 M.kernelBoundInASession = kernelnativecases.boundInASession
