@@ -16,11 +16,11 @@ of what the parser can work out.
   `<` with space before it compares.
 - R2. After `as` and `is`, a type's marks touch the type, and a union or an
   intersection takes parentheses. Types in declarations are unchanged.
-- R3. The tokenizer records, for each token, whether it touches the token
-  before it and whether a line break comes before it. The parser reads
-  those facts only where an expression can end.
+- R3. The ABNF below defines where source may contain a gap, where it
+  may contain only a gap without a line break, and where it must touch.
+  A line break in a comment counts.
 - R4. The `(` of call arguments or annotation arguments is on the line of
-  the name before it.
+  the preceding callee, closing `>` or annotation name.
 - R5. A returned value starts on the line of its `return`.
 - R6. `@unsafe` in value position takes parentheses around the one
   expression it permits. Its block and function forms are unchanged.
@@ -30,6 +30,66 @@ of what the parser can work out.
 - R9. Nothing here is added to the old compiler under `src/nupp/compiler`.
 
 ## Design
+
+### Source grammar
+
+These ABNF productions describe the boundaries in this spec. They use
+RFC 5234 core rules and RFC 7405 case-sensitive strings. There is no
+implicit space. Adjacent symbols touch unless a production allows a gap.
+`inline` allows a gap without a line break. `gap` allows any gap. Both can
+be empty. `separation` requires whitespace or a comment.
+
+Each production in angle brackets stands for a complete source form
+without leading or trailing space or comments. Words match whole words,
+so `returning` is a name. A long comment runs to its first matching
+delimiter. A line comment cannot open with a long comment delimiter.
+The line comment rule here includes its break because it separates two
+forms. A final comment at the end of a file needs no break.
+
+```abnf
+inline        = *(horizontal / flat-comment)
+gap           = *(horizontal / break / comment)
+separation    = 1*(horizontal / break / comment)
+horizontal    = SP / HTAB / %x0B / %x0C
+break         = CRLF / LF CR / CR / LF
+flat-comment  = <a complete long comment containing no CR or LF>
+comment       = flat-comment / broken-comment / line-comment
+broken-comment = <a complete long comment containing a CR or LF>
+line-comment  = "--" *nonbreak break
+nonbreak      = %x00-09 / %x0B-0C / %x0E-FF
+
+call          = callee [type-args] inline arguments
+type-args     = "<" gap type-arg *(gap "," gap type-arg) gap ">"
+arguments     = "(" gap [arg *(gap "," gap arg) gap] ")"
+annotation    = "@" name [inline annotation-args]
+annotation-args = "(" gap [attr *(gap "," gap attr) gap] ")"
+return-stmt   = %s"return" [inline values]
+values        = expr *(gap "," gap expr)
+unsafe-value  = %s"@unsafe" inline "(" gap expr gap ")"
+
+cast          = operand inline %s"as" gap target
+test          = operand inline %s"is" gap target
+target        = (type-base [type-args] / "(" gap type gap ")") *mark
+mark          = "*" / "?" / "[" gap extent gap "]"
+cast-product  = cast separation "*" gap factor
+
+callee        = <a complete expression that accepts a call suffix>
+name          = <an annotation name>
+arg           = <one call argument>
+attr          = <one annotation argument>
+expr          = <one expression>
+operand       = <the left operand at the precedence of as or is>
+factor        = <the right operand of multiplication>
+type-arg      = <one type argument>
+type          = <a full type, including unions and intersections>
+type-base     = <an unmarked type other than a union or intersection>
+extent        = <an array extent>
+```
+
+The productions apply at the point where the enclosing grammar expects
+that form. For example, `return-stmt` describes one statement, so
+`return` followed by a line starting with `-1` cannot return that value.
+The grammar makes no choice about how a compiler stores source positions.
 
 ### Type arguments on a call
 
@@ -42,11 +102,14 @@ A `<` that touches the callee starts type arguments only when the list
 closes and call arguments follow it. Otherwise it compares, as every `<`
 with space before it does. A plain `a<b` compares.
 
-`f(a<b,c>(d))` fits both readings. The attached form takes the generic
-one, and the diagnostic for a mismatch offers `f((a < b), c > (d))`.
+`f(a<b,c>(d))` fits both readings. ABNF alternatives are unordered.
+When both readings fit, the complete call with attached type arguments
+wins. The diagnostic for a mismatch offers `f((a < b), c > (d))`.
+`decode<T> (bytes)` is a call too. The opening `<` must touch the callee,
+while the opening `(` only has to share a line with `>`. A comparison
+such as `a>(b)` needs no extra space.
 
-Nested type arguments still close on `>>`, which the parser reads as two
-closers.
+In `decode<Box<T>>(bytes)`, each `>` closes one `type-args`.
 
 ### Types after `as` and `is`
 
@@ -70,14 +133,12 @@ parenthesized type takes the whole type grammar.
 
 ### Line breaks
 
-The tokenizer records two facts for each token: it touches the token
-before it, and a line break comes before it. A break inside a comment
-counts. The parser reads them in these places only:
+These forms depend on where the line ends.
 
 - **Arguments.** The `(` that opens call arguments or annotation arguments
-  is on the line of the name before it. A `(` that starts a line starts a
-  statement, so a bare `@inline` never takes arguments from the statement
-  below it.
+  shares a line with the end of the callee, its type arguments or the
+  annotation name. A bare `@inline` never takes arguments from the
+  statement below it.
 - **Return.** A returned value starts on the line of `return`. A `return`
   that ends its line returns nothing. `return (` may carry its value on
   the lines that follow.
@@ -90,10 +151,6 @@ holds wherever the enclosing `if` expression stands, a call's arguments
 included.
 
 The formatter keeps every break these rules read.
-
-A rule decided by the next token alone is not used. It reads `return`
-followed by a line starting `-1` as one statement, when the `return` was
-meant to end.
 
 ### `@unsafe` in value position
 
@@ -119,9 +176,8 @@ sum would widen the permission.
 ### What the new compiler reaches
 
 `src/compiler/edit` parses returns and calls, and of the annotations it
-reads `@noraise`, `@requires` and `@ensures`. It has no casts, no type arguments on a
-call and no `@unsafe`. The first phase builds the facts and the rules its
-grammar reaches. The second waits for the syntax it names.
+reads `@noraise`, `@requires` and `@ensures`. The first phase covers those
+forms. The second waits for casts, type arguments on calls and `@unsafe`.
 
 ### Kept code
 
@@ -145,8 +201,8 @@ code means.
 <!-- task-graph -->
 ```mermaid
 graph TD
-  subgraph phase_syntax_boundaries_lines["syntax-boundaries-lines Line facts in the new compiler"]
-    syntax_boundaries_facts["syntax-boundaries-facts Record adjacency and line breaks per token (R3)"]
+  subgraph phase_syntax_boundaries_lines["syntax-boundaries-lines Line breaks in the new compiler"]
+    syntax_boundaries_facts["syntax-boundaries-facts Check source gaps against the ABNF (R3)"]
     syntax_boundaries_return["syntax-boundaries-return Start a returned value on its line (R5)"]
     syntax_boundaries_arguments["syntax-boundaries-arguments Keep an argument list on its name's line (R4)"]
     syntax_boundaries_removed["syntax-boundaries-removed Refuse const... (R7)"]
@@ -175,11 +231,12 @@ graph TD
 
 ## Tasks
 
-- [ ] `syntax-boundaries-lines` Line facts in the new compiler (**PHASE**)
-  - [ ] `syntax-boundaries-facts` Record adjacency and line breaks per token (R3)
-    - Each token of `src/compiler/edit` carries whether it touches the
-      token before it and whether a line break precedes it, with a break
-      inside a comment counted, in in-process tests.
+- [ ] `syntax-boundaries-lines` Line breaks in the new compiler (**PHASE**)
+  - [ ] `syntax-boundaries-facts` Check source gaps against the ABNF (R3)
+    - In-process tests distinguish `f(x)`, `f (x)` and `f` followed by
+      `(x)` on the next line. The first two are calls. The third cannot
+      be one call. Repeat with a long comment in place of the space,
+      with and without a line break inside it.
   - [ ] `syntax-boundaries-return` Start a returned value on its line (R5)
     - Door: one-way: refuses source that packages outside this repository can hold.
     - A `return` whose value starts on a later line is refused with a
@@ -194,15 +251,16 @@ graph TD
     - `const...` is refused by `src/compiler/edit` with a message that says
       it does not exist, and a check finds none in its own source.
   - [ ] `syntax-boundaries-edits` Hold edits to the fresh parse (R8)
-    - Inserting one newline after `return`, and one space before a `<`,
-      gives the tree and the diagnostics of a fresh parse of the edited
-      text.
+    - Inserting a line break after `return` or before the `(` in `f(x)`
+      gives the tree and diagnostics of a fresh parse of the edited text.
+      Removing the break restores the original result.
 - [ ] `syntax-boundaries-types` Types inside expressions (**PHASE**)
   - [ ] `syntax-boundaries-generic-calls` Attach a call's type arguments (R1)
     - Door: one-way: changes what `f(a < b, c > (d))` means.
     - `decode<Point>(bytes)` takes a type argument, and
       `f(a < b, c > (d))` passes two arguments.
-    - A spaced `<` after a callee never starts type arguments.
+    - `f(a<b,c>(d))` passes one call. `decode<Box<T>> (bytes)` is a call.
+      `a<b` and `a>(b)` compare. A spaced `<` never starts type arguments.
   - [ ] `syntax-boundaries-casts` Attach a cast's type marks (R2)
     - Door: one-way: changes what `flags as T | MASK` means.
     - Each row of the design's table parses as its reading.
