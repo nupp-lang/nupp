@@ -50,6 +50,22 @@ export const FSET: integer = 36
 -- The bits of the f32 square root of the f32 whose bits are x, rounded
 -- once. A negative value gives a NaN. It cannot fail.
 export const FSQRT: integer = 37
+-- f64 arithmetic on the bits of each operand, which is how an f64 rides
+-- in a word. DLT gives 1 or 0 and is 0 for an unordered pair. FTOD
+-- widens the f32 whose bits are x, which is exact, and DTOF rounds an
+-- f64 to the nearest f32 once. DTOI drops the fraction as FTOI does: a
+-- NaN gives 0 and a value past either end of a word gives that end.
+-- ITOD gives the f64 nearest a signed word. None can fail. The numbers
+-- 38 to 40 are the core's own.
+export const DADD: integer = 41
+export const DSUB: integer = 42
+export const DMUL: integer = 43
+export const DDIV: integer = 44
+export const DLT: integer = 45
+export const FTOD: integer = 46
+export const DTOF: integer = 47
+export const DTOI: integer = 48
+export const ITOD: integer = 49
 
 export const operators: {[string]: integer} = {
     ["&"] = BAND,
@@ -80,11 +96,20 @@ export const operators: {[string]: integer} = {
     ["i64"] = FTOI,
     ["frame@"] = FGET,
     ["frame="] = FSET,
-    ["sqrt"] = FSQRT
+    ["sqrt"] = FSQRT,
+    ["d+"] = DADD,
+    ["d-"] = DSUB,
+    ["d*"] = DMUL,
+    ["d/"] = DDIV,
+    ["d<"] = DLT,
+    ["f64"] = FTOD,
+    ["d32"] = DTOF,
+    ["d64"] = DTOI,
+    ["i2d"] = ITOD
 }
 
 export function contains(kind: integer): boolean
-    return kind >= BAND and kind <= FSQRT
+    return kind >= BAND and kind <= FSQRT or kind >= DADD and kind <= ITOD
 end
 
 export function raw(kind: integer): boolean
@@ -96,7 +121,7 @@ export function shifts(kind: integer): boolean
 end
 
 export function floats(kind: integer): boolean
-    return kind >= FADD and kind <= ITOF or kind == FTOI or kind == FSQRT
+    return kind >= FADD and kind <= ITOF or kind == FTOI or kind == FSQRT or kind >= DADD and kind <= ITOD
 end
 
 export function divides(kind: integer): boolean

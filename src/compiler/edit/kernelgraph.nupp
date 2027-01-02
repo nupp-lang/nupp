@@ -21,26 +21,34 @@ export type Texture = {
     right: integer,
     bottom: integer
 }
-export type State = {
+-- One graph being built: its blocks, and the constants its entry
+-- block defines, which every block may use, beside the ones the block
+-- being written defines.
+export type Builder = {
     g: graphinputs.Graph,
+    constants: {[integer]: integer},
+    nearby: {[integer]: integer},
+    next: integer,
+    -- Where an entry check points when it stops the call.
+    refusal: integer?
+}
+-- A lane being lowered into such a graph.
+export type State = Builder & {
     k: lane.Lane,
     -- The native value of each lane value.
     values: {[integer]: integer},
     -- The native value of each lane of a lane value that is a vector
     -- or a matrix.
     lanes: {[integer]: {integer}},
-    -- The constants the entry block defines, which every block may
-    -- use, and the ones the block being written defines.
-    constants: {[integer]: integer},
-    nearby: {[integer]: integer},
-    next: integer,
-    -- Where an entry check points when it stops the call.
-    refusal: integer?,
     -- For each texture parameter of a shader function, what `texture` defines.
-    textures: {[integer]: Texture}
+    textures: {[integer]: Texture},
+    -- Whether a math function with no machine form is lowered as a
+    -- call of its routine. A caller that cannot bind the routines
+    -- leaves it unset, and the function is refused.
+    routines: boolean?
 }
 
-export function fresh(st: State): integer
+export function fresh(st: Builder): integer
     local v = st.next
     st.next += 1
     st.g.body.types[v + 1] = ir.I64
@@ -48,14 +56,14 @@ export function fresh(st: State): integer
     return v
 end
 
-export function open(st: State, params: {integer}): nil
+export function open(st: Builder, params: {integer}): nil
     local b = st.g.body
     st.g.parameters[#st.g.parameters + 1] = params
     st.nearby = {}
     b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
 end
 
-export function emit(st: State, kind: integer, result: integer, x: integer, y: integer, name: string, n: integer): nil
+export function emit(st: Builder, kind: integer, result: integer, x: integer, y: integer, name: string, n: integer): nil
     local b = st.g.body
     local i = #b.operations + 1
     b.blocks[#b.blocks].count += 1
@@ -65,7 +73,7 @@ export function emit(st: State, kind: integer, result: integer, x: integer, y: i
     b.positions[i], b.names[i], b.numbers[i] = at, name, n
 end
 
-export function constant(st: State, n: integer): integer
+export function constant(st: Builder, n: integer): integer
     local known = st.constants[n] or st.nearby[n]
     if known ~= nil then
         return known
@@ -81,26 +89,26 @@ export function constant(st: State, n: integer): integer
     return v
 end
 
-export function apply(st: State, name: string, x: integer, y: integer): integer
+export function apply(st: Builder, name: string, x: integer, y: integer): integer
     local v = fresh(st)
     emit(st, assert(bitwise.classify(name)), v, x, y, name, 0)
 
     return v
 end
 
-export function edge(st: State, dest: integer, args: {integer}): nil
+export function edge(st: Builder, dest: integer, args: {integer}): nil
     local e = #st.g.arguments + 1
     st.g.body.edges[e], st.g.arguments[e] = dest, args
 end
 
-export function jump(st: State, dest: integer, args: {integer}): nil
+export function jump(st: Builder, dest: integer, args: {integer}): nil
     emit(st, control.JUMP, 0, 0, #st.g.arguments, "", 0)
     edge(st, dest, args)
 end
 
 -- Goes to `yes` when x `name` y holds.
 export function test(
-    st: State,
+    st: Builder,
     x: integer,
     y: integer,
     name: string,
@@ -119,23 +127,23 @@ export function test(
 end
 
 -- 1 when the word is negative, else 0.
-export function negative(st: State, x: integer): integer
+export function negative(st: Builder, x: integer): integer
     return apply(st, ">>", x, constant(st, 63))
 end
 
 -- 1 when x is not zero, for an x of at most 33 bits.
-export function nonzero(st: State, x: integer): integer
+export function nonzero(st: Builder, x: integer): integer
     local low = apply(st, "&", x, constant(st, 0xffffffff))
     return negative(st, apply(st, "w-", constant(st, 0), low))
 end
 
 -- All ones when the 0 or 1 in x is 1, else zero.
-export function mask(st: State, x: integer): integer
+export function mask(st: Builder, x: integer): integer
     return apply(st, "w-", constant(st, 0), x)
 end
 
 -- The value as its type holds it: an i32 sign-extended, a u32 zero-extended.
-export function wrap(st: State, t: integer, x: integer): integer
+export function wrap(st: Builder, t: integer, x: integer): integer
     if t == lane.I32 then
         local shift = constant(st, 32)
         return apply(st, "~>>", apply(st, "<<", x, shift), shift)
@@ -144,7 +152,7 @@ export function wrap(st: State, t: integer, x: integer): integer
     return apply(st, "&", x, constant(st, 0xffffffff))
 end
 
-export function compare(st: State, name: string, x: integer, y: integer): integer
+export function compare(st: Builder, name: string, x: integer, y: integer): integer
     if name == "lt" then
         return negative(st, apply(st, "w-", x, y))
     elseif name == "le" then
@@ -155,7 +163,7 @@ export function compare(st: State, name: string, x: integer, y: integer): intege
     return name == "ne" and differs or apply(st, "~", differs, constant(st, 1))
 end
 
-export function shift(st: State, kind: integer, t: integer, x: integer, y: integer): integer
+export function shift(st: Builder, kind: integer, t: integer, x: integer, y: integer): integer
     -- 1 when the count is past the width.
     local past = negative(st, apply(st, "w-", constant(st, 31), y))
     local low = apply(st, "&", y, constant(st, 31))
@@ -173,7 +181,7 @@ export function shift(st: State, kind: integer, t: integer, x: integer, y: integ
     return apply(st, "&", wrap(st, t, moved), keep)
 end
 
-export function saturate(st: State, t: integer, x: integer): integer
+export function saturate(st: Builder, t: integer, x: integer): integer
     if t == lane.U32 then
         -- A negative i32 becomes 0.
         return apply(st, "&", x, apply(st, "w-", negative(st, x), constant(st, 1)))
@@ -222,4 +230,12 @@ export function define(st: State, v: integer, list: {integer}): nil
     else
         st.lanes[v] = list
     end
+end
+
+-- a where the 0 or 1 in choice is 1, else b.
+export function pick(st: Builder, choice: integer, a: integer, b: integer): integer
+    local chosen = mask(st, choice)
+    local other = apply(st, "~", chosen, constant(st, -1))
+
+    return apply(st, "|", apply(st, "&", a, chosen), apply(st, "&", b, other))
 end

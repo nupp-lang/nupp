@@ -26,6 +26,7 @@ import compiler.edit.flow
 import compiler.edit.frame
 import compiler.edit.ir
 import compiler.edit.kernelgraph
+import compiler.edit.kernelroutines
 import compiler.edit.rows
 import compiler.gpu.lane
 
@@ -52,6 +53,7 @@ const held = kernelgraph.held
 const width = kernelgraph.width
 const parts = kernelgraph.parts
 const define = kernelgraph.define
+const pick = kernelgraph.pick
 
 -- An f32 comparison. Nothing compares as true with a NaN but `ne`.
 local function compareFloats(st: State, name: string, x: integer, y: integer): integer
@@ -280,14 +282,6 @@ const WHOLE: integer = 0x4b000000
 -- The bits of 255.0, the most a channel of a texel holds.
 const FULL: integer = 0x437f0000
 
--- a where the 0 or 1 in choice is 1, else b.
-local function pick(st: State, choice: integer, a: integer, b: integer): integer
-    local chosen = mask(st, choice)
-    local other = apply(st, "~", chosen, constant(st, -1))
-
-    return apply(st, "|", apply(st, "&", a, chosen), apply(st, "&", b, other))
-end
-
 -- Each is the lane evaluator's form, so a NaN and an equal pair choose
 -- the same operand there and here.
 local function least(st: State, x: integer, y: integer): integer
@@ -405,8 +399,10 @@ local function joined(st: State, name: string, x: {integer}, y: {integer}): {int
     return nil
 end
 
--- A math call, or nil where the function has no native form: sin, cos,
--- tan, exp, log, either arc tangent and pow.
+-- A math call, or nil where the function has no native form. Sine,
+-- cosine, tangent, the exponential, the logarithm, either arc tangent
+-- and a power have none of their own: each is a call of its routine
+-- where the caller binds the routines, and nil where it does not.
 local function called(st: State, i: integer): {integer}?
     local k = st.k
     local name = assert(k.names[i])
@@ -419,6 +415,22 @@ local function called(st: State, i: integer): {integer}?
         return all
     end
     local list: {integer} = {}
+    local routine = st.routines and kernelroutines.named(name) or nil
+    if routine ~= nil then
+        -- One call for each lane: the first argument in the low half
+        -- of the word and the second, where there is one, in the high.
+        for j, part in ipairs(x) do
+            local word = part
+            if kernelroutines.arguments(name) == 2 then
+                word = apply(st, "|", part, apply(st, "<<", y[j], constant(st, 32)))
+            end
+            local v = fresh(st)
+            emit(st, ir.CALL, v, word, 1, routine, 0)
+            list[j] = v
+        end
+
+        return list
+    end
     for j, part in ipairs(x) do
         local one = lanewise(st, name, part, y[j], z[j])
         if one == nil then
@@ -593,7 +605,7 @@ export function stageWords(k: lane.Lane): integer
     return words
 end
 
-local function start(k: lane.Lane, origin: integer?, refusal: integer?): State
+local function start(k: lane.Lane, origin: integer?, refusal: integer?, routines: boolean?): State
     local body: rows.Body = {
         arity = 2,
         blocks = {},
@@ -616,7 +628,8 @@ local function start(k: lane.Lane, origin: integer?, refusal: integer?): State
         nearby = {},
         next = 2,
         refusal = refusal,
-        textures = {}
+        textures = {},
+        routines = routines
     }
 end
 
@@ -742,7 +755,15 @@ end
 -- The native graph of a compute kernel, or why it has none yet. A
 -- kernel compiled from a module gives where its text starts and where
 -- an entry check points: the place its first `assert` is written.
-export function lower(k: lane.Lane, origin: integer?, refusal: integer?): (graphinputs.Graph?, string?)
+-- With `routines` set, a math function with no machine form is a call
+-- of its routine (`kernelroutines`), which the caller then compiles
+-- and names as a unary leaf; without it such a kernel is refused.
+export function lower(
+    k: lane.Lane,
+    origin: integer?,
+    refusal: integer?,
+    routines: boolean?
+): (graphinputs.Graph?, string?)
     if k.stage ~= lane.COMPUTE then
         return nil, "only a compute kernel runs as a loop"
     end
@@ -752,7 +773,7 @@ export function lower(k: lane.Lane, origin: integer?, refusal: integer?): (graph
             "%s takes %d argument words and a kernel call carries at most %d"
         ):format(k.name, needed, frame.KERNEL_WORDS)
     end
-    local st = start(k, origin, refusal)
+    local st = start(k, origin, refusal, routines)
     local output = assert(lane.output(k))
 
     open(st, {0, 1})
@@ -851,7 +872,12 @@ end
 -- stage's fields where `lane.offsets` puts them, and the uniform block
 -- is the one the shader reads: a count and then an offset for each
 -- span, neither read here, and then the other parameters.
-export function shader(k: lane.Lane, origin: integer?, refusal: integer?): (graphinputs.Graph?, string?)
+export function shader(
+    k: lane.Lane,
+    origin: integer?,
+    refusal: integer?,
+    routines: boolean?
+): (graphinputs.Graph?, string?)
     if k.stage ~= lane.VERTEX and k.stage ~= lane.FRAGMENT then
         return nil, "only a vertex or a fragment function runs as one call"
     end
@@ -861,7 +887,7 @@ export function shader(k: lane.Lane, origin: integer?, refusal: integer?): (grap
             "%s takes %d argument words and a shader call carries at most %d"
         ):format(k.name, needed, frame.KERNEL_WORDS)
     end
-    local st = start(k, origin, refusal)
+    local st = start(k, origin, refusal, routines)
     open(st, {0, 1})
     constants(st)
     local input, output, uniform = argument(st, 0), argument(st, 1), argument(st, 2)

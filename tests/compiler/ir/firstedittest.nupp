@@ -107,6 +107,7 @@ import tests.compiler.ir.infixcases
 import tests.compiler.ir.divisioncases
 import tests.compiler.ir.floatcases
 import tests.compiler.ir.kernelnativecases
+import tests.compiler.ir.kernelroutinecases
 import tests.compiler.ir.kernelstagecases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
@@ -1482,6 +1483,10 @@ M.kernelBoundInASession = kernelnativecases.boundInASession
 M.kernelExportedFromASession = kernelnativecases.exportedFromASession
 M.kernelFrameSlots = kernelnativecases.frameSlots
 M.kernelCalledFromOrdinaryCode = kernelnativecases.calledFromOrdinaryCode
+M.routinesMatchTheirDefinitions = kernelroutinecases.routinesMatchTheirDefinitions
+M.routinesKernelsCallRoutines = kernelroutinecases.kernelsCallRoutines
+M.routinesStagesCallRoutines = kernelroutinecases.stagesCallRoutines
+M.routinesEncoded = kernelroutinecases.encoded
 M.stageAQuad = kernelstagecases.aQuad
 M.stageEveryChannelByte = kernelstagecases.everyChannelByte
 M.stageSpansOfAStage = kernelstagecases.spansOfAStage
