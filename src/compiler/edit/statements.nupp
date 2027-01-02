@@ -626,6 +626,10 @@ local function initializer(c: Cursor): Expression
         local flag = predicates.literal(c)
         return {left = flag, right = flag, op = "flag"}
     end
+    local chosen = infix.idiom(c)
+    if chosen then
+        return {left = chosen, right = chosen, op = ""}
+    end
 
     return expression(c)
 end

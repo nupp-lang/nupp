@@ -2,6 +2,7 @@
 import compiler.edit.operatorclass
 import compiler.edit.guardedges
 import compiler.edit.guardpaths
+import compiler.edit.keywords
 import compiler.edit.statementrows
 import compiler.edit.nameguards
 import compiler.edit.nametext
@@ -271,6 +272,88 @@ export function parse(c: tokens.Cursor): tokens.Token
     return {text = "@infix", at = at, infix = range}
 end
 
+-- True where `x < y and` begins at the cursor: one comparison, then
+-- `and`, before anything that ends an expression.
+local function idiomAhead(c: tokens.Cursor): boolean
+    local look = tokens.lookahead(c)
+    local depth: integer = 0
+    local compared = false
+    for _ = 1, 64 do
+        local text = look.text
+        if text == "(" or text == "[" then
+            depth += 1
+        elseif text == ")" or text == "]" then
+            depth -= 1
+            if depth < 0 then
+                return false
+            end
+        elseif depth == 0 then
+            if text == "and" then
+                return compared
+            elseif operatorclass.comparison(text) then
+                if compared then
+                    return false
+                end
+                compared = true
+            elseif text == ""
+                or text == "="
+                or text == ","
+                or text == "or"
+                or text == "not"
+                or text == "{"
+                or keywords.reserved(text)
+            then
+                return false
+            end
+        end
+        tokens.skip(look)
+    end
+
+    return false
+end
+
+-- Lua's `c and a or b` as the whole value of a binding, where c is one
+-- comparison. An i64 is never false, so it is `if c then a else b end`.
+-- A boolean or an optional in the middle would not be, and is refused.
+export function idiom(c: tokens.Cursor): tokens.Token?
+    if not idiomAhead(c) then
+        return nil
+    end
+    local at = c.at
+    local nodes = c.syntax.nodes
+    local first = #nodes.tokens + 1
+    local paths = guardedges.new()
+    descend(c, first, 1, 1)
+    if not operatorclass.comparison(c.text) then
+        tokens.reject(c.source, c.at, "expected a comparison before and")
+    end
+    local op = tokens.advance(c)
+    descend(c, first, 1, 1)
+    append(c, first, op.at, #op.text, 2)
+    guardedges.append(paths)
+    tokens.expect(c, "and")
+    if c.text == "nil" or c.text == "true" or c.text == "false" or c.booleans and c.booleans[c.text] then
+        tokens.reject(c.source, c.at, "use an if for a boolean or optional middle operand")
+    end
+    local guard = append(c, first, at, tokens.GUARD_WORD, #paths.yes)
+    local guards = c.syntax.guards or {}
+    guards[guard] = paths
+    c.syntax.guards = guards
+    descend(c, first, 1, 1)
+    if operatorclass.comparison(c.text) then
+        tokens.reject(c.source, c.at, "c and a or b takes one comparison here: write if c then a else b end")
+    end
+    tokens.expect(c, "or")
+    if c.text == "nil" then
+        tokens.reject(c.source, c.at, "use an if for an optional value: if c then a else nil end")
+    end
+    descend(c, first, 1, 1)
+    append(c, first, at, tokens.IF_WORD, 3)
+    local range = tokens.Range(syntax = c.syntax, first = first, last = #nodes.tokens)
+
+    return {text = "@infix", at = at, infix = range}
+end
+
 local type Cursor = tokens.Cursor
 const take = tokens.take
 const expect = tokens.expect
@@ -445,6 +528,7 @@ export function guardJoin(text: string): boolean
 end
 
 export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
+    guardpaths.typeName(c)
     local boolean = takeBooleanGuard(c)
     if boolean then
         return {left = boolean, right = boolean, op = "boolean", operatorAt = boolean.at}, nil, nil
