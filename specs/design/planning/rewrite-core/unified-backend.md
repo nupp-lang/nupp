@@ -2947,10 +2947,10 @@ the arena and using its string collections are separate work.
 ### Advancing the parser through token rows
 
 [Lookahead](../../../../src/compiler/edit/tokenlook.nupp) scans until
-the requested ordinal, a new name, a quoted string or a terminal row.
-It can skip over a run of numbers, punctuation and repeated names.
-The cursor saves each new name before scanning on. It also saves the
-decoded literal before another quote can replace the scratch bytes.
+the requested ordinal, a new name or a terminal row. It can skip
+over numbers, punctuation, repeated names and quoted strings.
+The cursor saves each new name before scanning on. The loop interns
+the decoded bytes before another quote can replace them.
 Reads past EOF or a lexical error repeat the terminal row.
 
 The native loop passes the name dictionary a borrowed slice of the
@@ -2966,7 +2966,7 @@ validate both owners. The bounds pass and independent replay forget
 lengths of mutable word fields that could alias the writer.
 The immutable source length survives the call.
 
-The driver compiled 46 functions. Changing the target check selected
+Before the loop handled quotes, the driver compiled 46 functions. Changing the target check selected
 only `tokenlook.advance`. Undo checked and selected no functions and
 restored every body byte. Times are medians in milliseconds over seven
 trials. Each build started with a new workspace after source capture.
@@ -2998,7 +2998,8 @@ A batch asks for the last ordinal in a single call.
 | `tokens.nupp` | 5,112 | 36.62 → 36.84 | 32.81 → 29.23 |
 | `infix.nupp` | 6,320 | 44.30 → 43.77 | 42.12 → 33.29 |
 
-The workspace and linker reach 203 edit modules before conversion and
+At the same revision, the workspace and linker reached 203 edit
+modules before conversion and
 200 through converted imports. The replacement accepts three unchanged
 roots with four functions. After conversion it accepts 110 roots on
 each target. Compiling those together selects 390 functions totaling
@@ -3006,6 +3007,65 @@ each target. Compiling those together selects 390 functions totaling
 83 depend on the token arena. Those roots can have other blockers too.
 The cursor still needs to store strings and return a mix of integers,
 strings and optional values.
+
+### Interning decoded literals
+
+The [lookahead loop](../../../../src/compiler/edit/tokenlook.nupp)
+passes the scratch buffer as a borrowed byte span to the
+[literal dictionary](../../../../src/compiler/edit/literalpool.nupp).
+For example, `"a"` and `"\x61"` share a single entry. The parser can
+still report the original text of either token. A failed escape
+publishes no entry.
+
+The dictionary compares all decoded bytes after a hash match.
+It stores the byte length immediately before the packed bytes so
+the [scan trailer reader](../../../../src/compiler/edit/scanrows.nupp)
+can read a live entry too. The reference counts words from the start
+of the insertion log. Growing the slot table moves the log and keeps
+that distance constant. The token row holds the negative reference,
+leaving positive IDs for names.
+
+The compiler permits a synchronous helper to read an `Array<u8>`
+field and update an `Array<i64>` field on the same record. Both
+descriptors must match the record layout. The bounds pass forgets
+the lengths of other word fields that could alias the destination.
+An empty input is valid. The call borrows the descriptor only for
+its duration.
+
+The loop now handles quoted strings in one call. It grew from 516 to
+588 bytes on ARM64 and from 618 to 706 bytes on x64. The 49 compiled
+functions include the dictionary and the scanner. A change to the
+target check selected only `tokenlook.advance`. Undo selected and
+checked no functions and restored all body bytes.
+
+Times are medians in milliseconds over seven trials. Fresh workspaces
+exclude source capture. The plain input is `1 + 2 + x`. The other
+input consists of four empty string literals. ARM64 ran 1,000 calls
+with fresh storage per launch. The repeated x64 harness exceeded
+the development entry slot, so both x64 inputs ran once per launch
+under Rosetta. Both rows include startup. The execution columns
+cannot be compared across targets.
+
+| Target | Body bytes | Fresh | Edit | Undo | Plain | Quotes |
+|---|---:|---:|---:|---:|---:|---:|
+| ARM64 | 17,972 | 420.19 | 10.92 | 2.62 | 6.24 | 6.59 |
+| x64 | 19,388 | 417.36 | 11.23 | 2.71 | 14.80 | 13.61 |
+
+The seed pays for packing the bytes and returning a string. A fresh
+quote can use scratch. Rereading an older token unpacks its dictionary
+entry. Across two runs of nine alternating pairs, reading one token at
+a time on three compiler files ranged from 10% faster to 9% slower.
+A synthetic input with 512 quoted tokens took 32–39% longer. The
+previous native loop stopped at the first quote, so its elapsed time
+would measure less work.
+
+The workspace and linker now reach 202 editor modules through converted
+imports. The new compiler accepts 111 of them on both targets, including
+the literal dictionary. Compiled together they select 393 functions
+totaling 149,776 bytes on ARM64 and 155,321 on x64. Three roots with
+four functions compile unchanged. The token arena remains a dependency
+of 84 of the 91 blocked roots. Its name cache and mixed cursor results
+still need work.
 
 ### Scanning a token with three integer results
 
@@ -3020,7 +3080,7 @@ from the empty range at the end of a valid file.
 The arena owns both the immutable source string and a mutable
 `Array<u8>` for decoded bytes. The decoder clears that array before
 reading a quote. The [token arena](../../../../src/compiler/edit/tokenarena.nupp)
-copies bytes into a string only when appending a quoted token. Even
+interns a successful decode before the next scan. Even
 a failed decode can change the scratch length. The bounds pass and
 independent checker forget lengths of other mutable byte fields that
 could alias the destination.
@@ -3752,8 +3812,8 @@ instead of 1,344 bytes on ARM64 and 1,671 instead of 1,759 on x64.
 
 Only the first occurrence of a name and each quoted token enter a list
 of rows that need text. The seed interns those names in order and
-decodes each distinct literal once. The
-[import tests](../../../../tests/compiler/ir/scanindexcases.nupp)
+maps each distinct trailer value to a live literal reference once.
+The [import tests](../../../../tests/compiler/ir/scanindexcases.nupp)
 compare all four columns with lazy lookahead, check the list and
 verify the failure site for malformed rows before and after bounds
 elimination.
