@@ -61,7 +61,10 @@ local function edits(): nil
         return result
     end
 
+    local prior = assert(work.units.app).declarations
     local changed = edit((RULES:gsub("a < b", "a <= b")), "rules.before,rules.inside,app.allowed,app.check")
+    local rebound = assert(work.units.app).declarations
+    assert(prior[1] == rebound[1] and prior[2] ~= rebound[2] and prior[3] ~= rebound[3])
     assert(changed.entries[6].code ~= initial.entries[6].code)
     evaluate(files, true)
     local undo = edit(RULES, "")

@@ -1,0 +1,350 @@
+-- Read RFC 5234 rules and RFC 7405 strings for parser generation.
+-- The grammar checker remains an independent recognition oracle.
+export record Node
+    kind: string
+    items: {Node}?
+    name: string?
+    points: {integer}?
+    exact: boolean?
+    first: integer?
+    last: integer?
+    lo: integer?
+    hi: integer?
+    body: Node?
+end
+export type Rules = {[string]: Node}
+local type Definition = {
+    name: string,
+    line: integer,
+    body: string,
+    extend: boolean
+}
+
+local function quotedpoints(s: string, start: integer, stop: integer): {integer}
+    local points: {integer} = {}
+    for i = start, stop do
+        local b = assert(s:byte(i))
+        assert(b >= 32 and b <= 126, "use numeric values for non-ASCII terminals")
+        points[#points + 1] = b
+    end
+
+    return points
+end
+
+local CORE: {
+    {string}
+} = {
+    {"BIT", "%x30-31"},
+    {"CHAR", "%x01-7F"},
+    {"CTL", "%x00-1F / %x7F"},
+    {"LWSP", "*(WSP / CRLF WSP)"},
+    {"OCTET", "%x00-FF"},
+    {"ALPHA", "%x41-5A / %x61-7A"},
+    {"DIGIT", "%x30-39"},
+    {"HEXDIG", "DIGIT / %x41-46 / %x61-66"},
+    {"DQUOTE", "%x22"},
+    {"SP", "%x20"},
+    {"HTAB", "%x09"},
+    {"WSP", "SP / HTAB"},
+    {"LF", "%x0A"},
+    {"CR", "%x0D"},
+    {"CRLF", "CR LF"},
+    {"VCHAR", "%x21-7E"},
+}
+
+local function parseRule(body: string, where: string, errors: {string}): Node
+    local at: integer = 1
+    local size = #body
+    local alternation: function(): Node
+
+    local EMPTY: Node = Node(kind = "str", points = {}, exact = true)
+
+    -- Reports the first fault and ends the rule there.
+    local function fail(message: string): Node
+        errors[#errors + 1] = where .. ": " .. message .. " at `" .. body:sub(at, at + 24) .. "`"
+        at = size + 2
+
+        return EMPTY
+    end
+
+    local function skip(): nil
+        while at <= size and body:sub(at, at):match("%s") do
+            at = at + 1
+        end
+    end
+
+    local function digits(): integer?
+        local from = at
+        while at <= size and body:sub(at, at):match("%d") do
+            at = at + 1
+        end
+        if at == from then
+            return nil
+        end
+
+        if at - from > 8 then
+            fail("repetition count too large")
+            return 0
+        end
+
+        return tonumber(body:sub(from, at - 1)) as integer
+    end
+
+    local function numeric(base: integer): integer
+        local from = at
+        while at <= size and body:sub(at, at):match(base == 16 and "%x" or base == 2 and "[01]" or "%d") do
+            at = at + 1
+        end
+        if at == from then
+            fail("expected digits")
+            return 0
+        end
+
+        local value: integer = 0
+        for i = from, at - 1 do
+            local c = assert(body:byte(i))
+            local digit = c <= 57 and c - 48 or (c | 32) - 87
+            value = value * base + digit
+            if value > 0x10FFFF then
+                fail("number out of range")
+                return 0
+            end
+        end
+
+        return value
+    end
+
+    local function quoted(exact: boolean): Node
+        local close = body:find("\"", at + 1, true)
+        if not close then
+            return fail("unclosed string")
+        end
+        local node: Node = Node(
+            kind = "str",
+            points = quotedpoints(body, at + 1, (close as integer) - 1),
+            exact = exact
+        )
+        at = (close as integer) + 1
+
+        return node
+    end
+
+    local depth: integer = 0
+
+    local function element(): Node
+        local c = body:sub(at, at)
+        if c == "(" then
+            at = at + 1
+            depth += 1
+            if depth > 128 then
+                return fail("excessive nesting")
+            end
+            local inner = alternation()
+            depth -= 1
+            skip()
+            if body:sub(at, at) ~= ")" then
+                return fail("unclosed (")
+            end
+            at = at + 1
+
+            return inner
+        elseif c == "[" then
+            at = at + 1
+            depth += 1
+            if depth > 128 then
+                return fail("excessive nesting")
+            end
+            local inner = alternation()
+            depth -= 1
+            skip()
+            if body:sub(at, at) ~= "]" then
+                return fail("unclosed [")
+            end
+            at = at + 1
+
+            return Node(kind = "rep", lo = 0, hi = 1, body = inner)
+        elseif c == "\"" then
+            return quoted(false)
+        elseif c == "%" then
+            local form = body:sub(at + 1, at + 1):lower()
+            if (form == "s" or form == "i") and body:sub(at + 2, at + 2) == "\"" then
+                at = at + 2
+                return quoted(form == "s")
+            elseif form ~= "x" and form ~= "d" and form ~= "b" then
+                return fail("expected numeric value or quoted string")
+            end
+            at = at + 2
+            local base = form == "x" and 16 or form == "b" and 2 or 10
+            local first = numeric(base)
+            if body:sub(at, at) == "-" then
+                at = at + 1
+                local last = numeric(base)
+                if last < first then
+                    return fail("descending range")
+                end
+                return Node(kind = "range", first = first, last = last)
+            end
+            local points: {integer} = {first}
+            while body:sub(at, at) == "." do
+                at = at + 1
+                points[#points + 1] = numeric(base)
+            end
+            if #points == 1 then
+                return Node(kind = "range", first = first, last = first)
+            end
+
+            return Node(kind = "str", points = points, exact = true)
+        end
+        local from = at
+        while at <= size and body:sub(at, at):match("[%w%-]") do
+            at = at + 1
+        end
+        if at == from then
+            return fail("unexpected character")
+        end
+
+        return Node(kind = "ref", name = body:sub(from, at - 1):lower())
+    end
+
+    local function repetition(): Node
+        local lo = digits()
+        if body:sub(at, at) == "*" then
+            at = at + 1
+            local hi = digits()
+            if hi and lo and hi < lo then
+                return fail("reversed repetition bounds")
+            end
+            return Node(kind = "rep", lo = lo or 0, hi = hi, body = element())
+        end
+        local item = element()
+        if lo then
+            return Node(kind = "rep", lo = lo, hi = lo, body = item)
+        end
+
+        return item
+    end
+
+    local function concatenation(): Node
+        local items: {Node} = {}
+        while true do
+            local before = at
+            skip()
+            local c = body:sub(at, at)
+            if at > size or c == "/" or c == ")" or c == "]" then
+                break
+            end
+            if #items > 0 and at == before then
+                return fail("expected space between elements")
+            end
+            items[#items + 1] = repetition()
+        end
+        if #items == 0 then
+            return fail("empty concatenation")
+        end
+        if #items == 1 then
+            return items[1]
+        end
+
+        return Node(kind = "seq", items = items)
+    end
+
+    alternation = function(): Node
+        local items: {Node} = {concatenation()}
+        while true do
+            skip()
+            if body:sub(at, at) ~= "/" then
+                break
+            end
+            at = at + 1
+            items[#items + 1] = concatenation()
+        end
+        if #items == 1 then
+            return items[1]
+        end
+
+        return Node(kind = "alt", items = items)
+    end
+
+    local result = alternation()
+    skip()
+    if at <= size then
+        errors[#errors + 1] = where .. ": unexpected `" .. body:sub(at, at + 24) .. "`"
+    end
+
+    return result
+end
+
+--- A line of ABNF without its comment: a `;` outside a quoted string
+--- starts one.
+local function uncommented(line: string): string
+    local quoted = false
+    for at = 1, #line do
+        local c = line:sub(at, at)
+        if c == "\"" then
+            quoted = not quoted
+        elseif c == ";" and not quoted then
+            return line:sub(1, at - 1)
+        end
+    end
+
+    return line
+end
+
+--- The rules of a grammar by lower-case name, and their names in order.
+export function grammar(text: string, path: string, errors: {string}): (Rules, {string})
+    local rules: Rules = {}
+    local order: {string} = {}
+    local pending: {Definition} = {}
+    local number: integer = 0
+    for raw in (text:gsub("\r\n", "\n") .. "\n"):gmatch("(.-)\n") do
+        number = number + 1
+        local line = uncommented(raw):gsub("%s+$", "")
+        if line ~= "" then
+            if line:match("^%s") then
+                local last = pending[#pending]
+                if last then
+                    last.body = last.body .. "\n" .. line
+                else
+                    errors[#errors + 1] = path .. ":" .. number .. ": a continuation line with no rule before it"
+                end
+            else
+                local name, extends, body = line:match("^([a-zA-Z][a-zA-Z0-9%-]*)%s*=(/?)(.*)$")
+                if name then
+                    pending[#pending + 1] = {name = name, line = number, body = assert(body), extend = extends == "/"}
+                else
+                    errors[#errors + 1] = path .. ":" .. number .. ": expected `name = elements`"
+                end
+            end
+        end
+    end
+    for _, entry in ipairs(pending) do
+        local name: string = entry.name
+        local where = path .. ":" .. entry.line
+        local node = parseRule(entry.body, where, errors)
+        local key = name:lower()
+        if entry.extend then
+            local old = rules[key]
+            if not old then
+                errors[#errors + 1] = where .. ": `=/` extends the undefined rule " .. name
+            elseif old.kind == "alt" then
+                local items = assert(old.items)
+                items[#items + 1] = node
+            else
+                rules[key] = Node(kind = "alt", items = {old, node})
+            end
+        elseif rules[key] then
+            errors[#errors + 1] = where .. ": rule " .. name .. " is defined twice"
+        else
+            rules[key] = node
+            order[#order + 1] = name
+        end
+    end
+    for _, core in ipairs(CORE) do
+        local key = core[1]:lower()
+        if not rules[key] then
+            rules[key] = parseRule(core[2], "core rule " .. core[1], errors)
+        end
+    end
+
+    return rules, order
+end

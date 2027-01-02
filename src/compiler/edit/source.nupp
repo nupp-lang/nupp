@@ -13,6 +13,7 @@ import compiler.edit.consteval
 import compiler.edit.infix
 import compiler.edit.operatorclass
 import compiler.edit.kernelsource
+import compiler.edit.grammarparser
 import compiler.edit.literals
 import compiler.edit.mapliteral
 import compiler.edit.spanparameters
@@ -423,31 +424,28 @@ local function parseCursor(c: Cursor, previous: Module?): Module
     local ordered: {typesyntax.Layout} = {}
     local result: {Declaration} = {}
     local constants: {Constant} = {}
-    local imports = tokens.readImports(
-        c,
-        known,
-        previous and previous.imports or nil,
-        previous and previous.bodyStart or nil
-    )
-    local bodyStart = c.ordinal
     local kernels: {kernelsource.Kernel} = {}
     -- The structs a shader function may name, from the structs above it.
     local shapes: kernelsource.Shapes = {}
-    while c.text ~= "" do
-        if kernelsource.starts(c) then
-            local kernel = kernelsource.declaration(c, shapes)
-            if known[kernel.name] then
-                reject(text, kernel.first, "duplicate declaration " .. kernel.name)
-            end
-            known[kernel.name] = true
-            kernels[#kernels + 1] = kernel
-            continue
+
+    local function addKernel(): nil
+        local kernel = kernelsource.declaration(c, shapes)
+        if known[kernel.name] then
+            reject(text, kernel.first, "duplicate declaration " .. kernel.name)
         end
-        local first, start = c.at, c.ordinal
-        -- A contract line is kept as the place its predicate starts. The
-        -- predicate is parsed once the parameters it names are known.
-        local requiresAt: {integer}, requiresFrom: {integer} = {}, {}
-        local ensuresAt: {integer}, ensuresFrom: {integer} = {}, {}
+        known[kernel.name] = true
+        kernels[#kernels + 1] = kernel
+    end
+
+    -- Contract positions live until the next function consumes them.
+    local requiresAt: {integer}, requiresFrom: {integer} = {}, {}
+    local ensuresAt: {integer}, ensuresFrom: {integer} = {}, {}
+    local contractAt: integer? = nil
+
+    local function prefix(): (boolean, boolean, boolean)
+        if #requiresAt > 0 or #ensuresAt > 0 then
+            requiresAt, requiresFrom, ensuresAt, ensuresFrom = {}, {}, {}, {}
+        end
         while c.text == "@" do
             local look = tokens.lookahead(c)
             tokens.skip(look)
@@ -474,7 +472,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 tokens.skip(c)
             end
         end
-        local contractAt = requiresAt[1] or ensuresAt[1]
+        contractAt = requiresAt[1] or ensuresAt[1]
         local noraise, public, constant = tokens.declarationPrefix(c)
         if contractAt then
             if constant or c.text ~= "function" then
@@ -485,77 +483,78 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 reject(text, requiresAt[1], "@requires on a @noraise function is not supported yet")
             end
         end
-        if constant then
-            if noraise then
-                reject(text, first, "expected @noraise on a function")
-            end
-            local key = name(c)
-            if known[key.text] then
-                reject(text, key.at, "duplicate declaration " .. key.text)
-            end
-            known[key.text] = true
-            local typed = public or c.text == ":"
-            local stringType = false
-            local mapStrings: boolean? = nil
-            if typed then
-                expect(c, ":")
-                if c.text == "Map" then
-                    mapStrings = mapliteral.annotation(c)
-                elseif take(c, "string") then
-                    stringType = true
-                else
-                    expect(c, "i64")
-                end
-            end
-            expect(c, "=")
-            if mapStrings ~= nil or not typed and c.text == "{" then
-                local entries = mapliteral.parse(c, typed)
-                constants[
-                    #constants + 1
-                ] = {
-                    name = key,
-                    public = public,
-                    typed = typed,
-                    value = key,
-                    entries = entries,
-                    stringValues = mapStrings or nil
-                }
-                continue
-            end
-            if stringType or not typed and c.literal ~= nil then
-                local literal = c.literal ~= nil and advance(c) or operand(c)
-                constants[
-                    #constants + 1
-                ] = {name = key, public = public, typed = typed, value = literal, stringType = true}
-                continue
-            end
-            local value, code = consteval.parse(c)
-            constants[#constants + 1] = {name = key, public = public, typed = typed, value = value, expression = code}
-            continue
+
+        return noraise, public, constant
+    end
+
+    local function addConstant(first: integer, noraise: boolean, public: boolean): nil
+        if noraise then
+            reject(text, first, "expected @noraise on a function")
         end
-        if c.text == "struct" or c.text == "record" or c.text == "type" then
-            if noraise then
-                reject(text, first, "expected @noraise on a function")
-            end
-            if c.text == "struct" and kernelsource.shaderStruct(c) then
-                -- Its fields are types only a shader holds, so it is
-                -- laid out for the device and not for the CPU.
-                local at = c.at
-                local shader = kernelsource.shape(c, shapes)
-                if known[shader] then
-                    reject(text, at, "duplicate type " .. shader)
-                end
-                known[shader] = true
-                continue
-            end
-            local item = typesyntax.layout(c, known, public)
-            kernelsource.adopt(shapes, item.name.text, item.fields, item.types)
-            layouts[item.name.text] = item
-            ordered[#ordered + 1] = item
-            continue
+        local key = name(c)
+        if known[key.text] then
+            reject(text, key.at, "duplicate declaration " .. key.text)
         end
-        expect(c, "function")
-        local fn = name(c)
+        known[key.text] = true
+        local typed = public or c.text == ":"
+        local stringType = false
+        local mapStrings: boolean? = nil
+        if typed then
+            expect(c, ":")
+            if c.text == "Map" then
+                mapStrings = mapliteral.annotation(c)
+            elseif take(c, "string") then
+                stringType = true
+            else
+                expect(c, "i64")
+            end
+        end
+        expect(c, "=")
+        if mapStrings ~= nil or not typed and c.text == "{" then
+            local entries = mapliteral.parse(c, typed)
+            constants[
+                #constants + 1
+            ] = {
+                name = key,
+                public = public,
+                typed = typed,
+                value = key,
+                entries = entries,
+                stringValues = mapStrings or nil
+            }
+            return
+        end
+        if stringType or not typed and c.literal ~= nil then
+            local literal = c.literal ~= nil and advance(c) or operand(c)
+            constants[#constants + 1] = {name = key, public = public, typed = typed, value = literal, stringType = true}
+            return
+        end
+        local value, code = consteval.parse(c)
+        constants[#constants + 1] = {name = key, public = public, typed = typed, value = value, expression = code}
+    end
+
+    local function addLayout(first: integer, noraise: boolean, public: boolean): nil
+        if noraise then
+            reject(text, first, "expected @noraise on a function")
+        end
+        if c.text == "struct" and kernelsource.shaderStruct(c) then
+            -- Its fields are types only a shader holds, so it is
+            -- laid out for the device and not for the CPU.
+            local at = c.at
+            local shader = kernelsource.shape(c, shapes)
+            if known[shader] then
+                reject(text, at, "duplicate type " .. shader)
+            end
+            known[shader] = true
+            return
+        end
+        local item = typesyntax.layout(c, known, public)
+        kernelsource.adopt(shapes, item.name.text, item.fields, item.types)
+        layouts[item.name.text] = item
+        ordered[#ordered + 1] = item
+    end
+
+    local function addFunction(first: integer, start: integer, noraise: boolean, public: boolean, fn: tokens.Token): nil
         local gone = removed.method(fn.text)
         if gone then
             reject(text, fn.at, gone)
@@ -571,14 +570,13 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             local shared = reuse(c, previous, rows, start, first)
             if shared then
                 result[#result + 1] = shared
-                continue
+                return
             end
         end
         if #result > 0 then
             c.syntax = tokens.expressions(text)
         end
         local generic = typesyntax.parameter(c)
-        expect(c, "(")
         local params: {string} = {}
         local parameterTypes: {[integer]: tokens.Token}? = nil
         local scalarMask: integer? = nil
@@ -591,14 +589,16 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local seen: {[string]: boolean} = {}
         local optionalInput: tokens.OptionalArm? = nil
         local framed: {spanparameters.Parameter}? = nil
-        if not generic and spanparameters.listed(text, c.at) then
-            local list = spanparameters.parse(c, text)
-            for _, p in ipairs(list) do
-                seen[p.name] = true
+
+        while grammarparser.parameter(c, #params == 0, generic ~= nil) do
+            if #params == 0 and not generic and spanparameters.listed(text, c.at) then
+                local list = spanparameters.parse(c, text)
+                for _, p in ipairs(list) do
+                    seen[p.name] = true
+                end
+                framed, params = list, table.clone(spanparameters.REGISTERS)
+                break
             end
-            framed, params = list, table.clone(spanparameters.REGISTERS)
-        end
-        while c.text ~= ")" do
             local param = name(c)
             if seen[param.text] then
                 reject(text, param.at, "expected distinct parameters")
@@ -632,7 +632,6 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 expect(c, "<")
                 expect(c, generic)
                 expect(c, ">")
-                break
             elseif take(c, "HashMap") then
                 if #params ~= 1 then
                     reject(text, param.at, "HashMap must be the first parameter")
@@ -683,29 +682,12 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 optionalInput = {name = param, payload = "$payload0", present = "$present0"}
                 params[1], params[2] = optionalInput.payload, optionalInput.present
             end
-            if not take(c, ",") then
-                break
-            end
-            if c.text == ")" then
-                reject(text, c.at, "expected a parameter")
-            end
         end
-        expect(c, ")")
-        local suspended = not generic and take(c, "yields")
+
+        local suspended = grammarparser.result(c, generic ~= nil, byteMask, fn.at)
         if suspended and framed then
             reject(text, fn.at, "a function that takes a typed span must be synchronous")
         end
-        if suspended then
-            if byteMask ~= 0 then
-                reject(text, fn.at, "Array<u8> parameters require a synchronous function")
-            end
-            expect(c, "(")
-            expect(c, ")")
-            expect(c, "resumes")
-            expect(c, "(")
-            expect(c, ")")
-        end
-        expect(c, ":")
         local optionalPair, bytesPair = tokens.resultPair(c)
         local pairResult = optionalPair ~= nil
         local booleanResult = not pairResult and take(c, "boolean")
@@ -1136,8 +1118,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         if #actions > 0 and #body ~= 1 and not ((complete or optionalBytes or wordBody) and #body == 0) then
             reject(text, body[1].left.at, "expected a scalar return after local statements")
         end
-        local last = c.at + 2
-        expect(c, "end")
+        local last = grammarparser.finish(c)
         declarationrows.append(rows, start, c.ordinal - 1, signatureEnd)
         result[
             #result + 1
@@ -1209,6 +1190,18 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             end
         end
     end
+
+    local imports, bodyStart = grammarparser.file(
+        c,
+        known,
+        previous and previous.imports or nil,
+        previous and previous.bodyStart or nil,
+        addKernel,
+        prefix,
+        addConstant,
+        addLayout,
+        addFunction
+    )
 
     return Module(
         arena = c.arena,

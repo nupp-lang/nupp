@@ -5,6 +5,7 @@ import compiler.edit.bitwise
 import compiler.edit.digitspan
 import compiler.edit.literals
 import compiler.edit.infix
+import compiler.edit.grammarparser
 import compiler.edit.guardedges
 import compiler.edit.guardpaths
 import compiler.edit.regionrows
@@ -963,10 +964,9 @@ export function sequence(
         elseif kind == "while" or kind == "if" then
             -- An elseif opens a nested false arm but shares the final end.
             local chain: {integer} = {}
-            local complete = kind == "if"
-            local guardExits = false
-            repeat
-                local header = advance(c)
+            local complete = true
+
+            local function test(header: tokens.Token): nil
                 if depth + #chain >= 16 then
                     reject(c.source, header.at, "control nesting exceeds 16")
                 end
@@ -996,7 +996,6 @@ export function sequence(
                 else
                     region, callee, args = guardRegion(c, id)
                 end
-                expect(c, kind == "while" and "do" or "then")
                 chain[#chain + 1] = id
                 actions[
                     #actions + 1
@@ -1012,25 +1011,26 @@ export function sequence(
                         args = {{left = payload, right = payload, op = ""}}
                     }
                 end
-                local _, exits = sequence(c, layouts, inputs, actions, builder, depth + #chain, booleanResult)
-                complete = complete and exits
-                guardExits = #chain == 1 and exits
-                regionrows.split(assert(builder.ranges), id, #actions + 1)
-            until kind ~= "if" or c.text ~= "elseif"
-            if kind == "if" and take(c, "else") then
-                local _, exits = sequence(c, layouts, inputs, actions, builder, depth + #chain, booleanResult)
-                complete = complete and exits
-                guardExits = false
-            else
-                complete = false
             end
+
+            local closing = c.at
+
+            local function body(fallback: boolean): nil
+                local _, exits = sequence(c, layouts, inputs, actions, builder, depth + #chain, booleanResult)
+                complete = complete and exits
+                closing = c.at
+                if not fallback then
+                    regionrows.split(assert(builder.ranges), chain[#chain], #actions + 1)
+                end
+            end
+
+            local read = kind == "if" and grammarparser.conditional or grammarparser.loop
+            local fallback = read(c, test, body)
             for _, id in ipairs(chain) do
                 regionrows.close(assert(builder.ranges), id, #actions + 1)
             end
-            local closing = c.at
-            expect(c, "end")
             if tested and absent then
-                if #chain ~= 1 or not guardExits then
+                if #chain ~= 1 or fallback or not complete then
                     reject(c.source, closing, "the nil arm of an i64? parameter has to return, with no else")
                 end
                 local payload: tokens.Token = {text = tested.payload, at = tested.name.at}
@@ -1039,7 +1039,7 @@ export function sequence(
                 ] = {kind = "bind", key = tested.name, fields = {}, args = {{left = payload, right = payload, op = ""}}}
                 assert(optionals)[tested.name.text] = nil
             end
-            if complete and (c.text == "end" or c.text == "else" or c.text == "elseif") then
+            if fallback and complete and (c.text == "end" or c.text == "else" or c.text == "elseif") then
                 return true, true
             end
             structured = true

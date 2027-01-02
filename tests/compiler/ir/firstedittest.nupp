@@ -22,6 +22,7 @@ import tests.compiler.ir.sourcefilecases
 import tests.compiler.ir.sourcetokencases
 import tests.compiler.ir.scanindexcases
 import tests.compiler.ir.tokenstepcases
+import tests.compiler.ir.grammarcases
 import tests.compiler.ir.importcases
 import tests.compiler.ir.scannercases
 import tests.compiler.ir.slicecases
@@ -1358,6 +1359,7 @@ M.sourceByteSpan = sourceloops.byteSpan
 M.sourceLoopJoins = sourceloops.joins
 M.sourceLoopReuse = sourceloops.reuse
 
+M.bindingInputs = moduleedits.bindingInputs
 M.boundedIdentities = moduleedits.boundedIdentities
 M.constantBindings = moduleedits.constantBindings
 M.declaredSignature = moduleedits.declaredSignature
@@ -1561,6 +1563,7 @@ M.wideGraph = widegraph.run
 M.wideCalls = widecalls.adoption
 M.wideSpills = widespills.spills
 M.keywordDecisions = keywordcases.adoption
+M.grammarAPI = grammarcases.run
 M.lexemeBoundaries = lexemes.boundaries
 M.revisionTokenArenas = arenacases.adoption
 M.spanWordArrays = spanwords.adoption

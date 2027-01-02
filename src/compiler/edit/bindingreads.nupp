@@ -1,0 +1,98 @@
+-- The exact scope entries a bound function consumed. Keep resolved values,
+-- not the importer's scope or the source revisions that produced them.
+import compiler.edit.constantbindings
+import compiler.edit.mapliteral
+import compiler.edit.source
+
+local type Read = {
+    integerValue: string?,
+    textValue: string?,
+    layout: string?,
+    target: string?,
+    template: string?,
+    array: string?,
+    recordKey: constantbindings.RecordProducer?,
+    decision: string?,
+    entries: mapliteral.ConstantMap?
+}
+
+-- Integer constants are common in opcode and encoding tables. Store their
+-- values directly, without allocating a record for each reference.
+export type Set = {
+    integers: {[string]: string}?,
+    names: {[string]: Read}?,
+    requests: {[string]: boolean}?
+}
+
+export function observe(reads: Set, scope: constantbindings.Scope, name: string): nil
+    local names = reads.names
+    if not names then
+        names = {}
+        reads.names = names
+    elseif names[name] then
+        return
+    end
+    local layout = scope.types[name]
+    local target = scope.functions[name]
+    names[
+        name
+    ] = {
+        integerValue = scope.constants[name],
+        textValue = scope.strings[name],
+        layout = layout and layout.key,
+        target = target,
+        template = scope.generics[name],
+        array = target and scope.arrayProducers[target],
+        recordKey = target and scope.recordProducers[target],
+        decision = target and scope.predicateKeys[target],
+        entries = scope.maps[name]
+    }
+end
+
+export function signature(reads: Set, scope: constantbindings.Scope, d: source.Declaration): nil
+    local parameters = d.parameterTypes
+    if parameters then
+        for _, parameter in pairs(parameters) do
+            observe(reads, scope, parameter.text)
+        end
+    end
+    local result = d.resultType
+    if result then
+        observe(reads, scope, result.text)
+    end
+end
+
+-- Match a call through its source alias and the qualified producer it
+-- selected. The session checks the target's ABI, effects and proofs.
+export function matches(reads: Set, scope: constantbindings.Scope): boolean
+    local integers = reads.integers
+    if integers then
+        for name, value in pairs(integers) do
+            if scope.constants[name] ~= value then
+                return false
+            end
+        end
+    end
+    local names = reads.names
+    if not names then
+        return true
+    end
+    for name, read in pairs(names) do
+        local layout = scope.types[name]
+        local fn = scope.functions[name]
+        if read.integerValue ~= scope.constants[name]
+            or read.textValue ~= scope.strings[name]
+            or read.layout ~= (layout and layout.key)
+            or read.target ~= fn
+            or read.template ~= scope.generics[name]
+            or read.array ~= (fn and scope.arrayProducers[fn])
+            or read.decision ~= (fn and scope.predicateKeys[fn])
+            or not constantbindings.sameProducer(read.recordKey, fn and scope.recordProducers[fn])
+            or not constantbindings.sameMap(read.entries, scope.maps[name])
+        then
+            return false
+        end
+    end
+
+    return true
+end

@@ -1,0 +1,183 @@
+-- Project a regular production onto integer terminals. The token provider
+-- handles rules mapped to zero (for example, trivia) and the caller may
+-- map a multi-byte literal to a single terminal. All other literals retain
+-- their ASCII bytes. Subset construction happens only during generation.
+import grammar.abnf
+
+export type Options = {
+    root: string,
+    symbols: {[string]: integer},
+    literals: {[string]: integer}
+}
+
+export type State = {
+    accept: boolean,
+    edges: {[integer]: integer}
+}
+local type Edge = {
+    label: integer,
+    target: integer
+}
+local type Graph = {{Edge}}
+local type Group = {[integer]: boolean}
+
+local function state(g: Graph): integer
+    assert(#g < 8192, "automaton too large")
+    g[#g + 1] = {}
+    return #g
+end
+
+local function edge(g: Graph, a: integer, b: integer, label: integer): nil
+    local edges = g[a]
+    edges[#edges + 1] = {target = b, label = label}
+end
+
+local function connect(g: Graph, rules: abnf.Rules, opts: Options): nil
+    local active: {[string]: boolean} = {}
+
+    local function lower(n: abnf.Node, a: integer, b: integer): nil
+        if n.kind == "ref" then
+            local name = assert(n.name)
+            local symbol = opts.symbols[name]
+            if symbol then
+                edge(g, a, b, symbol)
+            else
+                assert(not active[name], "recursive projection at " .. name)
+                active[name] = true
+                lower(assert(rules[name]), a, b)
+                active[name] = false
+            end
+        elseif n.kind == "str" then
+            local points = assert(n.points)
+            local chars: {string} = {}
+            for i, v in ipairs(points) do
+                assert(v > 0 and v <= 255)
+                chars[i] = string.char(v)
+            end
+            local terminal = opts.literals[table.concat(chars)]
+            if terminal or #points == 0 then
+                edge(g, a, b, terminal or 0)
+            else
+                for i, v in ipairs(points) do
+                    local nextState = i == #points and b or state(g)
+                    edge(g, a, nextState, v)
+                    if not n.exact and (v | 32) >= 97 and (v | 32) <= 122 then
+                        edge(g, a, nextState, v ~ 32)
+                    end
+                    a = nextState
+                end
+            end
+        elseif n.kind == "range" then
+            local first, last = assert(n.first), assert(n.last)
+            assert(first > 0 and last <= 255, "expected a nonzero byte range")
+            for v = first, last do
+                edge(g, a, b, v)
+            end
+        elseif n.kind == "rep" then
+            local lo, hi, body = assert(n.lo), n.hi, assert(n.body)
+            for i = 1, lo do
+                local dest = state(g)
+                lower(body, a, dest)
+                a = dest
+            end
+            if hi then
+                for i = lo + 1, hi do
+                    edge(g, a, b, 0)
+                    local dest = state(g)
+                    lower(body, a, dest)
+                    a = dest
+                end
+            else
+                local loop = state(g)
+                edge(g, a, loop, 0)
+                lower(body, loop, loop)
+                a = loop
+            end
+            edge(g, a, b, 0)
+        else
+            local items = assert(n.items)
+            for i, child in ipairs(items) do
+                if n.kind == "seq" then
+                    local dest = i == #items and b or state(g)
+                    lower(child, a, dest)
+                    a = dest
+                else
+                    lower(child, a, b)
+                end
+            end
+        end
+    end
+
+    lower(assert(rules[opts.root]), 1, 2)
+end
+
+local function close(g: Graph, group: Group): string
+    local list: {integer} = {}
+    for v in pairs(group) do
+        list[#list + 1] = v
+    end
+    local i: integer = 1
+    while i <= #list do
+        for _, e in ipairs(g[list[i]]) do
+            if e.label == 0 and not group[e.target] then
+                group[e.target] = true
+                list[#list + 1] = e.target
+            end
+        end
+        i += 1
+    end
+    table.sort(list)
+
+    return table.concat(list, ",")
+end
+
+export function build(rules: abnf.Rules, opts: Options): {State}
+    local g: Graph = {{}, {}}
+    connect(g, rules, opts)
+    local groups: {Group} = {}
+    local known: {[string]: integer} = {}
+
+    local function intern(group: Group): integer
+        local key = close(g, group)
+        local old = known[key]
+        if old then
+            return old
+        end
+        assert(#groups < 4096, "too many states")
+        groups[#groups + 1] = group
+        known[key] = #groups
+
+        return #groups
+    end
+
+    intern({[1] = true})
+    local result: {State} = {}
+    local i: integer = 1
+    while i <= #groups do
+        local group = groups[i]
+        local labels: {integer} = {}
+        local moves: {[integer]: Group} = {}
+        for id in pairs(group) do
+            for _, e in ipairs(g[id]) do
+                if e.label ~= 0 then
+                    local dest = moves[e.label]
+                    if not dest then
+                        dest = {}
+                        moves[e.label] = dest
+                        labels[#labels + 1] = e.label
+                    end
+                    dest[e.target] = true
+                end
+            end
+        end
+        table.sort(labels)
+        local row: State = {accept = group[2] or false, edges = {}}
+        for _, label in ipairs(labels) do
+            row.edges[label] = intern(assert(moves[label]))
+        end
+        result[i] = row
+        i += 1
+    end
+
+    return result
+end

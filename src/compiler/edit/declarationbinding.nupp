@@ -1,4 +1,5 @@
 import compiler.edit.arguments
+import compiler.edit.bindingreads
 import compiler.edit.constantbindings
 import compiler.edit.digitspan
 import compiler.edit.localmaps
@@ -17,11 +18,12 @@ export function bind(
     raw: source.Declaration,
     names: constantbindings.Scope,
     path: string,
-    requests: {[string]: boolean}
+    reads: bindingreads.Set
 ): source.Declaration
     local d: source.Declaration = table.clone(raw)
     d.name = path .. "." .. raw.name
     d.inputs = table.clone(raw.inputs)
+    bindingreads.signature(reads, names, raw)
     local aggregates = arguments.expand(d, names.types)
     local actions = raw.actions
     if d.recordMaps then
@@ -44,6 +46,7 @@ export function bind(
     local body = d.body
     d.body, d.actions = {}, {}
     if body[1] and body[1].op == "lookup" then
+        bindingreads.observe(reads, names, body[1].left.text)
         constantbindings.lookup(d, body[1], names)
         return d
     end
@@ -114,6 +117,7 @@ export function bind(
             local prefix = nametext.head(length)
             local literal = names.strings[length]
             if literal ~= nil and not locals[prefix] and not parameters[prefix] then
+                bindingreads.observe(reads, names, length)
                 local size = tostring(#literal)
                 d.inputs[#d.inputs + 1] = t.text .. "=" .. size
                 return size
@@ -171,12 +175,19 @@ export function bind(
             tokens.reject(d.source, t.at, removed.unknown("integer", t.text))
         end
         source.integerValue(d.source, {text = value, at = t.at})
+        local integers = reads.integers
+        if not integers then
+            integers = {}
+            reads.integers = integers
+        end
+        integers[t.text] = value
         d.inputs[#d.inputs + 1] = t.text .. "=" .. value
 
         return value
     end
 
     local function checkBuiltin(kind: string, position: integer): nil
+        bindingreads.observe(reads, names, kind)
         if parameters[kind]
             or locals[kind]
             or names.functions[kind]
@@ -317,6 +328,7 @@ export function bind(
                 end
             end
         end
+        bindingreads.observe(reads, names, t.text)
         local generic = not parameters[root] and not locals[root] and names.generics[t.text] or nil
         local explicit = action and action.callTypes
         if explicit then
@@ -357,6 +369,11 @@ export function bind(
                 action.span = true
             end
             local instance = generic .. "<" .. element .. ">"
+            local requests = reads.requests
+            if not requests then
+                requests = {}
+                reads.requests = requests
+            end
             requests[instance] = true
 
             return {text = instance, at = t.at}
@@ -454,6 +471,7 @@ export function bind(
         end
         local ctor = action.constructor
         if ctor then
+            bindingreads.observe(reads, names, ctor.text)
             local ref = names.types[ctor.text]
             local prefix = nametext.head(ctor.text)
             if not ref or (ref.kind ~= "record" and ref.kind ~= "struct") or locals[prefix] or parameters[prefix] then
@@ -475,6 +493,7 @@ export function bind(
         end
         local annotation = action.arrayType
         if annotation then
+            bindingreads.observe(reads, names, annotation.text)
             action.byteArray = arguments.bindArrayAnnotation(d, names.types, annotation)
             action.arrayType = nil
         end
@@ -679,6 +698,7 @@ export function bind(
             return t
         end
         local prefix = nametext.prefix(t.text) or ""
+        bindingreads.observe(reads, names, t.text)
         local value = names.strings[t.text]
         if value == nil or t.index or locals[prefix] or parameters[prefix] then
             tokens.reject(d.source, t.at, "expected a string constant, got " .. t.text)

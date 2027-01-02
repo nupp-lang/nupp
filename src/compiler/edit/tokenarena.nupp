@@ -1,6 +1,7 @@
 -- One revision owns the source, token columns and interned names.
 -- The columns are append-only. Lookahead can discover a lexical error,
 -- but only the caller decides whether to report it.
+import compiler.edit.grammarlex
 import compiler.edit.importrows
 import compiler.edit.names
 import compiler.edit.nametext
@@ -41,9 +42,13 @@ end
 -- Ends are exclusive. Invalid rows use an empty range at the fault
 -- position so both returned cursor positions preserve the diagnostic.
 local function scan(a: Arena, at: integer): (integer, integer, integer, string?)
-    local first, stop = tokenstep.scan(a.text, a.scratch, at)
+    local tag, start, endAt = grammarlex.scan(a.text, at)
+    if tag ~= 0 then
+        return tag, start, endAt, nil
+    end
+    local first, stop = tokenstep.scan(a.text, a.scratch, start)
     if first == nil then
-        return tokenstep.faultKind(a.text, at), stop, stop, nil
+        return tokenstep.faultKind(a.text, start), stop, stop, nil
     end
     local kind = tokenstep.kind(a.text, first, stop)
     if kind == tokenrows.QUOTED then
@@ -83,24 +88,6 @@ local function append(a: Arena, kind: integer, start: integer, stop: integer, li
     end
 
     return ordinal
-end
-
--- Seed a cold cursor with the tokens already scanned for the header.
--- Edited and pre-scanned arenas can already own some or all of them.
-export function header(a: Arena): ({integer}, integer)
-    local rows: {integer} = {}
-    local count = importrows.scan(a.text, rows)
-    local scanned = #a.rows.kinds
-    for i = 1 + scanned * 3, #rows, 3 do
-        local role = rows[i]
-        local word = role == importrows.START
-            or role == importrows.ROOT
-            or role == importrows.PART
-            or role == importrows.TYPE
-        append(a, word and tokenrows.WORD or tokenrows.PUNCTUATION, rows[i + 1], rows[i + 2], nil)
-    end
-
-    return rows, count
 end
 
 -- Consume a successful scan of this snapshot. The first word follows
@@ -340,12 +327,19 @@ export function read(
 ): (string, integer, string?, integer, string?, integer)
     local rows = a.rows
     local step = distance or 0
-    local found = tokenrows.position(rows, ordinal, step)
-    while found == 0 do
-        local at = tokenrows.stopAt(rows, #rows.kinds)
-        local kind, start, stop, literal = scan(a, at)
-        append(a, kind, start, stop, literal)
-        found = tokenrows.position(rows, ordinal, step)
+    local target = ordinal + step
+    assert(ordinal >= 0 and step >= 0 and target >= 1)
+    -- A parser consumes the next token or revisits one already on the
+    -- tape. Append straight to its ordinal instead of seeking twice.
+    local found = target
+    local count = #rows.kinds
+    if target > count then
+        found = count
+        while found < target and (found == 0 or rows.kinds[found] < tokenrows.EOF) do
+            local at = found == 0 and 0 or rows.stops[found]
+            local kind, start, stop, literal = scan(a, at)
+            found = append(a, kind, start, stop, literal)
+        end
     end
     local kind, start, stop, name = rows.kinds[found], rows.starts[found], rows.stops[found], rows.nameIds[found]
     local first, nextAt = start + 1, stop + 1
@@ -359,5 +353,32 @@ export function read(
         return a.values[name], first, nil, nextAt, nil, found
     end
 
-    return nametext.range(a.text, first - 1, stop), first, a.literals[found], nextAt, nil, found
+    return a.text:sub(first, stop), first, a.literals[found], nextAt, nil, found
+end
+
+-- Use the arena's existing rows on both cold and incremental reads. The
+-- generated transition emits one role per token. The ordinary cursor
+-- retains the first token of the following declaration for its own use.
+export function header(a: Arena): ({integer}, integer)
+    local roles: {integer} = {}
+    local state: integer, count: integer = 0, 0
+    while true do
+        local i = #roles + 1
+        local word = read(a, i)
+        local kind = a.rows.kinds[i]
+        local token: integer = 0
+        if kind == tokenrows.WORD then
+            token = word == "import" and importrows.IMPORT or importrows.WORD
+        elseif kind == tokenrows.PUNCTUATION then
+            token = assert(word:byte(1))
+        end
+        state = importrows.transition(state, token)
+        if state <= 0 then
+            return roles, state == 0 and count or state
+        end
+        if state == importrows.START then
+            count += 1
+        end
+        roles[i] = state
+    end
 end
