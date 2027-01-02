@@ -28,13 +28,14 @@ end
 
 export function reversed(text: string): boolean
     local part: string = nametext.head(text)
+    assert(#text >= 0)
     return order(part, text)
 end
 
 export function owned(text: string): boolean
     local part: string = nametext.head(text)
-    local again: string = nametext.head(part)
-    return same(part, again)
+    local full: string = nametext.range(text, 0, #text)
+    return order(part, full)
 end
 
 export function repeated(text: string): boolean
@@ -57,7 +58,7 @@ end
 export function sources(): modules.Sources
     local files = realmodules.capture(ROOT)
     assert(files[ROOT] == link.read("src/compiler/edit/removednames.nupp"))
-    files[ROOT] ..= "\n" .. EXTRA
+    files[ROOT] = assert(files[ROOT]) .. "\n" .. EXTRA
     return files
 end
 
@@ -72,6 +73,11 @@ local function invalid(files: modules.Sources): nil
         end)
         assert(work.current == first)
     end
+    local buffer = text:gsub("return order%(part, text%)", "local raw: Array<u8> = {} return order(raw, text)")
+    assert.raises(function()
+        workspace.edit(work, ROOT, buffer)
+    end)
+    assert(work.current == first)
     local bad = text:gsub("a: string, b: string", "a: i64, b: i64", 1)
     bad = bad:gsub([[a == "x" and b == "x.y"]], "a < b")
     assert.raises(function()
@@ -110,7 +116,12 @@ export function adoption(): nil
         end
         local facts = bounds.analyze(g, 8192)
         boundscheck.check(g, facts, signatures)
-        for _, graph in ipairs({g, bounds.reduce(g, facts)}) do
+        local reduced = bounds.reduce(g, facts)
+        if name == "reversed" then
+            assert(reduced ~= g and reduced.textReader, "lost the input string on reduction")
+        end
+        control.verify(reduced, signatures)
+        for _, graph in ipairs({g, reduced}) do
             local result, site = evaluator.evaluate(
                 graph,
                 0,
@@ -134,7 +145,8 @@ export function adoption(): nil
     end
     check("reversed", "x.y", 1)
     check("reversed", "x", 0)
-    check("owned", "é.🌍", 1)
+    check("owned", "x.y", 1)
+    check("owned", "é.🌍", 0)
     check("repeated", "x.y", 1)
     check("length", "é.x", 2)
     check("length", "🌍", 4)
