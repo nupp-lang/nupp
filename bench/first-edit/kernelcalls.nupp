@@ -10,6 +10,7 @@ import compiler.edit.native
 import compiler.edit.session
 import compiler.edit.store
 import compiler.edit.taskabi
+import compiler.edit.widths
 import compiler.gpu.binding
 import compiler.gpu.evaluate
 import compiler.gpu.lane
@@ -31,14 +32,50 @@ local function compiled(text: string, name: string, target: native.Target): (ses
     error("the module has no entry named " .. name)
 end
 
-local function code(text: string, k: lane.Lane, target: native.Target): string
-    local _, entry = compiled(text, k.name, target)
-    local bytes_: {string} = {}
-    for i, b in ipairs({entry:byte(1, -1)}) do
-        bytes_[i] = tostring(b)
+-- The word an ordinary caller is handed after the kernel's own, and
+-- what it gives back: a value it worked out before the call.
+const BIAS: integer = 1234567
+const GIVEN: integer = BIAS * 3 + BIAS
+
+-- An ordinary function that takes the kernel's spans and scalars and
+-- calls it, or nil for a kernel ordinary code cannot name the types of.
+local function caller(k: lane.Lane): string?
+    local parameters: {string}, arguments: {string} = {}, {}
+    for _, p in ipairs(k.parameters) do
+        if p.type ~= lane.I32 and p.type ~= lane.U32 and p.type ~= lane.F32 then
+            return nil
+        end
+        local name = widths.name(p.type)
+        parameters[
+            #parameters + 1
+        ] = (p.writable and "exclusive " or "") .. p.name .. ": " .. (p.span and "Span<" .. name .. ">" or name)
+        arguments[#arguments + 1] = p.name
     end
 
-    return ".text\n.globl _kernel\n.p2align 4\n_kernel:\n.byte " .. table.concat(bytes_, ",") .. "\n"
+    return (
+        "\nexport function run(%s, carried: i64): i64\n    local before = carried * 3\n    %s(%s)\n    return before + carried\nend\n"
+    ):format(table.concat(parameters, ", "), k.name, table.concat(arguments, ", "))
+end
+
+-- The module's entries as the session laid them out, each in its
+-- slots, so a call from one entry reaches the other. `_kernel` is the
+-- entry named.
+local function code(text: string, name: string, target: native.Target): string
+    local revision = compiled(text, name, target)
+    local parts = {".text\n.p2align 4\n"}
+    for _, entry in ipairs(revision.entries) do
+        local bytes_: {string} = {}
+        for i, b in ipairs({entry.code:byte(1, -1)}) do
+            bytes_[i] = tostring(b)
+        end
+        if entry.name == name then
+            parts[#parts + 1] = ".globl _kernel\n_kernel:\n"
+        end
+        parts[#parts + 1] = ".byte " .. table.concat(bytes_, ",") .. "\n"
+        parts[#parts + 1] = (".space %d\n"):format(session.extent(entry.code) - #entry.code)
+    end
+
+    return table.concat(parts)
 end
 
 -- A NaN has many encodings and a processor picks its own, so every
@@ -67,7 +104,7 @@ end
 -- The C driver for one set of spans and scalars. It prints the status
 -- and failure site the kernel left in its frame, then every word of
 -- every span as a device would hold it.
-local function driver(k: lane.Lane, data: evaluate.Data): string
+local function driver(k: lane.Lane, data: evaluate.Data, called: boolean): string
     local parts = {
         "#include <stdio.h>\n#include <stdint.h>\n",
         "extern int64_t kernel(int64_t block, int64_t unused, int64_t *frame);\n",
@@ -106,6 +143,9 @@ local function driver(k: lane.Lane, data: evaluate.Data): string
             block[#block + 1] = tostring(assert(data.scalars[position])) .. "LL"
         end
     end
+    if called then
+        block[#block + 1] = tostring(BIAS) .. "LL"
+    end
     -- The argument words ride in the task frame the kernel is handed.
     parts[#parts + 1] = "int main(void) {\nint64_t block[] = {" .. table.concat(block, ", ") .. "};\n"
     parts[#parts + 1] = "int64_t frame[128] = {0};\n"
@@ -116,14 +156,26 @@ local function driver(k: lane.Lane, data: evaluate.Data): string
     ):format(frame.KERNEL_ARGUMENTS)
     parts[#parts + 1] = "kernel(0, 0, frame);\n"
     parts[#parts + 1] = "printf(\"%lld %lld\\n\", (long long)frame[0], (long long)frame[4]);\n"
+    if called then
+        parts[#parts + 1] = "printf(\"%lld\\n\", (long long)frame[3]);\n"
+    end
     parts[#parts + 1] = table.concat(prints) .. "return 0;\n}\n"
 
     return table.concat(parts)
 end
 
-local function launch(text: string, k: lane.Lane, data: evaluate.Data, target: native.Target, path: string): string
-    link.publish(path .. ".s", code(text, k, target))
-    link.publish(path .. ".c", driver(k, data))
+-- Runs the kernel's own entry, or the entry of the function `entry`
+-- that calls it.
+local function launch(
+    text: string,
+    k: lane.Lane,
+    data: evaluate.Data,
+    target: native.Target,
+    path: string,
+    entry: string?
+): string
+    link.publish(path .. ".s", code(text, entry or k.name, target))
+    link.publish(path .. ".c", driver(k, data, entry ~= nil))
     shell(("/usr/bin/clang -arch %s -O0 -o %s %s.c %s.s"):format(target, path, path, path))
     shell(path .. " > " .. path .. ".out")
 
@@ -422,14 +474,26 @@ local function cases(): {Case}
 end
 
 local function run(target: native.Target): nil
-    local ran: integer, compared: integer = 0, 0
+    local ran: integer, compared: integer, called: integer = 0, 0, 0
     for i, case in ipairs(cases()) do
         local k = kernelsource.parseAll(case.text)[1].lane
         local want, elements = expected(k, case.data)
-        local got = launch(case.text, k, case.data, target, (".nupp/kernelcalls_%s_%d"):format(target, i))
+        local path = (".nupp/kernelcalls_%s_%d"):format(target, i)
+        local got = launch(case.text, k, case.data, target, path)
         assert(got == want, ("%s case %d on %s differs from the lane evaluator"):format(k.name, i, target))
         ran += 1
         compared += elements
+        -- The same call from an ordinary function of the same module.
+        local through = caller(k)
+        if through then
+            local status, rest = want:match("^([^\n]*\n)(.*)$")
+            local reached = launch(case.text .. through, k, case.data, target, path .. "_call", "run")
+            assert(
+                reached == assert(status) .. tostring(GIVEN) .. "\n" .. assert(rest),
+                ("%s case %d on %s differs when an ordinary function calls it"):format(k.name, i, target)
+            )
+            called += 1
+        end
     end
     -- Spans that break the kernel's length class stop at the entry,
     -- with the output untouched.
@@ -461,7 +525,26 @@ local function run(target: native.Target): nil
         end
         assert(rest == table.concat(lines), "a refused call wrote to a span")
     end
-    print(("%s: %d kernel calls, %d words, 3 refusals"):format(target, ran, compared))
+    -- A caller hands the refusal on, and its own result is not given.
+    local text = gpusourcecases.BRIGHTEN .. assert(caller(k))
+    local refused: evaluate.Data = {
+        integers = {{9, 9, 9, 9}, {1, 2, 3, 4, 5}},
+        floats = {},
+        scalars = {[3] = 1},
+        reals = {}
+    }
+    local got = launch(text, k, refused, target, (".nupp/kernelcalls_%s_refused_call"):format(target), "run")
+    local status, site, rest = got:match("^(%-?%d+) (%-?%d+)\n(.*)$")
+    assert(tonumber(status) == taskabi.ASSERTION, "spans of different lengths ran through a caller")
+    local revision = compiled(text, "run", target)
+    local message = session.failure(revision, "run", assert(math.tointeger(tonumber(site))))
+    assert(message:find("assertion failed in brighten", 1, true), message)
+    assert(rest:match("^%-?%d+\n(.*)$") == "9\n9\n9\n9\n1\n2\n3\n4\n5\n", "a refused call wrote to a span")
+    print(
+        (
+            "%s: %d kernel calls, %d words, 3 refusals; %d of the calls again from an ordinary function, 1 refusal"
+        ):format(target, ran, compared, called)
+    )
 end
 
 run("arm64")

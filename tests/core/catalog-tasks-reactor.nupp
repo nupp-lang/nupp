@@ -5,9 +5,9 @@
 -- score.
 import nupp.runtime.reactor
 import nupp.runtime.files
-import tests.helpers.byname
+import nupp.internal.loading
 
-const tasks = byname.load("coroutine")
+const tasks = loading.program("coroutine")
 const race: function(takes bodies: {function(): any}): (any, integer?) = tasks.race
 
 local record RaceCapture is own.Closeable

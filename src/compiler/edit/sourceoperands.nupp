@@ -672,6 +672,17 @@ local function evaluateTyped(ctx: Context, origin: integer, s: Scope, e: infix.E
     return binary(ctx, origin, s, kind, x, y, e.op, assert(e.operatorAt), e.right)
 end
 
+-- The word at a byte offset of the task frame, as a value of a type.
+export function frameWord(ctx: Context, origin: integer, s: Scope, offset: integer, kind: integer, at: integer): integer
+    local where = constant(ctx, origin, s, offset, at)
+
+    return mark(ctx, emit(ctx, bitwise.FGET, where, where, "frame@", at), kind)
+end
+
+export function setFrameWord(ctx: Context, origin: integer, s: Scope, offset: integer, v: integer, at: integer): nil
+    emit(ctx, bitwise.FSET, constant(ctx, origin, s, offset, at), v, "frame=", at)
+end
+
 export function evaluate(ctx: Context, origin: integer, s: Scope, e: infix.Expression): integer
     return plain(ctx, evaluateTyped(ctx, origin, s, e), e.left.at)
 end

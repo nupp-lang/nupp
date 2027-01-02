@@ -573,7 +573,7 @@ local function joined(st: State, name: string, x: {integer}, y: {integer}): {int
 end
 
 -- A math call, or nil where the function has no native form: sin, cos,
--- tan, exp, log, atan2 and pow.
+-- tan, exp, log, either arc tangent and pow.
 local function called(st: State, i: integer): {integer}?
     local k = st.k
     local name = assert(k.names[i])

@@ -6,6 +6,7 @@ import compiler.edit.names
 import compiler.edit.nametext
 import compiler.edit.tokenstep
 import compiler.edit.tokenrows
+import compiler.edit.scanindex
 import compiler.edit.scanrows
 import compiler.edit.storage
 
@@ -105,36 +106,28 @@ end
 -- Consume a successful scan of this snapshot. The first word follows
 -- any preexisting prefix. Decode each distinct literal only once.
 export function fromScan(text: string, words: {integer}, prefix: integer, count: integer): Arena
-    local trailer = prefix + count * 4
     local a = new(text)
+    local batch: scanindex.Batch = {words = words, pending = {}, prefix = prefix, count = count, size = #text}
+    local trailer = scanindex.load(batch, a.rows)
     local decoded: {[integer]: string} = {}
-    local ordinal: integer = 1
-    while true do
-        local kind, base = scanrows.locate(words, prefix, count, ordinal)
-        if kind == tokenrows.EOF then
-            tokenrows.append(a.rows, kind, #text, #text, 0)
-            return a
-        end
-        local first, stop = scanrows.range(words, base, #text)
-        local ref = words[base + 4]
-        if kind == tokenrows.QUOTED then
+    for _, ordinal in ipairs(batch.pending) do
+        local name = a.rows.nameIds[ordinal]
+        if name > 0 then
+            local value = nametext.range(text, a.rows.starts[ordinal], a.rows.stops[ordinal])
+            assert(names.intern(value, a.pool) == name)
+            a.values[name] = value
+        else
+            local ref = words[prefix + ordinal * 4]
             local literal = decoded[ref]
             if literal == nil then
                 literal = storage.pack(scanrows.unpackLiteral(words, trailer, ref))
                 decoded[ref] = literal
             end
-            local id = tokenrows.append(a.rows, kind, first, stop, 0)
-            a.literals[id] = literal
-        else
-            if kind == tokenrows.WORD and ref > #a.values then
-                local value = nametext.range(text, first, stop)
-                assert(names.intern(value, a.pool) == ref)
-                a.values[ref] = value
-            end
-            tokenrows.append(a.rows, kind, first, stop, ref)
+            a.literals[ordinal] = literal
         end
-        ordinal += 1
     end
+
+    return a
 end
 
 -- A token can inspect the byte past its end (for example, a second

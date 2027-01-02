@@ -2469,15 +2469,17 @@ the result. A scalar call with the same number of arguments has a
 different signature. The verifier checks the nominal type, the argument
 count and every staged operand.
 
-For a record containing only word arrays, a field borrow can remain
-live across a synchronous call. The verifier forbids assignments to a
+An array field borrow can remain live across a synchronous call when
+the record contains only array descriptors, integers and flags. The
+verifier requires disjoint field masks and identical layouts for
+arguments that can alias. A scalar or flag store cannot overwrite a
 descriptor slot. The descriptor can therefore stay at the same address
 while the callee changes its length or reallocates its buffer. A call
 drops prior length facts. Both the caller and the callee read the
 current buffer through the descriptor. The [signed probe](../../../../bench/first-edit/recordprocedures.nupp)
 checks that truncating to zero traps at the original subscript and
-that retaining one element returns its value. Mixed layouts and maps
-keep the conservative borrow restriction.
+that retaining one element returns its value. Records with maps or
+child records keep the conservative borrow restriction.
 
 Discarding [`pop()`](../../../../tests/compiler/ir/arraypop.nupp)
 from a word array subtracts one from a nonzero length. An empty array
@@ -3082,6 +3084,30 @@ and 22.38 and 21.06 ms for `infix.nupp` (134 uses, 67 references).
 Each run measured eleven batches of twelve arena imports, excluding
 scanning. The declaration parser and development driver still run
 on the seed.
+
+### Importing packed tokens
+
+The [column builder](../../../../src/compiler/edit/scanindex.nupp)
+reads the scanner's packed words once. It checks the row count against
+the available words before computing the trailer offset. It checks
+ordered byte ranges, consecutive IDs for new names and references into
+the literal trailer. Writing EOF after the loop produced smaller code
+than sharing the writes with ordinary rows. The loader occupied 1,328
+instead of 1,344 bytes on ARM64 and 1,671 instead of 1,759 on x64.
+
+Only the first occurrence of a name and each quoted token enter a list
+of rows that need text. The seed interns those names in order and
+decodes each distinct literal once. The
+[import tests](../../../../tests/compiler/ir/scanindexcases.nupp)
+compare all four columns with lazy lookahead, check the list and
+verify the failure site for malformed rows before and after bounds
+elimination.
+
+On the M5 Pro, 37 of 746 rows in `lexeme.nupp` needed text. Median
+import time on the seed fell from 4.59 to 2.31 ms. For `scanindex.nupp`
+46 of 421 rows needed text and the median fell from 2.90 to 1.50 ms.
+Each comparison alternated eight pairs of three imports of the same
+scan. These times exclude scanning and parsing.
 
 ### Reading one token at a time
 
