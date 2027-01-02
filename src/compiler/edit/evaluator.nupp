@@ -1049,6 +1049,19 @@ export function evaluateOptionalScalar(
     return present and value or nil, site
 end
 
+-- An i64? from a function that borrows arrays.
+export function evaluateOptionalArrays(
+    g: Graph,
+    x: integer,
+    y: integer,
+    arguments: {{integer}},
+    helpers: {[string]: Graph}?
+): (integer?, integer)
+    assert(g.optionalResult and g.arrays and not g.byteSpan and not g.pairResult and not g.recordWidths)
+    local value, site, present = interpret(g, x, y, unexpectedLeaf, arguments, helpers)
+    return present and value or nil, site
+end
+
 export function evaluateOptional(
     g: Graph,
     data: {integer},

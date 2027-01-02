@@ -63,7 +63,7 @@ end
 -- library is filed under its module's name instead, which says nothing about a
 -- folder.
 local function isPath(name: string): boolean
-    return name:find("[/\\]") ~= nil or name:match("%.nupp$") ~= nil or name:match("%.lua$") ~= nil
+    return name:find("[/\\]") ~= nil or name:match("%.nupp$") ~= nil
 end
 
 -- The name of the module above `name`, or the empty name at the top.

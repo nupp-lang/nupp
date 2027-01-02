@@ -785,7 +785,6 @@ function M.aFunctionIsDeclaredRatherThanAssignedToALocal(): nil
     }) do
         testAssert.eq(#parser.parse(accepted, "x.nupp").errors, 0, accepted)
     end
-    testAssert.eq(#parser.parse("local f = function() end\n", "x.lua").errors, 0)
 end
 
 return M

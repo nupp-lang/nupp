@@ -40,7 +40,7 @@ const GUEST_LOWERING = "src/nupp/compiler/vm/"
 -- Where the units project (tests/core/units/package.nupp) resolves modules
 -- from, relative to the checkout root, in its order.
 const SEARCH = {"tests/core/units", "tests/fixtures/nativeheap", "src", "vm/lib"}
-const SUFFIXES = {".nupp", "/init.nupp", ".lua", "/init.lua"}
+const SUFFIXES = {".nupp", "/init.nupp"}
 -- What the selection reads besides what it requires: every compiler source,
 -- the owned backend (nupp.compiler.backend) whole among them, the VM's
 -- operation modules, and the units project's configuration.

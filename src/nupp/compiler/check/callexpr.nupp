@@ -1665,17 +1665,6 @@ export function install(c: Checker): ExprHandlers
                 })
             end
         end
-        -- A plain `.lua` file's metatable is whatever the program put there, so
-        -- what `setmetatable` answers may be called, compared or operated on
-        -- through any metamethod: Lua decides at run time, and so does the VM.
-        local metatableGlobal = c.env and c.env.globals and c.env.globals.setmetatable
-        if calleeName == "setmetatable"
-            and c.plainLua()
-            and metatableGlobal
-            and c.lookupEntry("setmetatable") == metatableGlobal
-        then
-            first, rets, pack = types.any, {types.any}, types.pack({types.any})
-        end
         if syntaxfields.Call.is(c.view, node) and stringFormatIntrinsic(c, callee) then
             local format = literalString(argExprs[1])
             local plan = format and debugFormatPlan(format) or nil

@@ -518,9 +518,6 @@ export function install(c: state.Checker): state.ExprHandlers
                 end
                 return c.applyContract(mm, {t}, {operand}, node, "__unm")
             end
-            if c.dynamicOperand(t) then
-                return types.any
-            end
             c.numericOperand(t, node, op)
             local held = c.edition == 2 and editionwidths.unary(c, node, t) or nil
             if held then
@@ -799,9 +796,6 @@ export function install(c: state.Checker): state.ExprHandlers
                 node.unsafeOwnershipOperation = "unchecked pointer arithmetic"
                 return leftPayload
             end
-            if c.dynamicOperand(lt) or c.dynamicOperand(rt) then
-                return types.any
-            end
             c.numericOperand(lt, lhs, op)
             c.numericOperand(rt, rhs, op)
             local held = c.edition == 2 and editionwidths.binary(c, node, lt, rt) or nil
@@ -858,10 +852,6 @@ export function install(c: state.Checker): state.ExprHandlers
             -- it may be a table carrying a `__concat` -- so a rewrite that assumes
             -- primitive string building (`OPT-5`) must refuse it, while the check above
             -- must allow it.
-            if c.dynamicOperand(lt) or c.dynamicOperand(rt) then
-                node.plainConcat = false
-                return types.any
-            end
             local plain = true
             for _, pair in ipairs({{lt, lhs}, {rt, rhs}}) do
                 -- Each pair holds a type beside the expression it came from, which is
@@ -995,9 +985,7 @@ export function install(c: state.Checker): state.ExprHandlers
                     c.applyContract(mm, {left, right}, {leftNode, rightNode}, node, mmName)
                 else
                     local lf, rf = orderingFamily(lt), orderingFamily(rt)
-                    if not (
-                        lf == "any" or rf == "any" or (lf and lf == rf) or c.dynamicOperand(lt) or c.dynamicOperand(rt)
-                    ) then
+                    if not (lf == "any" or rf == "any" or (lf and lf == rf)) then
                         local empty = (lt == types.nil_ or rt == types.nil_)
                             and {help = "a value here is always nil, so this comparison would always raise if it ran"}
                             or nil
