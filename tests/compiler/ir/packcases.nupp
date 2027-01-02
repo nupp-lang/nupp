@@ -14,7 +14,7 @@ export function refusals(): nil
         "export function f(...): i64 return 0 end",
         "export function f(x: i64): i64 return g(...) end",
         "export function f(x: i64): i64 return g(x...) end",
-        "export function f(x: i64): i64 local y = g(...) return y end",
+        "export function f(x: i64): i64 local y = g(...); return y end",
         "export function f(x: i64): i64 local y = ... return 0 end"
     }
     local misses: {string} = {}

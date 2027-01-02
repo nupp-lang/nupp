@@ -113,8 +113,8 @@ export function adoption(): nil
     for _, body in ipairs({
         "return nodes.count[i]",
         "return nodes.missing[i]",
-        "nodes.count[i] = 1 return 0",
-        "nodes.missing[i] = 1 return 0"
+        "nodes.count[i] = 1; return 0",
+        "nodes.missing[i] = 1; return 0"
     }) do
         assert.raises(function()
             lower(body)
@@ -127,6 +127,6 @@ export function adoption(): nil
         lower("return nodes.first[i]", map)
     end)
     assert.raises(function()
-        lower("nodes.first[i] = 1 return 0", map)
+        lower("nodes.first[i] = 1; return 0", map)
     end)
 end

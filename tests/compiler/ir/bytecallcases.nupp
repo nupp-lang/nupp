@@ -124,7 +124,7 @@ local function validation(files: modules.Sources, target: native.Target): nil
         "local output: bytes = wide.quad(a, b, c)",
         "local output: bytes = wide.quad(a, b, c, a == d)",
         "local output: Array<u8> = wide.triple(a, b, c)",
-        "local output: bytes = wide.duo(a, b) output:push(1)"
+        "local output: bytes = wide.duo(a, b); output:push(1)"
     }) do
         local bad = "import wide\nexport function bad(a: i64, b: i64, c: i64, d: i64): i64 "
             .. body

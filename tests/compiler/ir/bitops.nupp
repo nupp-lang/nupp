@@ -335,8 +335,8 @@ local function buckets(d: source.Declaration): nil
         end)
     end
     for _, body in ipairs({
-        "if collide == 1 then return a end return b + c",
-        "local value = collide return value",
+        "if collide == 1 then return a end; return b + c",
+        "local value = collide; return value",
         "return collide + a"
     }) do
         local text = "export function bad(a: i64, b: i64, c: i64, collide: boolean): i64 " .. body .. " end"
@@ -344,12 +344,12 @@ local function buckets(d: source.Declaration): nil
             session.compile(text, "arm64", store.new(), nil, true)
         end)
     end
-    local head = "local function flag(ok: boolean): i64 if ok then return 1 end return 0 end\n"
+    local head = "local function flag(ok: boolean): i64 if ok then return 1 end; return 0 end\n"
     local single = sourcegraph.lower(source.parse(head)[1])
     control.verify(single, {})
     assert(evaluator.evaluate(single, 0, 0, unexpected) == 0)
     assert(evaluator.evaluate(single, 1, 0, unexpected) == 1)
-    for _, misuse in ipairs({"local v = flag(n) return v", "return flag(n)"}) do
+    for _, misuse in ipairs({"local v = flag(n); return v", "return flag(n)"}) do
         local client = "export function client(n: i64): i64 " .. misuse .. " end"
         assert.raises(function()
             session.compile(head .. client, "arm64", store.new(), nil, true)
@@ -500,7 +500,7 @@ function M.wideInputs(): nil
     end)
     for _, bad in ipairs({
         "export function f(x: i64, y: i64, z: Array<i64>): i64 return #z end",
-        "export function f(x: i64, y: i64, z: i64): i64 local a: Array<i64> = {x} return z end",
+        "export function f(x: i64, y: i64, z: i64): i64 local a: Array<i64> = {x}; return z end",
         "export function f(x: i64, y: i64, z: i64) yields () resumes (): i64 yield() return z end"
     }) do
         assert.raises(function()

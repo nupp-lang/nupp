@@ -18,7 +18,7 @@ export function run(): nil
     local choice = check("return if a then b elseif b then c else not c end")
     local grouped = check("return not (if a then b else c end) and b")
     local nested = check("return if (if a then b else c end) then not a else c end")
-    local statement = check("if a then return if b then a else c end end return b")
+    local statement = check("if a then return if b then a else c end end; return b")
     for a = 0, 1 do
         for b = 0, 1 do
             for c = 0, 1 do

@@ -338,6 +338,46 @@ export function breaks(a: Arena, ordinal: integer): boolean
     return first + 1 < stop and tokenstep.lineBreak(a.text, first + 1, stop) ~= 0
 end
 
+-- Whether the line ends between a scanned token and the one before it.
+-- A long comment does not end the line, even one that holds a break. A
+-- line comment does, with the break that closes it.
+export function ends(a: Arena, ordinal: integer): boolean
+    local rows = a.rows
+    assert(ordinal >= 1 and ordinal <= #rows.kinds)
+    local text, at, stop = a.text, tokenrows.stopAt(rows, ordinal - 1), rows.starts[ordinal]
+    while at < stop do
+        local byte = assert(text:byte(at + 1))
+        if byte == 10 or byte == 13 then
+            return true
+        elseif byte == 45 then
+            -- Only a comment puts a minus in a gap.
+            if text:sub(at + 3, at + 4) ~= "[[" then
+                return true
+            end
+            local close = text:find("]]", at + 5, true)
+            if close == nil then
+                return false
+            end
+            at = close + 1
+        else
+            at += 1
+        end
+    end
+
+    return false
+end
+
+-- Whether the token before a scanned token is a `;`.
+export function separated(a: Arena, ordinal: integer): boolean
+    local rows = a.rows
+    assert(ordinal >= 1 and ordinal <= #rows.kinds)
+    if ordinal == 1 or rows.kinds[ordinal - 1] ~= tokenrows.PUNCTUATION then
+        return false
+    end
+
+    return assert(a.text:byte(rows.starts[ordinal - 1] + 1)) == 59
+end
+
 -- Ordinal 1 is the first real token, with no row for the cursor's
 -- initial placeholder. Reads past EOF or a lexical error repeat that row.
 export function read(

@@ -121,11 +121,11 @@ export function adoption(): nil
     borrowed()
     fields()
     for _, invalid in ipairs({
-        "xs: Array<i64>): i64 xs:pop(1) return 0",
+        "xs: Array<i64>): i64 xs:pop(1); return 0",
         "xs: Array<i64>): i64 return xs:pop()",
-        "xs: Array<u8>): i64 xs:pop() return 0",
-        "xs: Span<u8>): i64 xs:pop() return 0",
-        "xs: i64): i64 xs:pop() return 0"
+        "xs: Array<u8>): i64 xs:pop(); return 0",
+        "xs: Span<u8>): i64 xs:pop(); return 0",
+        "xs: i64): i64 xs:pop(); return 0"
     }) do
         assert.raises(function()
             lower("export function run(" .. invalid .. " end")

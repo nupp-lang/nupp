@@ -159,10 +159,10 @@ export function adoption(): nil
 
     for _, body in ipairs({
         "return index.collide",
-        "index.collide = 1 return 0",
-        "index.count = flag return 0",
-        "if index.count then return 1 end return 0",
-        "local result = nodekey.bucket(1, 2, 3, index.count) return result"
+        "index.collide = 1; return 0",
+        "index.count = flag; return 0",
+        "if index.count then return 1 end; return 0",
+        "local result = nodekey.bucket(1, 2, 3, index.count); return result"
     }) do
         local bad = IMPORTS .. "export function invalid(index: catalog.Index, flag: boolean): i64 " .. body .. " end"
         assert.raises(function()

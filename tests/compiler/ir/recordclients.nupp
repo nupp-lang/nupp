@@ -356,14 +356,14 @@ end]]
     end)
     assert(work.current == restored)
     for _, body in ipairs({
-        "local b = budgetfactory.new(units) return #b",
-        "local b = budgetfactory.new(units) b:push(1) return 0",
-        "local b = budgetfactory.new(units) local alias = b local n = workbudget.consume(alias) return n",
-        "local b: Array<i64> = budgetfactory.new(units) return #b",
-        "local n = workbudget.consume(units) return n",
-        "local b = budgetfactory.new(units) return b",
-        "local b = budgetfactory.new(units) return b.unknown",
-        "local b = budgetfactory.new(units) b.unknown = units return 0"
+        "local b = budgetfactory.new(units); return #b",
+        "local b = budgetfactory.new(units); b:push(1); return 0",
+        "local b = budgetfactory.new(units); local alias = b; local n = workbudget.consume(alias); return n",
+        "local b: Array<i64> = budgetfactory.new(units); return #b",
+        "local n = workbudget.consume(units); return n",
+        "local b = budgetfactory.new(units); return b",
+        "local b = budgetfactory.new(units); return b.unknown",
+        "local b = budgetfactory.new(units); b.unknown = units; return 0"
     }) do
         local wrong = IMPORT .. "export function bad(units: i64): i64 " .. body .. " end"
         assert.raises(function()

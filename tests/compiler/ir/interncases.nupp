@@ -175,10 +175,10 @@ local function checkCaller(edition: modules.Sources): nil
 
     local head = "export function bad(index: interning.Index, tag: i64, x: i64, y: i64, id: i64): i64 "
     for _, body in ipairs({
-        "local value = interning.intern(tag, tag, x, y, id) return value",
-        "local value = interning.intern(index, tag, x, y) return value",
-        "local value = interning.intern(index, tag, x, y, id, 0) return value",
-        "local cells = index.cells local value = interning.intern(index, tag, x, y, id) return value + #cells"
+        "local value = interning.intern(tag, tag, x, y, id); return value",
+        "local value = interning.intern(index, tag, x, y); return value",
+        "local value = interning.intern(index, tag, x, y, id, 0); return value",
+        "local cells = index.cells; local value = interning.intern(index, tag, x, y, id); return value + #cells"
     }) do
         assert.raises(function()
             workspace.edit(work, CLIENT, IMPORT .. head .. body .. " end")

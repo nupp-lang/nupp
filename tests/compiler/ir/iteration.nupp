@@ -122,26 +122,26 @@ export function adoption(): nil
         assert(site == at)
     end
     for _, body in ipairs({
-        "for i in range(n) do end return i",
-        "for i in range(n) do i = 1 end return n",
-        "for i in range(n) do i += 1 end return n",
-        "for i in range(n) do if n > 0 then i = n end end return n",
-        "for i, x in xs do i = 1 end return n",
-        "for i, x in xs do x = 1 end return n",
-        "for i, x in ipairs(xs) do x += i end return n",
-        "for i in n do end return 1",
-        "for i, i in xs do end return n",
-        "for i, x in n do end return n",
-        "for i, x in xs do end return x",
-        "local range = n for i in range(n) do end return n",
-        "for i in range(n, n, 0) do end return n",
-        "for i in range(n, n, n) do end return n",
-        "for i in range(n, n, 1, 1) do end return n",
-        "for i in range() do end return n",
-        "for i in ipairs(xs) do end return n",
-        "for i, x in ipairs(n) do end return n",
-        "for i, x in ipairs(xs, n) do end return n",
-        "local ipairs = n for i, x in ipairs(xs) do end return n"
+        "for i in range(n) do end; return i",
+        "for i in range(n) do i = 1 end; return n",
+        "for i in range(n) do i += 1 end; return n",
+        "for i in range(n) do if n > 0 then i = n end end; return n",
+        "for i, x in xs do i = 1 end; return n",
+        "for i, x in xs do x = 1 end; return n",
+        "for i, x in ipairs(xs) do x += i end; return n",
+        "for i in n do end; return 1",
+        "for i, i in xs do end; return n",
+        "for i, x in n do end; return n",
+        "for i, x in xs do end; return x",
+        "local range = n; for i in range(n) do end; return n",
+        "for i in range(n, n, 0) do end; return n",
+        "for i in range(n, n, n) do end; return n",
+        "for i in range(n, n, 1, 1) do end; return n",
+        "for i in range() do end; return n",
+        "for i in ipairs(xs) do end; return n",
+        "for i, x in ipairs(n) do end; return n",
+        "for i, x in ipairs(xs, n) do end; return n",
+        "local ipairs = n; for i, x in ipairs(xs) do end; return n"
     }) do
         local bad = "export function invalid(xs: Array<i64>, n: i64): i64 " .. body .. " end"
         assert.raises(function()
@@ -506,17 +506,17 @@ export function numeric(): nil
     local work = workspace.open(root, arm, 1)
     local revision = assert(workspace.refresh(work, files))
     for _, body in ipairs({
-        "for i = 0, n do i = 1 end return n",
-        "for i = 0, n do i += 1 end return n",
-        "for i = 0 do end return n",
-        "for i = 0, n, 0 do end return n",
-        "for i = 0, n, n do end return n",
-        "for i = 0, n, 1, 1 do end return n",
-        "for i, j = 0, n do end return n",
-        "for i = 0, n do end return i",
-        "for i, x in xs, n do end return n",
-        "for i, x in ipairs(xs), n, 0 do end return n",
-        "for i in range(n), n do end return n"
+        "for i = 0, n do i = 1 end; return n",
+        "for i = 0, n do i += 1 end; return n",
+        "for i = 0 do end; return n",
+        "for i = 0, n, 0 do end; return n",
+        "for i = 0, n, n do end; return n",
+        "for i = 0, n, 1, 1 do end; return n",
+        "for i, j = 0, n do end; return n",
+        "for i = 0, n do end; return i",
+        "for i, x in xs, n do end; return n",
+        "for i, x in ipairs(xs), n, 0 do end; return n",
+        "for i in range(n), n do end; return n"
     }) do
         local bad = "export function invalid(xs: Array<i64>, n: i64): i64 " .. body .. " end"
         assert.raises(function()

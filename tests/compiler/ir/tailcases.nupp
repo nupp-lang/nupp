@@ -23,7 +23,7 @@ end
 -- and a compile error wherever the return cannot be one.
 export function marks(): nil
     local last = "export function f(x: i64): i64 @tail return leaf(x) end"
-    local arms = "export function f(x: i64): i64 if x > 0 then @tail return leaf(x) end @tail return leaf(x) end"
+    local arms = "export function f(x: i64): i64 if x > 0 then @tail return leaf(x) end; @tail return leaf(x) end"
     compiles(PURE .. last)
     compiles(FAILING .. last)
     compiles(PURE .. arms)
@@ -52,30 +52,30 @@ export function marks(): nil
     refused(misses, PURE .. "export function f(x: i64): i64 @tail return x + 1 end", needs)
     refused(
         misses,
-        PURE .. "export function f(x: i64): i64 if x > 0 then @tail return leaf(x) end @tail return x end",
+        PURE .. "export function f(x: i64): i64 if x > 0 then @tail return leaf(x) end; @tail return x end",
         needs
     )
     refused(
         misses,
-        PURE .. "export function f(x: i64): i64 @tail local y = x return y end",
+        PURE .. "export function f(x: i64): i64 @tail local y = x; return y end",
         "@tail goes before a return"
     )
-    refused(misses, PURE .. "export function f(x: i64): i64 local y = x + 1 @tail return leaf(y) end", here)
-    refused(misses, PURE .. "export function f(xs: Array<i64>): i64 local n = #xs @tail return leaf(n) end", here)
+    refused(misses, PURE .. "export function f(x: i64): i64 local y = x + 1; @tail return leaf(y) end", here)
+    refused(misses, PURE .. "export function f(xs: Array<i64>): i64 local n = #xs; @tail return leaf(n) end", here)
     refused(
         misses,
-        PURE .. "export function f(x: i64): i64 local y = x + 1 if y > 0 then @tail return leaf(y) end return 0 end",
+        PURE .. "export function f(x: i64): i64 local y = x + 1; if y > 0 then @tail return leaf(y) end; return 0 end",
         here
     )
     refused(
         misses,
-        PURE .. "export function f(x: i64): i64 local y = x while y > 0 do @tail return leaf(y) end return 0 end",
+        PURE .. "export function f(x: i64): i64 local y = x; while y > 0 do @tail return leaf(y) end; return 0 end",
         here
     )
     -- A callee that can fail is framed, so a conditional jump to it is not one.
     refused(
         misses,
-        FAILING .. "export function f(x: i64): i64 if x > 0 then @tail return leaf(x) end return 0 end",
+        FAILING .. "export function f(x: i64): i64 if x > 0 then @tail return leaf(x) end; return 0 end",
         here
     )
     -- Work after the call is not a jump. These stop in the expression grammar.

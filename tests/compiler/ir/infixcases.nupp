@@ -78,7 +78,7 @@ export function failureOrder(): nil
     expect("x + y * 2", math.maxinteger, 1, 0, "+ y")
     expect("x + 1 - 1", math.maxinteger, 0, 0, "+ 1")
     expect("x + (1 - 1)", math.maxinteger, 0, math.maxinteger)
-    local guard = program("assert((x + 1) * 2 > y - 1) return x")
+    local guard = program("assert((x + 1) * 2 > y - 1); return x")
     check({app = guard}, math.maxinteger, math.mininteger, 0, "+ 1")
     check({app = guard}, 0, math.mininteger, 0, "- 1")
     check({app = guard}, 0, 3, 0, "assert")

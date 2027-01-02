@@ -247,6 +247,12 @@ export function startsLine(c: Cursor): boolean
     return c.ordinal > 0 and tokenarena.breaks(c.arena, c.ordinal)
 end
 
+-- Whether the line ends before the current token. A long comment does
+-- not end it.
+export function endsLine(c: Cursor): boolean
+    return c.ordinal > 0 and tokenarena.ends(c.arena, c.ordinal)
+end
+
 local function closesBlock(text: string): boolean
     return text == "end" or text == "else" or text == "elseif" or text == ""
 end
@@ -261,6 +267,46 @@ local function endsCallee(text: string, literal: string?): boolean
     return literal == nil and text ~= "" and nameguards.start(text) and not keywords.reserved(text)
 end
 
+local function endsStatement(text: string, literal: string?): boolean
+    if literal ~= nil or text == "}" or text == "end" or text == "nil" or text == "true" or text == "false" then
+        return true
+    elseif text == "break" or text == "continue" or text == "return" then
+        return true
+    elseif text ~= "" and assert(text:byte(1)) >= 48 and assert(text:byte(1)) <= 57 then
+        return true
+    end
+
+    return endsCallee(text, literal)
+end
+
+local function startsStatement(text: string): boolean
+    if closesBlock(text) or text == "until" or text == "@" then
+        return true
+    elseif text == "return" or text == "local" or text == "if" or text == "while" or text == "for" then
+        return true
+    elseif text == "break" or text == "continue" or text == "repeat" then
+        return true
+    end
+
+    return nameguards.start(text) and not keywords.reserved(text)
+end
+
+-- A `;` separates two statements and is nothing else. The cursor passes
+-- it here, so a reader that looks at the token after a statement sees the
+-- next statement, and `separate` asks the arena whether one was there.
+local function semicolons(c: Cursor, before: string, quoted: string?): nil
+    local at = c.at
+    if not endsStatement(before, quoted) then
+        reject(c.source, at, "`;` only separates two statements")
+    end
+    while c.text == ";" and c.literal == nil do
+        position(c, c.ordinal, 1)
+    end
+    if not startsStatement(c.text) then
+        reject(c.source, at, "`;` only separates two statements")
+    end
+end
+
 -- Two forms end at a line break. A returned value starts on the line of
 -- its `return`, so a `return` that ends a line returns nothing whatever
 -- the next line holds. An argument list opens on the line its callee or
@@ -270,6 +316,9 @@ end
 export function skip(c: Cursor): nil
     local before, quoted = c.text, c.literal
     position(c, c.ordinal, 1)
+    if c.text == ";" and c.literal == nil then
+        semicolons(c, before, quoted)
+    end
     if before == "return" and quoted == nil then
         if not closesBlock(c.text) and startsLine(c) then
             reject(
@@ -320,6 +369,16 @@ export function rejectPack(c: Cursor): nil
     end
 end
 
+-- Call where one statement has ended and the block goes on. The next
+-- statement starts on a line of its own or after a `;`, which `skip` has
+-- already passed. A word that closes the block needs neither.
+export function separate(c: Cursor): nil
+    if closesBlock(c.text) or c.text == "until" or endsLine(c) or tokenarena.separated(c.arena, c.ordinal) then
+        return
+    end
+    reject(c.source, c.at, "a statement starts on a line of its own or after `;`")
+end
+
 local function expected(c: Cursor, text: string): never
     rejectPack(c)
     reject(c.source, c.at, "expected '" .. text .. "', got '" .. c.text .. "'")
@@ -340,6 +399,7 @@ export function alternative(c: Cursor): boolean?
         return false
     end
     expect(c, "end")
+    separate(c)
 
     return nil
 end

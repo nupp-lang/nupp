@@ -262,14 +262,14 @@ end]]
     check(inferred, 1073741823, 1, I32_MAX)
     check(inferred, 1073741824, 1, 0, "* 2")
     check(
-        "export function f(x: i32, y: i32): i32 if x + 1 > y * 2 then return x end return y end",
+        "export function f(x: i32, y: i32): i32 if x + 1 > y * 2 then return x end; return y end",
         I32_MAX,
         0,
         0,
         "+ 1"
     )
-    check("export function f(x: u32, y: u32): u32 assert(x + y > 3) return x end", 2, 2, 2)
-    check("export function f(x: u32, y: u32): u32 assert(x + y > 3) return x end", 2, 1, 0, "assert")
+    check("export function f(x: u32, y: u32): u32 assert(x + y > 3); return x end", 2, 2, 2)
+    check("export function f(x: u32, y: u32): u32 assert(x + y > 3); return x end", 2, 1, 0, "assert")
 end
 
 local function signatures(): nil
@@ -305,7 +305,7 @@ export function refusals(): nil
     signatures()
     local mix = "cannot mix i32 and i64"
     refused("export function f(x: i32, y: i64): i64 return x + y end", mix)
-    refused("export function f(x: i32, y: i64): i64 if x < y then return 1 end return 2 end", mix)
+    refused("export function f(x: i32, y: i64): i64 if x < y then return 1 end; return 2 end", mix)
     refused("export function f(x: i32, y: u32): i32 return x & y end", "cannot mix i32 and u32")
     refused("export function f(x: i32, y: i32): i64 return x + y end", "expected i64, got i32")
     refused("export function f(x: i64, y: i64): i32 return x + y end", "expected i32, got i64")
@@ -313,18 +313,18 @@ export function refusals(): nil
     refused("export function f(x: i32, y: i32): i32 return x + 2147483648 end", "does not fit i32")
     refused("export function f(x: u32, y: u32): u32 return x + -1 end", "does not fit u32")
     refused("export function f(x: u32, y: u32): u32 return 4294967296 end", "does not fit u32")
-    refused("export function f(x: i64, y: i64): i64 local a: i32 = 2147483648 return x end", "does not fit i32")
+    refused("export function f(x: i64, y: i64): i64 local a: i32 = 2147483648; return x end", "does not fit i32")
     refused("export function f(x: i64, y: i64): i32 return i32(2147483648) end", "does not fit i32")
-    refused("export function f(x: i64, y: i64): i64 local a: i32 = x return y end", "expected i32, got i64")
-    refused("export function f(x: i32, y: i64): i64 local a: i64 = x return y end", "expected i64, got i32")
-    refused("export function f(x: i32, y: i64): i32 local a = x a = y return a end", "expected i32, got i64")
-    refused("export function f(x: i32, y: i64): i64 local a = 0 a = x return a end", "expected i64, got i32")
-    refused("export function f(x: i32, y: i64): i64 local xs: Array<i64> = {x} return y end", "expected i64, got i32")
+    refused("export function f(x: i64, y: i64): i64 local a: i32 = x; return y end", "expected i32, got i64")
+    refused("export function f(x: i32, y: i64): i64 local a: i64 = x; return y end", "expected i64, got i32")
+    refused("export function f(x: i32, y: i64): i32 local a = x; a = y; return a end", "expected i32, got i64")
+    refused("export function f(x: i32, y: i64): i64 local a = 0; a = x; return a end", "expected i64, got i32")
+    refused("export function f(x: i32, y: i64): i64 local xs: Array<i64> = {x}; return y end", "expected i64, got i32")
     refused("export function f(x: i32, y: i32): i32? return x end", "not supported yet")
     local d = source.parse("export function f(x: i32, y: u32, z: i64): u32 return y end")[1]
     assert(callabi.parameterMask(d) >> callabi.TYPED == (1 | 2 << 2 | 2 << 10))
     assert(d.structured and d.scalarResult == widths.U32)
-    local _, g = lower("export function f(x: i32, y: u32): u32 local a = x + 1 return y end")
+    local _, g = lower("export function f(x: i32, y: u32): u32 local a = x + 1; return y end")
     local scalars = assert(g.body.scalars)
     assert(scalars[0] == widths.I32 and scalars[1] == widths.U32)
 end
@@ -333,7 +333,7 @@ end
 -- and the workspace keeps its last good revision.
 export function calls(): nil
     local files: modules.Sources = {
-        app = "export function calc(x: i64, y: i64): i64 local a = x + y return a end",
+        app = "export function calc(x: i64, y: i64): i64 local a = x + y; return a end",
         narrow = "export function clamp(x: i32, y: i32): i32 return x + y end"
     }
     local w = workspace.open("app", "arm64", 1)
@@ -342,7 +342,7 @@ export function calls(): nil
         workspace.edit(
             w,
             "app",
-            "import narrow\nexport function calc(x: i64, y: i64): i64 local a = narrow.clamp(x) return a end"
+            "import narrow\nexport function calc(x: i64, y: i64): i64 local a = narrow.clamp(x); return a end"
         )
     end)
     assert(w.current == first)

@@ -64,7 +64,7 @@ end]]
             end
         end
     end
-    local constant = single("export function f(a: boolean): boolean if a then return false end return false end")
+    local constant = single("export function f(a: boolean): boolean if a then return false end; return false end")
     assert(#constant.blocks == 2 and ir.evaluate({f = constant}, "f", 1, 0) == 0)
     local words = single(
         [[export function match(s: string): boolean
@@ -141,7 +141,7 @@ export function sharing(): nil
     local repeated = single(header .. "a < b and (c < d or c < d) end")
     local simple = single(header .. "c < d and a < b end")
     local branched = single(
-        "export function test(a: i64, b: i64, c: i64, d: i64): boolean if a >= b then return false end return c < d end"
+        "export function test(a: i64, b: i64, c: i64, d: i64): boolean if a >= b then return false end; return c < d end"
     )
     local folded = decisions.reduce(branched, true, true, 8192)
     local shared = decisions.reduce(repeated, true, true, 8192)
@@ -158,15 +158,15 @@ end
 export function rejections(): nil
     for _, text in ipairs({
         "export function f(x: i64): boolean return x end",
-        "export function f(x: i64): boolean if x then return true end return false end",
+        "export function f(x: i64): boolean if x then return true end; return false end",
         "export function f(x: i64): boolean return not x < 1 end",
         "export function f(x: i64): boolean return x == not not 1 end",
-        "export function f(x: boolean): boolean if x then return 1 end return false end",
+        "export function f(x: boolean): boolean if x then return 1 end; return false end",
         "export function f(x: boolean): boolean if x then return true end end",
         "export function f(x: boolean): boolean if x then return false else return missing end end",
         "export function f(x: string): boolean return not x == x end",
         "export function f(x: boolean): boolean " .. string.rep("if x then return true end ", 64) .. "return x end",
-        "export function f(x: boolean): boolean if x then return true end return " .. string.rep(
+        "export function f(x: boolean): boolean if x then return true end; return " .. string.rep(
             "x or ",
             127
         ) .. "x end",
