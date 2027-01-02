@@ -2194,7 +2194,10 @@ allocation once each. The seed still supplies the host string type.
 
 [locate](../../../../src/compiler/edit/locations.nupp) counts newlines
 before a zero-based offset. It returns a Position with one-based line and
-byte column. In a multibyte character, each byte advances the column.
+byte column. CR and LF end a line and terminate a line comment.
+CRLF and LFCR each count as one break. An offset between the two
+bytes stays on the preceding line. In a multibyte character, each
+byte advances the column.
 The caller binds fields by name. The two result words follow declaration
 order, even when a constructor lists its fields in another order. The
 [location probes](../../../../bench/first-edit/locations.nupp) reorder
