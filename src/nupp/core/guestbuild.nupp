@@ -1001,7 +1001,7 @@ local function libraryName(root: string, name: string): string
         or below:match("^src/(.*)$")
         or below:match(".*/src/(.*)$")
 
-    local module = (relative as string):gsub("%.nupp$", ""):gsub("/init$", ""):gsub("/", ".")
+    local module = (relative as string):gsub("%.lua$", ""):gsub("%.nupp$", ""):gsub("/init$", ""):gsub("/", ".")
 
     return module
 end
@@ -1287,7 +1287,7 @@ local function portable(root: string, library: string, seen: {[string]: boolean}
     visited[library] = true
 
     local function carried(): boolean
-        local source = read(root .. "/" .. library .. ".nupp")
+        local source = read(root .. "/" .. library .. (library:sub(-4) == ".lua" and "" or ".nupp"))
         local parsed = parser.parse(source, root .. "/" .. library)
         if #parsed.errors > 0 or startswithffi(source) then
             return false
@@ -1342,7 +1342,7 @@ local function rejected(root: string, library: string): string
     while queue[at] ~= nil do
         local module = queue[at]
         at += 1
-        local source = read(root .. "/" .. module .. ".nupp")
+        local source = read(root .. "/" .. module .. (module:sub(-4) == ".lua" and "" or ".nupp"))
         local parsed = parser.parse(source, root .. "/" .. module)
         local declared = cst.declaredModule(parsed.root) or libraryName(root, module)
         local problem = parsed.errors[1]
@@ -1395,7 +1395,9 @@ end
 
 local function modulePath(root: string, name: string): string
     if rooted(name) then
-        return name:sub(-5) == ".nupp" and name or name .. ".nupp"
+        return (name:sub(-4) == ".lua" or name:sub(-5) == ".nupp") and name or name .. ".nupp"
+    elseif name:sub(-4) == ".lua" then
+        return root .. "/" .. name
     elseif name:sub(1, 4) == "src/" or generatedModule(name) then
         return root .. "/" .. name .. ".nupp"
     end
@@ -1769,8 +1771,14 @@ export function retainedRequests(
     )
 end
 
--- A checked module's entry in the catalog.
+-- A checked module's entry in the catalog. A module the build writes, such as a
+-- binary's resources, is named `.lua` and declares no module: its catalog name is the
+-- name the program loads it by.
 export function catalogModule(name: string, path: string, parsed: any, diagnostics: {any}): any
+    if parsed.moduleName == nil and path:sub(-4) == ".lua" then
+        parsed.moduleName = name
+    end
+
     return {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
 end
 
@@ -1828,7 +1836,7 @@ local function compileRetained(
     end
 
     local function enqueue(entry: any): boolean
-        if entry.path:sub(-#NUPP_SUFFIX) ~= NUPP_SUFFIX then
+        if entry.path:sub(-#NUPP_SUFFIX) ~= NUPP_SUFFIX and entry.path:sub(-4) ~= ".lua" then
             return false
         end
         queue[#queue + 1] = {name = entry.name, path = entry.path}
