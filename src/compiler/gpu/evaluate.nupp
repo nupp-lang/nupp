@@ -362,6 +362,10 @@ local function body(k: lane.Lane, values: Values, data: Data): integer
                     end
                 end
                 floats[to] = result
+            elseif kind == lane.EXTRACT and k.types[op.x + 1] == lane.F32X4X4 then
+                -- A matrix is held by column.
+                local matrix = assert(floats[op.x + 1])
+                floats[to] = {matrix[op.y * 4 + 1], matrix[op.y * 4 + 2], matrix[op.y * 4 + 3], matrix[op.y * 4 + 4]}
             elseif kind == lane.EXTRACT then
                 floats[to] = {assert(floats[op.x + 1])[op.y + 1]}
             elseif kind == lane.SPLAT then

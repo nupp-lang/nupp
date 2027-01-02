@@ -154,13 +154,12 @@ export function emit(k: lane.Lane): Module
 
     local function fields(name: string, list: {lane.Field}): nil
         line("struct " .. name .. " {")
-        local location: integer = 0
-        for _, f in ipairs(list) do
+        local places = lane.locations(list)
+        for j, f in ipairs(list) do
             local mark = ("@builtin(%s)"):format(f.builtin)
             if f.builtin == "" then
                 -- A device cannot interpolate an integer.
-                mark = ("@location(%d)"):format(location) .. (lane.integral(f.type) and " @interpolate(flat)" or "")
-                location += 1
+                mark = ("@location(%d)"):format(places[j]) .. (lane.integral(f.type) and " @interpolate(flat)" or "")
             end
             line(("  %s %s: %s,"):format(mark, f.name, typeName(f.type)))
         end
@@ -387,6 +386,8 @@ export function emit(k: lane.Lane): Module
                     "textureSampleLevel(texture_%d, sampler_%d, %s, 0.0f);"
                 ):format(assert(math.tointeger(k.numbers[i])), op.y, value(op.x))
             )
+        elseif kind == lane.EXTRACT and k.types[op.x + 1] == lane.F32X4X4 then
+            line(target .. ("%s[%d];"):format(value(op.x), op.y))
         elseif kind == lane.EXTRACT then
             line(target .. value(op.x) .. "." .. ("xyzw"):sub(op.y + 1, op.y + 1) .. ";")
         elseif kind == lane.SPLAT then
