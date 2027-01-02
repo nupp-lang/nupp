@@ -28,9 +28,14 @@ export type Body = {
     framed: boolean?,
     first: integer?,
     widths: {[integer]: integer}?,
-    -- The values that are i32 or u32, by the numbers in widths.nupp. A value
-    -- missing here has the type its word says.
+    -- The values that are i32, u32 or f32, by the numbers in widths.nupp. A
+    -- value missing here has the type its word says.
     scalars: {[integer]: integer}?,
+    -- The values that are one lane of a vector or of the matrix, and the
+    -- values that hold a typed span's address, as valuetypes.nupp writes
+    -- and reads them.
+    lanes: {[integer]: integer}?,
+    spans: {[integer]: integer}?,
     cleanup: {[integer]: {integer}}?,
     literalProofs: {[integer]: LiteralProof}?
 }

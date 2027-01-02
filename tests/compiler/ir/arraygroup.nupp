@@ -1,0 +1,64 @@
+-- Arrays and bytes: results, callers, growth, bounds and views.
+-- `firstedittest` runs these; a group keeps that suite under the limit on
+-- a module's top-level locals.
+import tests.compiler.ir.arraycallers
+import tests.compiler.ir.arraypop
+import tests.compiler.ir.arrayproducers
+import tests.compiler.ir.arrayrecords
+import tests.compiler.ir.arrayresults
+import tests.compiler.ir.boundstestcases
+import tests.compiler.ir.bytearrays
+import tests.compiler.ir.bytecallcases
+import tests.compiler.ir.byteparameters
+import tests.compiler.ir.byteviews
+import tests.compiler.ir.decoderbuffers
+import tests.compiler.ir.decoderclients
+import tests.compiler.ir.growthcases
+import tests.compiler.ir.growthproofs
+import tests.compiler.ir.literalbounds
+import tests.compiler.ir.paddingcases
+import tests.compiler.ir.pushcases
+import tests.compiler.ir.spanbinding
+import tests.compiler.ir.spanwords
+
+-- Adds each case to the suite under the name it runs by.
+export function register(suite: {[string]: any}): nil
+    suite.arraypop = arraypop.adoption
+    suite.arrayrecords = arrayrecords.adoption
+    suite.spanWordArrays = spanwords.adoption
+    suite.scalarByteCalls = bytecallcases.adoption
+    suite.pushBytes = pushcases.adoption
+    suite.arrayResults = arrayresults.adoption
+    suite.arrayCalls = arraycallers.adoption
+    suite.arrayProducers = arrayproducers.adoption
+    suite.inferredInstances = spanbinding.inferredInstances
+    suite.localBytes = bytearrays.localBytes
+    suite.byteTypes = bytearrays.byteTypes
+    suite.byteWidthEdits = bytearrays.widthEdits
+    suite.byteLengthAcrossCall = bytearrays.lengthAcrossCall
+    suite.borrowedBytes = byteparameters.borrowedBytes
+    suite.packedByteViews = byteviews.packedViews
+    suite.byteViewTypes = byteviews.viewTypes
+    suite.decoderBuffers = decoderbuffers.adoption
+    suite.decoderClients = decoderclients.adoption
+    suite.spanPadding = paddingcases.adoption
+    suite.arrayLoopProofs = boundstestcases.loops
+    suite.lengthCeilings = boundstestcases.ceilings
+    suite.boundsInvalidations = boundstestcases.invalidations
+    suite.boundsGuards = boundstestcases.guards
+    suite.boundsCertificates = boundstestcases.certificates
+    suite.boundsEffects = boundstestcases.effects
+    suite.boundsDependencies = boundstestcases.dependencies
+    suite.arrayArgumentContracts = growthcases.contracts
+    suite.localArrayGrowth = growthcases.localGrowth
+    suite.borrowArrayArguments = growthcases.borrowed
+    suite.arrayArgumentSyntax = growthcases.syntax
+    suite.appendIndex = growthproofs.appendIndex
+    suite.nonemptyTail = growthproofs.nonemptyTail
+    suite.aliasGrowthAndClear = growthproofs.aliasGrowthAndClear
+    suite.invalidateGrowthOnCall = growthproofs.unknownCall
+    suite.growthPreservesAnIndex = growthproofs.growthPreservesAnIndex
+    suite.changedBufferLengths = growthproofs.changedBufferLengths
+    suite.literalBoundsProofs = literalbounds.certificates
+    suite.literalBoundsCleanup = literalbounds.cleanup
+end

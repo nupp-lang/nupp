@@ -1,0 +1,32 @@
+-- Records: fields, layouts, links, calls and results.
+-- `firstedittest` runs these; a group keeps that suite under the limit on
+-- a module's top-level locals.
+import tests.compiler.ir.fieldcases
+import tests.compiler.ir.fieldindexes
+import tests.compiler.ir.fieldio
+import tests.compiler.ir.fiveinputs
+import tests.compiler.ir.layoutcases
+import tests.compiler.ir.packedcases
+import tests.compiler.ir.recordmaps
+import tests.compiler.ir.recordprocedures
+import tests.compiler.ir.rowlayouts
+
+-- Adds each case to the suite under the name it runs by.
+export function register(suite: {[string]: any}): nil
+    suite.recordProcedures = recordprocedures.adoption
+    suite.fieldInputOutput = fieldio.adoption
+    suite.packedFields = packedcases.adoption
+    suite.fieldIndexes = fieldindexes.adoption
+    suite.borrowedRecordMaps = recordmaps.adoption
+    suite.fiveInputs = fiveinputs.adoption
+    suite.structArguments = layoutcases.structArguments
+    suite.recordArguments = layoutcases.recordArguments
+    suite.recordArgumentEdits = layoutcases.recordArgumentEdits
+    suite.layoutAliases = layoutcases.aliases
+    suite.layoutEdits = layoutcases.edits
+    suite.layoutResolution = layoutcases.resolution
+    suite.layoutInvalidation = layoutcases.invalidation
+    suite.layoutDiagnostics = layoutcases.diagnostics
+    suite.realRowLayouts = rowlayouts.realRowLayouts
+    suite.registerPairs = fieldcases.registerPairs
+end

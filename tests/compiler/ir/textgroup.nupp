@@ -1,0 +1,60 @@
+-- Text: literals, joins, paths, keys, the string ABI and the scanners.
+-- `firstedittest` runs these; a group keeps that suite under the limit on
+-- a module's top-level locals.
+import tests.compiler.ir.escapedcases
+import tests.compiler.ir.grammarcases
+import tests.compiler.ir.keywordcases
+import tests.compiler.ir.lexemes
+import tests.compiler.ir.literalcases
+import tests.compiler.ir.scanindexcases
+import tests.compiler.ir.scannercases
+import tests.compiler.ir.slicecases
+import tests.compiler.ir.sourcetokencases
+import tests.compiler.ir.stringabi
+import tests.compiler.ir.textcases
+import tests.compiler.ir.textguards
+import tests.compiler.ir.textjoins
+import tests.compiler.ir.textkeys
+import tests.compiler.ir.textpaths
+import tests.compiler.ir.tokenstepcases
+
+-- Adds each case to the suite under the name it runs by.
+export function register(suite: {[string]: any}): nil
+    suite.keywordDecisions = keywordcases.adoption
+    suite.nativeSourceTokens = sourcetokencases.adoption
+    suite.packedScanIndex = scanindexcases.adoption
+    suite.nativeTokenStep = tokenstepcases.run
+    suite.grammarAPI = grammarcases.run
+    suite.typedScanners = scannercases.adoption
+    suite.textSlices = slicecases.adoption
+    suite.textJoins = textjoins.adoption
+    suite.textPaths = textpaths.adoption
+    suite.lexemeBoundaries = lexemes.boundaries
+    suite.packedTextKeys = textkeys.adoption
+    suite.nameConsumers = textkeys.calls
+    suite.constantArithmetic = literalcases.arithmetic
+    suite.integerLiterals = literalcases.conversion
+    suite.byteCapture = literalcases.byteCapture
+    suite.literalInputs = literalcases.nativeInputs
+    suite.byteOffsets = literalcases.byteOffsets
+    suite.decimalBytePairs = literalcases.decimalBytePairs
+    suite.hexBytePairs = literalcases.hexBytePairs
+    suite.scanGuards = literalcases.scanGuards
+    suite.pairedReaders = literalcases.pairedReaders
+    suite.unicodePairs = literalcases.unicodePairs
+    suite.resultPairs = literalcases.resultPairs
+    suite.scalarPairs = literalcases.scalarPairs
+    suite.utf8Packing = literalcases.utf8Packing
+    suite.hexadecimalSource = literalcases.moduleResolution
+    suite.utf8Validation = textcases.validation
+    suite.stringLiterals = textcases.scan
+    suite.stringConstants = textcases.bindings
+    suite.stringResults = stringabi.results
+    suite.stringResultDependencies = stringabi.resultDependencies
+    suite.stringEscapes = stringabi.simpleEscapes
+    suite.stringDependencies = stringabi.dependencies
+    suite.stringDecisions = stringabi.comparisons
+    suite.stringRefusals = stringabi.rejections
+    suite.borrowedTextPredicates = textguards.adoption
+    suite.escapedLiteralResults = escapedcases.adoption
+end

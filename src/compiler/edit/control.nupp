@@ -1,6 +1,7 @@
 -- Side columns for typed joins. The first block defines the ABI arguments.
 -- Suspendable transfers are explicit on a jump. A child takes a single
 -- bound argument and replaces that parameter with its result on success.
+import compiler.edit.valuetypes
 import compiler.edit.blockflow
 import compiler.edit.flagresults
 import compiler.edit.bitwise
@@ -339,6 +340,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         )
     end
     assert(#b.types <= VALUES and #b.blocks >= 1 and #b.blocks <= BLOCKS and #b.operations <= OPERATIONS)
+    valuetypes.verify(b)
     if g.waits then
         assert(#b.types <= 62 and #b.blocks <= 62 and #b.operations <= 128, "oversized suspendable graph")
     end

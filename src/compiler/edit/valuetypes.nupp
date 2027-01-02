@@ -1,0 +1,135 @@
+-- The type of each value of a body, read from the body alone. A value's
+-- word says i64, boolean, text or record; `scalars` names an i32, u32 or
+-- f32; `lanes` names a lane of a vector or of the matrix; and `spans`
+-- names the element of a typed span at the value that holds its address.
+-- The numbers are the kernel lane's, as `widths` has them.
+import compiler.edit.ir
+import compiler.edit.rows
+import compiler.edit.widths
+import compiler.gpu.lane
+
+-- A matrix has the most lanes, sixteen.
+const LANES: integer = 16
+
+const NAMES: {
+    [integer]: string
+} = {
+    [lane.BOOL] = "boolean",
+    [lane.I32] = "i32",
+    [lane.U32] = "u32",
+    [lane.F32] = "f32",
+    [lane.F32X2] = "f32x2",
+    [lane.F32X3] = "f32x3",
+    [lane.F32X4] = "f32x4",
+    [lane.F32X4X4] = "f32x4x4",
+    [lane.STRUCT] = "struct",
+}
+const NUMBERS: {
+    [string]: integer
+} = {
+    boolean = lane.BOOL,
+    i32 = lane.I32,
+    u32 = lane.U32,
+    f32 = lane.F32,
+    f32x2 = lane.F32X2,
+    f32x3 = lane.F32X3,
+    f32x4 = lane.F32X4,
+    f32x4x4 = lane.F32X4X4,
+}
+
+-- How many lanes a vector or the matrix has, and 0 for any other type.
+local function count(wide: integer): integer
+    return wide == lane.F32X4X4 and LANES or lane.lanes(wide)
+end
+
+-- The number of the type source calls `word`. A name that is none of
+-- the number types is a struct's.
+export function numbered(word: string): integer
+    return NUMBERS[word] or lane.STRUCT
+end
+
+-- Says that `v` is lane `position`, from 0, of a value of type `wide`.
+export function setLane(b: rows.Body, v: integer, wide: integer, position: integer): nil
+    assert(position >= 0 and position < count(wide), "lane outside its type")
+    local held = b.lanes or {}
+    b.lanes = held
+    held[v] = wide * LANES + position
+end
+
+-- Says that `v` is the address of a span of `element`.
+export function setSpan(b: rows.Body, v: integer, element: integer): nil
+    assert(NAMES[element] ~= nil, "span element type")
+    local held = b.spans or {}
+    b.spans = held
+    held[v] = element
+end
+
+-- The vector or matrix type `v` is a lane of and which lane, or nil.
+export function laneOf(b: rows.Body, v: integer): (integer?, integer?)
+    local held = b.lanes
+    local code = held and held[v]
+    if code == nil then
+        return nil, nil
+    end
+
+    return code // LANES, code % LANES
+end
+
+-- The element type of the span whose address `v` is, or nil.
+export function spanOf(b: rows.Body, v: integer): integer?
+    local held = b.spans
+
+    return held and held[v] or nil
+end
+
+local function word(t: integer): string
+    if t == ir.BOOL then
+        return "boolean"
+    elseif t == ir.TEXT then
+        return "text"
+    elseif t == ir.RECORD then
+        return "record"
+    end
+
+    return "i64"
+end
+
+-- What `v` is, as source would write it: a scalar by its type's name,
+-- a lane as `f32x3.1`, and a span's address as `Span<f32>`.
+export function named(b: rows.Body, v: integer): string
+    local wide, position = laneOf(b, v)
+    if wide and position then
+        return ("%s.%d"):format(assert(NAMES[wide]), position)
+    end
+    local element = spanOf(b, v)
+    if element then
+        return ("Span<%s>"):format(assert(NAMES[element]))
+    end
+    local scalars = b.scalars
+    local kind = scalars and scalars[v]
+    if kind then
+        return widths.name(kind)
+    end
+
+    local held = b.types[v + 1]
+    assert(held ~= nil, "value outside the body")
+
+    return word(held)
+end
+
+-- Every name must be one the tables know, and a value has one name.
+export function verify(b: rows.Body): nil
+    local scalars = b.scalars or {}
+    for v, code in pairs(b.lanes or {}) do
+        local wide = code // LANES
+        assert(v >= 0 and v < #b.types and scalars[v] == nil and spanOf(b, v) == nil, "value named twice")
+        assert(code % LANES < count(wide), "lane outside its type")
+    end
+    for v, element in pairs(b.spans or {}) do
+        assert(v >= 0 and v < #b.types and scalars[v] == nil and NAMES[element] ~= nil, "span element type")
+    end
+    for v, kind in pairs(scalars) do
+        assert(v >= 0 and v < #b.types, "value outside the body")
+        assert(kind == widths.I32 or kind == widths.U32 or kind == widths.F32, "scalar type")
+    end
+end
