@@ -24,8 +24,8 @@ export const LOOKUP_PRESENT: integer = 50
 export const STRING_LOOKUP: integer = -128
 export const INTEGER_LOOKUP: integer = -129
 export const CALL: integer = opcodes.CALL
-export const BRANCH: integer = 125
-export const RETURN: integer = 127
+export const BRANCH: integer = opcodes.BRANCH
+export const RETURN: integer = opcodes.RETURN
 -- RETURN.y is zero for an ordinary result. Optional leaves retain a
 -- separate tag so every i64 payload, including zero, remains available.
 export const PRESENT: integer = 1

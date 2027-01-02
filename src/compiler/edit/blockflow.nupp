@@ -1,10 +1,11 @@
 -- Reachability and backward liveness over typed block edges.
 import compiler.edit.ir
+import compiler.edit.opcodes
 import compiler.edit.rows
 import compiler.edit.valuewords
 import compiler.edit.valueset
 
-export const JUMP: integer = 126
+export const JUMP: integer = opcodes.JUMP
 export type Wait = {
     point: integer,
     callee: string,

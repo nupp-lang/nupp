@@ -199,6 +199,7 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and p.x == 0
             and p.y == 0
             and (p.w == nil or p.z ~= nil)
+            and (p.secondText == nil or p.z == nil)
             and p.fifth == nil,
             "invalid dynamic text probe for " .. p.name
         )
@@ -616,7 +617,11 @@ local function entry(
         local payload = probe.text or probe.byteSpan
         local otherText = probe.secondText
         if otherText ~= nil then
-            assert(probe.text ~= nil and utf8scan.invalidOffset(otherText) == #otherText, "invalid second text probe")
+            assert(
+                (probe.text ~= nil or probe.textSlice and probe.byteSpan ~= nil)
+                and utf8scan.invalidOffset(otherText) == #otherText,
+                "invalid second text probe"
+            )
         end
         if payload ~= nil then
             assert(probe.x == 0 and probe.y == 0)
@@ -727,15 +732,14 @@ local function entry(
     }) or byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(room)
     local at: integer = 0
 
-    local function borrow(payload: string, first: integer): nil
+    local function borrow(payload: string, pointer: integer, length: integer): nil
         local displacement = nextBuffer - #code
-        local pointer = native.parameterRegister(target, first)
         if arm then
             code ..= word(0x10000000 | ((displacement & 3) << 29) | (((displacement >> 2) & 0x7ffff) << 5) | pointer)
         else
             code ..= byte(0x48, 0x8d, 5 | (pointer << 3)) .. word(displacement - 7)
         end
-        code ..= native.load(target, native.parameterRegister(target, first + 1), #payload)
+        code ..= native.load(target, length, #payload)
         nextBuffer += #payload
     end
 
@@ -790,9 +794,15 @@ local function entry(
         local payload = probe.text or probe.byteSpan
         local recordX, recordY = probe.recordX, probe.recordY
         if payload ~= nil then
-            borrow(payload, 1)
-            if probe.secondText ~= nil then
-                borrow(probe.secondText, 3)
+            borrow(payload, a, b)
+            local other = probe.secondText
+            if other ~= nil then
+                if probe.textSlice then
+                    -- The frame stays in x2/rdx between the two spans.
+                    borrow(other, arm and 3 or 1, arm and 4 or 9)
+                else
+                    borrow(other, native.parameterRegister(target, 3), native.parameterRegister(target, 4))
+                end
             elseif ys then
                 -- The input stays in the text slot. Build an independent
                 -- descriptor on the stack, then publish it in x3/rcx.

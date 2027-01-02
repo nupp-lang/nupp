@@ -1,4 +1,5 @@
--- A join alternates constant text with copies of one borrowed input.
+-- Each gap between literal runs selects one borrowed span. A set bit
+-- selects the second span. Only a unary join has no mask.
 import compiler.edit.tokens
 
 export const MAX_INPUTS: integer = 8
@@ -55,20 +56,24 @@ end
 export function bind(
     source: string,
     item: tokens.Statement,
-    parameter: string,
+    parameters: {string},
     resolve: (function(tokens.Token): tokens.Token)?
-): {string}
+): ({string}, integer?)
+    local mask: integer = 0
     local runs: {string} = {""}
     local bytes: integer = 0
     for _, part in ipairs(item.arguments) do
         local literal = part.literal
-        if literal == nil and part.text == parameter then
+        if literal == nil and (part.text == parameters[1] or part.text == parameters[2]) then
             if #runs > MAX_INPUTS then
                 tokens.reject(
                     source,
                     part.at,
-                    "a string join can copy its parameter at most " .. tostring(MAX_INPUTS) .. " times"
+                    "a string join can contain at most " .. tostring(MAX_INPUTS) .. " input spans"
                 )
+            end
+            if part.text == parameters[2] then
+                mask = mask | (1 << (#runs - 1))
             end
             runs[#runs + 1] = ""
         else
@@ -93,5 +98,5 @@ export function bind(
         tokens.reject(source, item.left.at, "expected the string parameter in the join")
     end
 
-    return runs
+    return runs, #parameters == 2 and mask or nil
 end

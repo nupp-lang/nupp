@@ -35,6 +35,7 @@ export type Entry = {
     boolMask: integer?,
     textInput: boolean?,
     textSlice: boolean?,
+    joinPair: boolean?,
     textReader: boolean?,
     textResult: boolean?,
     pairResult: boolean?,
@@ -283,7 +284,7 @@ local function identity(
     if d.textReader then
         parts[#parts + 1] = "text-reader-v1"
     elseif d.textJoin then
-        parts[#parts + 1] = "text-join-v1"
+        parts[#parts + 1] = d.joinMask ~= nil and "text-join-pair-v1:" .. tostring(d.joinMask) or "text-join-v2"
     elseif d.textSlice then
         parts[#parts + 1] = d.optionalResult and "optional-slice-v1" or "text-slice-v1"
     elseif d.textResult then
@@ -931,6 +932,7 @@ local function compileBodies(
                     d.name
                 ] ~= (d.structInputs or d.textInput or d.byteSpan or (d.recordWidths or d.wordMapMask) and true)
                 or revision.entries[i].textSlice ~= d.textSlice
+                or (revision.entries[i].joinPair == true) ~= (d.joinMask ~= nil)
                 or revision.entries[i].textReader ~= d.textReader
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
@@ -1163,6 +1165,7 @@ local function compileBodies(
             arity = #d.parameters,
             textInput = d.textInput,
             textSlice = d.textSlice,
+            joinPair = d.joinMask ~= nil or nil,
             textReader = d.textReader,
             textResult = d.textResult,
             pairResult = d.pairResult,

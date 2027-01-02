@@ -29,6 +29,7 @@ export type Graph = {
     fileRead: boolean?,
     textSlice: boolean?,
     textJoin: {string}?,
+    joinMask: integer?,
     textReader: boolean?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
@@ -258,12 +259,19 @@ export function results(
             "bytes cannot escape as a mutable array"
         )
     end
+    assert(g.joinMask == nil or g.textJoin)
     if g.textJoin then
         assert(g.textSlice and not g.textReader and not g.textField and not g.digest and not g.fileRead)
         assert(g.byteSpan and not g.byteMask and not suspended and not g.span and not g.recordWidths)
         assert(not g.recordResult and not g.recordSize and not g.managedResult)
-        assert(b.arity == 2 and #b.blocks == 1 and #b.operations == 2 and #b.types == 2)
+        assert(#b.blocks == 1 and #b.operations == 2 and #b.types == b.arity)
         assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.TEXT_JOIN)
+        if g.joinMask ~= nil then
+            assert(b.arity == 4 and b.types[3] == ir.I64 and b.types[4] == ir.I64)
+            assert(g.joinMask >= 0 and g.joinMask >> (#g.textJoin - 1) == 0)
+        else
+            assert(b.arity == 2)
+        end
         assert(g.arrayResult == "bytes" and not resultOwner and not g.aliasResult and not g.optionalResult)
         assert(not g.pairResult and not g.boolResult and boolMask == 0)
         assert(#arrays == 1 and paramsByOwner[1] == 1 and not growing[1])

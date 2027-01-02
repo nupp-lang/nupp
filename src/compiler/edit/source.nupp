@@ -95,6 +95,7 @@ export type Declaration = {
     textInput: boolean?,
     textSlice: boolean?,
     textJoin: {string}?,
+    joinMask: integer?,
     textReader: boolean?,
     textResult: boolean?,
     parameterTypes: {[integer]: tokens.Token}?,
@@ -815,10 +816,10 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             end
             arrayMask = arrayMask | 1
         end
-        if textPair and (#params ~= 2 or not booleanResult or suspended or noraise) then
-            reject(text, fn.at, "expected a synchronous predicate over two strings")
-        end
         local join = textInput and textResult and textjoin.parse(c) or nil
+        if textPair and (#params ~= 2 or suspended or not join and (not booleanResult or noraise)) then
+            reject(text, fn.at, "expected a synchronous predicate or join over two strings")
+        end
         local slice = textInput and textResult and (join ~= nil or textslice.starts(c))
         local reader = textInput and not textResult and c.text == "local"
         if reader then
@@ -839,8 +840,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             byteSpan, arrayMask, textInput = textInput, 1, nil
             arrayPredicate = booleanResult
         elseif slice then
-            if join and (#params ~= 1 or optionalResult) then
-                reject(text, fn.at, "a string join takes one string and returns a string")
+            if join and (#params ~= (textPair and 2 or 1) or optionalResult or scalarMask) then
+                reject(text, fn.at, "a string join takes one or two strings and returns a string")
             end
             if suspended or generic or parameterTypes or boolMask ~= 0 or arrayMask ~= 0 or #params > 3 then
                 reject(text, fn.at, "expected a string and up to two i64 parameters")
@@ -1352,7 +1353,7 @@ export function parse(text: string): {Declaration}
             reject(text, d.body[1].left.at, "use the module resolver for constant maps")
         end
         if d.body[1] and d.body[1].op == "textJoin" then
-            d.textJoin = textjoin.bind(text, d.body[1], d.parameters[1])
+            d.textJoin, d.joinMask = textjoin.bind(text, d.body[1], d.parameters)
         end
         if d.textResult then
             for _, step in ipairs(d.body) do

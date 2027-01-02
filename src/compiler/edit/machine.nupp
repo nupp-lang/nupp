@@ -177,6 +177,8 @@ export function select(g: graphinputs.Graph, target: native.Target, facts: contr
                             ins.secondOwner, ins.x, ins.y = 1, op.y, 1
                         elseif k == flow.SPAN_WORD_PRODUCER then
                             ins.thirdOwner, ins.y = op.y, op.x == 1 and 1 or -1
+                        elseif k == flow.TEXT_PAIR_PRODUCER then
+                            ins.thirdOwner, ins.y = op.y, (op.x == 1 or op.y == 1) and 1 or -1
                         elseif flow.spanProducer(k) then
                             ins.x, ins.y = op.y, op.x == 1 and 1 or -1
                         elseif k == flow.WORD_PRODUCER then
@@ -396,6 +398,10 @@ export function listing(f: Function): string
                 s ..= "call.managed " .. ins.name .. "(owned" .. tostring(
                     ins.secondOwner
                 ) .. ", " .. x .. ") -> owned" .. tostring(ins.owner)
+            elseif ins.kind == flow.TEXT_PAIR_PRODUCER then
+                local first = ins.secondOwner == 1 and "span1" or "array" .. tostring(ins.secondOwner)
+                local second = ins.thirdOwner == 1 and "span1" or "array" .. tostring(ins.thirdOwner)
+                s ..= "call.join " .. ins.name .. "(" .. first .. ", " .. second .. ") -> array" .. tostring(ins.owner)
             elseif flow.spanProducer(ins.kind) then
                 local size = ins.thirdOwner and ", array" .. tostring(ins.thirdOwner) or ins.x >= 0 and ", " .. x or ""
                 local input = ins.secondOwner == 1 and "span1, " .. y or "array" .. tostring(ins.secondOwner)

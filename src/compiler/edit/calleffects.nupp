@@ -203,12 +203,11 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                         tokens.reject(d.source, callee.at, "expected a synchronous owned record producer")
                     end
                 elseif a.stringResult then
-                    if not d.textReader
-                        or not synchronous
-                        or signature ~= control.TEXT_UNARY and signature ~= control.TEXT_RANGE
-                        or #a.args ~= (signature == control.TEXT_RANGE and 3 or 1)
-                        or a.unpack
-                    then
+                    local arity = signature == control.TEXT_UNARY and 1
+                        or signature == control.TEXT_JOIN_PAIR and 2
+                        or signature == control.TEXT_RANGE and 3
+                        or -1
+                    if not d.textReader or not synchronous or #a.args ~= arity or a.unpack then
                         tokens.reject(d.source, callee.at, "expected a matching synchronous string producer")
                     end
                 elseif a.immutable or bytesPair then
