@@ -22,6 +22,13 @@ const HEADER = 6
 export const SECOND: integer = HEADER
 -- Only a synchronous array return publishes this four-word descriptor.
 export const ARRAY_RESULT: integer = HEADER + 1
+-- The argument words of a call to an `@gpu` function: the rest of the
+-- saved-value slots, after the pair and array results. Only a suspended
+-- task saves values there, and a function that calls a kernel is
+-- refused if it can suspend, so nothing else is live in them across
+-- the call. A change to the slots before these moves this region too.
+export const KERNEL_ARGUMENTS: integer = ARRAY_RESULT + 4
+export const KERNEL_WORDS: integer = HEADER + flow.MAX_VALUES - KERNEL_ARGUMENTS
 export const BYTES: integer = 8 * (HEADER + flow.MAX_VALUES + flow.MAX_FIELDS)
 local type Patch = {
     at: integer,
