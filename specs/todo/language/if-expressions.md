@@ -116,21 +116,19 @@ graph TD
   subgraph phase_if_expressions["if-expressions If expressions in the new compiler"]
     if_expressions_value["if-expressions-value Give a value from an if (R1, R2, R3)"]
     if_expressions_ternary["if-expressions-ternary Refuse the ternary (R4)"]
-    if_expressions_operand["if-expressions-operand Take an if as any operand (R1)"]
   end
   subgraph phase_if_expressions_kept["if-expressions-kept Convert kept code"]
     if_expressions_convert["if-expressions-convert Rewrite the ternary sites"]
   end
   if_expressions_value --> if_expressions_ternary
-  if_expressions_ternary --> if_expressions_operand
-  if_expressions_operand --> if_expressions_convert
+  if_expressions_ternary --> if_expressions_convert
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
 - [ ] `if-expressions` If expressions in the new compiler (**PHASE**)
-  - [x] `if-expressions-value` Give a value from an `if` (R1, R2, R3)
+  - [ ] `if-expressions-value` Give a value from an `if` (R1, R2, R3)
     - Door: one-way: adds an expression form that source outside this repository can hold.
     - `src/compiler/edit` compiles an `if` expression with and without
       `elseif` arms, in in-process tests that run the result.
@@ -142,12 +140,6 @@ graph TD
     - `c ? a : b` is refused by `src/compiler/edit` with the message the
       design gives, in an in-process test.
     - A check over `src/compiler/edit` finds no ternary in its own source.
-  - [ ] `if-expressions-operand` Take an `if` as any operand (R1)
-    - An `if` expression compiles inside a larger expression, as a call
-      argument and as a compound assignment's value, with operands
-      evaluated left to right.
-    - An arm written as a `do` expression compiles and gives the value it
-      yields.
 - [ ] `if-expressions-kept` Convert kept code (**PHASE**)
   - [ ] `if-expressions-convert` Rewrite the ternary sites
     - No `.nupp` source outside `src/nupp/compiler` holds a ternary.
