@@ -1,0 +1,147 @@
+-- The obligations of one function and what became of each: an assertion,
+-- a bounds check, or the entry tests of a callee at a call. Each is
+-- proved, and then has no code, or enforced, and then runs. Inside a
+-- `@noraise` function one that is not proved is unsatisfied. An
+-- exhausted work budget is reported apart from a failed proof.
+import compiler.edit.bounds
+import compiler.edit.flow
+import compiler.edit.graphinputs
+import compiler.edit.ir
+import compiler.edit.locations
+
+export const PROVED = "proved"
+export const ENFORCED = "enforced"
+export const UNSATISFIED = "unsatisfied"
+
+export type Record = {
+    -- The function the obligation is in.
+    name: string,
+    -- "assert", "bounds", "requires" for an entry test of this function,
+    -- or "call" for the entry tests of a callee.
+    kind: string,
+    state: string,
+    -- Where it is in the function's source.
+    line: integer,
+    column: integer,
+    -- The array a bounds check is of, by its number in the function.
+    collection: integer?,
+    -- The functions whose contract the state rests on.
+    depends: {string},
+    -- Why it is not proved, when something is known of that.
+    reason: string?,
+    -- Set when the work budget ran out before anything was decided.
+    exhausted: boolean
+}
+
+const COPY = "@proved"
+
+local function callee(name: string): string
+    if name:sub(-#COPY) == COPY then
+        return name:sub(1, -#COPY - 1)
+    end
+
+    return name
+end
+
+--- The obligations of `g`, in source order of the graph. `tests` is the
+--- count of leading assertions that are the function's `@requires` lines.
+export function collect(
+    name: string,
+    text: string,
+    g: graphinputs.Graph,
+    facts: bounds.Facts,
+    noraise: boolean,
+    tests: integer,
+    kept: {[string]: boolean}?,
+    results: {[string]: bounds.Range}?,
+    demands: bounds.Demands?
+): {Record}
+    local b = g.body
+    local out: {Record} = {}
+    local left = tests
+    local missed = noraise and UNSATISFIED or ENFORCED
+    for i, op in ipairs(b.operations) do
+        local k = op.kind
+        local kind: string? = nil
+        local proved = false
+        local depends: {string} = {}
+        local collection: integer? = nil
+        if k == flow.ASSERT then
+            kind = "assert"
+            if left > 0 then
+                kind, left = "requires", left - 1
+            end
+            proved = facts.safe[i] == true
+        elseif k == flow.BOUNDS then
+            kind, collection = "bounds", b.numbers[i]
+            proved = facts.removed[i] ~= nil
+        elseif k == ir.CALL or k == flow.SCALAR_CALL or k == flow.WORD_VALUE then
+            local target = callee(b.names[i])
+            if demands and demands[target] then
+                kind, depends = "call", {target}
+                proved = facts.met ~= nil and facts.met[i] == true
+            end
+        end
+        if kind then
+            local position = locations.locate(text, b.positions[i] - 1)
+            local reason: string? = nil
+            if not proved then
+                reason = bounds.unproved(g, facts, i, kept, results, demands)
+            end
+            out[
+                #out + 1
+            ] = {
+                name = name,
+                kind = kind,
+                state = proved and PROVED or missed,
+                line = position.line,
+                column = position.column,
+                collection = collection,
+                depends = depends,
+                reason = reason,
+                exhausted = not proved and facts.exhausted
+            }
+        end
+    end
+
+    return out
+end
+
+local function quoted(text: string): string
+    local escaped = text:gsub("[\\\"]", "\\%0"):gsub("\n", "\\n")
+
+    return "\"" .. escaped .. "\""
+end
+
+--- The records as JSON: an object with `version` 1 and `obligations`, an
+--- array of objects with the fields of `Record`. `collection` and `reason`
+--- are left out when there is none.
+export function json(records: {Record}): string
+    local rows: {string} = {}
+    for _, r in ipairs(records) do
+        local depends: {string} = {}
+        for _, name in ipairs(r.depends) do
+            depends[#depends + 1] = quoted(name)
+        end
+        local fields: {
+            string
+        } = {
+            "\"name\":" .. quoted(r.name),
+            "\"kind\":" .. quoted(r.kind),
+            "\"state\":" .. quoted(r.state),
+            "\"line\":" .. tostring(r.line),
+            "\"column\":" .. tostring(r.column),
+            "\"depends\":[" .. table.concat(depends, ",") .. "]",
+            "\"exhausted\":" .. tostring(r.exhausted)
+        }
+        if r.collection then
+            fields[#fields + 1] = "\"collection\":" .. tostring(r.collection)
+        end
+        if r.reason then
+            fields[#fields + 1] = "\"reason\":" .. quoted(r.reason)
+        end
+        rows[#rows + 1] = "{" .. table.concat(fields, ",") .. "}"
+    end
+
+    return "{\"version\":1,\"obligations\":[" .. table.concat(rows, ",") .. "]}"
+end
