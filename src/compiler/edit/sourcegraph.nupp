@@ -307,7 +307,19 @@ export function lower(
         g.callMasks = callMasks
     end
 
-    local finishWith: function(Scope, infix.Expression?, tokens.Token?): nil
+    local finishWith: function(Scope, infix.Expression?, tokens.Token?, tokens.Token?): nil
+
+    local function onMissing(s: Scope, miss: statements.ScanMiss, flag: integer, zero: integer): nil
+        local test = emit(ir.COMPARE, flag, zero, "eq", miss.at)
+        emit(ir.BRANCH, test, #b.edges, "", miss.at)
+        local absent, present = edge(), edge()
+        b.edges[absent] = #b.blocks
+        open({})
+        at = miss.at
+        finishWith(s, miss.first, miss.second, miss.third)
+        b.edges[present] = #b.blocks
+        open({})
+    end
 
     local function statement(s: Scope, a: statements.Action, top: boolean): nil
         local key, kind = a.key.text, a.kind
@@ -469,9 +481,9 @@ export function lower(
             local e = a.args[1]
             local target = assert(callee)
             local wide = #a.args > 1
-            local signature = control.recordHelper(#a.args, a.recordPair)
+            local signature = a.unpackThird and control.RECORD_TRIPLE or control.recordHelper(#a.args, a.recordPair)
             if (kind ~= "bind" and kind ~= "call")
-                or a.unpack
+                or a.unpack and not a.unpackThird
                 or e.op ~= ""
                 or e.left.index
                 or e.left.infix
@@ -525,6 +537,15 @@ export function lower(
             end
             if kind == "bind" then
                 s.order[#s.order + 1], s.values[key] = key, result
+                if a.unpackThird then
+                    for j, item in ipairs({assert(a.unpack), a.unpackThird}) do
+                        if bound(s, item.text) then
+                            tokens.reject(d.source, item.at, "duplicate local " .. item.text)
+                        end
+                        local word = emit(flow.UNPACK, -1, j - 1, "", item.at, ir.I64)
+                        s.order[#s.order + 1], s.values[item.text] = item.text, word
+                    end
+                end
             end
         elseif kind == "call" then
             if #a.args ~= 1 then
@@ -600,15 +621,7 @@ export function lower(
                     -- Leave on the absent edge. The payload is bound only
                     -- on the edge where the tag says it is there.
                     local zero = sourceoperands.readScalar(operandContext, at, s, {text = "0", at = miss.at})
-                    local test = emit(ir.COMPARE, second, zero, "eq", miss.at)
-                    emit(ir.BRANCH, test, #b.edges, "", miss.at)
-                    local absent, present = edge(), edge()
-                    b.edges[absent] = #b.blocks
-                    open({})
-                    at = miss.at
-                    finishWith(s, miss.first, miss.second)
-                    b.edges[present] = #b.blocks
-                    open({})
+                    onMissing(s, miss, second, zero)
                     -- A boolean? is not an integer, so it gets no name.
                     if not flagged then
                         s.order[#s.order + 1], s.values[key] = key, first
@@ -870,7 +883,7 @@ export function lower(
         emit(ir.RETURN, length, d.optionalResult and ir.PRESENT or 0, "", at)
     end
 
-    finishWith = function(s: Scope, e: infix.Expression?, second: tokens.Token?): nil
+    finishWith = function(s: Scope, e: infix.Expression?, second: tokens.Token?, third: tokens.Token?): nil
         if d.textSlice then
             if e or second or not d.optionalResult then
                 tokens.reject(d.source, at, "expected a string result")
@@ -973,7 +986,13 @@ export function lower(
         end
         if second then
             local extra = sourceoperands.read(operandContext, at, s, second)
+            -- Finish evaluating every component before publishing any
+            -- frame word. A checked expression can still fail here.
+            local last = third and sourceoperands.read(operandContext, at, s, third)
             emit(flow.SECOND, extra, 0, "", second.at, -1)
+            if third then
+                emit(flow.SECOND, assert(last), 1, "", third.at, -1)
+            end
         end
         emit(ir.RETURN, first, tag, "", at)
     end
@@ -1006,7 +1025,7 @@ export function lower(
         local input = a.args[1].left
         local owner: integer = 1
         if a.scanField then
-            assert(not d.byteSpan and not miss and not a.decode and not a.unpack)
+            assert(not d.byteSpan and (a.decode and a.unpack or not miss and not a.unpack))
             owner = sourceoperands.array(operandContext, s, input.text, input.at)
             assert(byteArrays[owner] and immutable[owner])
         else
@@ -1016,7 +1035,7 @@ export function lower(
         if a.decode then
             local target = a.args[2].left
             destination = sourceoperands.array(operandContext, s, target.text, target.at)
-            if destination == 1
+            if destination == owner
                 or immutable[destination]
                 or (byteArrays[destination] == true) == (a.wordDestination == true)
             then
@@ -1063,7 +1082,7 @@ export function lower(
             callee.at,
             miss and ir.I64 or -1
         )
-        b.numbers[#b.operations] = 1
+        b.numbers[#b.operations] = owner
         local flag = emit(flow.PRESENCE, -1, -1, "", callee.at, ir.I64)
         local extra = a.unpack
         if extra then
@@ -1078,15 +1097,7 @@ export function lower(
             s.presences[key] = flag
             return
         end
-        local test = emit(ir.COMPARE, flag, assert(zero), "eq", miss.at)
-        emit(ir.BRANCH, test, #b.edges, "", miss.at)
-        local absent, present = edge(), edge()
-        b.edges[absent] = #b.blocks
-        open({})
-        at = miss.at
-        finishWith(s, miss.first, miss.second)
-        b.edges[present] = #b.blocks
-        open({})
+        onMissing(s, miss, flag, assert(zero))
         s.order[#s.order + 1], s.values[key] = key, payload
     end
 
@@ -1123,7 +1134,7 @@ export function lower(
                 if items then
                     finishStruct(s, items)
                 else
-                    finishWith(s, a.args[1], a.second)
+                    finishWith(s, a.args[1], a.second, a.third)
                 end
                 return true
             elseif a.kind == "forwardBytes" then
@@ -1309,6 +1320,10 @@ export function lower(
         arrayFields[owner] = field.slot
         if (d.recordStrings and d.recordStrings[field.parameter] or 0) & (1 << (field.slot - 1)) ~= 0 then
             byteArrays[owner], immutable[owner] = true, true
+            -- Check record calls against live field borrows during lowering.
+            g.immutable = immutable
+        elseif (d.recordBytes and d.recordBytes[field.parameter] or 0) & (1 << (field.slot - 1)) ~= 0 then
+            byteArrays[owner] = true
         end
         sourceoperands.arrayOp(operandContext, flow.ARGARRAY, owner, args[field.parameter], -1, d.first)
     end
@@ -1431,7 +1446,7 @@ export function lower(
             open({})
             finishBody(d.edges.no[id])
         elseif ret.op == "return" and ret.left.text == "nil" then
-            finishWith(scope, nil, ret.second)
+            finishWith(scope, nil, ret.second, ret.third)
         else
             finishWith(
                 scope,
@@ -1441,7 +1456,8 @@ export function lower(
                     operatorAt = opAt > 0 and opAt or nil,
                     op = ret.op == "return" and "" or ret.op
                 },
-                ret.second
+                ret.second,
+                ret.third
             )
         end
     end

@@ -76,6 +76,33 @@ local function checkCallInputs(
     end
 end
 
+-- Both components exist in SSA. Either load may disappear when its
+-- result is dead, but the remaining loads must keep their frame slots.
+local function checkTripleLoads(
+    body: rows.Body,
+    block: {machine.Instruction},
+    at: integer,
+    j: integer,
+    last: integer
+): integer
+    local call = block[j]
+    assert(at + 2 < last and call.arity == 2)
+    assert(body.types[call.x + 1] == ir.RECORD and body.types[call.y + 1] == ir.I64)
+    for offset = 0, 1 do
+        local op = body.operations[at + 1 + offset]
+        assert(op.kind == flow.UNPACK and op.x == -1 and op.y == offset)
+        assert(op.result >= 0 and body.types[op.result + 1] == ir.I64)
+        assert(op.result ~= call.result and (offset == 0 or op.result ~= body.operations[at + 1].result))
+        local read = block[j + 1]
+        if read and read.kind == flow.UNPACK and read.resultOffset == offset then
+            assert(read.result == op.result and valuepredicates.has(read.after, read.result))
+            j += 1
+        end
+    end
+
+    return j
+end
+
 local function checkEdge(f: machine.Function, p: allocation.Plan, state: State, e: integer): nil
     local g = f.graph
     local dest = g.body.edges[e] + 1
@@ -109,6 +136,9 @@ end
 
 export function check(f: machine.Function, p: allocation.Plan, constructors: {[string]: boolean}?): nil
     local g = f.graph
+    if g.tripleResult then
+        assert(control.triple(g) and g.pairResult and not g.arrayResult and not g.waits)
+    end
     assert(#p.blocks == #f.blocks and #p.edges == #g.arguments)
     assert(p.words >= 0 and p.words <= #g.body.types + 1)
     assert(p.saved >= 0 and p.saved <= coloring.LIMIT - coloring.PRESERVED)
@@ -246,7 +276,8 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
             assert(#block == 4 and block[2].kind == machinekinds.EMPTY_COLUMNS)
         end
         local terminator = g.body.operations[last]
-        if terminator.kind == flow.TEXT_RECORD
+        if g.pairResult and terminator.kind == ir.RETURN
+            or terminator.kind == flow.TEXT_RECORD
             or terminator.kind == flow.SPAN_PROVIDER
             or terminator.kind == flow.TEXT_JOIN
             or terminator.kind == flow.TEXT_PATH
@@ -256,6 +287,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
             assert(block[#block].kind == terminator.kind)
         end
         local staged: integer = 0
+        local tripleEnd: integer = 0
         local product = sourceBlock.first
         for j, ins in ipairs(block) do
             local s = p.blocks[i][j]
@@ -319,17 +351,34 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 assert(
                     g.pairResult
                     and (
-                        g.byteSpan and not g.waits
+                        g.tripleResult
+                        or g.byteSpan and not g.waits
                         or control.scalarPair(g)
                         or control.arrayPair(g)
                         or control.bytesPair(g)
                     )
                 )
                 assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64 and ins.y == -1 and ins.result == -1)
-                assert(j < #block and block[j + 1].kind == ir.RETURN)
-                assert(valuepredicates.has(ins.after, block[j + 1].x), "first result must stay live")
+                assert(ins.owner == 0 and ins.edge == 0 and ins.immediate == nil and s.right == 0 and s.dst == 0)
+                local offset = assert(ins.resultOffset)
+                assert(offset == 0 or g.tripleResult and offset == 1)
+                local remaining = (g.tripleResult and 2 or 1) - offset
+                assert(j + remaining == #block and last - remaining > sourceBlock.first)
+                local op = g.body.operations[last - remaining]
+                assert(op.kind == flow.SECOND and op.x == ins.x and op.y == offset and op.result == -1)
+                assert(block[#block].kind == ir.RETURN and terminator.kind == ir.RETURN)
+                assert(valuepredicates.has(ins.after, terminator.x), "first result must stay live")
+                if remaining == 2 then
+                    local third = block[j + 1]
+                    assert(third.kind == flow.SECOND and third.resultOffset == 1)
+                    assert(valuepredicates.has(ins.after, third.x), "third result must stay live")
+                end
             elseif ins.kind == ir.RETURN then
                 assert((g.pairResult == true) == (j > 1 and block[j - 1].kind == flow.SECOND))
+                if g.tripleResult then
+                    assert(j > 2 and block[j - 2].kind == flow.SECOND and block[j - 2].resultOffset == 0)
+                    assert(block[j - 1].resultOffset == 1 and g.body.types[ins.x + 1] == ir.I64)
+                end
                 assert((g.aliasResult == true) == (ins.aliasOwner ~= nil))
                 if g.aliasResult then
                     local owner = assert(ins.aliasOwner)
@@ -338,7 +387,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     local length = block[j - 1]
                     assert(length.kind == flow.LENGTH and length.owner == owner and length.result == ins.x)
                 end
-                if g.arrayResult or g.optionalResult or g.boolResult then
+                if g.pairResult or g.arrayResult or g.optionalResult or g.boolResult then
                     assert(terminator.kind == ir.RETURN and ins.returnTag == terminator.y and ins.x == terminator.x)
                     if g.boolResult then
                         local word = f.facts.literals[ins.x]
@@ -405,6 +454,8 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 local layout = assert(managed[parent])
                 local bit = 1 << (slot - 1)
                 assert(layout.arrays & bit ~= 0 and layout.maps & bit == 0)
+                assert(((g.byteArrays or {})[ins.owner] == true) == ((layout.bytes or 0) & bit ~= 0))
+                assert(not (g.immutable and g.immutable[ins.owner]))
                 assert(arrays[ins.owner] == 0 and not growing[ins.owner] and not params[ins.owner])
             else
                 assert(not ins.viewParent)
@@ -419,11 +470,13 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     assert(arg >= 1 and arg <= g.body.arity and ins.immediate == nil)
                     if field then
                         assert(g.body.types[arg] == ir.RECORD)
-                        local text = (g.recordStrings and g.recordStrings[arg] or 0) & (1 << (field - 1)) ~= 0
-                        assert(((g.byteArrays or {})[allocated] == true) == text)
-                        assert(((g.immutable or {})[allocated] == true) == text)
                         assert(field >= 1 and field <= assert(assert(g.recordWidths)[arg]))
-                        assert(assert(assert(g.recordArrays)[arg]) & (1 << (field - 1)) ~= 0)
+                        local bit = 1 << (field - 1)
+                        local text = (g.recordStrings and g.recordStrings[arg] or 0) & bit ~= 0
+                        local bytes = (g.recordBytes and g.recordBytes[arg] or 0) & bit ~= 0
+                        assert(not (text and bytes) and assert(assert(g.recordArrays)[arg]) & bit ~= 0)
+                        assert(((g.byteArrays or {})[allocated] == true) == (text or bytes))
+                        assert(((g.immutable or {})[allocated] == true) == text)
                     else
                         assert(g.body.types[arg] == ir.I64)
                     end
@@ -488,6 +541,9 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     end
                     local words = ins.kind == flow.WORD_PAIR_CALL or record
                     checkCallInputs(g.body, block, at, j, staged, words)
+                    if ins.kind == flow.SCALAR_CALL and g.body.operations[at + 1].kind == flow.UNPACK then
+                        tripleEnd = checkTripleLoads(g.body, block, at, j, last)
+                    end
                 end
                 staged = 0
             elseif ins.kind ~= flow.RESULT_CALL then
@@ -518,7 +574,11 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
             elseif machinekinds.frameRead(ins.kind) then
                 assert(j > 1)
                 local previous = block[j - 1].kind
-                if ins.kind == flow.PRESENCE then
+                assert(ins.owner == 0 and ins.immediate == nil and s.left == 0 and s.right == 0)
+                if j <= tripleEnd then
+                    assert(ins.kind == flow.UNPACK and ins.resultOffset ~= nil)
+                elseif ins.kind == flow.PRESENCE then
+                    assert(ins.resultOffset == nil)
                     assert(
                         previous == flow.SCAN
                         or previous == flow.DECODE
@@ -526,6 +586,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         or previous == flow.WORD_VALUE
                     )
                 else
+                    assert(ins.resultOffset == nil)
                     assert(
                         previous == flow.PAIR_CALL
                         or previous == flow.WORD_PAIR_CALL
@@ -625,8 +686,15 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     or ins.kind == flow.FORWARD_BYTES
                     or ins.kind == flow.STRUCT_CALL
                 then
-                    assert(g.byteSpan and not g.waits and ins.owner == 1 and params[1] == 1)
-                    assert(ins.y == 1 and ins.immediate == nil and g.body.types[2] == ir.I64)
+                    assert(not g.waits and ins.immediate == nil)
+                    if ins.kind == flow.DECODE and not g.byteSpan then
+                        graphinputs.checkStringField(g, ins.owner, allocated)
+                        graphinputs.checkByteField(g, assert(ins.secondOwner), allocated)
+                        assert(ins.y == -1 and s.right == 0)
+                    else
+                        assert(g.byteSpan and ins.owner == 1 and params[1] == 1)
+                        assert(ins.y == 1 and g.body.types[2] == ir.I64)
+                    end
                     if ins.kind == flow.SLICE_WRITE or ins.kind == flow.DECODE then
                         assert(s.left ~= B, "fourth argument overlaps span length register")
                     end
@@ -669,7 +737,9 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         end
                     elseif ins.kind == flow.DECODE then
                         local output = assert(ins.secondOwner)
-                        assert(output > 1 and output <= allocated and (params[output] or growing[output]))
+                        assert(output >= 1 and output <= allocated and output ~= ins.owner)
+                        assert(params[output] or growing[output])
+                        assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64 and ins.arity == nil)
                         local immutable = g.immutable
                         -- The verified call fixes the element width. The
                         -- selected instruction must use that same owner.
@@ -678,8 +748,10 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         local flag = block[j + 1].result
                         local at = assert(spanPairs[flag], "unexpected decoder call")
                         spanPairs[flag] = nil
-                        local source = g.body.blocks[i]
-                        assert(at > source.first and at + 2 <= source.first + source.count)
+                        assert(at > sourceBlock.first and at + 2 < last)
+                        assert(g.body.numbers[at] == ins.owner)
+                        assert(g.body.operations[at + 1].kind == flow.PRESENCE)
+                        assert(g.body.operations[at + 2].kind == flow.UNPACK)
                         local op = g.body.operations[at]
                         assert(op.kind == ins.kind and op.x == ins.x and op.y == output and op.result == ins.result)
                         assert(ins.name == g.body.names[at] and ins.scanOptional)

@@ -133,7 +133,8 @@ local function interpret(
     fifth: integer?,
     recordArrays: {[integer]: {[integer]: {integer}}}?,
     textTest: TextTest?,
-    lookup: textpatheval.Lookup?
+    lookup: textpatheval.Lookup?,
+    extension: {integer}?
 ): (integer, integer, boolean, integer)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
@@ -210,6 +211,7 @@ local function interpret(
     local ownedChildren: {[integer]: Fields} = {}
     local ownedArrays: {[integer]: Fields} = {}
     local second: integer, pending: integer, presence: integer = 0, 0, 0
+    local unpacked: {integer} = {}
     local id: integer = 1
     for step = 1, steps do
         local block = b.blocks[id]
@@ -258,8 +260,10 @@ local function interpret(
                 if field then
                     local root = argument == 2 and data[1] == data[2] and 1 or argument
                     local items = assert(assert(assert(recordArrays)[root])[field])
-                    if g.immutable and g.immutable[owner] then
+                    if g.byteArrays and g.byteArrays[owner] then
                         validateBytes(items)
+                    end
+                    if g.immutable and g.immutable[owner] then
                         assert(utf8scan.invalidOffset(storage.pack(items)) == #items, "invalid UTF-8 field")
                     end
                     arrays[owner] = items
@@ -547,7 +551,7 @@ local function interpret(
                     0,
                     0,
                     leaf,
-                    {arrays[1], arrays[op.y]},
+                    {assert(arrays[owner]), assert(arrays[op.y])},
                     helpers,
                     nil,
                     values[op.x + 1]
@@ -734,6 +738,7 @@ local function interpret(
                 assert(
                     layout.arrays == resultLayout.arrays
                     and layout.maps == resultLayout.maps
+                    and (layout.bytes or 0) == (resultLayout.bytes or 0)
                     and layout.flags == resultLayout.flags
                 )
                 local data: {{integer}}? = nil
@@ -814,6 +819,8 @@ local function interpret(
                         local arrayMask = child.recordArrays and child.recordArrays[1] or 0
                         local mapMask = child.recordMaps and child.recordMaps[1] or 0
                         assert(arrayMask & managed.arrays == arrayMask and arrayMask & managed.maps == mapMask)
+                        local byteMask = child.recordBytes and child.recordBytes[1] or 0
+                        assert(arrayMask & (managed.bytes or 0) == byteMask)
                         linked, fields = {assert(ownedChildren[op.x])}, {assert(ownedArrays[op.x])}
                     else
                         assert(not child.recordLinks and not child.recordArrays)
@@ -844,9 +851,9 @@ local function interpret(
                 assert(child.body.arity == arity and layout == key)
                 if owned or wide then
                     assert((child.boolMask or 0) == 0 and not child.optionalResult and not child.boolResult)
-                    assert(not child.arrayResult and not child.pairResult)
+                    assert(not child.arrayResult and (not child.pairResult or control.triple(child)))
                 end
-                local result, site = interpret(
+                local result, site, _, extra = interpret(
                     child,
                     0,
                     wide and not pair and values[op.y + 1] or 0,
@@ -858,8 +865,14 @@ local function interpret(
                     linked,
                     nil,
                     arity == 5 and values[b.operations[i - 1].x + 1] or nil,
-                    fields
+                    fields,
+                    nil,
+                    nil,
+                    unpacked
                 )
+                if child.tripleResult then
+                    pending = extra
+                end
                 if site ~= 0 then
                     return 0, helperSite(g, child, site), false, 0
                 end
@@ -927,7 +940,7 @@ local function interpret(
             elseif k == flow.PRESENCE then
                 values[v] = presence
             elseif k == flow.UNPACK then
-                values[v] = pending
+                values[v] = op.y == 1 and assert(unpacked[1]) or pending
             elseif k == flow.CALL_INPUT then
                 -- Read staged operands together at the call, independent of native
                 -- register moves.
@@ -973,7 +986,13 @@ local function interpret(
                 local a, c = values[op.x + 1], values[op.y + 1]
                 take = (b.names[i] == "lt" and a < c) or (b.names[i] == "eq" and a == c)
             elseif k == flow.SECOND then
-                second = values[op.x + 1]
+                if op.y == 0 then
+                    second = values[op.x + 1]
+                else
+                    assert(op.y == 1 and g.tripleResult)
+                    local result = assert(extension)
+                    result[1] = values[op.x + 1]
+                end
             elseif k == ir.RETURN then
                 if (g.resultOwner or g.aliasResult) and op.y ~= ir.ABSENT then
                     local result = assert(published)
@@ -1298,6 +1317,41 @@ export function evaluateArrayPair(
     assert(control.arrayPair(g), "expected leading array and scalar arguments")
     local value, site, _, second = interpret(g, 0, y, leaf, {data}, helpers, z, w)
     return value, second, site
+end
+
+export function triple(
+    g: Graph,
+    x: integer,
+    y: integer,
+    leaf: function(string, integer): integer,
+    arguments: {{integer}}?,
+    helpers: {[string]: Graph}?,
+    recordArrays: {[integer]: Fields}?
+): (integer, integer, integer, integer)
+    assert(control.triple(g), "wrong triple signature")
+    local extension: {integer} = {}
+    local first, site, _, second = interpret(
+        g,
+        x,
+        y,
+        leaf,
+        arguments,
+        helpers,
+        nil,
+        nil,
+        nil,
+        nil,
+        nil,
+        recordArrays,
+        nil,
+        nil,
+        extension
+    )
+    if site ~= 0 then
+        return 0, 0, 0, site
+    end
+
+    return first, second, assert(extension[1]), 0
 end
 
 export function evaluateScalarPair(

@@ -1,7 +1,9 @@
 -- Lower the same declarations as the native map clients for differential checks.
 import compiler.edit.callabi
 import compiler.edit.control
+import compiler.edit.evaluator
 import compiler.edit.ir
+import compiler.edit.rows
 import compiler.edit.graphinputs
 import compiler.edit.modules
 import compiler.edit.session
@@ -10,8 +12,9 @@ export function resolve(
     root: string,
     edition: modules.Sources,
     revision: session.Revision
-): ({[string]: graphinputs.Graph}, ir.Signatures, {[string]: string})
+): ({[string]: graphinputs.Graph}, ir.Signatures, {[string]: string}, function(string, integer): integer)
     local declarations = modules.resolve(root, edition)
+    local bodies: {[string]: rows.Body} = {}
     local leaves: ir.Signatures = {}
     local records: {[string]: string} = {}
     local graphs: {[string]: graphinputs.Graph} = {}
@@ -31,7 +34,9 @@ export function resolve(
         -- A plain function, such as a predicate over constants, has rows
         -- and no graph.
         if d.textInput or not d.structured then
-            ir.verify(ir.check(d.source, d, leaves), leaves)
+            local body = ir.check(d.source, d, leaves)
+            ir.verify(body, leaves)
+            bodies[d.name] = body
             continue
         end
         local graph, calls = session.lowerGraph(revision, d)
@@ -40,5 +45,16 @@ export function resolve(
         graphs[d.name] = graph
     end
 
-    return graphs, leaves, records
+    local function leaf(name: string, value: integer): integer
+        local graph = graphs[name]
+        if graph then
+            local result, site = evaluator.evaluate(graph, value, 0, leaf, nil, graphs)
+            assert(site == 0)
+            return result
+        end
+
+        return ir.evaluate(bodies, name, value, 0)
+    end
+
+    return graphs, leaves, records, leaf
 end

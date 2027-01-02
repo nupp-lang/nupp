@@ -287,6 +287,19 @@ local function step(
         -- an absent result can leave partial output in the destination.
         local output = k == flow.SLICE_WRITE and owner or y
         boundstate.resize(s, output, 0, maxLength(g, output))
+        -- Two fields can name the same mutable scratch array. Immutable
+        -- strings cannot alias the writer, even on a failed decode.
+        if k == flow.DECODE and not g.byteSpan then
+            for alias in pairs(g.arrayParams or {}) do
+                if alias ~= output
+                    and g.byteArrays
+                    and g.byteArrays[alias]
+                    and not (g.immutable and g.immutable[alias])
+                then
+                    boundstate.resize(s, alias, 0, maxLength(g, alias))
+                end
+            end
+        end
     elseif k == flow.MANAGED_CALL
         or k == flow.RESULT_CALL
         or k == flow.ARRAY_PRODUCER

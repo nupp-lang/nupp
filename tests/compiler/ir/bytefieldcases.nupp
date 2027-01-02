@@ -1,0 +1,128 @@
+import assert
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.graphinputs
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+
+const ROOT = "bytefields"
+const LAYOUT = [[export record Scratch
+    words: Array<i64>
+    bytes: Array<u8>
+end
+]]
+const CONSTRUCTOR = [[
+export function new(): Scratch
+    return {words = {}, bytes = {}}
+end]]
+const CLIENT = [[import model
+
+export function write(scratch: model.Scratch, value: i64): i64
+    scratch.bytes[0] = u8(value)
+    scratch.words[0] = value + 1000
+    return i64(scratch.bytes[0]) + scratch.words[0]
+end
+
+export function owned(value: i64): i64
+    local scratch = model.new()
+    scratch.bytes:push(255)
+    scratch.words:push(1000)
+    scratch.bytes[0] = u8(value)
+    return i64(scratch.bytes[0]) + scratch.words[0]
+end]]
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function entry(revision: session.Revision, name: string): session.Entry
+    for _, item in ipairs(revision.entries) do
+        if item.name == name then
+            return item
+        end
+    end
+
+    error("missing entry " .. name)
+end
+
+local function corruption(g: graphinputs.Graph): nil
+    local masks = assert(g.recordBytes)
+    masks[1] = 4
+    assert.raises(function()
+        control.verify(g, {})
+    end)
+    masks[1] = 2
+    g.recordStrings = {[1] = 2}
+    assert.raises(function()
+        control.verify(g, {})
+    end)
+    g.recordStrings = nil
+
+    local packed = assert(g.byteArrays)
+    packed[2] = nil
+    assert.raises(function()
+        control.verify(g, {})
+    end)
+    packed[2] = true
+    g.immutable = {[2] = true}
+    assert.raises(function()
+        control.verify(g, {})
+    end)
+    g.immutable = nil
+    control.verify(g, {})
+end
+
+local function access(): nil
+    local files: modules.Sources = {model = LAYOUT .. CONSTRUCTOR, [ROOT] = CLIENT}
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local graphs = mapgraphs.resolve(ROOT, files, revision)
+    local write = assert(graphs[ROOT .. ".write"])
+    assert(assert(write.recordArrays)[1] == 3 and assert(write.recordBytes)[1] == 2)
+    assert(assert(write.arrayFields)[1] == 1 and assert(write.arrayFields)[2] == 2)
+    assert(not assert(write.byteArrays)[1] and assert(write.byteArrays)[2] and not write.immutable)
+    corruption(write)
+
+    local words, bytes = {0}, {0}
+    local arrays = {[1] = {[1] = words, [2] = bytes}}
+    local value, site = evaluator.evaluate(write, 0, 237, unexpected, {{0, 0}}, graphs, nil, nil, nil, nil, arrays)
+    assert(value == 1474 and site == 0 and words[1] == 1237 and bytes[1] == 237)
+    value, site = evaluator.evaluate(write, 0, 256, unexpected, {{0, 0}}, graphs, nil, nil, nil, nil, arrays)
+    assert(value == 0 and site > 0 and words[1] == 1237 and bytes[1] == 237)
+
+    local constructor = assert(assert(graphs["model.new"]).managedResult)
+    assert(constructor.arrays == 3 and constructor.bytes == 2)
+    local owned = assert(graphs[ROOT .. ".owned"])
+    value, site = evaluator.evaluate(owned, 237, 0, unexpected, nil, graphs)
+    assert(value == 1237 and site == 0)
+    workspace.close(work)
+end
+
+local function increments(): nil
+    local work = workspace.open(ROOT, "arm64", 1)
+    local files: modules.Sources = {
+        model = LAYOUT,
+        [ROOT] = [[import model
+
+export function length(scratch: model.Scratch): i64
+    return #scratch.bytes
+end]]
+    }
+    local name = ROOT .. ".length"
+    local first = entry(assert(workspace.refresh(work, files)), name)
+    assert(assert(first.recordArrays)[1] == 3 and assert(first.recordBytes)[1] == 2)
+    local words = LAYOUT:gsub("Array<u8>", "Array<i64>")
+    local changed = entry(assert(workspace.edit(work, "model", words)), name)
+    assert(assert(changed.recordArrays)[1] == 3 and not changed.recordBytes)
+    assert(assert(first.recordKeys)[1] ~= assert(changed.recordKeys)[1] and first.key ~= changed.key)
+    local restored = entry(assert(workspace.edit(work, "model", LAYOUT)), name)
+    assert(assert(restored.recordBytes)[1] == 2 and restored.key == first.key)
+    workspace.close(work)
+end
+
+export function run(): nil
+    access()
+    increments()
+end

@@ -125,6 +125,7 @@ export type Import = {
 -- Zero child and an empty key denote a constructor with no borrowed record.
 export type Managed = {
     arrays: integer,
+    bytes: integer?,
     maps: integer,
     flags: integer,
     child: integer,
@@ -146,6 +147,7 @@ export type Statement = {
     tail: integer?,
     structItems: {StructItem}?,
     second: Token?,
+    third: Token?,
     left: Token,
     op: string,
     right: Token,
@@ -172,6 +174,7 @@ export type Cursor = {
     textSlice: boolean?,
     booleans: {[string]: boolean}?,
     pairResult: boolean?,
+    tripleResult: boolean?,
     structReturn: boolean?,
     nilResult: boolean?,
     forwardBytes: boolean?,
@@ -386,10 +389,19 @@ local function signature(c: Cursor, state: integer): (boolean?, boolean, string?
     return optional, bytes, element
 end
 
--- A nil return means that no result pair begins at the cursor.
-export function resultPair(c: Cursor): (boolean?, boolean?)
-    local optional, bytes = signature(c, signaturetypes.PAIR)
-    return optional, bytes or nil
+-- A nil first result means there is no parenthesized result list.
+export function resultPair(c: Cursor): (boolean?, boolean?, boolean?)
+    local optional, bytes = signature(c, signaturetypes.PAIR_PREFIX)
+    if optional == nil then
+        return nil, nil, nil
+    end
+    local third = not optional and not bytes and take(c, ",")
+    if third then
+        expect(c, "i64")
+    end
+    expect(c, ")")
+
+    return optional, bytes or nil, third or nil
 end
 
 export function name(c: Cursor): Token

@@ -40,12 +40,14 @@ export type Entry = {
     textReader: boolean?,
     textResult: boolean?,
     pairResult: boolean?,
+    tripleResult: boolean?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
     recordLinks: {[integer]: {[integer]: source.RecordLink}}?,
     recordArrays: {[integer]: integer}?,
     recordMaps: {[integer]: integer}?,
     recordStrings: {[integer]: integer}?,
+    recordBytes: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,
     recordKeys: {[integer]: string}?,
@@ -263,7 +265,7 @@ local function identity(
         d.text
     }
     if d.pairResult then
-        parts[#parts + 1] = "paired-i64-v1"
+        parts[#parts + 1] = d.tripleResult and "triple-i64-v1" or "paired-i64-v1"
     end
     if d.provedEntry then
         parts[#parts + 1] = "proved-entry-v1:" .. tostring(d.provedEntry)
@@ -979,6 +981,7 @@ local function compileBodies(
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
                 or revision.entries[i].pairResult ~= d.pairResult
+                or revision.entries[i].tripleResult ~= d.tripleResult
                 or revision.entries[i].byteSpan ~= d.byteSpan
             )
         then
@@ -1212,12 +1215,14 @@ local function compileBodies(
             textReader = d.textReader,
             textResult = d.textResult,
             pairResult = d.pairResult,
+            tripleResult = d.tripleResult,
             byteSpan = d.byteSpan,
             recordWidths = d.recordWidths,
             recordLinks = d.recordLinks,
             recordArrays = d.recordArrays,
             recordMaps = d.recordMaps,
             recordStrings = d.recordStrings,
+            recordBytes = d.recordBytes,
             recordScalars = d.recordScalars,
             recordFlags = d.recordFlags,
             recordKeys = d.recordKeys,

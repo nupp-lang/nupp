@@ -2944,6 +2944,49 @@ also checked failure of the allocation and overflow of the header
 addition. These measurements cover construction alone. Filling
 the arena and using its string collections are separate work.
 
+### Scanning a token with three integer results
+
+The [scanner](../../../../src/compiler/edit/tokenscan.nupp) takes the
+token arena and a byte offset. It returns the token kind, the first
+byte and the exclusive end. On failure the decoder returns a missing
+start. The reader returns zero for the kind and copies the fault
+offset to both positions. The caller then distinguishes a bad string
+from an unterminated comment. A fault at byte zero remains distinct
+from the empty range at the end of a valid file.
+
+The arena owns both the immutable source string and a mutable
+`Array<u8>` for decoded bytes. The decoder clears that array before
+reading a quote. The [token arena](../../../../src/compiler/edit/tokenarena.nupp)
+copies bytes into a string only when appending a quoted token. Even
+a failed decode can change the scratch length. The bounds pass and
+independent checker forget lengths of other mutable byte fields that
+could alias the destination.
+
+The first integer travels in the usual result register. The next two
+use frame offsets 48 and 56. Offset 56 is also used by descriptor
+results. The verifier excludes that combination and requires the call
+to finish synchronously. The caller reads only the live results.
+The location checker verifies each read and write against the typed
+operation before encoding.
+
+The seed uses a generated fast path for common tokens. Source capture
+removes this shortcut because the native lexer already uses the byte
+classes generated from [the grammar](../../../../docs/grammar.abnf).
+It also gives the scratch field its packed byte type.
+
+The driver compiled 44 functions from the scanner and its imports.
+Editing the test for a zero tag selected only `tokenscan.scan`.
+Undo checked and selected no functions and restored every body byte.
+Compile times are single observations in milliseconds. The last column
+is the median of five launches in milliseconds, each scanning `abc`
+10,000 times. It includes process startup. The x64 image ran under
+Rosetta.
+
+| Target | Caller bytes | All body bytes | Fresh | Edit | Undo | Run |
+|---|---:|---:|---:|---:|---:|---:|
+| ARM64 | 232 | 16,188 | 335.01 | 2.30 | 0.79 | 4.98 |
+| x64 | 213 | 17,533 | 337.43 | 2.45 | 0.73 | 11.64 |
+
 ### Passing record strings to span readers
 
 The [line-break query](../../../../src/compiler/edit/tokengap.nupp)

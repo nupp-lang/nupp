@@ -2,35 +2,15 @@
 -- The columns are append-only. Lookahead can discover a lexical error,
 -- but only the caller decides whether to report it.
 import compiler.edit.arenafactory
-import compiler.edit.grammarlex
 import compiler.edit.importrows
 import compiler.edit.names
 import compiler.edit.nametext
 import compiler.edit.tokengap
-import compiler.edit.tokenstep
+import compiler.edit.tokenscan
 import compiler.edit.tokenrows
 import compiler.edit.scanindex
 import compiler.edit.scanrows
 import compiler.edit.storage
-
--- Ends are exclusive. Invalid rows use an empty range at the fault
--- position so both returned cursor positions preserve the diagnostic.
-local function scan(a: arenafactory.Arena, at: integer): (integer, integer, integer, string?)
-    local tag, start, endAt = grammarlex.scan(a.text, at)
-    if tag ~= 0 then
-        return tag, start, endAt, nil
-    end
-    local first, stop = tokenstep.scan(a.text, a.scratch, start)
-    if first == nil then
-        return tokenstep.faultKind(a.text, start), stop, stop, nil
-    end
-    local kind = tokenstep.kind(a.text, first, stop)
-    if kind == tokenrows.QUOTED then
-        return kind, first, stop, storage.pack(a.scratch)
-    end
-
-    return kind, first, stop, nil
-end
 
 local function appendWord(a: arenafactory.Arena, start: integer, stop: integer, value: string): integer
     -- An entry is only a hint. A different word at the same slot
@@ -49,13 +29,13 @@ local function appendWord(a: arenafactory.Arena, start: integer, stop: integer, 
     return tokenrows.append(a.rows, tokenrows.WORD, start, stop, id)
 end
 
-local function append(a: arenafactory.Arena, kind: integer, start: integer, stop: integer, literal: string?): integer
+local function append(a: arenafactory.Arena, kind: integer, start: integer, stop: integer): integer
     if kind == tokenrows.WORD then
         return appendWord(a, start, stop, nametext.range(a.text, start, stop))
     end
     local ordinal = tokenrows.append(a.rows, kind, start, stop, 0)
-    if literal ~= nil then
-        a.literals[ordinal] = literal
+    if kind == tokenrows.QUOTED then
+        a.literals[ordinal] = storage.pack(a.scratch)
     elseif kind >= tokenrows.EOF then
         a.recent = {}
         a.scratch = {}
@@ -234,7 +214,7 @@ export function edit(old: arenafactory.Arena, text: string): arenafactory.Arena
             return a
         else
             suffix = -match
-            local kind, start, stop, literal = scan(a, at)
+            local kind, start, stop = tokenscan.scan(a, at)
             if kind == tokenrows.WORD and not private then
                 local word = nametext.range(text, start, stop)
                 local id = names.lookup(word, old.pool)
@@ -253,7 +233,7 @@ export function edit(old: arenafactory.Arena, text: string): arenafactory.Arena
                 if kind >= tokenrows.EOF then
                     materialize()
                 end
-                append(a, kind, start, stop, literal)
+                append(a, kind, start, stop)
                 if kind >= tokenrows.EOF then
                     return a
                 end
@@ -304,8 +284,8 @@ export function read(
         found = count
         while found < target and (found == 0 or rows.kinds[found] < tokenrows.EOF) do
             local at = found == 0 and 0 or rows.stops[found]
-            local kind, start, stop, literal = scan(a, at)
-            found = append(a, kind, start, stop, literal)
+            local kind, start, stop = tokenscan.scan(a, at)
+            found = append(a, kind, start, stop)
         end
     end
     local kind, start, stop, name = rows.kinds[found], rows.starts[found], rows.stops[found], rows.nameIds[found]

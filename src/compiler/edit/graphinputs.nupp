@@ -45,10 +45,12 @@ export type Graph = {
     recordArrays: {[integer]: integer}?,
     recordMaps: {[integer]: integer}?,
     recordStrings: {[integer]: integer}?,
+    recordBytes: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,
     optionalResult: boolean?,
     pairResult: boolean?,
+    tripleResult: boolean?,
     span: boolean?,
     arrays: {integer}?,
     wordMapMask: integer?,
@@ -85,7 +87,9 @@ export type Graph = {
 }
 
 export function managedWidth(m: tokens.Managed, width: integer): integer
+    local bytes = m.bytes or 0
     assert(m.arrays ~= 0 and m.maps & m.arrays == m.maps)
+    assert(bytes & m.arrays == bytes and bytes & m.maps == 0)
     assert((m.arrays | m.flags) >> width == 0)
     if m.child == 0 then
         assert(m.key == "" and m.flags == 0)
@@ -137,7 +141,8 @@ export function owned(g: Graph, b: rows.Body, maps: {[integer]: boolean}): {[int
         used[parent] = (used[parent] or 0) | bit
         assert(arrays[owner] == 0 and not keys[owner] and owner ~= g.resultOwner)
         assert(not (g.arrayParams and g.arrayParams[owner]) and not (g.growing and g.growing[owner]))
-        assert(not (g.byteArrays and g.byteArrays[owner]) and not maps[owner])
+        assert(((g.byteArrays or {})[owner] == true) == ((layout.bytes or 0) & bit ~= 0))
+        assert(not (g.immutable and g.immutable[owner]) and not maps[owner])
     end
     local producers: {[integer]: boolean} = {}
     for i, op in ipairs(b.operations) do
@@ -423,7 +428,11 @@ local function borrowKey(g: Graph, arg: integer, field: integer): string
     if fields and not emptiness.none(fields) and (field ~= 0 or not stableDescriptors(g, arg)) then
         local params = assert(g.arrayParams)
         for owner in pairs(fields) do
-            assert(assert(keys[assert(params[owner])]) ~= key, "record call conflicts with borrowed array field")
+            -- A string field cannot be assigned through an alias. Its
+            -- descriptor survives calls that mutate other fields.
+            if not (g.immutable and g.immutable[owner]) then
+                assert(assert(keys[assert(params[owner])]) ~= key, "record call conflicts with borrowed array field")
+            end
         end
     end
 
@@ -456,6 +465,11 @@ local function records(g: Graph, arity: integer, suspended: boolean): nil
     local arrays = g.recordArrays or {}
     local maps = g.recordMaps or {}
     local strings = g.recordStrings or {}
+    local bytes = g.recordBytes or {}
+    for arg, bits in pairs(bytes) do
+        assert(bits > 0 and bits & assert(arrays[arg]) == bits, "invalid byte array fields")
+        assert(bits & ((strings[arg] or 0) | (maps[arg] or 0)) == 0, "overlapping byte array fields")
+    end
     for arg, bits in pairs(strings) do
         assert(bits > 0 and bits & assert(arrays[arg]) == bits)
         assert(bits & (maps[arg] or 0) == 0, "overlapping string and map fields")
@@ -467,6 +481,7 @@ local function records(g: Graph, arity: integer, suspended: boolean): nil
         assert(widths[1] == widths[2] and scalars[1] == scalars[2] and flags[1] == flags[2])
         assert(arrays[1] == arrays[2], "inconsistent array fields on aliasable records")
         assert(strings[1] == strings[2], "inconsistent string fields on aliasable records")
+        assert(bytes[1] == bytes[2], "inconsistent byte array fields on aliasable records")
         assert(maps[1] == maps[2], "inconsistent map fields on aliasable records")
     end
     for arg, bits in pairs(arrays) do
@@ -502,15 +517,30 @@ local function records(g: Graph, arity: integer, suspended: boolean): nil
     end
 end
 
--- A field scan borrows only the immutable descriptor installed by
--- ARGARRAY, after its argument and slot have both been verified.
-export function checkStringField(g: Graph, owner: integer, allocated: integer): nil
+-- Scan and decode borrow descriptors installed by ARGARRAY. Their field
+-- types determine whether the packed storage may be written.
+local function checkPackedField(
+    g: Graph,
+    owner: integer,
+    allocated: integer,
+    fields: {[integer]: integer}?,
+    immutable: boolean
+): nil
     assert(not g.byteSpan and not g.waits and owner >= 1 and owner <= allocated)
     local arg = assert(assert(g.arrayParams)[owner])
     local slot = assert(assert(g.arrayFields)[owner])
     assert(slot >= 1 and slot <= assert(assert(g.recordWidths)[arg]))
-    assert(assert(assert(g.recordStrings)[arg]) & (1 << (slot - 1)) ~= 0)
-    assert(g.byteArrays and g.byteArrays[owner] and g.immutable and g.immutable[owner])
+    assert(assert(assert(fields)[arg]) & (1 << (slot - 1)) ~= 0)
+    assert(g.byteArrays and g.byteArrays[owner])
+    assert(((g.immutable or {})[owner] == true) == immutable)
+end
+
+export function checkStringField(g: Graph, owner: integer, allocated: integer): nil
+    checkPackedField(g, owner, allocated, g.recordStrings, true)
+end
+
+export function checkByteField(g: Graph, owner: integer, allocated: integer): nil
+    checkPackedField(g, owner, allocated, g.recordBytes, false)
 end
 
 export function verify(
@@ -580,7 +610,8 @@ export function verify(
         assert(field >= 1 and field <= width)
         local bit = 1 << (field - 1)
         local text = (g.recordStrings and g.recordStrings[arg] or 0) & bit ~= 0
-        assert(((g.byteArrays or {})[owner] == true) == text)
+        local bytes = (g.recordBytes and g.recordBytes[arg] or 0) & bit ~= 0
+        assert(((g.byteArrays or {})[owner] == true) == (text or bytes))
         assert(((g.immutable or {})[owner] == true) == text)
         local mask = assert(assert(g.recordArrays)[arg])
         assert(mask & bit ~= 0, "not an array field")
