@@ -11,6 +11,7 @@
 -- and samplers in parameter order. A fragment function binds in group 1,
 -- so it shares a pipeline with a vertex function from another module.
 import compiler.gpu.lane
+import compiler.gpu.lanecheck
 
 export const WORKGROUP_THREADS: integer = 256
 
@@ -576,7 +577,7 @@ local function printed(k: lane.Lane, name: string): Module
 end
 
 export function emit(k: lane.Lane): Module
-    local problem = lane.verify(k)
+    local problem = lanecheck.verify(k)
     assert(problem == nil, problem)
     assert(k.stage ~= lane.FUNCTION, "a helper function is printed with the kernel that applies it")
 

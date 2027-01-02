@@ -9,6 +9,7 @@
 import compiler.gpu.build
 import compiler.gpu.evaluate
 import compiler.gpu.lane
+import compiler.gpu.lanecheck
 
 -- One dispatch. `buffers` names a buffer for each span parameter, and
 -- `scalars` gives a value for each scalar parameter, both in order.
@@ -287,7 +288,7 @@ export function scanWith(p: Plan, input: integer, join: lane.Lane, identity: int
     local fits = join.stage == lane.FUNCTION and #join.parameters == 2 and #join.outputs == 1
     fits = fits and join.parameters[1].type == t and join.parameters[2].type == t and join.outputs[1].type == t
     assert(fits, "a scan's function takes two values of the element's type and gives one")
-    assert(lane.verify(join) == nil, lane.verify(join))
+    assert(lanecheck.verify(join) == nil, lanecheck.verify(join))
 
     return scanned(p, input, scanStep(0, t, join), identity, inclusive)
 end

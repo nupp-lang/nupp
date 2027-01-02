@@ -7,6 +7,7 @@ the lengths where a dispatch changes shape.
 import assert
 import compiler.edit.kernelsource
 import compiler.gpu.lane
+import compiler.gpu.lanecheck
 import compiler.gpu.routines
 import compiler.gpu.spike.lexkernels
 import compiler.gpu.wgsl
@@ -307,7 +308,7 @@ function M.aScanKernelCarriesTheFunctionItApplies(): nil
     assert(text:find("= apply_1(v", 1, true), text)
     -- The verifier holds the call to the helper it names.
     local kernel = plan.steps[1].kernel
-    assert.eq((lane.verify(kernel)), nil)
+    assert.eq((lanecheck.verify(kernel)), nil)
     local at: integer = 0
     for i, op in ipairs(kernel.operations) do
         if op.kind == lane.APPLY then
@@ -316,16 +317,16 @@ function M.aScanKernelCarriesTheFunctionItApplies(): nil
     end
     local given = assert(kernel.operands[at])
     kernel.operands[at] = {given[1]}
-    assert.eq((lane.verify(kernel)), "latest takes 2 values")
+    assert.eq((lanecheck.verify(kernel)), "latest takes 2 values")
     kernel.operands[at] = given
     local helpers = kernel.helpers
     kernel.helpers = nil
-    assert.eq((lane.verify(kernel)), "an applied function is one of the lane's helpers")
+    assert.eq((lanecheck.verify(kernel)), "an applied function is one of the lane's helpers")
     kernel.helpers = helpers
     assert(helpers)[1].stage = lane.FRAGMENT
-    assert.eq((lane.verify(kernel)), "a helper is a function of values")
+    assert.eq((lanecheck.verify(kernel)), "a helper is a function of values")
     assert(helpers)[1].stage = lane.FUNCTION
-    assert.eq((lane.verify(kernel)), nil)
+    assert.eq((lanecheck.verify(kernel)), nil)
     -- Two values of the element's type, and one back.
     local plain = routines.new(4)
     routines.typed(plain, lane.I32)

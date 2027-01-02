@@ -8,6 +8,7 @@ import assert
 import compiler.gpu.build
 import compiler.gpu.evaluate
 import compiler.gpu.lane
+import compiler.gpu.lanecheck
 import compiler.gpu.spike.lexkernels
 import compiler.gpu.wgsl
 import tests.helpers.gpulanes
@@ -70,7 +71,7 @@ end
 
 function M.additionThatCanTrapNeedsAProof(): nil
     local checked = gpulanes.brighten(lane.ADD)
-    local problem, at = lane.verify(checked)
+    local problem, at = lanecheck.verify(checked)
     assert.eq(problem, "a shader cannot trap: prove this cannot overflow or use the wrapping operation")
     assert.eq(at, 2)
     checked.proved[2] = true
@@ -117,7 +118,7 @@ function M.aLoopCopiesItsParametersInParallel(): nil
 end
 
 function M.aGatherKernelReadsByAComputedIndex(): nil
-    assert.eq((lane.verify(gpulanes.classify(false))), "a map kernel reads only its own element")
+    assert.eq((lanecheck.verify(gpulanes.classify(false))), "a map kernel reads only its own element")
     has(wgsl.emit(gpulanes.classify(true)).text, "  v4 = storage_3[uniforms.offset_3 + v3];\n")
     -- The uniform block is in the order a device binds the buffers, which
     -- is not the parameters' order: each span that is only read, then the
@@ -248,7 +249,7 @@ end
 
 function M.aFloatBecomesAnIntegerTowardZero(): nil
     assert.eq(
-        (lane.verify(gpulanes.toInteger(lane.CONVERT))),
+        (lanecheck.verify(gpulanes.toInteger(lane.CONVERT))),
         "a shader cannot trap: prove the value fits or use the wrapping or saturating conversion"
     )
     has(
@@ -336,7 +337,7 @@ end
 function M.aGatherReadNeedsAProofOfItsOwn(): nil
     local bare = gpulanes.classify(true)
     bare.reads = {}
-    local problem, at = lane.verify(bare)
+    local problem, at = lanecheck.verify(bare)
     assert.eq(problem, "a shader cannot trap: prove this index is inside the span")
     assert.eq(at, 4)
 
@@ -361,7 +362,7 @@ function M.aGatherReadNeedsAProofOfItsOwn(): nil
         else
             read.width = case[2] as integer
         end
-        assert.eq((lane.verify(k)), case[3] as string)
+        assert.eq((lanecheck.verify(k)), case[3] as string)
     end
 
     -- The proof rests on a table of 256 classes, and the CPU route holds
@@ -524,7 +525,7 @@ function M.aReadProofIsWorkedOutAgain(): nil
     }
     for _, case in ipairs(cases) do
         local k = lookup(case[4] as Make, case[2] as integer)
-        assert.eq(lane.verify(k) or "", case[3] as string, case[1] as string)
+        assert.eq(lanecheck.verify(k) or "", case[3] as string, case[1] as string)
     end
 end
 
@@ -560,10 +561,10 @@ local function guarded(inElse: boolean): lane.Lane
 end
 
 function M.aTestOnThePathProvesARead(): nil
-    assert.eq(lane.verify(guarded(false)), nil)
+    assert.eq(lanecheck.verify(guarded(false)), nil)
     -- The same read on the side where the test failed.
     assert.eq(
-        (lane.verify(guarded(true))),
+        (lanecheck.verify(guarded(true))),
         "the read proof does not hold: nothing on this path puts the index below the span's length"
     )
 end
@@ -617,7 +618,7 @@ function M.aSpanReadAtTheElementIndexSharesTheOutputsLength(): nil
     local apart = gpulanes.brighten(lane.WRAPADD)
     apart.classes = {}
     assert.eq(
-        (lane.verify(apart)),
+        (lanecheck.verify(apart)),
         "a span read at the element index has the output's length: put it in the output's length class"
     )
     local out: {integer} = {0, 0}
@@ -632,7 +633,7 @@ function M.regionsAgreeWithTheEdges(): nil
     local function refused(change: function(lane.Lane): nil, message: string, k: lane.Lane?): nil
         local bent = k or guarded(false)
         change(bent)
-        assert.eq((lane.verify(bent)), message)
+        assert.eq((lanecheck.verify(bent)), message)
     end
 
     refused(
@@ -705,20 +706,20 @@ function M.regionsAgreeWithTheEdges(): nil
         error("no loop")
     end
 
-    assert.eq((lane.verify((loop()))), nil)
+    assert.eq((lanecheck.verify((loop()))), nil)
     local k, r = loop()
     local back = k.operations[k.blocks[r.finish - 1].first + k.blocks[r.finish - 1].count]
     k.edges[back.y + 1] = r.header - 2
-    assert.eq((lane.verify(k)), "a back edge goes from the end of a loop's body to its header")
+    assert.eq((lanecheck.verify(k)), "a back edge goes from the end of a loop's body to its header")
     k, r = loop()
     local test = k.operations[k.blocks[r.header].first + k.blocks[r.header].count]
     k.edges[test.y + 2] = r.finish
-    assert.eq((lane.verify(k)), "a loop is left from its header to the block after it")
+    assert.eq((lanecheck.verify(k)), "a loop is left from its header to the block after it")
 end
 
 function M.aSpanOfBooleansTakesAByteAnElement(): nil
     local k = gpulanes.flip()
-    assert.eq(lane.verify(k), nil)
+    assert.eq(lanecheck.verify(k), nil)
     local text = wgsl.emit(k).text
     has(text, "var<storage, read> storage_2: array<u32>;\n")
     has(text, "var<storage, read_write> storage_1: array<atomic<u32>>;\n")
@@ -740,19 +741,19 @@ end
 function M.theVerifierRefusesAStageItCannotPrint(): nil
     local flat = gpulanes.project()
     flat.outputs[1].builtin = ""
-    assert.eq((lane.verify(flat)), "a vertex function returns an f32x4 position")
+    assert.eq((lanecheck.verify(flat)), "a vertex function returns an f32x4 position")
 
     local short = gpulanes.project()
     short.operands[#short.operations] = {8}
-    assert.eq((lane.verify(short)), "a shader function returns one value for each output")
+    assert.eq((lanecheck.verify(short)), "a shader function returns one value for each output")
 
     local spanned = gpulanes.paint()
     spanned.parameters[1] = build.span("tint", lane.F32X4, false)
-    assert.eq((lane.verify(spanned)), "parameter tint has a type this stage cannot bind")
+    assert.eq((lanecheck.verify(spanned)), "parameter tint has a type this stage cannot bind")
 
     local unknown = gpulanes.along()
     unknown.names[2] = "tan"
-    assert.eq((lane.verify(unknown)), "function tan is outside the GPU subset")
+    assert.eq((lanecheck.verify(unknown)), "function tan is outside the GPU subset")
 end
 
 function M.theLexingSpikeKernelsMatchThePlainLoop(): nil
@@ -772,26 +773,26 @@ end
 function M.theVerifierRefusesWhatAShaderCannotDo(): nil
     local other = gpulanes.brighten(lane.WRAPADD)
     other.operations[3].x = 1
-    local problem, at = lane.verify(other)
+    local problem, at = lanecheck.verify(other)
     assert.eq(problem, "a kernel writes only its own element of its output")
     assert.eq(at, 3)
 
     local wide = gpulanes.brighten(lane.WRAPADD)
     wide.types[3] = 0
-    assert.eq((lane.verify(wide)), "a value's type is outside the GPU subset")
+    assert.eq((lanecheck.verify(wide)), "a value's type is outside the GPU subset")
 
     local mixed = gpulanes.divide(lane.SHR, lane.I32)
     mixed.types[2] = lane.I32
-    assert.eq((lane.verify(mixed)), "a shift count must be u32")
+    assert.eq((lanecheck.verify(mixed)), "a shift count must be u32")
 
     local readOnly = build.start("none", {build.span("input", lane.U32, false)}, false)
-    assert.eq((lane.verify(readOnly)), "a kernel needs a writable span")
+    assert.eq((lanecheck.verify(readOnly)), "a kernel needs a writable span")
 
     local deep = gpulanes.fibonacci()
     for i = 2, lane.MAX_LOOP_DEPTH + 1 do
         deep.regions[i] = {kind = lane.LOOP, header = 2, alternate = 4, finish = 4}
     end
-    assert.eq((lane.verify(deep)), "loops nest deeper than 4")
+    assert.eq((lanecheck.verify(deep)), "loops nest deeper than 4")
 end
 
 return M

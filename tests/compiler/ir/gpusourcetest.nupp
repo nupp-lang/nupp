@@ -10,6 +10,7 @@ import compiler.edit.kernelvalue
 import compiler.edit.source
 import compiler.gpu.evaluate
 import compiler.gpu.lane
+import compiler.gpu.lanecheck
 import compiler.gpu.wgsl
 import tests.compiler.ir.gpusourcecases
 import tests.helpers.paths
@@ -19,7 +20,7 @@ local M = {}
 local function kernel(text: string): lane.Lane
     local kernels = kernelsource.parseAll(text)
     assert.eq(#kernels, 1)
-    assert.eq((lane.verify(kernels[1].lane)), nil)
+    assert.eq((lanecheck.verify(kernels[1].lane)), nil)
 
     return kernels[1].lane
 end
@@ -204,8 +205,8 @@ function M.shaderFunctionsCompileFromSource(): nil
     local project, paint = kernels[1].lane, kernels[2].lane
     assert.eq(project.stage, lane.VERTEX)
     assert.eq(paint.stage, lane.FRAGMENT)
-    assert.eq(lane.joined(project, paint), nil)
-    assert.eq(lane.joined(paint, project), "a pipeline is a vertex function and a fragment function")
+    assert.eq(lanecheck.joined(project, paint), nil)
+    assert.eq(lanecheck.joined(paint, project), "a pipeline is a vertex function and a fragment function")
 
     local vertex = wgsl.emit(project).text
     has(vertex, "  @location(0) position: vec3<f32>,\n  @location(1) uv: vec2<f32>,\n")
@@ -297,7 +298,7 @@ function M.aModuleHoldsShaderFunctionsBesideOrdinaryOnes(): nil
     assert.eq(unit.kernels[1].lane.stage, lane.VERTEX)
     assert.eq(unit.kernels[2].lane.stage, lane.FRAGMENT)
     assert.eq(unit.kernels[3].name, "brighten")
-    assert.eq(lane.joined(unit.kernels[1].lane, unit.kernels[2].lane), nil)
+    assert.eq(lanecheck.joined(unit.kernels[1].lane, unit.kernels[2].lane), nil)
     local _, why = kernelvalue.specify(unit.kernels[1])
     assert.eq(why, "only a compute kernel dispatches")
 

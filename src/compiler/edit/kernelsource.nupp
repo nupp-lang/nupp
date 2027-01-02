@@ -25,6 +25,7 @@ import compiler.edit.nameguards
 import compiler.edit.tokenrows
 import compiler.edit.tokens
 import compiler.gpu.lane
+import compiler.gpu.lanecheck
 
 local type Cursor = tokens.Cursor
 const take = tokens.take
@@ -1485,7 +1486,7 @@ local function helper(
         reject(c.source, c.at, "a function ends after its return: expected end")
     end
     tokens.skip(c)
-    local problem, where = lane.verify(k)
+    local problem, where = lanecheck.verify(k)
     if problem then
         reject(c.source, where and st.positions[where] or at, problem)
     end
@@ -1617,7 +1618,7 @@ export function parse(c: Cursor, shapes: {[string]: {lane.Field}}?): Kernel
         reject(c.source, c.at, "a kernel is one loop over its output: expected end")
     end
     tokens.skip(c)
-    local problem, where = lane.verify(k)
+    local problem, where = lanecheck.verify(k)
     if problem then
         reject(c.source, where and st.positions[where] or fn.at, problem)
     end
@@ -1827,7 +1828,7 @@ local function stage(c: Cursor, shapes: Shapes): Kernel
         reject(c.source, c.at, "a shader function ends after its return: expected end")
     end
     tokens.skip(c)
-    local problem, where = lane.verify(k)
+    local problem, where = lanecheck.verify(k)
     if problem then
         reject(c.source, where and st.positions[where] or fn.at, problem)
     end
