@@ -87,6 +87,7 @@ import tests.compiler.ir.rowlayouts
 import tests.compiler.ir.textcases
 import tests.compiler.ir.stringabi
 import tests.compiler.ir.optionalcalls
+import tests.compiler.ir.optionalarrays
 import tests.compiler.ir.optionalcases
 import tests.compiler.ir.borrowcases
 import tests.compiler.ir.localedits
@@ -1400,6 +1401,7 @@ M.realRowLayouts = rowlayouts.realRowLayouts
 M.optionalMapLookup = optionalcases.mapLookup
 M.optionalDecisions = optionalcases.decisions
 M.optionalDependencies = optionalcases.dependencies
+M.optionalArrayResults = optionalarrays.results
 M.optionalCalls = optionalcalls.guarded
 M.optionalArms = optionalcalls.arms
 M.stringResults = stringabi.results

@@ -476,7 +476,7 @@ export function verify(
     if widths and g.optionalResult then
         assert(arity == 5 and widths[1] and not widths[2], "expected a leading record and four integers")
     elseif g.optionalResult and not g.byteSpan and not g.arrayResult then
-        assert(not suspended and not g.span and not g.arrays and not g.pairResult)
+        assert(not suspended and not g.span and not g.pairResult)
     end
     if arity > 2 then
         assert(not suspended and not g.span)
