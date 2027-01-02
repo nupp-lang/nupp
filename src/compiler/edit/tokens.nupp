@@ -227,6 +227,7 @@ end
 -- the next line holds. An argument list opens on the line its callee or
 -- annotation name ends on, so a `(` that starts a line never continues
 -- the line above. No statement starts with `(` yet, so both are refused.
+-- The deep form `const...` is refused here too, wherever `const` stands.
 export function skip(c: Cursor): nil
     local before, quoted = c.text, c.literal
     position(c, c.ordinal, 1)
@@ -240,6 +241,8 @@ export function skip(c: Cursor): nil
         end
     elseif c.text == "(" and endsCallee(before, quoted) and startsLine(c) then
         reject(c.source, c.at, "an argument list opens on the line of its callee: move `(` up to that line")
+    elseif before == "const" and quoted == nil and c.text == "." then
+        reject(c.source, c.at, "`const...` does not exist in Nupp: write `const`")
     end
 end
 

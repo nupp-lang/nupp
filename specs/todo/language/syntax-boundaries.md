@@ -255,7 +255,7 @@ graph TD
     - Door: one-way: refuses source that packages outside this repository can hold.
     - A `(` that starts a line does not continue the call or the annotation
       above it.
-  - [ ] `syntax-boundaries-removed` Refuse `const...` (R7)
+  - [x] `syntax-boundaries-removed` Refuse `const...` (R7)
     - Door: one-way: refuses source that packages outside this repository can hold.
     - `const...` is refused by `src/compiler/edit` with a message that says
       it does not exist, and a check finds none in its own source.
