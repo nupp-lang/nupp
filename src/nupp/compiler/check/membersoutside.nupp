@@ -430,6 +430,15 @@ end
 --- block lists more than once as overloads of `owner`.
 function Listing.publish(self, owner: any, overloaded: {[string]: boolean}, dispatch: {[string]: {any}}): nil
     local view = self.checker.view
+    -- The mark below is left on the syntax, and a tree is checked again when the
+    -- module is: one left by an earlier check would match no signature of this one,
+    -- and a function the block lists without a receiver would be published as a
+    -- member every value must carry.
+    for _, name in ipairs(self.order) do
+        for _, method in ipairs(self.defaults[name] or {}) do
+            method.listedSignature = nil
+        end
+    end
     for _, name in ipairs(self.order) do
         local methods: {Listed} = {}
         for _, listed in ipairs(self.listed[name] or {}) do
