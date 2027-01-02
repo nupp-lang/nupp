@@ -1821,6 +1821,66 @@ The signed probes counted one release for a nonempty prefix and none
 for an empty prefix. The classifier occupies 228 bytes on ARM64 and
 233 bytes on x64, excluding its dependencies.
 
+### Joining a name with constant text
+
+The parser and contract binder agree on two names for a parameter.
+For `items`, the [name helpers](../../../../src/compiler/edit/nametext.nupp)
+build `#items` for its length and `old(items)` for its value at entry.
+
+```nupp
+export function oldName(inner: string): string
+    return "old(" .. inner .. ")"
+end
+```
+
+The [binder](../../../../src/compiler/edit/textjoin.nupp) combines
+neighboring literals and resolved string constants into runs. Each
+gap stands for one copy of the borrowed input. Empty runs preserve
+a leading, trailing or repeated input. A change to an imported
+constant invalidates the function that reads it.
+
+The typed graph stores one `TEXT_JOIN` at the first `..`. The
+verifier checks the input, the validity of each UTF-8 run and the
+limits of eight copies and 512 constant bytes. This lowering handles
+a single return with one string parameter. The expression can fail
+even with a literal prefix because the result may require allocation.
+
+The [encoder](../../../../src/compiler/edit/textjoincode.nupp)
+checks the product of input length and copy count, then adds the
+constant byte count with overflow checking. An empty result has a zero
+descriptor. Otherwise one allocation holds the full result. A failed
+allocation or length overflow leaves no partial result to release.
+A synchronous caller owns the completed descriptor just as it owns
+a string slice. All copies use byte lengths, so a zero byte can occur
+anywhere in the string.
+
+Runs of one, two or four bytes go directly into a store. Longer and
+three-byte runs use a position-independent pool. ARM64 calls one local
+copy loop, and x64 uses `rep movsb`. Neither target reads beyond a run.
+
+On the MBP, direct stores and omitting an unreachable empty path
+reduced the two helpers compared with copying every literal from
+a pool. The timing columns use the shorter version.
+
+| Target | oldName, bytes | lengthName, bytes | Fresh, ms | Edit, ms | Undo, ms | 10,000 calls, ms |
+|---|---:|---:|---:|---:|---:|---:|
+| ARM64 | 260 → 212 | 240 → 200 | 79.64 | 0.85 | 0.46 | 4.60 |
+| x64 via Rosetta | 221 → 168 | 200 → 158 | 73.95 | 0.79 | 0.41 | 10.37 |
+
+The fresh build covers 16 functions with source in memory and one
+worker. Changing `old(` to `pre(` selected only `oldName`. Undo checked
+and selected zero functions. These are single observations. The last
+column gives the median of five launches after a warmup. It includes
+process launch, construction and release, and excludes signing and
+linking.
+
+Signed probes on both targets forced allocation failure with a null
+allocator and exercised addition and multiplication overflow with a
+synthetic length. Each reported the right status and site with no
+result to release. A real join with eight copies and 512 literal bytes
+produced 528 bytes. Its body fit one 1,024-byte slot on both targets
+(960 bytes on ARM64 and 874 on x64).
+
 ### Borrowed records and wider scalar arguments
 
 A flat record of one to 24 `i64` fields arrives as a pointer to the
