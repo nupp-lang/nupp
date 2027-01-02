@@ -464,7 +464,7 @@ function M.recordAndInterfaceOverviewsShowOnlyDeclarationHeaders(): nil
     local module, errors = doc.extract(
         [[
 export record Box<T is Value> is Named where true
-    @private _hidden: T
+    _hidden: T
 
     --- The stored value.
     @readonly value: T
@@ -2057,12 +2057,12 @@ function Point.origin(): Point
 end
 
 export record Timer
-    @private reset: function(self: Timer): nil
+    _reset: function(self: Timer): nil
 end
 function Timer.stop(self): nil
 end
 
-function Timer:reset(): nil
+function Timer:_reset(): nil
 end
 
 local record Hidden
@@ -2205,7 +2205,7 @@ function M.directlyExportedRecordsKeepOutOfLineMethodDocumentation(): nil
             [[
 export record Worker
     stop: function(exclusive self: Worker): nil
-    @private retire: function(exclusive self: Worker): nil
+    _retire: function(exclusive self: Worker): nil
 end
 
 --- Stops it.
@@ -2214,7 +2214,7 @@ function Worker.stop(exclusive self): nil
 end
 
 --- Private implementation.
-function Worker.retire(exclusive self: Worker): nil
+function Worker._retire(exclusive self: Worker): nil
 end
 
 local Internal = {}
@@ -2234,7 +2234,7 @@ end
     for _, member in ipairs(worker.members) do
         methods[member.name] = member
     end
-    assert(not methods.retire)
+    assert(not methods._retire)
     local stop = assert(methods.stop)
     assert(stop.text == "Stops it.", "missing out-of-line method text")
     assert(#stop.raises == 1)
@@ -6723,7 +6723,7 @@ export type Message = implementation.Message
 export record Message
     --- The message text.
     text: string
-    @private token: integer
+    _token: integer
 end
 ]],
     })
@@ -7218,8 +7218,8 @@ end
 import shared
 local implementation = {}
 record implementation.Reader
-    @private state: integer
-    @private hiddenMethod: function(self: implementation.Reader): nil
+    _state: integer
+    _hiddenMethod: function(self: implementation.Reader): nil
 end
 
 --- Whether input has ended.
@@ -7240,7 +7240,7 @@ record implementation.Process
     --- Holds captured output.
     type Result = shared.Result
 end
-function implementation.Reader.hiddenMethod(self): nil
+function implementation.Reader._hiddenMethod(self): nil
 end
 
 return implementation
@@ -7547,11 +7547,8 @@ function M.doesNotInventConstructorsForSealedOrUnknownRecords(): nil
         doc.extract(
             [[
 export record Sealed
-    @private hidden: string?
+    _hidden: string?
     name: string
-end
-export record PrivateConstructor
-    @private constructor(self) end
 end
 export record Derived is Missing
     name: string

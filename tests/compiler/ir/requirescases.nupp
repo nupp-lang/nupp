@@ -1,0 +1,130 @@
+-- `@requires(predicate)` on a function is checked at entry, and the body
+-- is analyzed with the predicate as a fact.
+import assert
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+
+local function lower(text: string): control.Graph
+    local graph = sourcegraph.lower(source.parse(text)[1])
+    control.verify(graph, {})
+    return graph
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+-- The kind and name of every operation, to compare two lowerings.
+local function shape(graph: control.Graph): string
+    local parts: {string} = {}
+    for i, op in ipairs(graph.body.operations) do
+        parts[i] = tostring(op.kind) .. ":" .. tostring(graph.body.names[i])
+    end
+
+    return table.concat(parts, " ")
+end
+
+local function count(graph: control.Graph, facts: bounds.Facts, kind: integer): (integer, integer)
+    local found: integer, cleared: integer = 0, 0
+    for i, op in ipairs(graph.body.operations) do
+        if op.kind == kind then
+            found += 1
+            if facts.removed[i] or facts.safe[i] then
+                cleared += 1
+            end
+        end
+    end
+
+    return found, cleared
+end
+
+const AT = [[@requires(i >= 0 and i < #xs)
+export function at(xs: Array<i64>, i: i64): i64
+    return xs[i]
+end]]
+
+const AT_ASSERTED = [[export function at(xs: Array<i64>, i: i64): i64
+    assert(i >= 0 and i < #xs)
+    return xs[i]
+end]]
+
+const AT_LINES = [[@requires(i >= 0)
+@requires(i < #xs)
+export function at(xs: Array<i64>, i: i64): i64
+    return xs[i]
+end]]
+
+const BARE = [[export function at(xs: Array<i64>, i: i64): i64
+    return xs[i]
+end]]
+
+const RESTATED = [[@requires(i >= 0)
+export function run(i: i64): i64
+    assert(i >= 0)
+    return i
+end]]
+
+local function refused(text: string, piece: string): nil
+    local ok, message = pcall(function()
+        source.parse(text)
+    end)
+    assert(not ok, text)
+    assert(tostring(message):find(piece, 1, true), tostring(message))
+end
+
+export function run(): nil
+    -- The contract lowers to what the same assertion at the top of the
+    -- body lowers to, and two lines are one predicate joined in order.
+    local graph = lower(AT)
+    assert(shape(graph) == shape(lower(AT_ASSERTED)))
+    assert(shape(graph) == shape(lower(AT_LINES)))
+
+    -- The read is proved from the contract. The two entry tests stay.
+    local facts = bounds.analyze(graph, 8192)
+    assert(not facts.exhausted)
+    local guards, removed = count(graph, facts, flow.BOUNDS)
+    assert(guards == 1 and removed == 1)
+    local tests, proved = count(graph, facts, flow.ASSERT)
+    assert(tests == 2 and proved == 0)
+    local bare = lower(BARE)
+    local _, unproved = count(bare, bounds.analyze(bare, 8192), flow.BOUNDS)
+    assert(unproved == 0)
+
+    local reduced = bounds.reduce(graph, facts)
+    for _, g in ipairs({graph, reduced}) do
+        local value, site = evaluator.evaluate(g, 0, 1, unreachable, {{42, 7}})
+        assert(value == 7 and site == 0)
+        for _, index in ipairs({-1, 2}) do
+            local _, failed = evaluator.evaluate(g, 0, index, unreachable, {{42, 7}})
+            assert(failed ~= 0, tostring(index))
+        end
+        local _, empty = evaluator.evaluate(g, 0, 0, unreachable, {{}})
+        assert(empty ~= 0)
+    end
+
+    -- A contract's fact proves the same assertion in the body.
+    local restated = lower(RESTATED)
+    tests, proved = count(restated, bounds.analyze(restated, 8192), flow.ASSERT)
+    assert(tests == 2 and proved == 1)
+
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        assert(session.compile(AT, name as any, store.new(), nil, true, 1))
+    end
+
+    refused("@requires(i >= 0)\nexport const LIMIT: i64 = 4", "expected a contract on a function")
+    refused("@requires(i >= 0)\n@noraise\n" .. BARE, "@requires on a @noraise function is not supported yet")
+    refused("@requires(i >= 0, \"negative\")\n" .. BARE, "a contract takes no message")
+    refused("@requires(i >= 0\n" .. BARE, "")
+    refused(
+        "@requires(i >= 0)\nexport function positive(i: i64): boolean\n    return i > 0\nend",
+        "a contract is not supported on a boolean function yet"
+    )
+    -- `@noraise` has to come last for now.
+    refused("@noraise\n" .. AT, "")
+end

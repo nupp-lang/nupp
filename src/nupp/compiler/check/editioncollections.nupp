@@ -275,7 +275,7 @@ end
 
 --- The list the array `receiver` holds its elements in.
 export function list(at: any, receiver: any): any
-    return field(at, receiver, "items")
+    return field(at, receiver, "_items")
 end
 
 --- The element at `position`, which counts from 1, of an array's list, for one whose
@@ -296,7 +296,7 @@ end
 
 --- The length of the array `receiver`.
 export function length(at: any, receiver: any): any
-    return field(at, receiver, "count")
+    return field(at, receiver, "_count")
 end
 
 --- The element at index `key` of the array `receiver`: a place to read from or assign
@@ -310,7 +310,7 @@ export function element(
     direct: boolean,
     counted: boolean
 ): any
-    local items = field(at, copied(receiver), "items")
+    local items = field(at, copied(receiver), "_items")
     local place = editionsyntax.libraryMember(at, LIBRARY, "place")
     local args = editionsyntax.argsNode(at, {length(at, receiver), key})
     local index: any = {place, args, kind = "call", obj = place, args = args}

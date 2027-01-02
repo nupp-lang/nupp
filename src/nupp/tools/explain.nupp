@@ -145,10 +145,11 @@ local ENTRIES: {any} = {
     },
     {
         code = "NUPP2209",
-        summary = "A private record field is used outside its module",
-        rule = "A private field is representation available only while checking the "
-        .. "canonical module that declares its record. Expose a public method when "
-        .. "another module needs an operation without revealing that representation.",
+        summary = "A private record member is used outside its folder",
+        rule = "A record member whose name starts with `_` is representation, used only by "
+        .. "the files in the folder that declares the record. Give the record a public method when "
+        .. "another folder needs an operation, or keep state several folders share in a "
+        .. "record with ordinary names in an internal module.",
         wrong = "local function inspect(bytes: bytes.SharedBytes): any\n    return bytes._handle\nend\nreturn inspect\n",
         right = "local function inspect(bytes: bytes.SharedBytes): string\n    return bytes:tostring()\nend\nreturn inspect\n",
         related = {"NUPP2004", "NUPP2202"},

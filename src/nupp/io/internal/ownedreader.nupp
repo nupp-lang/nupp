@@ -17,11 +17,11 @@ local DEFAULT_READ = 65536
 local record MemoryReader is Reader
     -- The buffer state that owns the allocation, which the reader keeps alive
     -- and releases when it closes.
-    @private _owner: any
-    @private _data: uint8[?]
-    @private _length: integer
-    @private _at: integer
-    @private _closed: boolean
+    _owner: any
+    _data: uint8[?]
+    _length: integer
+    _at: integer
+    _closed: boolean
 end
 
 function MemoryReader.read(exclusive self, count: integer): (string?, string?)

@@ -239,6 +239,7 @@ generatedloadtest             | keep        | -                     | integratio
 geometryapitest               | keep        | -                     | the standard library: The proposed `math.geometry` API, checked before the library is built: the example in tests/fixtures/geometry-api declares the everyday-geometry spec's types, families, returned and destination forms and alias rules, reads back their layouts, and runs the worked examples of its conventions and exceptional inputs against their expected results
 geometrycontrolstest          | keep        | -                     | the standard library: The geometry controls: the Tecs camera matrices, scalar dot and cross chains, and batch point and bounds transforms, written as game code writes them today and run against their current outputs
 gpudevicetest                 | keep        | -                     | the standard library: The native GPU device over wgpu-native: its range and handle checks, the cost output, and, where the machine has an adapter, real dispatches
+gpukerneltest                 | keep        | -                     | the standard library: `@gpu` functions compiled from source by the replacement compiler, run on a real device where the machine has one, against the CPU evaluator
 gpusnapshottest               | keep        | -                     | the standard library: a restored GPU context, buffer, kernel and binding compute on a new device, and a buffer comes back copied, recomputed or lost
 gpuspirvtest                  | keep        | -                     | the standard library: the native GPU device bounds SPIR-V ingestion and refuses, before naga sees them, the types and structures it would panic on
 gputest                       | keep        | -                     | portable limits have canonical public keys; workgroup phases have deterministic cpu meaning
@@ -264,6 +265,8 @@ inlinemodulestest             | port        | -                     | the progra
 inlinepathtest                | keep        | -                     | the checker: The `inline-module-path` lint and the import its fix writes
 genericversionstest           | keep        | -                     | typed versions of generic functions: which calls run one, one per kind across modules, the same answers with and without, replaced exports, damaged records refused
 gpulanetest                   | keep        | -                     | GPU kernel lanes built by hand: what the verifier refuses, the WGSL printed for them, and the CPU evaluator's values
+gpuroutinestest               | keep        | -                     | GPU scan, compact and sort as plans of kernel dispatches, run on the CPU evaluator and compared with plain loops.
+gpusourcetest                 | keep        | -                     | `@gpu` functions from source: the kernel lane, the WGSL printed for it, the CPU evaluator against the same loop in plain code, and what a kernel refuses
 inlinetest                    | keep        | -                     | Small functions put in place of calls: random programs answer the same and leave the same bytes (nupp.compiler.backend.inline)
 interfacehashtest             | keep        | -                     | the project model: what an interface digest reads of a function, and what its facts carry
 interfaceimagetest            | keep        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
@@ -340,6 +343,7 @@ portableiocontractstest       | keep        | -                     | upload bod
 prefercomptimetest            | keep        | -                     | comptime and derive: reports closed runtime work with the computed result; offers an api preserving comptime fix
 preludecachetest              | keep        | -                     | the project model: The cached prelude has to be the checked prelude
 privateexporttest             | keep        | -                     | the checker: warns when an exported record reaches a private record; walks function signatures and containers
+privatenamestest              | keep        | -                     | the checker: a member named with a leading underscore is used in its folder and refused above, below and beside it
 processargumenttest           | keep        | -                     | the compiler: only issued process record and exact file import forward errors; process forwarding rejects changed callee and missing import site
 processdrivingtest            | keep        | -                     | the standard library: the process state machine under a suspension handler and in task scopes makes progress on every stream without blocking the platform
 processcompat_test            | keep        | -                     | The tecs Process surface, using the shared popen command argument

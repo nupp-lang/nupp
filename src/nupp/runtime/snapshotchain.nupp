@@ -368,15 +368,15 @@ end
 
 --- What a recording's captures come to, in the order they were taken.
 export record Chain
-    @private _graph: string?
-    @private _digest: string = ""
-    @private _schemas: {string} = {}
-    @private _root: string = ""
-    @private _bodies: {[integer]: string} = {}
-    @private _identities: {[integer]: string} = {}
+    _graph: string?
+    _digest: string = ""
+    _schemas: {string} = {}
+    _root: string = ""
+    _bodies: {[integer]: string} = {}
+    _identities: {[integer]: string} = {}
 
     -- A chain for each worker the last capture has.
-    @private _workers: {[integer]: Chain} = {}
+    _workers: {[integer]: Chain} = {}
 end
 
 --- A chain that has no capture yet.

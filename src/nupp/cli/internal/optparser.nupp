@@ -53,70 +53,70 @@ end
 
 --- An incremental command-line option parser.
 export record OptParser
-    @private argv: {string}
-    @private config: OptParserConfig
-    @private nextIndex: integer
-    @private literal: boolean
-    @private currentKind: TokenKind?
-    @private currentKey: string?
-    @private currentValue: string?
-    @private currentRaw: string?
-    @private currentIndex: integer
-    @private currentAttached: boolean
-    @private currentPattern: boolean
+    _argv: {string}
+    _config: OptParserConfig
+    _nextIndex: integer
+    _literal: boolean
+    _currentKind: TokenKind?
+    _currentKey: string?
+    _currentValue: string?
+    _currentRaw: string?
+    _currentIndex: integer
+    _currentAttached: boolean
+    _currentPattern: boolean
 end
 
 --- Advances to the next token and returns its kind, or a syntax error.
 ---
 --- Token data remains on this parser until the next call to `next`.
 function OptParser.next(self): TokenKind?, SyntaxError?
-    self.currentKind = nil
-    self.currentKey = nil
-    self.currentValue = nil
-    self.currentRaw = nil
-    self.currentIndex = 0
-    self.currentAttached = false
-    self.currentPattern = false
+    self._currentKind = nil
+    self._currentKey = nil
+    self._currentValue = nil
+    self._currentRaw = nil
+    self._currentIndex = 0
+    self._currentAttached = false
+    self._currentPattern = false
 
-    if self.nextIndex > #self.argv then
+    if self._nextIndex > #self._argv then
         return nil, nil
     end
 
-    local index = self.nextIndex
-    local raw = self.argv[index]
-    self.nextIndex = index + 1
+    local index = self._nextIndex
+    local raw = self._argv[index]
+    self._nextIndex = index + 1
 
-    if self.literal then
-        self.currentKind = argument
-        self.currentRaw = raw
-        self.currentIndex = index
+    if self._literal then
+        self._currentKind = argument
+        self._currentRaw = raw
+        self._currentIndex = index
         return argument, nil
     end
 
     if raw == "--" then
-        self.literal = true
-        if self.config.exposeterminator == false then
+        self._literal = true
+        if self._config.exposeterminator == false then
             return self:next()
         end
-        self.currentKind = terminator
-        self.currentRaw = raw
-        self.currentIndex = index
+        self._currentKind = terminator
+        self._currentRaw = raw
+        self._currentIndex = index
         return terminator, nil
     end
 
     if raw ~= "-" and raw:sub(1, 1) == "-" then
-        local patterns = self.config.patterns or {}
+        local patterns = self._config.patterns or {}
         for _, form in ipairs(patterns) do
             local captured = raw:match(form.pattern)
             if captured ~= nil then
                 local kind = raw:sub(1, 2) == "--" and longOption or shortOption
-                self.currentKind = kind
-                self.currentKey = form.key
-                self.currentValue = captured
-                self.currentRaw = raw
-                self.currentIndex = index
-                self.currentAttached = true
-                self.currentPattern = true
+                self._currentKind = kind
+                self._currentKey = form.key
+                self._currentValue = captured
+                self._currentRaw = raw
+                self._currentIndex = index
+                self._currentAttached = true
+                self._currentPattern = true
                 return kind, nil
             end
         end
@@ -128,10 +128,10 @@ function OptParser.next(self): TokenKind?, SyntaxError?
         local key = equals and body:sub(1, equals - 1) or body
         local value = equals and body:sub(equals + 1) or nil
         local attached = equals ~= nil
-        local arity = self.config.arity and self.config.arity[key] or "none"
+        local arity = self._config.arity and self._config.arity[key] or "none"
 
         if not attached and arity == "required" then
-            local following = self.argv[self.nextIndex]
+            local following = self._argv[self._nextIndex]
             if following == nil then
                 return nil, SyntaxError(
                     kind = "missingvalue",
@@ -141,7 +141,7 @@ function OptParser.next(self): TokenKind?, SyntaxError?
                     message = "option " .. raw .. " requires a value"
                 )
             end
-            self.nextIndex = self.nextIndex + 1
+            self._nextIndex = self._nextIndex + 1
             value = following
         elseif not attached and arity == "attachedonly" then
             return nil, SyntaxError(
@@ -154,22 +154,22 @@ function OptParser.next(self): TokenKind?, SyntaxError?
         end
 
         local kind = long and longOption or shortOption
-        self.currentKind = kind
-        self.currentKey = key
-        self.currentValue = value
-        self.currentRaw = raw
-        self.currentIndex = index
-        self.currentAttached = attached
+        self._currentKind = kind
+        self._currentKey = key
+        self._currentValue = value
+        self._currentRaw = raw
+        self._currentIndex = index
+        self._currentAttached = attached
         return kind, nil
     end
 
-    if self.config.stopatfirstargument then
-        self.literal = true
+    if self._config.stopatfirstargument then
+        self._literal = true
     end
 
-    self.currentKind = argument
-    self.currentRaw = raw
-    self.currentIndex = index
+    self._currentKind = argument
+    self._currentRaw = raw
+    self._currentIndex = index
 
     return argument, nil
 end
@@ -178,7 +178,7 @@ end
 ---
 --- @raises string when the parser has no current token
 function OptParser.kind(self): TokenKind
-    local kind = self.currentKind
+    local kind = self._currentKind
     if kind == nil then
         error("OptParser has no current token", 2)
     end
@@ -195,7 +195,7 @@ function OptParser.key(self): string
         error("OptParser key is only available for an option token", 2)
     end
 
-    return assert(self.currentKey)
+    return assert(self._currentKey)
 end
 
 --- Returns the current option's value, when it has one.
@@ -207,7 +207,7 @@ function OptParser.value(self): string?
         error("OptParser value is only available for an option token", 2)
     end
 
-    return self.currentValue
+    return self._currentValue
 end
 
 --- Returns the original argv word for the current token.
@@ -215,7 +215,7 @@ end
 --- @raises string when the parser has no current token
 function OptParser.raw(self): string
     self:kind()
-    return assert(self.currentRaw)
+    return assert(self._currentRaw)
 end
 
 --- Returns the one-based argv index of the current token.
@@ -223,7 +223,7 @@ end
 --- @raises string when the parser has no current token
 function OptParser.index(self): integer
     self:kind()
-    return self.currentIndex
+    return self._currentIndex
 end
 
 --- Reports whether the current option carried an attached value.
@@ -235,7 +235,7 @@ function OptParser.attached(self): boolean
         error("OptParser attached is only available for an option token", 2)
     end
 
-    return self.currentAttached
+    return self._currentAttached
 end
 
 --- Reports whether the current option matched a configured whole-word form.
@@ -247,14 +247,14 @@ function OptParser.pattern(self): boolean
         error("OptParser pattern is only available for an option token", 2)
     end
 
-    return self.currentPattern
+    return self._currentPattern
 end
 
 --- Returns the unclassified suffix in its original order.
 function OptParser.remaining(self): {string}
     local out: {string} = {}
-    for index = self.nextIndex, #self.argv do
-        out[#out + 1] = self.argv[index]
+    for index = self._nextIndex, #self._argv do
+        out[#out + 1] = self._argv[index]
     end
 
     return out
@@ -262,19 +262,19 @@ end
 
 --- Returns the original argv table.
 function OptParser.original(self): {string}
-    return self.argv
+    return self._argv
 end
 
 --- Creates an incremental option parser.
 export function optParser(argv: {string}, config: OptParserConfig?): OptParser
     return OptParser(
-        argv = argv,
-        config = config or {},
-        nextIndex = 1,
-        literal = false,
-        currentIndex = 0,
-        currentAttached = false,
-        currentPattern = false
+        _argv = argv,
+        _config = config or {},
+        _nextIndex = 1,
+        _literal = false,
+        _currentIndex = 0,
+        _currentAttached = false,
+        _currentPattern = false
     )
 end
 

@@ -17,12 +17,12 @@ import nupp.digest.internal.words
 import nupp.digest.internal.digestprovider
 
 local record State is digestprovider.State
-    @private value: streaming.Hasher
+    _value: streaming.Hasher
 end
 
 function State.updatestring(exclusive self, bytes: string): nil
     if #bytes > 0 then
-        self.value:update(bytes)
+        self._value:update(bytes)
     end
 end
 
@@ -33,13 +33,13 @@ function State.update(exclusive self, borrows bytes: span.Span<uint8>): nil
         local last: integer = math.min(offset + 4095, #bytes)
         local part = bytes:slice(offset, last)
         local pointer, count = part:ref()
-        self.value:update(storage.string(pointer, count))
+        self._value:update(storage.string(pointer, count))
         offset = last + 1
     end
 end
 
 function State.finish(exclusive self, exclusive destination: span.ByteWriteSpan): nil
-    self.value:writeDigest(destination)
+    self._value:writeDigest(destination)
 end
 
 function State.close(takes self): nil
@@ -53,9 +53,9 @@ end
 
 function Algorithm.create(self): digestprovider.State
     if self.name == "sha256" then
-        return State(value = streaming.sha256())
+        return State(_value = streaming.sha256())
     end
-    return State(value = words.create(self.name))
+    return State(_value = words.create(self.name))
 end
 
 const ALGORITHMS: {
@@ -76,5 +76,5 @@ export function names(): {string}
 end
 
 export function hmacSha256(key: string): digestprovider.State
-    return State(value = streaming.hmac(key))
+    return State(_value = streaming.hmac(key))
 end

@@ -1,0 +1,998 @@
+-- Checks docs/grammar.abnf:
+--
+--     scripts/seed-run scripts/script.nupp scripts/grammar/check.nupp
+--     scripts/seed-run scripts/script.nupp scripts/grammar/check.nupp --names
+--
+-- It parses the ABNF itself (RFC 5234 with RFC 7405 strings), then holds
+-- the grammar to four things:
+--
+-- - every rule it names is defined once, and every rule is reached from
+--   the entry points the cases use;
+-- - no rule reaches itself without consuming input, and no repetition
+--   repeats something that can be empty, so every text has a finite
+--   number of derivations;
+-- - each line of scripts/grammar/cases.txt holds: a source the named rule
+--   derives, one it does not, or one it derives in exactly one way;
+-- - the generated rules for names are the ones `--names` prints, and a
+--   name is any word but a reserved one.
+--
+-- The matcher is a recognizer for any grammar without left recursion: for
+-- a rule and a position it works out every position the rule can end at,
+-- with the number of derivations that get there, and keeps the answer.
+-- ABNF alternatives are unordered, so nothing here prefers one.
+--
+-- It runs on the pinned seed (scripts/seed-run), so it needs no compiler
+-- built from this checkout.
+
+local checker = {}
+
+local root = "."
+
+local RESERVED: {
+    string
+} = {
+    "and",
+    "break",
+    "cdef",
+    "continue",
+    "do",
+    "else",
+    "elseif",
+    "end",
+    "export",
+    "false",
+    "for",
+    "function",
+    "global",
+    "goto",
+    "if",
+    "in",
+    "interface",
+    "local",
+    "nil",
+    "not",
+    "or",
+    "repeat",
+    "return",
+    "sealed",
+    "struct",
+    "switch",
+    "then",
+    "true",
+    "until",
+    "while",
+}
+
+-- `unsafe` is a name that the generated rules leave out: an annotation
+-- writes it without arguments, and `name` adds it back.
+local NAME_ROOT = "plain-name"
+local EXCLUDED_NAME = "unsafe"
+
+local CORE: {
+    {string}
+} = {
+    {"ALPHA", "%x41-5A / %x61-7A"},
+    {"DIGIT", "%x30-39"},
+    {"HEXDIG", "DIGIT / %x41-46 / %x61-66"},
+    {"DQUOTE", "%x22"},
+    {"SP", "%x20"},
+    {"HTAB", "%x09"},
+    {"WSP", "SP / HTAB"},
+    {"LF", "%x0A"},
+    {"CR", "%x0D"},
+    {"CRLF", "CR LF"},
+    {"VCHAR", "%x21-7E"},
+}
+
+local function slurp(path: string): string
+    local full = path:sub(1, 1) == "/" and path or root .. "/" .. path
+    local handle = assert(io.open(full, "rb"), "cannot open " .. path)
+    local text = handle:read("*a")
+    handle:close()
+
+    return text or ""
+end
+
+--- The code points of UTF-8 text.
+local function codepoints(text: string): {integer}
+    local out: {integer} = {}
+    local at = 1
+    local size = #text
+    while at <= size do
+        local lead = text:byte(at)
+        local count = 0
+        local point = lead
+        if lead >= 0xF0 then
+            count = 3
+            point = lead - 0xF0
+        elseif lead >= 0xE0 then
+            count = 2
+            point = lead - 0xE0
+        elseif lead >= 0xC0 then
+            count = 1
+            point = lead - 0xC0
+        end
+        for offset = 1, count do
+            point = point * 64 + ((text:byte(at + offset) or 0x80) - 0x80)
+        end
+        out[#out + 1] = point
+        at = at + count + 1
+    end
+
+    return out
+end
+
+local function utf8of(point: integer): string
+    if point < 0x80 then
+        return string.char(point)
+    elseif point < 0x800 then
+        return string.char(0xC0 + point // 64, 0x80 + point % 64)
+    elseif point < 0x10000 then
+        return string.char(0xE0 + point // 4096, 0x80 + point // 64 % 64, 0x80 + point % 64)
+    end
+
+    return string.char(0xF0 + point // 262144, 0x80 + point // 4096 % 64, 0x80 + point // 64 % 64, 0x80 + point % 64)
+end
+
+local function lowered(point: integer): integer
+    if point >= 65 and point <= 90 then
+        return point + 32
+    end
+
+    return point
+end
+
+---------------------------------------------------------------------
+-- Reading ABNF
+---------------------------------------------------------------------
+
+-- A node is one of:
+--   {kind = "alt", items}            one of the items
+--   {kind = "seq", items}            the items in order
+--   {kind = "rep", lo, hi, body}     lo to hi of body; hi nil is no limit
+--   {kind = "str", points, exact}    these code points; exact is %s"..."
+--   {kind = "range", first, last}    one code point in the range
+--   {kind = "ref", name}             the rule of that name, in lower case
+
+local function parseRule(body: string, where: string, errors: {string}): any
+    local at = 1
+    local size = #body
+    local alternation: any
+
+    local EMPTY = {kind = "str", points = {}, exact = true}
+
+    -- Reports the first fault and ends the rule there.
+    local function fail(message: string): any
+        errors[#errors + 1] = where .. ": " .. message .. " at `" .. body:sub(at, at + 24) .. "`"
+        at = size + 2
+
+        return EMPTY
+    end
+
+    local function skip(): nil
+        while at <= size and body:sub(at, at):match("%s") do
+            at = at + 1
+        end
+    end
+
+    local function digits(): integer?
+        local from = at
+        while at <= size and body:sub(at, at):match("%d") do
+            at = at + 1
+        end
+        if at == from then
+            return nil
+        end
+
+        return tonumber(body:sub(from, at - 1)) as integer
+    end
+
+    local function hex(): integer
+        local from = at
+        while at <= size and body:sub(at, at):match("%x") do
+            at = at + 1
+        end
+        if at == from then
+            fail("expected hex digits")
+            return 0
+        end
+
+        return tonumber(body:sub(from, at - 1), 16) as integer
+    end
+
+    local function quoted(exact: boolean): any
+        local close = body:find("\"", at + 1, true)
+        if not close then
+            return fail("unclosed string")
+        end
+        local node = {kind = "str", points = codepoints(body:sub(at + 1, (close as integer) - 1)), exact = exact}
+        at = (close as integer) + 1
+
+        return node
+    end
+
+    local function element(): any
+        local c = body:sub(at, at)
+        if c == "(" then
+            at = at + 1
+            local inner = alternation()
+            skip()
+            if body:sub(at, at) ~= ")" then
+                return fail("unclosed (")
+            end
+            at = at + 1
+
+            return inner
+        elseif c == "[" then
+            at = at + 1
+            local inner = alternation()
+            skip()
+            if body:sub(at, at) ~= "]" then
+                return fail("unclosed [")
+            end
+            at = at + 1
+
+            return {kind = "rep", lo = 0, hi = 1, body = inner}
+        elseif c == "\"" then
+            return quoted(false)
+        elseif c == "%" then
+            local form = body:sub(at + 1, at + 1)
+            if (form == "s" or form == "i") and body:sub(at + 2, at + 2) == "\"" then
+                at = at + 2
+                return quoted(form == "s")
+            elseif form ~= "x" then
+                return fail("only %x values are read")
+            end
+            at = at + 2
+            local first = hex()
+            if body:sub(at, at) == "-" then
+                at = at + 1
+                return {kind = "range", first = first, last = hex()}
+            end
+            local points: {integer} = {first}
+            while body:sub(at, at) == "." do
+                at = at + 1
+                points[#points + 1] = hex()
+            end
+            if #points == 1 then
+                return {kind = "range", first = first, last = first}
+            end
+
+            return {kind = "str", points = points, exact = true}
+        end
+        local from = at
+        while at <= size and body:sub(at, at):match("[%w%-]") do
+            at = at + 1
+        end
+        if at == from then
+            return fail("unexpected character")
+        end
+
+        return {kind = "ref", name = body:sub(from, at - 1):lower()}
+    end
+
+    local function repetition(): any
+        local lo = digits()
+        if body:sub(at, at) == "*" then
+            at = at + 1
+            local hi = digits()
+            return {kind = "rep", lo = lo or 0, hi = hi, body = element()}
+        end
+        local item = element()
+        if lo then
+            return {kind = "rep", lo = lo, hi = lo, body = item}
+        end
+
+        return item
+    end
+
+    local function concatenation(): any
+        local items: {any} = {}
+        while true do
+            skip()
+            local c = body:sub(at, at)
+            if at > size or c == "/" or c == ")" or c == "]" then
+                break
+            end
+            items[#items + 1] = repetition()
+        end
+        if #items == 0 then
+            return fail("empty concatenation")
+        end
+        if #items == 1 then
+            return items[1]
+        end
+
+        return {kind = "seq", items = items}
+    end
+
+    alternation = function(): any
+        local items: {any} = {concatenation()}
+        while true do
+            skip()
+            if body:sub(at, at) ~= "/" then
+                break
+            end
+            at = at + 1
+            items[#items + 1] = concatenation()
+        end
+        if #items == 1 then
+            return items[1]
+        end
+
+        return {kind = "alt", items = items}
+    end
+
+    local result = alternation()
+    skip()
+    if at <= size then
+        errors[#errors + 1] = where .. ": unexpected `" .. body:sub(at, at + 24) .. "`"
+    end
+
+    return result
+end
+
+--- A line of ABNF without its comment: a `;` outside a quoted string
+--- starts one.
+local function uncommented(line: string): string
+    local quoted = false
+    for at = 1, #line do
+        local c = line:sub(at, at)
+        if c == "\"" then
+            quoted = not quoted
+        elseif c == ";" and not quoted then
+            return line:sub(1, at - 1)
+        end
+    end
+
+    return line
+end
+
+--- The rules of a grammar by lower-case name, and their names in order.
+function checker.grammar(text: string, path: string, errors: {string}): ({[string]: any}, {string})
+    local rules: {[string]: any} = {}
+    local order: {string} = {}
+    local pending: {{any}} = {}
+    local number = 0
+    for raw in (text:gsub("\r\n", "\n") .. "\n"):gmatch("(.-)\n") do
+        number = number + 1
+        local line = uncommented(raw):gsub("%s+$", "")
+        if line ~= "" then
+            if line:match("^%s") then
+                local last = pending[#pending]
+                if last then
+                    last[3] = last[3] .. "\n" .. line
+                else
+                    errors[#errors + 1] = path .. ":" .. number .. ": a continuation line with no rule before it"
+                end
+            else
+                local name, extends, body = line:match("^([%w%-]+)%s*=(/?)(.*)$")
+                if name then
+                    pending[#pending + 1] = {name, number, body, extends == "/"}
+                else
+                    errors[#errors + 1] = path .. ":" .. number .. ": expected `name = elements`"
+                end
+            end
+        end
+    end
+    for _, entry in ipairs(pending) do
+        local name: string = entry[1]
+        local where = path .. ":" .. entry[2]
+        local node = parseRule(entry[3], where, errors)
+        local key = name:lower()
+        if entry[4] then
+            local old = rules[key]
+            if not old then
+                errors[#errors + 1] = where .. ": `=/` extends the undefined rule " .. name
+            elseif old.kind == "alt" then
+                old.items[#old.items + 1] = node
+            else
+                rules[key] = {kind = "alt", items = {old, node}}
+            end
+        elseif rules[key] then
+            errors[#errors + 1] = where .. ": rule " .. name .. " is defined twice"
+        else
+            rules[key] = node
+            order[#order + 1] = name
+        end
+    end
+    for _, core in ipairs(CORE) do
+        local key = core[1]:lower()
+        if not rules[key] then
+            rules[key] = parseRule(core[2], "core rule " .. core[1], errors)
+        end
+    end
+
+    return rules, order
+end
+
+---------------------------------------------------------------------
+-- Checks on the grammar alone
+---------------------------------------------------------------------
+
+local function references(node: any, into: {[string]: boolean}): nil
+    if node.kind == "ref" then
+        into[node.name] = true
+    elseif node.kind == "alt" or node.kind == "seq" then
+        for _, item in ipairs(node.items) do
+            references(item, into)
+        end
+    elseif node.kind == "rep" then
+        references(node.body, into)
+    end
+end
+
+function checker.structure(rules: {[string]: any}, order: {string}, entries: {string}, errors: {string}): nil
+    local names: {string} = {}
+    for name in pairs(rules) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+
+    for _, name in ipairs(names) do
+        local used: {[string]: boolean} = {}
+        references(rules[name], used)
+        for target in pairs(used) do
+            if not rules[target] then
+                errors[#errors + 1] = "rule " .. name .. " names the undefined rule " .. target
+            end
+        end
+    end
+
+    local reached: {[string]: boolean} = {}
+    local todo: {string} = {}
+    for _, entry in ipairs(entries) do
+        todo[#todo + 1] = entry:lower()
+    end
+    while #todo > 0 do
+        local name = table.remove(todo) as string
+        if not reached[name] and rules[name] then
+            reached[name] = true
+            local used: {[string]: boolean} = {}
+            references(rules[name], used)
+            for target in pairs(used) do
+                todo[#todo + 1] = target
+            end
+        end
+    end
+    for _, name in ipairs(order) do
+        if not reached[name:lower()] then
+            errors[#errors + 1] = "rule " .. name .. " is reached from no entry point the cases use"
+        end
+    end
+
+    -- Which rules can derive the empty text.
+    local nullable: {[string]: boolean} = {}
+
+    local function empty(node: any): boolean
+        if node.kind == "str" then
+            return #node.points == 0
+        elseif node.kind == "range" then
+            return false
+        elseif node.kind == "ref" then
+            return nullable[node.name] == true
+        elseif node.kind == "alt" then
+            for _, item in ipairs(node.items) do
+                if empty(item) then
+                    return true
+                end
+            end
+
+            return false
+        elseif node.kind == "seq" then
+            for _, item in ipairs(node.items) do
+                if not empty(item) then
+                    return false
+                end
+            end
+
+            return true
+        end
+
+        return node.lo == 0 or empty(node.body)
+    end
+
+    local changed = true
+    while changed do
+        changed = false
+        for _, name in ipairs(names) do
+            if not nullable[name] and empty(rules[name]) then
+                nullable[name] = true
+                changed = true
+            end
+        end
+    end
+
+    -- The rules a rule can begin with before it has consumed anything.
+    local function leading(node: any, into: {[string]: boolean}): nil
+        if node.kind == "ref" then
+            into[node.name] = true
+        elseif node.kind == "alt" then
+            for _, item in ipairs(node.items) do
+                leading(item, into)
+            end
+        elseif node.kind == "seq" then
+            for _, item in ipairs(node.items) do
+                leading(item, into)
+                if not empty(item) then
+                    break
+                end
+            end
+        elseif node.kind == "rep" then
+            leading(node.body, into)
+        end
+    end
+
+    local starts: {[string]: {[string]: boolean}} = {}
+    for _, name in ipairs(names) do
+        local own: {[string]: boolean} = {}
+        leading(rules[name], own)
+        starts[name] = own
+    end
+    for _, name in ipairs(names) do
+        local seen: {[string]: boolean} = {}
+        local queue: {string} = {}
+        for target in pairs(starts[name] or {}) do
+            queue[#queue + 1] = target
+        end
+        while #queue > 0 do
+            local target = table.remove(queue) as string
+            if target == name then
+                errors[#errors + 1] = "rule " .. name .. " reaches itself without consuming input"
+                break
+            end
+            if not seen[target] then
+                seen[target] = true
+                for nextTarget in pairs(starts[target] or {}) do
+                    queue[#queue + 1] = nextTarget
+                end
+            end
+        end
+    end
+
+    local function repeats(name: string, node: any): nil
+        if node.kind == "alt" or node.kind == "seq" then
+            for _, item in ipairs(node.items) do
+                repeats(name, item)
+            end
+        elseif node.kind == "rep" then
+            if (node.hi == nil or node.hi > 1) and empty(node.body) then
+                errors[#errors + 1] = "rule " .. name .. " repeats something that can be empty"
+            end
+            repeats(name, node.body)
+        end
+    end
+
+    for _, name in ipairs(names) do
+        repeats(name, rules[name])
+    end
+end
+
+---------------------------------------------------------------------
+-- Matching
+---------------------------------------------------------------------
+
+--- How many ways `rule` derives the whole of `points`.
+function checker.derivations(rules: {[string]: any}, rule: string, points: {integer}): integer
+    local size = #points
+    local memo: {[string]: {[integer]: {[integer]: integer}}} = {}
+    local match: any
+
+    local function add(into: {[integer]: integer}, ending: integer, count: integer): nil
+        local old: integer = into[ending] or 0
+        into[ending] = old + count
+    end
+
+    local function matchRule(name: string, at: integer): {[integer]: integer}
+        local byPosition = memo[name]
+        if not byPosition then
+            byPosition = {}
+            memo[name] = byPosition
+        end
+        local known = byPosition[at]
+        if known then
+            return known
+        end
+        local fresh: {[integer]: integer} = match(rules[name], at)
+        byPosition[at] = fresh
+
+        return fresh
+    end
+
+    -- Every position `node` can end at from `at`, with the number of
+    -- derivations that end there. Positions count the code points consumed.
+    match = function(node: any, at: integer): {[integer]: integer}
+        local kind = node.kind
+        if kind == "ref" then
+            return matchRule(node.name, at)
+        elseif kind == "range" then
+            local point = points[at + 1]
+            if point and point >= node.first and point <= node.last then
+                return {[at + 1] = 1}
+            end
+
+            return {}
+        elseif kind == "str" then
+            local literal: {integer} = node.points
+            for offset = 1, #literal do
+                local point = points[at + offset]
+                if not point then
+                    return {}
+                end
+                if point ~= literal[offset] and (node.exact or lowered(point) ~= lowered(literal[offset])) then
+                    return {}
+                end
+            end
+
+            return {[at + #literal] = 1}
+        elseif kind == "alt" then
+            local out: {[integer]: integer} = {}
+            for _, item in ipairs(node.items) do
+                for ending, count in pairs(match(item, at)) do
+                    add(out, ending, count)
+                end
+            end
+
+            return out
+        elseif kind == "seq" then
+            local current: {[integer]: integer} = {[at] = 1}
+            for _, item in ipairs(node.items) do
+                local following: {[integer]: integer} = {}
+                local any = false
+                for position, count in pairs(current) do
+                    for ending, more in pairs(match(item, position)) do
+                        add(following, ending, (count * more) as integer)
+                        any = true
+                    end
+                end
+                current = following
+                if not any then
+                    break
+                end
+            end
+
+            return current
+        end
+
+        local out: {[integer]: integer} = {}
+        local current: {[integer]: integer} = {[at] = 1}
+        local rounds = 0
+        if node.lo == 0 then
+            out[at] = 1
+        end
+        while next(current) ~= nil and (node.hi == nil or rounds < node.hi) do
+            local following: {[integer]: integer} = {}
+            for position, count in pairs(current) do
+                for ending, more in pairs(match(node.body, position)) do
+                    if ending ~= position then
+                        add(following, ending, (count * more) as integer)
+                    end
+                end
+            end
+            rounds = rounds + 1
+            current = following
+            if rounds >= node.lo then
+                for ending, count in pairs(current) do
+                    add(out, ending, count)
+                end
+            end
+        end
+
+        return out
+    end
+
+    return matchRule(rule:lower(), 0)[size] or 0
+end
+
+---------------------------------------------------------------------
+-- Cases
+---------------------------------------------------------------------
+
+local function unescaped(source: string, where: string, errors: {string}): string
+    local out: {string} = {}
+    local at = 1
+    while at <= #source do
+        local c = source:sub(at, at)
+        if c == "\\" and at < #source then
+            local code = source:sub(at + 1, at + 1)
+            at = at + 2
+            if code == "n" then
+                out[#out + 1] = "\n"
+            elseif code == "t" then
+                out[#out + 1] = "\t"
+            elseif code == "r" then
+                out[#out + 1] = "\r"
+            elseif code == "s" then
+                out[#out + 1] = " "
+            elseif code == "\\" then
+                out[#out + 1] = "\\"
+            elseif code == "u" then
+                local digits = source:match("^{(%x+)}", at)
+                if digits then
+                    out[#out + 1] = utf8of(tonumber(digits, 16) as integer)
+                    at = at + #digits + 2
+                else
+                    errors[#errors + 1] = where .. ": expected \\u{hex}"
+                end
+            else
+                errors[#errors + 1] = where .. ": unknown escape \\" .. code
+            end
+        else
+            out[#out + 1] = c
+            at = at + 1
+        end
+    end
+
+    return table.concat(out)
+end
+
+--- The cases of a case file: {line, kind, rule, source}.
+function checker.cases(text: string, path: string, errors: {string}): {{any}}
+    local lines: {string} = {}
+    for line in (text:gsub("\r\n", "\n") .. "\n"):gmatch("(.-)\n") do
+        lines[#lines + 1] = line
+    end
+    local cases: {{any}} = {}
+    local at: integer = 1
+    while at <= #lines do
+        local line = lines[at]
+        local number = at
+        local where = path .. ":" .. number
+        at = at + 1
+        if line:match("%S") and line:sub(1, 1) ~= "#" then
+            local kind, rule, source = line:match("^(%l+) ([%w%-]+): (.*)$")
+            if not kind then
+                kind, rule = line:match("^(%l+) ([%w%-]+) <<$")
+                if kind then
+                    local block: {string} = {}
+                    while at <= #lines and lines[at] ~= ">>" do
+                        block[#block + 1] = lines[at]
+                        at = at + 1
+                    end
+                    if at > #lines then
+                        errors[#errors + 1] = where .. ": no `>>` closes the source"
+                    end
+                    at = at + 1
+                    source = table.concat(block, "\n") .. "\n"
+                end
+            else
+                source = unescaped(source, where, errors)
+            end
+            if kind ~= "accept" and kind ~= "reject" and kind ~= "one" then
+                errors[
+                    #errors + 1
+                ] = where .. ": expected `accept RULE: source`, `reject RULE: source` or `one RULE: source`"
+            else
+                cases[#cases + 1] = {number, kind, rule, source}
+            end
+        end
+    end
+
+    return cases
+end
+
+---------------------------------------------------------------------
+-- Names
+---------------------------------------------------------------------
+
+local function ranges(letters: {integer}): {string}
+    local out: {string} = {}
+    local at: integer = 1
+    while at <= #letters do
+        local last: integer = at
+        while letters[last + 1] == letters[last] + 1 do
+            last = last + 1
+        end
+        if last == at then
+            out[#out + 1] = ("%%x%02X"):format(letters[at])
+        else
+            out[#out + 1] = ("%%x%02X-%02X"):format(letters[at], letters[last])
+        end
+        at = last + 1
+    end
+
+    return out
+end
+
+--- The ABNF rules for every name but the reserved words and `unsafe`.
+---
+--- One rule follows each prefix of an excluded word. A letter that leaves
+--- every excluded word is followed by any name characters. A letter that
+--- stays on one goes to the next rule, which is optional unless the prefix
+--- so far is itself an excluded word and so must go on.
+function checker.names(): string
+    local words: {string} = {EXCLUDED_NAME}
+    local excluded: {[string]: boolean} = {[EXCLUDED_NAME] = true}
+    for _, word in ipairs(RESERVED) do
+        words[#words + 1] = word
+        excluded[word] = true
+    end
+    local lines: {string} = {}
+
+    local function longer(prefix: string): boolean
+        for _, word in ipairs(words) do
+            if #word > #prefix and word:sub(1, #prefix) == prefix then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    local function emit(prefix: string): nil
+        local continues: {[integer]: boolean} = {}
+        for _, word in ipairs(words) do
+            if #word > #prefix and word:sub(1, #prefix) == prefix then
+                continues[word:byte(#prefix + 1)] = true
+            end
+        end
+        local leaves: {integer} = {}
+        local stays: {integer} = {}
+        for letter = 97, 122 do
+            if continues[letter] then
+                stays[#stays + 1] = letter
+            else
+                leaves[#leaves + 1] = letter
+            end
+        end
+        local first: {string} = {"%x41-5A", "\"_\""}
+        if prefix ~= "" then
+            first[#first + 1] = "DIGIT"
+        end
+        for _, range in ipairs(ranges(leaves)) do
+            first[#first + 1] = range
+        end
+        local name = prefix == "" and NAME_ROOT or NAME_ROOT .. "-" .. prefix
+        lines[#lines + 1] = ("%-15s = (%s) *name-char"):format(name, table.concat(first, " / "))
+        for _, letter in ipairs(stays) do
+            local longerPrefix = prefix .. string.char(letter)
+            local rest
+            if not excluded[longerPrefix] then
+                rest = "[" .. NAME_ROOT .. "-" .. longerPrefix .. "]"
+            elseif longer(longerPrefix) then
+                rest = NAME_ROOT .. "-" .. longerPrefix
+            else
+                rest = "1*name-char"
+            end
+            lines[#lines + 1] = ("%s / %%s\"%s\" %s"):format((" "):rep(15), string.char(letter), rest)
+        end
+        for _, letter in ipairs(stays) do
+            local longerPrefix = prefix .. string.char(letter)
+            if longer(longerPrefix) then
+                emit(longerPrefix)
+            end
+        end
+    end
+
+    emit("")
+
+    return table.concat(lines, "\n") .. "\n"
+end
+
+--- Holds `name` to the reserved words: none derives, and a reserved word
+--- with a letter dropped or added does.
+local function checkNames(rules: {[string]: any}, errors: {string}): integer
+    local reserved: {[string]: boolean} = {}
+    for _, word in ipairs(RESERVED) do
+        reserved[word] = true
+    end
+    local count: integer = 0
+
+    local function hold(word: string, expected: boolean): nil
+        count = count + 1
+        local derives = checker.derivations(rules, "name", codepoints(word)) > 0
+        if derives ~= expected then
+            errors[
+                #errors + 1
+            ] = "name " .. (expected and "does not derive `" or "derives the reserved word `") .. word .. "`"
+        end
+    end
+
+    for _, word in ipairs(RESERVED) do
+        hold(word, false)
+        for _, more in ipairs({"x", "_", "1", "E"}) do
+            hold(word .. more, true)
+        end
+        for length = 1, #word - 1 do
+            local prefix = word:sub(1, length)
+            if not reserved[prefix] then
+                hold(prefix, true)
+            end
+        end
+        hold(word:sub(1, 1):upper() .. word:sub(2), true)
+    end
+    hold(EXCLUDED_NAME, true)
+    if checker.derivations(rules, NAME_ROOT, codepoints(EXCLUDED_NAME)) > 0 then
+        errors[#errors + 1] = NAME_ROOT .. " derives `" .. EXCLUDED_NAME .. "`"
+    end
+
+    return count
+end
+
+---------------------------------------------------------------------
+-- The run
+---------------------------------------------------------------------
+
+local function shown(source: string): string
+    local text = source:gsub("\n", "\\n")
+    if #text > 100 then
+        text = text:sub(1, 100) .. "..."
+    end
+
+    return text
+end
+
+--- Run as a program. Checks the grammar and the cases beside this file,
+--- or the two files named, and prints each failure. `--names` prints the
+--- generated name rules instead.
+function checker.main(arguments: {string}): integer
+    root = arguments[0]:match("^(.*)[/\\]scripts[/\\]grammar[/\\]check%.nupp$") or "."
+    local grammarPath = "docs/grammar.abnf"
+    local casesPath = "scripts/grammar/cases.txt"
+    local paths: {string} = {}
+    for index = 1, #arguments do
+        if arguments[index] == "--names" then
+            io.stdout:write(checker.names())
+            return 0
+        end
+        paths[#paths + 1] = arguments[index]
+    end
+    grammarPath = paths[1] or grammarPath
+    casesPath = paths[2] or casesPath
+
+    local errors: {string} = {}
+    local grammarText = slurp(grammarPath)
+    local rules, order = checker.grammar(grammarText, grammarPath, errors)
+    local cases = checker.cases(slurp(casesPath), casesPath, errors)
+
+    local entries: {string} = {}
+    local isEntry: {[string]: boolean} = {}
+    for _, case in ipairs(cases) do
+        local rule: string = case[3]
+        if not isEntry[rule] then
+            isEntry[rule] = true
+            entries[#entries + 1] = rule
+        end
+    end
+    checker.structure(rules, order, entries, errors)
+
+    if not grammarText:gsub("\r\n", "\n"):find(checker.names(), 1, true) then
+        errors[#errors + 1] = grammarPath .. ": the name rules are not the ones `--names` prints"
+    end
+
+    local held = 0
+    if #errors == 0 then
+        held = checkNames(rules, errors)
+        for _, case in ipairs(cases) do
+            local where = casesPath .. ":" .. case[1]
+            local kind: string, rule: string, source: string = case[2], case[3], case[4]
+            if not rules[rule:lower()] then
+                errors[#errors + 1] = where .. ": no rule " .. rule
+            else
+                local count = checker.derivations(rules, rule, codepoints(source))
+                if kind == "accept" and count == 0 then
+                    errors[#errors + 1] = where .. ": " .. rule .. " does not derive `" .. shown(source) .. "`"
+                elseif kind == "reject" and count > 0 then
+                    errors[#errors + 1] = where .. ": " .. rule .. " derives `" .. shown(source) .. "`"
+                elseif kind == "one" and count ~= 1 then
+                    errors[
+                        #errors + 1
+                    ] = where .. ": " .. rule .. " derives `" .. shown(source) .. "` in " .. count .. " ways, not one"
+                end
+            end
+        end
+    end
+
+    for _, message in ipairs(errors) do
+        io.stderr:write(message, "\n")
+    end
+    if #errors > 0 then
+        io.stderr:write(("grammar: %d failed\n"):format(#errors))
+        return 1
+    end
+    print(("grammar: %d rules, %d cases and %d names hold"):format(#order, #cases, held))
+
+    return 0
+end
+
+return checker

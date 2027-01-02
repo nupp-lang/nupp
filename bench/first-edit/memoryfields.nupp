@@ -1,0 +1,139 @@
+-- Compare native instruction encoders against bytes independently assembled
+-- with Clang. Stack/frame mode retains the explicit displacement at zero.
+import bench.arrayprobes
+import bench.realmodules
+import compiler.edit.arraycode
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.memoryfields
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.resumecode
+import compiler.edit.taskabi
+import compiler.edit.workspace
+
+const ROOT = "compiler.edit.memoryfields"
+const ARM = ROOT .. ".arm"
+const X64 = ROOT .. ".x64"
+const LOAD = memoryfields.LOAD
+const STORE = memoryfields.STORE
+const ADDRESS = memoryfields.ADDRESS
+const EXPLICIT = memoryfields.EXPLICIT
+const WIDE = memoryfields.WIDE
+
+local type Case = {
+    entry: string,
+    slot: integer,
+    base: integer,
+    reg: integer,
+    form: integer,
+    bytes_: string
+}
+
+local function run(target: native.Target, path: string, inputs: {Case}): nil
+    local work = workspace.open(ROOT, target, 1)
+    local files = realmodules.capture(ROOT)
+    local start = os.monotonic()
+    local revision = assert(workspace.refresh(work, files))
+    local elapsed = os.monotonic() - start
+    local probes: {macho.Probe} = {}
+    local expected = ""
+    local batch: integer = 0
+
+    local function launch(): nil
+        batch += 1
+        local image = link.update(path .. "_" .. tostring(batch), revision, probes, nil)
+        arrayprobes.launch(image.path, expected)
+        probes, expected = {}, ""
+    end
+
+    for _, input in ipairs(inputs) do
+        local arm = input.entry == ARM
+        local packed = arm and memoryfields.arm(input.slot, input.base, input.reg, input.form)
+            or memoryfields.x64(input.slot, input.base, input.reg, input.form)
+        local bytes_ = input.bytes_
+        assert(packedfields.wide(packed) == bytes_ .. string.rep("\0", 8 - #bytes_))
+        if input.base == (arm and 31 or 4) then
+            local kind = input.form & 3
+            if kind == ADDRESS then
+                assert(arraycode.descriptor(arm, input.slot, false, input.reg) == bytes_)
+            else
+                assert(resumecode.stack(arm, input.slot, input.reg, kind == LOAD) == bytes_)
+            end
+        elseif input.form < ADDRESS then
+            assert(arraycode.recordWord(arm, input.form == LOAD, input.base, input.reg, input.slot) == bytes_)
+        end
+        probes[
+            #probes + 1
+        ] = {
+            name = input.entry,
+            x = input.slot,
+            y = input.base,
+            z = input.reg,
+            w = input.form,
+            mode = "finish",
+            report = true
+        }
+        expected ..= arrayprobes.record(packed, taskabi.DONE, 0)
+        if #probes == 5 then
+            launch()
+        end
+    end
+    if #probes ~= 0 then
+        launch()
+    end
+    local sizes: {[string]: integer} = {}
+    for _, entry in ipairs(revision.entries) do
+        sizes[entry.name] = #entry.code
+    end
+    print(
+        string.format(
+            "%s: arm %d bytes, x64 %d bytes, cold refresh %.2f ms",
+            target,
+            assert(sizes[ARM]),
+            assert(sizes[X64]),
+            elapsed
+        )
+    )
+    workspace.close(work)
+end
+
+local b = string.char
+local inputs: {
+    Case
+} = {
+    {entry = ARM, slot = 0, base = 31, reg = 15, form = LOAD, bytes_ = b(0xef, 3, 0x40, 0xf9)},
+    {entry = ARM, slot = 15, base = 31, reg = 31, form = STORE, bytes_ = b(0xff, 0x3f, 0, 0xf9)},
+    {entry = ARM, slot = 16, base = 31, reg = 19, form = LOAD, bytes_ = b(0xf3, 0x43, 0x40, 0xf9)},
+    {entry = ARM, slot = 511, base = 31, reg = 10, form = ADDRESS, bytes_ = b(0xea, 0xe3, 0x3f, 0x91)},
+    {entry = ARM, slot = 4095, base = 15, reg = 20, form = LOAD, bytes_ = b(0xf4, 0xfd, 0x7f, 0xf9)},
+    {entry = X64, slot = 0, base = 4, reg = 15, form = EXPLICIT | LOAD, bytes_ = b(0x4c, 0x8b, 0x7c, 0x24, 0)},
+    {entry = X64, slot = 15, base = 4, reg = 15, form = EXPLICIT | LOAD, bytes_ = b(0x4c, 0x8b, 0x7c, 0x24, 120)},
+    {
+        entry = X64,
+        slot = 16,
+        base = 4,
+        reg = 15,
+        form = EXPLICIT | STORE,
+        bytes_ = b(0x4c, 0x89, 0xbc, 0x24, 128, 0, 0, 0)
+    },
+    {
+        entry = X64,
+        slot = 16,
+        base = 4,
+        reg = 15,
+        form = EXPLICIT | ADDRESS,
+        bytes_ = b(0x4c, 0x8d, 0xbc, 0x24, 128, 0, 0, 0)
+    },
+    {entry = X64, slot = 0, base = 12, reg = 9, form = LOAD, bytes_ = b(0x4d, 0x8b, 0x0c, 0x24)},
+    {entry = X64, slot = 0, base = 13, reg = 14, form = STORE, bytes_ = b(0x4d, 0x89, 0x75, 0)},
+    {entry = X64, slot = 16, base = 12, reg = 9, form = LOAD, bytes_ = b(0x4d, 0x8b, 0x8c, 0x24, 128, 0, 0, 0)},
+    {entry = X64, slot = 16, base = 9, reg = 15, form = LOAD, bytes_ = b(0x4d, 0x8b, 0xb9, 128, 0, 0, 0)},
+    {entry = X64, slot = 16, base = 2, reg = 9, form = EXPLICIT | STORE, bytes_ = b(0x4c, 0x89, 0x8a, 128, 0, 0, 0)},
+    {entry = X64, slot = 16, base = 1, reg = 0, form = WIDE | ADDRESS, bytes_ = b(0x48, 0x8d, 0x81, 128, 0, 0, 0)}
+}
+local scratch = assert(os.mktempdir("memoryfields", nil, ".nupp"))
+local path = ".nupp/" .. assert(scratch:tostring():match("/([%w_]+)$"))
+run("arm64", path .. "/arm64", inputs)
+run("x86_64", path .. "/x86_64", inputs)
+scratch:close()

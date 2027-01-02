@@ -1,5 +1,6 @@
 import assert
 import bench.realmodules
+import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.immediates
 import compiler.edit.modules
@@ -57,7 +58,61 @@ local function unreachable(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
+-- The third and fourth words occupy the registers after the frame.
+-- Both must survive the first push, which can call the allocator.
+export const WIDE = [[export function triple(a: i64, b: i64, c: i64): bytes
+    local out: Array<u8> = {}
+    out:push(u8(a & 255))
+    out:push(u8(b & 255))
+    out:push(u8(c & 255))
+    return bytes(out)
+end
+export function quad(a: i64, b: i64, c: i64, d: i64): bytes
+    local out: Array<u8> = {}
+    out:push(u8(a & 255))
+    out:push(u8(b & 255))
+    out:push(u8(c & 255))
+    out:push(u8(d))
+    return bytes(out)
+end]]
+
+local function wideEntries(): nil
+    local files = {wide = WIDE}
+    local graphs = instructiongraphs.lower("wide", files)
+    local three = assert(graphs["wide.triple"])
+    local four = assert(graphs["wide.quad"])
+    local first, site = evaluator.evaluateArray(three, -1, 256, unreachable, nil, nil, 7)
+    assert(site == 0 and storage.pack(first) == string.char(255, 0, 7))
+    local nextBytes, ok = evaluator.evaluateArray(four, 1, 2, unreachable, nil, nil, 3, 254)
+    assert(ok == 0 and storage.pack(nextBytes) == string.char(1, 2, 3, 254))
+    local empty, failure = evaluator.evaluateArray(four, 1, 2, unreachable, nil, nil, 3, 256)
+    assert(#empty == 0 and failure ~= 0)
+    assert.raises(function()
+        evaluator.evaluateArray(three, 1, 2, unreachable, nil, nil, 3, 4)
+    end)
+    assert.raises(function()
+        evaluator.evaluateArray(four, 1, 2, unreachable, nil, nil, 3)
+    end)
+    assert.raises(function()
+        evaluator.evaluateArray(four, 1, 2, unreachable, {{}}, nil, 3, 4)
+    end)
+    four.arrayParams = {[1] = 1}
+    assert.raises(function()
+        control.verify(four, {})
+    end)
+    for _, target in ipairs({"arm64", "x86_64"}) do
+        local work = workspace.open("wide", target as native.Target, 1)
+        local first = assert(workspace.refresh(work, files))
+        assert(first.entries[1].arity == 3 and first.entries[2].arity == 4)
+        local changed = assert(workspace.edit(work, "wide", (WIDE:gsub("u8%(d%)", "u8(d & 255)"))))
+        assert(table.concat(changed.selected) == "wide.quad")
+        assert(#assert(workspace.edit(work, "wide", WIDE)).selected == 0)
+        workspace.close(work)
+    end
+end
+
 export function adoption(): nil
+    wideEntries()
     local edition = sources()
     local work = workspace.open(ROOT, "arm64", 1)
     local original = assert(workspace.refresh(work, edition))
@@ -77,7 +132,10 @@ export function adoption(): nil
 
     for _, wrong in ipairs({
         "export function arm(reg: boolean, n: i64): bytes local out: Array<u8> = {} return bytes(out) end",
-        "export function arm(reg: i64, n: i64, third: i64): bytes local out: Array<u8> = {} return bytes(out) end",
+        "export function arm(a: i64, b: i64, bytes: i64): bytes local out: Array<u8> = {} return bytes(out) end",
+        "export function arm(a: i64, b: i64, c: u32): bytes local out: Array<u8> = {} return bytes(out) end",
+        "export function arm(a: Array<i64>, b: i64, c: i64): bytes local out: Array<u8> = {} return bytes(out) end",
+        "export function arm(a: i64, b: i64, c: i64, d: i64, e: i64): bytes local out: Array<u8> = {} return bytes(out) end",
         "export function arm(reg: i64, n: i64): Array<u8> local out: Array<u8> = {} return bytes(out) end",
         "export function arm(reg: i64, n: i64): bytes local out: Array<i64> = {} return bytes(out) end"
     }) do

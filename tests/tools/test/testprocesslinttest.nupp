@@ -205,10 +205,7 @@ function suite.aHelperThatStartsAProcessCountsForWhatRequiresIt(): nil
     assert(helpers["helpers.importer"], "an import reaches a helper as a require does")
     assert(helpers["tools.harness"], "a module outside tests/helpers counts as a helper does")
     assert(not helpers["helpers.paths"], "a comment is not a process start")
-    assert(
-        starts("import helpers.wrapper\n" .. DIRECT[2] .. "(\"true\")\n", helpers) == 2,
-        "both starts count"
-    )
+    assert(starts("import helpers.wrapper\n" .. DIRECT[2] .. "(\"true\")\n", helpers) == 2, "both starts count")
     assert(starts("check(\"" .. DIRECT[1] .. "('true')\")\n", helpers) == 0, "a call a string spells is not one")
     assert(
         starts("check([[\n" .. DIRECT[1] .. "('true')\nrequire('" .. DIRECT[4] .. "')\n]])\n", helpers) == 0,

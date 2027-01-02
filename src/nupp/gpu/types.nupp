@@ -8,12 +8,12 @@ import bytes.span.{Span}
 --- What a binding reads from the kernel it was made from, including whether
 --- that kernel has since been closed.
 export type KernelView = {
-    @readonly _handle: any,
-    @readonly _released: boolean,
-    @readonly _readonlyBuffers: integer,
-    @readonly _writableBuffers: integer,
-    @readonly _uniformBytes: integer,
-    @readonly _threads: integer
+    @readonly handle: any,
+    @readonly released: boolean,
+    @readonly readonlyBuffers: integer,
+    @readonly writableBuffers: integer,
+    @readonly uniformBytes: integer,
+    @readonly threads: integer
 }
 
 --- The provider's release of a root allocation or a compiled kernel's
@@ -57,16 +57,35 @@ end
 --- CPU-addressable, so upload and download explicitly cross that boundary.
 --- @export
 export record Buffer<T> is api.Buffer<T>
-    _elementType: Span<T>?
-    @readonly _anchor: any
-    @readonly _context: any
-    @readonly _width: integer
-    @readonly _offset: integer
-    @readonly _capacity: integer
-    @readonly _state: Allocation
-    @readonly _root: boolean
-    _shape: {integer}
-    _strides: {integer}
+    --- @internal
+    elementType: Span<T>?
+
+    --- @internal
+    @readonly anchor: any
+
+    --- @internal
+    @readonly context: any
+
+    --- @internal
+    @readonly width: integer
+
+    --- @internal
+    @readonly offset: integer
+
+    --- @internal
+    @readonly capacity: integer
+
+    --- @internal
+    @readonly state: Allocation
+
+    --- @internal
+    @readonly root: boolean
+
+    --- @internal
+    shape: {integer}
+
+    --- @internal
+    axisStrides: {integer}
 
     --- Number of logical elements in this buffer or view.
     @readonly count: integer
@@ -96,11 +115,11 @@ end
 --- nothing left to release.
 function Buffer.close(takes self): nil
     local buffer = @unsafe own.release(self)
-    if not buffer._root or buffer._state.released then
+    if not buffer.root or buffer.state.released then
         return
     end
-    buffer._state.released = true
-    local context = buffer._context
+    buffer.state.released = true
+    local context = buffer.context
     local release = context._releaseBuffer as Release
     release(context, buffer)
 end
@@ -108,29 +127,42 @@ end
 --- A compiled compute entry owned by its context.
 --- @internal
 export record Kernel is api.Kernel
-    @readonly _anchor: any
-    @readonly _handle: any
-    @readonly _uniformBytes: integer
-    @readonly _readonlyBuffers: integer
-    @readonly _writableBuffers: integer
-    @readonly _threads: integer
+    --- @internal
+    @readonly anchor: any
+
+    --- @internal
+    @readonly handle: any
+
+    --- @internal
+    @readonly uniformBytes: integer
+
+    --- @internal
+    @readonly readonlyBuffers: integer
+
+    --- @internal
+    @readonly writableBuffers: integer
+
+    --- @internal
+    @readonly threads: integer
 
     --- What it was compiled from, so a restore can compile it again.
-    @readonly _artifacts: api.ArtifactSet
+    --- @internal
+    @readonly artifacts: api.ArtifactSet
 
-    _released: boolean
+    --- @internal
+    released: boolean
 end
 
 --- Releases the compiled kernel through its context without suspending.
 --- Bindings that name it refuse to dispatch afterwards.
 function Kernel.close(borrows self): nil
-    if self._released then
+    if self.released then
         return
     end
-    self._released = true
-    local context = self._anchor
+    self.released = true
+    local context = self.anchor
     local release = context._releaseKernel as Release
-    release(context, self._handle)
+    release(context, self.handle)
 end
 
 --- The canonical shader artifact emitted for a verified GPU kernel.
@@ -147,6 +179,7 @@ export const ArtifactSet = api.ArtifactSet
 --- @export
 export record Shared<T> is api.Shared<T>
     _values: {T}
+
     @readonly count: integer
 
     metamethod __len: function(borrows self: Shared<T>): integer
@@ -157,7 +190,8 @@ end
 --- The ordered stages and scratch belonging to one workgroup.
 --- @export
 export record Phases is api.Phases
-    @readonly _size: integer
+    --- @internal
+    @readonly size: integer
 
     --- Allocates fresh zero-based scratch for this workgroup.
     scratch: function<T>(borrows self: Phases, initial: T, count: integer): Shared<T>
@@ -180,7 +214,7 @@ export record Phases is api.Phases
 end
 
 restorepolicies.holdsContents(Buffer, Allocation, function(value: any): restorepolicies.Holder
-    return value._state
+    return value.state
 end)
 
 export function markClosed(state: any): nil

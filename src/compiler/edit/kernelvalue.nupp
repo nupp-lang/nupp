@@ -1,0 +1,121 @@
+-- What the runtime needs to make an `@gpu` function a kernel it can
+-- compile, bind and dispatch: the shader, and where each buffer and each
+-- scalar argument goes. These are the arguments of the runtime's
+-- generated-kernel constructor, in its order, so a build step passes
+-- them through and a caller writes
+-- `kernel:compile(context):bind(...):dispatch(...)`.
+import compiler.edit.kernelsource
+import compiler.gpu.lane
+import compiler.gpu.wgsl
+
+-- One scalar argument of `dispatch`: its runtime type name, and its
+-- word among the scalar words, counted from 1.
+export type Uniform = {
+    kind: string,
+    word: integer
+}
+export type Specification = {
+    name: string,
+    shader: string,
+    entrypoint: string,
+    -- For each read-only slot, then each writable slot, which argument
+    -- of `bind` it takes. `bind` takes the spans in declared order.
+    readonly: {integer},
+    writable: {integer},
+    -- The argument of `bind` whose length is the dispatch count.
+    countSource: integer,
+    -- For each argument of `bind`, an argument whose length it has, and
+    -- the fewest elements it may have. The kernel's reads were proved
+    -- for buffers that keep both, and `bind` refuses any that do not.
+    classes: {integer},
+    least: {integer},
+    uniformBytes: integer,
+    threads: integer,
+    uniforms: {Uniform}
+}
+
+local function kindName(t: integer): string?
+    if t == lane.U32 then
+        return "uint32"
+    elseif t == lane.I32 then
+        return "int32"
+    elseif t == lane.F32 then
+        return "float32"
+    elseif t == lane.BOOL then
+        return "boolean"
+    elseif t == lane.F32X2 then
+        return "float32x2"
+    elseif t == lane.F32X3 then
+        return "float32x3"
+    elseif t == lane.F32X4 then
+        return "float32x4"
+    end
+
+    return nil
+end
+
+-- The specification of one kernel, or why the runtime cannot take it.
+export function specify(kernel: kernelsource.Kernel): (Specification?, string?)
+    local k = kernel.lane
+    if k.stage ~= lane.COMPUTE then
+        return nil, "only a compute kernel dispatches"
+    end
+    local output = assert(lane.output(k))
+    -- Where each span is among the spans, which is its place in `bind`.
+    local places: {[integer]: integer} = {}
+    local spans: integer = 0
+    for position, p in ipairs(k.parameters) do
+        if not lane.scalar(p) then
+            spans += 1
+            places[position] = spans
+        end
+    end
+    local classes: {integer} = {}
+    local least: {integer} = {}
+    for position, place in pairs(places) do
+        local root = lane.class(k, position)
+        classes[place] = assert(places[root])
+        least[place] = lane.fewest(k, root)
+    end
+    local module = wgsl.emit(k)
+    local readonly: {integer} = {}
+    local writable: {integer} = {}
+    local uniforms: {Uniform} = {}
+    local prefix = 1 + 2 * spans
+    -- Read-only spans take the first bindings, and the written one follows.
+    local bound: {[integer]: wgsl.Slot} = {}
+    for _, slot in ipairs(module.slots) do
+        bound[slot.parameter] = slot
+    end
+    for position, p in ipairs(k.parameters) do
+        local slot = assert(bound[position], "a parameter without a slot")
+        if lane.scalar(p) then
+            local kind = kindName(p.type)
+            if kind == nil then
+                return nil, "dispatch cannot pass " .. p.name
+            end
+            uniforms[#uniforms + 1] = {kind = kind, word = slot.word - prefix + 1}
+        elseif p.writable then
+            writable[#writable + 1] = assert(places[position])
+        else
+            readonly[slot.binding + 1] = assert(places[position])
+        end
+    end
+    for slot = 1, spans - #writable do
+        assert(readonly[slot] ~= nil, "a read-only binding without a span")
+    end
+
+    return {
+        name = kernel.name,
+        shader = module.text,
+        entrypoint = module.entry,
+        readonly = readonly,
+        writable = writable,
+        countSource = assert(places[output]),
+        classes = classes,
+        least = least,
+        uniformBytes = module.uniformWords * 4,
+        threads = wgsl.WORKGROUP_THREADS,
+        uniforms = uniforms
+    }, nil
+end

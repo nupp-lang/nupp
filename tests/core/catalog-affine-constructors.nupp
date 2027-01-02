@@ -15,8 +15,8 @@ end
 local closed = 0
 
 local record Handle is own.Closeable
-    @private _id: integer
-    @private _closed: boolean
+    _id: integer
+    _closed: boolean
 end
 
 function Handle.id(self): integer
@@ -55,7 +55,7 @@ function Source.name(self): string
 end
 
 local record Pipe is Source
-    @private _text: string
+    _text: string
 end
 
 function Pipe.read(self): string
@@ -83,7 +83,7 @@ function Fixed.label(self): string
 end
 
 local record Session is own.Closeable
-    @private _provider: Provider
+    _provider: Provider
 end
 
 function Session.label(self): string
@@ -99,7 +99,7 @@ local function session(): Session
 end
 
 local record Exported is own.Closeable
-    @private _value: integer
+    _value: integer
 end
 
 function Exported.value(self): integer

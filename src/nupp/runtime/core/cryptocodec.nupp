@@ -77,37 +77,37 @@ export function version(): uint64
 end
 
 export record Digest is own.Closeable
-    @private context: voidptr?
-    @private algorithm: voidptr?
-    @private finalized: boolean = false
+    _context: voidptr?
+    _algorithm: voidptr?
+    _finalized: boolean = false
     @readonly size: integer
 end
 
 function Digest.close(takes self): nil
-    if self.context ~= nil then
-        EVP_MD_CTX_free(self.context)
-        self.context = nil
+    if self._context ~= nil then
+        EVP_MD_CTX_free(self._context)
+        self._context = nil
     end
-    if self.algorithm ~= nil then
-        EVP_MD_free(self.algorithm)
-        self.algorithm = nil
+    if self._algorithm ~= nil then
+        EVP_MD_free(self._algorithm)
+        self._algorithm = nil
     end
 end
 
 function Digest.update(exclusive self, borrows input: voidptr?, count: uint64): nil
-    assert(self.context ~= nil, "digest is closed")
-    assert(not self.finalized, "digest is finalized")
+    assert(self._context ~= nil, "digest is closed")
+    assert(not self._finalized, "digest is finalized")
     assert(count == 0ULL or input ~= nil, "digest input is missing")
-    assert(EVP_DigestUpdate(self.context, input, count) == 1, "digest update failed")
+    assert(EVP_DigestUpdate(self._context, input, count) == 1, "digest update failed")
 end
 
 function Digest.finish(exclusive self, exclusive output: voidptr, room: uint64): integer
-    assert(self.context ~= nil, "digest is closed")
-    assert(not self.finalized, "digest is finalized")
+    assert(self._context ~= nil, "digest is closed")
+    assert(not self._finalized, "digest is finalized")
     assert(room >= self.size, "digest output is too small")
-    self.finalized = true
+    self._finalized = true
     local count = OutputLength()
-    assert(EVP_DigestFinal_ex(self.context, output, count) == 1, "digest finish failed")
+    assert(EVP_DigestFinal_ex(self._context, output, count) == 1, "digest finish failed")
     assert(count.value == self.size, "digest output length mismatch")
 
     return self.size
@@ -121,69 +121,69 @@ export function digest(algorithm: string): Digest
     assert(size ~= nil, "unsupported digest")
     -- Establish cleanup before the first foreign allocation, including failures
     -- in later managed allocations or symbol resolution.
-    local result: Digest = Digest(context = nil, algorithm = nil, size = size)
-    result.algorithm = EVP_MD_fetch(nil, algorithm, nil)
-    assert(result.algorithm ~= nil, "digest algorithm is unavailable")
-    result.context = EVP_MD_CTX_new()
-    assert(result.context ~= nil, "digest allocation failed")
-    assert(EVP_MD_get_size(result.algorithm) == size, "digest size mismatch")
-    assert(EVP_DigestInit_ex2(result.context, result.algorithm, nil) == 1, "digest initialization failed")
+    local result: Digest = Digest(_context = nil, _algorithm = nil, size = size)
+    result._algorithm = EVP_MD_fetch(nil, algorithm, nil)
+    assert(result._algorithm ~= nil, "digest algorithm is unavailable")
+    result._context = EVP_MD_CTX_new()
+    assert(result._context ~= nil, "digest allocation failed")
+    assert(EVP_MD_get_size(result._algorithm) == size, "digest size mismatch")
+    assert(EVP_DigestInit_ex2(result._context, result._algorithm, nil) == 1, "digest initialization failed")
 
     return result
 end
 
 export record Mac is own.Closeable
-    @private context: voidptr?
-    @private algorithm: voidptr?
-    @private finalized: boolean = false
+    _context: voidptr?
+    _algorithm: voidptr?
+    _finalized: boolean = false
     @readonly size: integer
 end
 
 function Mac.close(takes self): nil
-    if self.context ~= nil then
-        EVP_MAC_CTX_free(self.context)
-        self.context = nil
+    if self._context ~= nil then
+        EVP_MAC_CTX_free(self._context)
+        self._context = nil
     end
-    if self.algorithm ~= nil then
-        EVP_MAC_free(self.algorithm)
-        self.algorithm = nil
+    if self._algorithm ~= nil then
+        EVP_MAC_free(self._algorithm)
+        self._algorithm = nil
     end
 end
 
 function Mac.update(exclusive self, borrows input: voidptr?, count: uint64): nil
-    assert(self.context ~= nil, "MAC is closed")
-    assert(not self.finalized, "MAC is finalized")
+    assert(self._context ~= nil, "MAC is closed")
+    assert(not self._finalized, "MAC is finalized")
     assert(count == 0ULL or input ~= nil, "MAC input is missing")
-    assert(EVP_MAC_update(self.context, input, count) == 1, "MAC update failed")
+    assert(EVP_MAC_update(self._context, input, count) == 1, "MAC update failed")
 end
 
 function Mac.finish(exclusive self, exclusive output: voidptr, room: uint64): integer
-    assert(self.context ~= nil, "MAC is closed")
-    assert(not self.finalized, "MAC is finalized")
+    assert(self._context ~= nil, "MAC is closed")
+    assert(not self._finalized, "MAC is finalized")
     assert(room >= self.size, "MAC output is too small")
-    self.finalized = true
+    self._finalized = true
     local count = MacLength()
-    assert(EVP_MAC_final(self.context, output, count, room) == 1, "MAC finish failed")
+    assert(EVP_MAC_final(self._context, output, count, room) == 1, "MAC finish failed")
     assert(count.value == self.size, "MAC output length mismatch")
 
     return self.size
 end
 
 local record CString is own.Closeable
-    @private value: voidptr?
+    _value: voidptr?
 end
 
 function CString.close(takes self): nil
-    if self.value ~= nil then
-        free(self.value)
-        self.value = nil
+    if self._value ~= nil then
+        free(self._value)
+        self._value = nil
     end
 end
 
 local function cstring(text: string): CString
-    local result: CString = CString(value = nil)
-    result.value = strdup(text)
-    assert(result.value ~= nil, "MAC parameter allocation failed")
+    local result: CString = CString(_value = nil)
+    result._value = strdup(text)
+    assert(result._value ~= nil, "MAC parameter allocation failed")
     return result
 end
 
@@ -193,18 +193,18 @@ export function hmac(algorithm: string, borrows key: voidptr?, bytes: uint64): M
     assert(bytes == 0ULL or key ~= nil, "MAC key is missing")
     local size = sizes[algorithm]
     assert(size ~= nil, "unsupported MAC digest")
-    local result: Mac = Mac(context = nil, algorithm = nil, size = size)
-    result.algorithm = EVP_MAC_fetch(nil, "HMAC", nil)
-    assert(result.algorithm ~= nil, "HMAC is unavailable")
-    result.context = EVP_MAC_CTX_new(result.algorithm)
-    assert(result.context ~= nil, "MAC allocation failed")
+    local result: Mac = Mac(_context = nil, _algorithm = nil, size = size)
+    result._algorithm = EVP_MAC_fetch(nil, "HMAC", nil)
+    assert(result._algorithm ~= nil, "HMAC is unavailable")
+    result._context = EVP_MAC_CTX_new(result._algorithm)
+    assert(result._context ~= nil, "MAC allocation failed")
     local parameters = Parameters()
     local name = cstring("digest")
     local value = cstring(algorithm)
     @unsafe do
-        parameters.digest.key = name.value
+        parameters.digest.key = name._value
         parameters.digest.data_type = 4
-        parameters.digest.data = value.value
+        parameters.digest.data = value._value
         parameters.digest.data_size = #algorithm
         parameters.digest.return_size = 0xffffffffffffffffULL
     end
@@ -212,16 +212,16 @@ export function hmac(algorithm: string, borrows key: voidptr?, bytes: uint64): M
     -- address even though the key length is zero.
     local initialized: int32 = 0
     if key == nil then
-        initialized = EVP_MAC_init(result.context, value.value, bytes, parameters.digest)
+        initialized = EVP_MAC_init(result._context, value._value, bytes, parameters.digest)
     else
-        initialized = EVP_MAC_init(result.context, key, bytes, parameters.digest)
+        initialized = EVP_MAC_init(result._context, key, bytes, parameters.digest)
     end
     @unsafe do
         parameters.digest.key = nil
         parameters.digest.data = nil
     end
     assert(initialized == 1, "MAC initialization failed")
-    assert(EVP_MAC_CTX_get_mac_size(result.context) == result.size, "MAC size mismatch")
+    assert(EVP_MAC_CTX_get_mac_size(result._context) == result.size, "MAC size mismatch")
 
     return result
 end

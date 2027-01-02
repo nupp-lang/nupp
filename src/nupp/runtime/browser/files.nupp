@@ -262,8 +262,8 @@ end
 
 local record File is io.Reader, io.Writer
 
-    @private _handle: integer
-    @private _closed: boolean
+    _handle: integer
+    _closed: boolean
     close: @nosuspend function(takes self: File): nil
 end
 

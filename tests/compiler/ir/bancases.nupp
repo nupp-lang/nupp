@@ -45,13 +45,13 @@ const ALLOWED: {
     [string]: {[string]: integer}
 } = {
     ["control.nupp"] = {["math.type"] = 1},
-    ["evaluator.nupp"] = {["math.type"] = 3},
+    ["evaluator.nupp"] = {["math.type"] = 5},
     ["flow.nupp"] = {["math.type"] = 1},
     ["graphinputs.nupp"] = {["math.type"] = 24},
     ["ir.nupp"] = {["math.type"] = 1},
     ["link.nupp"] = {["math.type"] = 9},
     ["locationcheck.nupp"] = {["math.type"] = 1},
-    ["macho.nupp"] = {["math.type"] = 11}
+    ["macho.nupp"] = {["math.type"] = 13}
 }
 
 -- Collect every miss, so one run shows them all.
@@ -95,6 +95,39 @@ export function programs(): nil
     refused(misses, "export function f(x: i64): i64 goto done return x end", jump)
     refused(misses, "export function f(x: i64): i64 ::done:: return x end", jump)
     refused(misses, "export function f(x: i64): i64 while x > 0 do goto done end return x end", jump)
+    local truth = "only a boolean or an optional is a condition"
+    refused(misses, "export function f(x: i64): i64 if x then return 1 end return 0 end", truth)
+    refused(misses, "export function f(x: i64): i64 while x do x -= 1 end return x end", truth)
+    refused(misses, "export function f(x: i64, y: i64): i64 if x and y > 0 then return 1 end return 0 end", truth)
+    refused(misses, "export function f(x: i64, y: i64): i64 return x ^ y end", "^ is defined on floats only")
+    refused(
+        misses,
+        "export function f(x: i64, y: i64): i64 local z = x ^ 2 return z end",
+        "^ is defined on floats only"
+    )
+    local single = "a for loop takes one iterator"
+    refused(misses, "export function f(xs: Array<i64>, n: i64): i64 for i, x in xs, n do end return n end", single)
+    refused(
+        misses,
+        "export function f(xs: Array<i64>, n: i64): i64 for i in range(n), n, 0 do end return n end",
+        single
+    )
+    for _, name in ipairs({
+        "__mod",
+        "__pow",
+        "__idiv",
+        "__concat",
+        "__band",
+        "__bor",
+        "__bxor",
+        "__bnot",
+        "__shl",
+        "__shr"
+    }) do
+        local text = "export function " .. name .. "(x: i64, y: i64): i64 return x end"
+        refused(misses, text, name .. " does not exist in Nupp")
+        refused(misses, "local function " .. name .. "(x: i64): i64 return x end", name .. " does not exist in Nupp")
+    end
     -- A condition is a comparison or a boolean. An integer is never tested for truth.
     for _, text in ipairs({
         "export function f(x: i64): i64 if x then return 1 end return 0 end",
@@ -157,6 +190,7 @@ export function sources(): nil
         assert(not text:find("::[%a_][%w_]*::"), file .. " declares a label")
         assert(not text:find("[^%w_]_G[^%w_]") and not text:find("[^%w_]_ENV[^%w_]"), file .. " uses _G or _ENV")
         assert(not text:find("@private", 1, true), file .. " uses @private")
+        assert(not text:find(" %? "), file .. " uses a ternary")
         assert(not text:find("[^%w_.]package%."), file .. " uses package")
         assert(not text:find("%.lua[^%w_]"), file .. " names a Lua file")
     end

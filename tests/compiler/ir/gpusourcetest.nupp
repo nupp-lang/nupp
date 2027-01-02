@@ -1,0 +1,721 @@
+--[[
+`@gpu` functions from source: the kernel lane each lowers to, the WGSL
+printed for it, and the CPU evaluator's values against the same loop
+written here in plain code. Also what a kernel refuses, and where.
+]]
+
+import assert
+import compiler.edit.kernelsource
+import compiler.edit.kernelvalue
+import compiler.edit.source
+import compiler.gpu.evaluate
+import compiler.gpu.lane
+import compiler.gpu.wgsl
+import tests.compiler.ir.gpusourcecases
+import tests.helpers.paths
+
+local M = {}
+
+local function kernel(text: string): lane.Lane
+    local kernels = kernelsource.parseAll(text)
+    assert.eq(#kernels, 1)
+    assert.eq((lane.verify(kernels[1].lane)), nil)
+
+    return kernels[1].lane
+end
+
+local function has(text: string, needle: string): nil
+    assert(text:find(needle, 1, true), "expected to find: " .. needle .. "\nin:\n" .. text)
+end
+
+local function refused(text: string, message: string, marker: string): nil
+    local ok, problem = pcall(kernelsource.parseAll, text)
+    assert(not ok, "expected a refusal: " .. message)
+    local got = tostring(problem)
+    has(got, message)
+    local line: integer = 1
+    local at = assert(text:find(marker, 1, true), "no marker " .. marker)
+    for _ in text:sub(1, at):gmatch("\n") do
+        line += 1
+    end
+    assert.eq(got:match("^(%d+):"), tostring(line))
+end
+
+function M.aMapKernelCompilesFromSource(): nil
+    local k = kernel(gpusourcecases.BRIGHTEN)
+    assert.eq(k.name, "brighten")
+    assert.eq(k.gather, false)
+    assert.eq(#k.operations, 4)
+    local text = wgsl.emit(k).text
+    has(text, "fn brighten(")
+    has(text, "  v2 = storage_2[uniforms.offset_2 + v0];\n  v3 = v2 + v1;\n  storage_1[uniforms.offset_1 + v0] = v3;\n")
+    local out: {integer} = {0, 0, 0}
+    local pixels: {integer} = {1, 4294967295, 4294967290}
+    evaluate.run(k, {integers = {[1] = out, [2] = pixels}, floats = {}, scalars = {[3] = 10}, reals = {}})
+    for i, pixel in ipairs(pixels) do
+        assert.eq(out[i], (pixel + 10) & 0xffffffff)
+    end
+end
+
+function M.aGatherKernelCompilesFromSource(): nil
+    local k = kernel(gpusourcecases.ROOTS)
+    assert.eq(k.gather, true)
+    local text = wgsl.emit(k).text
+    has(text, "fn roots(")
+    has(text, "loop {")
+    local parents: {integer} = {0, 0, 1, 2, 9, 4, 6, 3}
+    for hops = 0, 4 do
+        local out: {integer} = {0, 0, 0, 0, 0, 0, 0, 0}
+        evaluate.run(k, {integers = {[1] = out, [2] = parents}, floats = {}, scalars = {[3] = hops}, reals = {}})
+        for i = 1, #out do
+            local at: integer = i - 1
+            for _ = 1, hops do
+                if at < #parents then
+                    at = parents[at + 1]
+                end
+            end
+            assert.eq(out[i], at)
+        end
+    end
+end
+
+function M.floatsBranchAndConvert(): nil
+    local k = kernel(gpusourcecases.SHADE)
+    has(wgsl.emit(k).text, "sqrt(")
+    local light: {number} = {0.25, 4.0, -3.0, 0.0}
+    local out: {number} = {0.0, 0.0, 0.0, 0.0}
+    evaluate.run(k, {integers = {}, floats = {[1] = out, [2] = light}, scalars = {[4] = 2}, reals = {[3] = 0.5}})
+    for i, item in ipairs(light) do
+        local x = math.f32.narrow(math.f32.narrow(item * 0.5) + 0.5)
+        if x > 1 then
+            x = 1.0
+        elseif x < 0.0 then
+            x = math.f32.narrow(-x / 2)
+        else
+            x = math.f32.narrow(math.f32.narrow(math.sqrt(x)) - 2.0)
+        end
+        assert.eq(out[i], x)
+    end
+end
+
+local function wrapped(n: integer): integer
+    local low = n & 0xffffffff
+
+    return low >= 0x80000000 and low - 0x100000000 or low
+end
+
+function M.integersLoopGuardAndWrap(): nil
+    local k = kernel(gpusourcecases.MIX)
+    assert.eq(k.gather, true)
+    local text = wgsl.emit(k).text
+    has(text, "fn mix(")
+    local keys: {integer} = {0, 1, 2, 5, 6, 7, 11, 255, 4294967295, 1073741824, 12, 3}
+    local table_: {integer} = {3, 0, -5, 2147483647, 0, 9}
+    local out: {integer} = {}
+    for i = 1, #keys do
+        out[i] = 0
+    end
+    local bias: integer = -2147483645
+    evaluate.run(k, {integers = {[1] = out, [2] = keys, [3] = table_}, floats = {}, scalars = {[4] = bias}, reals = {}})
+    for i, key in ipairs(keys) do
+        local bits: integer = 0
+        local rest = key
+        while rest ~= 0 do
+            bits += rest & 1
+            rest = rest >> 1
+        end
+        local slot = key % 8
+        local found = bias
+        if slot < #table_ and table_[slot + 1] ~= 0 then
+            found = wrapped(table_[slot + 1] * bits)
+        elseif not (key // 3 >= 2) or bits == 31 then
+            found = wrapped(bias - 7) // 2
+        end
+        local shifted = (key << 2) & 0xffffffff
+        local saturated = shifted > 2147483647 and 2147483647 or shifted
+        assert.eq(out[i], wrapped((found ~ -1) | 0 & saturated))
+    end
+end
+
+function M.aSpanOfBooleansCompilesFromSource(): nil
+    local k = kernel(gpusourcecases.MARK)
+    local text = wgsl.emit(k).text
+    has(text, "var<storage, read_write> storage_1: array<atomic<u32>>;")
+    has(text, "var<storage, read> storage_2: array<u32>;")
+    has(text, "atomicOr(&storage_1[")
+    local seen: {integer} = {0, 1, 255, 0, 1, 1, 0}
+    local ages: {integer} = {3, 9, 2, 12, 10, 4, 10}
+    local out: {integer} = {7, 7, 7, 7, 7, 7, 7}
+    evaluate.run(k, {integers = {[1] = out, [2] = seen, [3] = ages}, floats = {}, scalars = {[4] = 10}, reals = {}})
+    for i = 1, #seen do
+        local fresh = seen[i] == 0 or ages[i] < 10
+        if ages[i] == 10 then
+            fresh = fresh ~= (seen[i] ~= 0)
+        end
+        assert.eq(out[i], fresh and 1 or 0, tostring(i))
+    end
+end
+
+function M.vectorsAndAMatrixCompileFromSource(): nil
+    local k = kernel(gpusourcecases.ORBIT)
+    local text = wgsl.emit(k).text
+    has(text, "var<storage, read> storage_2: array<vec3<f32>>;")
+    has(text, "param_4: mat4x4<f32>,")
+    has(text, "  let v1 = uniforms.param_4;\n")
+    has(text, "= all(")
+    has(text, "= cross(")
+    -- A move by (1, 2, 3), column-major.
+    local turn: {number} = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1}
+    local out: {number} = {0, 0, 0, 0, 0, 0}
+    evaluate.run(k, {
+        integers = {},
+        floats = {[1] = out, [2] = {1, 0, 0, 10, 0, 0}, [3] = {0.5, 0}, [4] = turn, [5] = {0, 1, 0}},
+        scalars = {},
+        reals = {[6] = 0.5}
+    })
+    -- The second point is pulled back to length 4 before it is halved.
+    local long = math.sqrt(5.5 * 5.5 + 2 * 2 + 1.5 * 1.5)
+    local want: {number} = {-0.5, 0.5, 0.125, 5.5 / long * 2, 2 / long * 2, 1.5 / long * 2 - 0.25}
+    for i, n in ipairs(want) do
+        assert(math.abs(out[i] - n) < 1e-5, ("lane %d: %.9g, expected %.9g"):format(i, out[i], n))
+    end
+end
+
+function M.aVectorRefusesWhatItCannotDo(): nil
+    local function vector(line: string): string
+        return "@gpu\nexport function f(exclusive out: Span<f32x3>, a: Span<f32x3>, m: f32x4x4): nil\n"
+            .. "    assert(#a == #out)\n    for i in range(#out) do\n        "
+            .. line
+            .. "\n    end\nend\n"
+    end
+
+    refused(vector("out[i] = a[i] % 2.0"), "a vector has only + - * and /", "% 2.0")
+    refused(vector("out[i] = a[i] + f32x2(1.0, 2.0)"), "cannot mix f32x3 and f32x2", "+ f32x2")
+    refused(vector("out[i] = f32x3(1.0, 2.0)"), "f32x3(...) takes 3 f32 values, or one for every lane", "f32x3(1.0")
+    refused(vector("out[i] = f32x3(a[i].w)"), "f32x3 has lanes x to z, up to four at a time", "w)")
+    refused(vector("if a[i] < a[i] then out[i] = a[i] end"), "vectors have no order: compare a lane", "< a[i]")
+    refused(vector("out[i] = a[i] * m"), "a matrix has only *, with an f32x4 or another matrix on its right", "* m")
+    refused(vector("out[i] = 1.0"), "a number is not f32x3", "1.0")
+end
+
+function M.shaderFunctionsCompileFromSource(): nil
+    local kernels = kernelsource.parseAll(gpusourcecases.QUAD)
+    assert.eq(#kernels, 2)
+    local project, paint = kernels[1].lane, kernels[2].lane
+    assert.eq(project.stage, lane.VERTEX)
+    assert.eq(paint.stage, lane.FRAGMENT)
+    assert.eq(lane.joined(project, paint), nil)
+    assert.eq(lane.joined(paint, project), "a pipeline is a vertex function and a fragment function")
+
+    local vertex = wgsl.emit(project).text
+    has(vertex, "  @location(0) position: vec3<f32>,\n  @location(1) uv: vec2<f32>,\n")
+    has(vertex, "  @builtin(position) clip: vec4<f32>,\n  @location(0) uv: vec2<f32>,\n")
+    has(vertex, "param_1: mat4x4<f32>,")
+    has(vertex, "@vertex\nfn project(")
+    local fragment = wgsl.emit(paint)
+    has(fragment.text, "@group(1) @binding(0) var<uniform> uniforms: Uniforms;")
+    has(fragment.text, "@group(1) @binding(1) var texture_2: texture_2d<f32>;")
+    has(fragment.text, "@group(1) @binding(2) var sampler_3: sampler;")
+    has(fragment.text, "textureSampleLevel(texture_2, sampler_3, ")
+    has(fragment.text, "@fragment\nfn paint(")
+
+    -- A move by (1, 2, 3), column-major.
+    local move: {number} = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1}
+    local placed = evaluate.shade(project, {{0.5, -1, 2}, {0.25, 0.75}}, {
+        integers = {},
+        floats = {[1] = move},
+        scalars = {},
+        reals = {}
+    })
+    assert.eq(table.concat(placed[1], " "), table.concat({1.5, 1.0, 5.0, 1.0}, " "))
+    assert.eq(table.concat(placed[2], " "), table.concat({0.25, 0.75}, " "))
+
+    -- A 2 by 1 image, nearest: the right texel, times the tint, mixed a
+    -- quarter of the way to the tint.
+    local colors = evaluate.shade(paint, {{0, 0, 0, 1}, {0.75, 0.5}}, {
+        integers = {},
+        floats = {[1] = {0.5, 1, 2, 1}, [2] = {1, 1, 1, 1, 4, 2, 0, 1}},
+        scalars = {[2] = 2},
+        reals = {}
+    })
+    local want: {number} = {2 * 0.25 + 0.5 * 0.75, 2 * 0.25 + 1 * 0.75, 0 * 0.25 + 2 * 0.75, 1}
+    for j, n in ipairs(want) do
+        assert(math.abs(colors[1][j] - n) < 1e-6, ("lane %d: %.9g, expected %.9g"):format(j, colors[1][j], n))
+    end
+end
+
+function M.aShaderFunctionRefusesWhatItCannotDo(): nil
+    local structs = "struct In\n    uv: f32x2\nend\nstruct Out\n    @position clip: f32x4\n    uv: f32x2\nend\n"
+    refused(
+        structs .. "@vertex\nfunction f(input: In): Out\n    return Out(clip = f32x4(0.0))\nend\n",
+        "the result has no value for uv",
+        "Out(clip"
+    )
+    refused(
+        structs .. "@vertex\nfunction f(input: In): Out\n    return Out(clip = f32x4(0.0), uv = input.st)\nend\n",
+        "input has no field st",
+        "st)"
+    )
+    refused(
+        structs .. "@vertex\nfunction f(input: In): In\n    return In(uv = input.uv)\nend\n",
+        "a vertex function returns an f32x4 position",
+        "f(input"
+    )
+    refused(
+        structs .. "@fragment\nfunction f(input: Out, rows: Span<f32>): f32x4\n    return f32x4(0.0)\nend\n",
+        "a shader function has no spans yet",
+        "Span<f32>"
+    )
+    refused(
+        structs
+        .. "@fragment\nfunction f(input: Out, image: Texture2D): f32x4\n    return sample(image, image, input.uv)\nend\n",
+        "sample takes a Texture2D parameter, a Sampler parameter and an f32x2",
+        "image, input"
+    )
+    refused(
+        structs .. "@fragment\nfunction f(input: Out): f32x4\n    local c = f32x4(input.uv, 0.0, 1.0) end\n",
+        "a shader function ends in its one return",
+        "local c"
+    )
+    refused(
+        structs .. "@compute\nfunction f(input: Out): f32x4\nend\n",
+        "expected a struct or a function marked @gpu, @vertex or @fragment",
+        "compute"
+    )
+end
+
+function M.aModuleHoldsShaderFunctionsBesideOrdinaryOnes(): nil
+    local unit = source.parseModule(
+        "local struct Pair\n    low: i64\n    high: i64\nend\n"
+        .. "local struct Exposure\n    gain: i64\nend\n"
+        .. gpusourcecases.QUAD
+        .. "\nexport function twice(x: i64): i64\n    return x + x\nend\n"
+        .. gpusourcecases.BRIGHTEN
+    )
+    assert.eq(#unit.functions, 1)
+    assert.eq(#unit.kernels, 3)
+    assert.eq(unit.kernels[1].lane.stage, lane.VERTEX)
+    assert.eq(unit.kernels[2].lane.stage, lane.FRAGMENT)
+    assert.eq(unit.kernels[3].name, "brighten")
+    assert.eq(lane.joined(unit.kernels[1].lane, unit.kernels[2].lane), nil)
+    local _, why = kernelvalue.specify(unit.kernels[1])
+    assert.eq(why, "only a compute kernel dispatches")
+
+    -- A struct the compiler lays out for the CPU is a uniform block too
+    -- when a shader holds every field's type.
+    local plain = source.parseModule(
+        "local struct Light\n    gain: f32\n    steps: u32\nend\n"
+        .. "local struct Pixel\n    @position at: f32x4\nend\n"
+        .. "@fragment\nfunction glow(input: Pixel, light: Light): f32x4\n"
+        .. "    return f32x4(light.gain * f32(light.steps))\nend\n"
+    )
+    assert.eq(#plain.kernels, 1)
+    has(wgsl.emit(plain.kernels[1].lane).text, "  param_1: f32,\n  param_2: u32,\n")
+
+    local ok, problem = pcall(
+        source.parseModule,
+        "local struct Pixel\n    @position at: f32x4\nend\nlocal struct Pixel\n    @position at: f32x4\nend\n"
+    )
+    assert(not ok)
+    has(tostring(problem), "duplicate")
+    ok, problem = pcall(
+        source.parseModule,
+        "local struct Wide\n    total: i64\nend\nlocal struct Pixel\n    @position at: f32x4\nend\n"
+        .. "@fragment\nfunction glow(input: Pixel, wide: Wide): f32x4\n    return f32x4(0.0)\nend\n"
+    )
+    assert(not ok)
+    has(tostring(problem), "i32, u32, f32, boolean")
+end
+
+function M.aShaderFunctionReturnsEarlyAndPicksLanes(): nil
+    local text = "local struct Pixel\n    @position at: f32x4\n    uv: f32x2\nend\n"
+        .. "@fragment\nfunction fade(input: Pixel, tint: f32x4, cut: f32): f32x4\n"
+        .. "    local base = tint.zyx * input.uv.xyx\n"
+        .. "    if input.uv.x < cut then\n        return f32x4(base, 0.0)\n"
+        .. "    elseif input.uv.y < cut then\n        base = base * 2\n"
+        .. "    else\n        return f32x4(tint.wz, input.uv)\n    end\n"
+        .. "    return f32x4(base.yx, 1.0, tint.w)\nend\n"
+    local k = kernelsource.parseAll(text)[1].lane
+    local shader = wgsl.emit(k).text
+    local first = assert(shader:find("return Outputs(", 1, true))
+    local second = assert(shader:find("return Outputs(", first + 1, true))
+    assert(shader:find("return Outputs(", second + 1, true), shader)
+
+    local function run(u: number, v: number): string
+        local out = evaluate.shade(k, {{0, 0, 0, 1}, {u, v}}, {
+            integers = {},
+            floats = {[1] = {1, 2, 3, 4}},
+            scalars = {},
+            reals = {[2] = 0.5}
+        })
+
+        return table.concat(out[1], " ")
+    end
+
+    -- base = (3, 2, 1) * (u, v, u)
+    assert.eq(run(0.25, 1), table.concat({0.75, 2.0, 0.25, 0.0}, " "))
+    assert.eq(run(1, 0.25), table.concat({1.0, 6.0, 1.0, 4.0}, " "))
+    assert.eq(run(1, 1), table.concat({4.0, 3.0, 1.0, 1.0}, " "))
+
+    local function body(lines: string): string
+        return "local struct Pixel\n    @position at: f32x4\nend\n@fragment\nfunction f(input: Pixel, n: u32): f32x4\n"
+            .. lines
+            .. "\nend\n"
+    end
+
+    refused(
+        body(
+            "    if n > 1 then\n        return f32x4(0.0)\n    else\n        return f32x4(1.0)\n    end\n    return f32x4(2.0)"
+        ),
+        "every arm of this if returns: write the last return after the if",
+        "if n > 1"
+    )
+    refused(
+        body("    for i in range(n) do\n        return f32x4(0.0)\n    end\n    return f32x4(2.0)"),
+        "a shader function does not return from inside a loop",
+        "return f32x4(0.0)"
+    )
+    refused(
+        body("    if n > 1 then\n        return f32x4(0.0)\n        n = 2\n    end\n    return f32x4(2.0)"),
+        "nothing follows a return in its block",
+        "n = 2"
+    )
+    refused(body("    return f32x4(input.at.xyzwx)"), "f32x4 has lanes x to w, up to four at a time", "xyzwx")
+end
+
+function M.aShaderFunctionHoldsAStructAndWritesALane(): nil
+    local text = "local struct Vertex\n    @location(2) position: f32x3\n    @builtin(vertex_index) index: u32\n    tone: f32\nend\n"
+        .. "local struct Out\n    @position clip: f32x4\n    @location(4) tone: f32\n    shade: f32x3\nend\n"
+        .. "@vertex\nfunction place(input: Vertex, turn: f32x4x4): Out\n"
+        .. "    local out: Out = Out(clip = turn * f32x4(input.position, 1.0), tone = input.tone, shade = turn[3].xyz)\n"
+        .. "    if input.index > 1 then\n        out.tone = out.tone * 2\n        out.clip.y = turn[1].y + out.clip.w\n    end\n"
+        .. "    out.shade.z = f32(input.index)\n"
+        .. "    local axis = turn[0]\n    axis.w = 9.0\n"
+        .. "    out.clip = out.clip + axis\n"
+        .. "    return out\nend\n"
+    local k = kernelsource.parseAll(text)[1].lane
+    local shader = wgsl.emit(k).text
+    has(
+        shader,
+        "  @location(2) position: vec3<f32>,\n  @builtin(vertex_index) index: u32,\n  @location(3) tone: f32,\n"
+    )
+    has(shader, "  @builtin(position) clip: vec4<f32>,\n  @location(4) tone: f32,\n  @location(5) shade: vec3<f32>,\n")
+    has(shader, " = v3[3];\n")
+    -- Scale by 2, then move by (1, 2, 3), column-major.
+    local turn: {number} = {2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 1, 2, 3, 1}
+
+    local function run(index: integer): string
+        local out = evaluate.shade(k, {{1, 1, 1}, {index}, {0.5}}, {
+            integers = {},
+            floats = {[1] = turn},
+            scalars = {},
+            reals = {}
+        })
+
+        return table.concat(out[1], " ") .. " | " .. table.concat(out[2], " ") .. " | " .. table.concat(out[3], " ")
+    end
+
+    -- clip = (3, 4, 5, 1) + (2, 0, 0, 9)
+    assert.eq(run(0), table.concat({5.0, 4.0, 5.0, 10.0}, " ") .. " | 0.5 | " .. table.concat({1.0, 2.0, 0.0}, " "))
+    -- clip.y = 2 + 1 first.
+    assert.eq(run(2), table.concat({5.0, 3.0, 5.0, 10.0}, " ") .. " | 1.0 | " .. table.concat({1.0, 2.0, 2.0}, " "))
+
+    local function body(lines: string): string
+        return "local struct Out\n    @position clip: f32x4\n    uv: f32x2\nend\n@vertex\nfunction f(input: Out, m: f32x4x4): Out\n"
+            .. lines
+            .. "\nend\n"
+    end
+
+    refused(
+        body("    return Out(clip = m[4], uv = input.uv)"),
+        "a matrix column is read by a number from 0 to 3",
+        "[4]"
+    )
+    refused(body("    local out = Out(clip = m[0])\n    return out"), "the result has no value for uv", "Out(clip")
+    refused(
+        body("    local out = Out(clip = m[0], uv = input.uv)\n    out.uv.z = 1.0\n    return out"),
+        "one lane of f32x2 is written at a time",
+        "z = 1.0"
+    )
+    refused(
+        body("    local out = Out(clip = m[0], uv = input.uv)\n    out.st = 1.0\n    return out"),
+        "out has no field st here",
+        "st = 1.0"
+    )
+    refused(
+        "local struct Out\n    @position clip: f32x4\n    @location(1) a: f32\n    @location(1) b: f32\nend\n"
+        .. "@vertex\nfunction f(input: Out): Out\n    return Out(clip = input.clip, a = 1.0, b = 2.0)\nend\n",
+        "two fields share location 1",
+        "f(input"
+    )
+end
+
+function M.aKernelReadsAndWritesASpanOfStructs(): nil
+    local k = kernel(gpusourcecases.STEP)
+    assert.eq(k.gather, true)
+    local starts, size, alignment = lane.offsets(assert(k.parameters[1].fields))
+    assert.eq(table.concat(starts, " "), "0 12 16 28 32")
+    assert.eq(size, 48)
+    assert.eq(alignment, 16)
+    local text = wgsl.emit(k).text
+    has(
+        text,
+        "struct Element_1 {\n  position: vec3<f32>,\n  age: f32,\n  velocity: vec3<f32>,\n  kind: u32,\n  alive: u32,\n}\n"
+    )
+    has(text, "var<storage, read_write> storage_1: array<Element_1>;")
+    has(text, "var<storage, read> storage_2: array<Element_2>;")
+    has(text, "].alive != 0u;")
+    has(text, "].alive = u32(")
+
+    local function blank(): {[string]: {number}}
+        return {
+            position = {9, 9, 9, 9, 9, 9, 9, 9, 9},
+            age = {9, 9, 9},
+            velocity = {9, 9, 9, 9, 9, 9, 9, 9, 9},
+            kind = {9, 9, 9},
+            alive = {9, 9, 9}
+        }
+    end
+
+    local from: {
+        [string]: {number}
+    } = {
+        position = {0, 0, 0, 1, 1, 1, 2, 2, 2},
+        age = {0.5, 1.75, 0.0},
+        velocity = {1, 2, 3, 0, -4, 0, 2, 8, 2},
+        kind = {5, 6, 7},
+        alive = {1, 1, 0}
+    }
+    local to = blank()
+    -- The first follows the second, the second a particle that is not
+    -- alive, and the third one that is not there.
+    evaluate.run(k, {
+        integers = {[3] = {1, 2, 3}},
+        floats = {},
+        scalars = {},
+        reals = {[4] = 0.5},
+        fields = {[1] = to, [2] = from}
+    })
+    assert.eq(table.concat(assert(to.position), " "), table.concat({0.5, 1.0, 1.5, 1.0, -1.0, 1.0, 3.0, 6.0, 3.0}, " "))
+    assert.eq(table.concat(assert(to.age), " "), table.concat({0.5, 1.125, 0.25}, " "))
+    assert.eq(
+        table.concat(assert(to.velocity), " "),
+        table.concat({1.0, -4.0, 3.0, 0.0, -4.0, 0.0, 2.0, 8.0, 2.0}, " ")
+    )
+    assert.eq(table.concat(assert(to.kind), " "), "7 6 7")
+    assert.eq(table.concat(assert(to.alive), " "), "1 0 0")
+
+    local function body(lines: string): string
+        return "local struct Pair\n    a: f32\n    b: u32\nend\n@gpu\nexport function f(exclusive out: Span<Pair>, xs: Span<Pair>): nil\n"
+            .. "    assert(#xs == #out)\n    for i in range(#out) do\n"
+            .. lines
+            .. "\n    end\nend\n"
+    end
+
+    refused(body("        out[i].a = xs[i].c"), "Pair has no field c", "c\n    end")
+    refused(body("        out[i].c = 1.0"), "Pair has no field c", "c = 1.0")
+    refused(body("        out[i] = xs[i].a"), "expected a Pair to store", "xs[i].a")
+    refused(
+        body("        local p = xs[i]\n        out[i].a = p + 1.0"),
+        "a Pair is a struct here: read one of its fields",
+        "p + 1.0"
+    )
+    refused(
+        body("        local p: Pair = xs[i].a\n        out[i] = p"),
+        "expected a Pair, such as Pair(field = value, ...)",
+        "xs[i].a"
+    )
+    refused(
+        body("        local p = Pair(a = 1.0, b = u32(2))\n        p = xs[i].b\n        out[i] = p"),
+        "expected a Pair",
+        "xs[i].b"
+    )
+    -- A struct built in place, copied whole and assigned whole.
+    local pair = kernel(
+        body(
+            "        local p = Pair(a = xs[i].a * 2, b = xs[i].b)\n        local q = p\n        if q.b > 3 then\n            q = xs[i]\n        end\n        out[i] = q"
+        )
+    )
+    local out: {[string]: {number}} = {a = {0, 0}, b = {0, 0}}
+    evaluate.run(pair, {
+        integers = {},
+        floats = {},
+        scalars = {},
+        reals = {},
+        fields = {[1] = out, [2] = {a = {1.5, 2.5}, b = {3, 4}}}
+    })
+    assert.eq(table.concat(assert(out.a), " "), table.concat({3.0, 2.5}, " "))
+    assert.eq(table.concat(assert(out.b), " "), "3 4")
+end
+
+-- The user document shows these cases and no kernel of its own, so what
+-- it shows is what the tests above compile.
+function M.theUserDocumentShowsCompiledCases(): nil
+    local file = assert(io.open(paths.root .. "/docs/learn/performance/ahead-of-time/gpu.md", "rb"))
+    local text = file:read("a"):gsub("\r\n", "\n")
+    file:close()
+    for _, case in ipairs({gpusourcecases.BRIGHTEN, gpusourcecases.ROOTS, gpusourcecases.STEP, gpusourcecases.QUAD}) do
+        has(text, "```nupp:fragment\n" .. case:gsub("^\n", "") .. "```\n")
+    end
+    local _, shown = text:gsub("```nupp:fragment\n", "")
+    -- Those four and the calling side.
+    assert.eq(shown, 5)
+end
+
+function M.aModuleKeepsItsKernelsApart(): nil
+    local unit = source.parseModule(
+        gpusourcecases.BRIGHTEN
+        .. "\nexport function twice(x: i64): i64\n    return x + x\nend\n"
+        .. gpusourcecases.ROOTS
+    )
+    assert.eq(#unit.functions, 1)
+    assert.eq(unit.functions[1].name, "twice")
+    assert.eq(#unit.kernels, 2)
+    assert.eq(unit.kernels[1].name, "brighten")
+    assert.eq(unit.kernels[1].public, true)
+    assert.eq(unit.kernels[2].lane.gather, true)
+    local ok, problem = pcall(source.parseModule, gpusourcecases.BRIGHTEN .. gpusourcecases.BRIGHTEN)
+    assert(not ok)
+    has(tostring(problem), "duplicate declaration brighten")
+end
+
+local function body(lines: string): string
+    return "@gpu\nexport function f(exclusive out: Span<u32>, input: Span<u32>, far: Span<u32>, n: u32, s: i32, r: f32): nil\n"
+        .. "    assert(#out == #input)\n    for i in range(#out) do\n"
+        .. lines
+        .. "\n    end\nend\n"
+end
+
+function M.aKernelRefusesWhatAShaderCannotDo(): nil
+    refused(
+        body("out[i] = far[n]"),
+        "cannot prove that index n is inside far: test it first with `if n < #far then`",
+        "far[n]"
+    )
+    refused(body("out[i] = far[i]"), "cannot prove that index i is inside far", "far[i]")
+    refused(
+        body("out[i] = input[i] + n"),
+        "a shader cannot trap: nothing proves this cannot overflow, so write math.u32.wrapadd(a, b)",
+        "+ n"
+    )
+    refused(body("out[i] = input[i] // n"), "a shader cannot trap: divide by a literal above zero", "// n")
+    refused(body("out[i] = n & s"), "cannot mix u32 and i32; convert one with u32(...) or i32(...)", "& s")
+    refused(body("out[i] = u32(s)"), "a shader cannot trap: use math.u32.saturate(...) or math.u32.wrap(...)", "u32(s)")
+    refused(body("out[i] = u32(r)"), "a shader cannot trap: use math.u32.saturate(...)", "u32(r)")
+    refused(body("out[i] = math.u32.wrap(r)"), "an f32 has no low bits to keep", "wrap(r)")
+    refused(body("out[n] = n"), "a kernel writes only its own element of its output", "out[n]")
+    refused(body("input[i] = n"), "a kernel writes only its own element of its output", "input[i]")
+    refused(body("n = 1\nout[i] = n"), "cannot assign n: a parameter and a loop index do not change", "n = 1")
+    refused(body("if n == 0 then\nreturn\nend"), "return is not in a kernel", "return")
+    refused(body("local x = 1\nout[i] = x"), "a literal has no type here", "1\nout")
+    refused(body("out[i] = 4294967296"), "constant 4294967296 does not fit u32", "4294967296")
+    refused(body("out[i] = 1.5"), "a number is not u32", "1.5")
+    refused(body("out[i] = n << s"), "expected u32, got i32; convert it with u32(...)", "s\n")
+    refused(body("out[i] = -s"), "unary - is for f32 here", "-s")
+    refused(body("out[i] = math.u32.saturate(math.tan(r))"), "function tan is outside the GPU subset", "math.tan")
+    refused(body("out[i] = twice(n)"), "a kernel calls only conversions and math functions", "twice")
+    refused(
+        body("while n ~= 0 and s ~= 0 do\nend"),
+        "a loop test is one comparison: move `and` and `or` into the body",
+        "n ~= 0"
+    )
+    refused(
+        "@gpu\nexport function g(out: Span<u32>): nil\n    for i in range(#out) do\n    end\nend\n",
+        "a kernel needs a writable span: mark its output exclusive",
+        "g("
+    )
+    refused(
+        "@gpu\nexport function g(exclusive out: Span<u64>): nil\n    for i in range(#out) do\n    end\nend\n",
+        "u64 is refused in a kernel: it takes i32, u32, f32, boolean and the f32 vectors",
+        "u64"
+    )
+end
+
+function M.loopsNestToTheShaderLimit(): nil
+    local open_, close = "", ""
+    for depth = 1, lane.MAX_LOOP_DEPTH + 1 do
+        open_ = open_ .. "for j" .. tostring(depth) .. " in range(n) do\n"
+        close = close .. "end\n"
+    end
+    refused(body(open_ .. "out[i] = n\n" .. close), "loops nest deeper than 4", "for j5")
+end
+
+-- What the runtime's kernel constructor takes for a kernel from source.
+function M.aKernelBecomesWhatTheRuntimeBinds(): nil
+    local brighten = assert(kernelvalue.specify(kernelsource.parseAll(gpusourcecases.BRIGHTEN)[1]))
+    assert.eq(brighten.name, "brighten")
+    assert.eq(brighten.entrypoint, "brighten")
+    assert(brighten.shader:find("@compute", 1, true), brighten.shader)
+    -- `bind(out, pixels)`: pixels is read in slot 0 and out is written.
+    assert.eq(#brighten.readonly, 1)
+    assert.eq(brighten.readonly[1], 2)
+    assert.eq(#brighten.writable, 1)
+    assert.eq(brighten.writable[1], 1)
+    assert.eq(brighten.countSource, 1)
+    -- The count, two counts, two offsets, then `amount`.
+    assert.eq(brighten.uniformBytes, 24)
+    assert.eq(#brighten.uniforms, 1)
+    assert.eq(brighten.uniforms[1].kind, "uint32")
+    assert.eq(brighten.uniforms[1].word, 1)
+    assert.eq(brighten.threads, 256)
+    -- Both spans have the length of `out`, and neither has a least.
+    assert.eq(#brighten.classes, 2)
+    assert.eq(brighten.classes[1], brighten.classes[2])
+    assert.eq(brighten.least[1], 0)
+    assert.eq(brighten.least[2], 0)
+
+    local shade = assert(kernelvalue.specify(kernelsource.parseAll(gpusourcecases.SHADE)[1]))
+    assert.eq(shade.readonly[1], 2)
+    assert.eq(shade.writable[1], 1)
+    assert.eq(shade.uniformBytes, 28)
+    assert.eq(#shade.uniforms, 2)
+    assert.eq(shade.uniforms[1].kind, "float32")
+    assert.eq(shade.uniforms[1].word, 1)
+    assert.eq(shade.uniforms[2].kind, "uint32")
+    assert.eq(shade.uniforms[2].word, 2)
+
+    -- Spans in another order than their bindings, and scalars between them.
+    local several = assert(
+        kernelvalue.specify(
+            kernelsource.parseAll(
+                [[
+@gpu
+local function blend(a: Span<i32>, flag: boolean, exclusive out: Span<i32>, bias: i32, b: Span<i32>): nil
+    assert(#a == #out)
+    assert(#b == #out)
+    for i in range(#out) do
+        local x = a[i]
+        if flag then
+            x = b[i]
+        end
+        out[i] = math.i32.wrapadd(x, bias)
+    end
+end
+]]
+            )[1]
+        )
+    )
+    assert.eq(#several.readonly, 2)
+    assert.eq(several.readonly[1], 1)
+    assert.eq(several.readonly[2], 3)
+    assert.eq(several.writable[1], 2)
+    assert.eq(several.countSource, 2)
+    assert.eq(several.uniformBytes, 36)
+    assert.eq(several.uniforms[1].kind, "boolean")
+    assert.eq(several.uniforms[1].word, 1)
+    assert.eq(several.uniforms[2].kind, "int32")
+    assert.eq(several.uniforms[2].word, 2)
+
+    -- A span with a length of its own is in a class of its own.
+    local roots = assert(kernelvalue.specify(kernelsource.parseAll(gpusourcecases.ROOTS)[1]))
+    assert.eq(roots.classes[1], 1)
+    assert.eq(roots.classes[2], 2)
+    assert.eq(roots.countSource, 1)
+    local mix = assert(kernelvalue.specify(kernelsource.parseAll(gpusourcecases.MIX)[1]))
+    assert.eq(mix.classes[1], mix.classes[2])
+    assert.eq(mix.classes[3], 3)
+    assert.eq(mix.readonly[1], 2)
+    assert.eq(mix.readonly[2], 3)
+end
+
+return M

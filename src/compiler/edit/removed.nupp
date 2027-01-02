@@ -1,50 +1,20 @@
 -- Names from Lua and the first edition that do not exist here. A use
 -- gets a diagnostic that says so and names what to write.
 import compiler.edit.nametext
-
-const HINTS: {
-    [string]: string
-} = {
-    ["require"] = "use import",
-    ["package"] = "use import",
-    ["pcall"] = "a panic ends at its task boundary",
-    ["xpcall"] = "a panic ends at its task boundary",
-    ["getmetatable"] = "metatables do not exist",
-    ["setmetatable"] = "metatables do not exist",
-    ["rawget"] = "metatables do not exist",
-    ["rawset"] = "metatables do not exist",
-    ["rawequal"] = "metatables do not exist",
-    ["rawlen"] = "metatables do not exist",
-    ["next"] = "test a length or iterate",
-    ["select"] = "use #args and args[i] on a named pack",
-    ["warn"] = "",
-    ["load"] = "source is compiled ahead of time",
-    ["loadfile"] = "source is compiled ahead of time",
-    ["dofile"] = "source is compiled ahead of time",
-    ["collectgarbage"] = "there is no collector",
-    ["_G"] = "there are no user globals",
-    ["_ENV"] = "there are no user globals",
-    ["setfenv"] = "there are no user globals",
-    ["getfenv"] = "there are no user globals",
-    ["string.pack"] = "use bytes",
-    ["string.unpack"] = "use bytes",
-    ["string.packsize"] = "use bytes",
-    ["math.type"] = "widths are fixed, so test with is",
-    ["table.pack"] = "a named pack is the packed form",
-    ["io.input"] = "use io.stdin or io.open",
-    ["io.output"] = "use io.stdout or io.open",
-    ["io.type"] = "the checker knows whether a value is a file",
-    ["os.difftime"] = "subtract the times"
-}
+import compiler.edit.removedhints
 
 export function name(text: string): boolean
-    return HINTS[text] ~= nil or HINTS[nametext.head(text)] ~= nil
+    return removedhints.lookup(text) ~= nil or removedhints.lookup(nametext.head(text)) ~= nil
 end
 
 -- The diagnostic for an unresolved name of the given kind.
 export function unknown(kind: string, text: string): string
-    local head = HINTS[text] and text or nametext.head(text)
-    local hint = HINTS[head]
+    local head = text
+    local hint = removedhints.lookup(head)
+    if hint == nil then
+        head = nametext.head(text)
+        hint = removedhints.lookup(head)
+    end
     if hint == nil then
         return "unknown " .. kind .. " " .. text
     elseif hint == "" then
@@ -52,4 +22,31 @@ export function unknown(kind: string, text: string): string
     end
 
     return head .. " does not exist in Nupp: " .. hint
+end
+
+-- Operators that always mean numbers or strings. A type cannot give
+-- them a method.
+const METHODS: {
+    [string]: string
+} = {
+    ["__mod"] = "%",
+    ["__pow"] = "^",
+    ["__idiv"] = "//",
+    ["__concat"] = "..",
+    ["__band"] = "&",
+    ["__bor"] = "|",
+    ["__bxor"] = "~",
+    ["__bnot"] = "~",
+    ["__shl"] = "<<",
+    ["__shr"] = ">>"
+}
+
+-- The diagnostic for declaring a method of a removed operator, or nil.
+export function method(text: string): string?
+    local op = METHODS[text]
+    if op == nil then
+        return nil
+    end
+
+    return text .. " does not exist in Nupp: " .. op .. " has no method, only +, -, *, / and unary - do"
 end

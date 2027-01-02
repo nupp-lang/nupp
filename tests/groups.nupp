@@ -85,7 +85,7 @@ local groups = {
         "templatevariabletest",
     },
 
-    ["gpu"] = {"gputest", "gpudevicetest", "gpusnapshottest", "gpuspirvtest"},
+    ["gpu"] = {"gputest", "gpudevicetest", "gpukerneltest", "gpusnapshottest", "gpuspirvtest"},
     -- The SDL3 device bindings and runtime module, which a live SDL3 library
     -- turns from skips into conformance.
     ["device"] = {"gamepadtest", "sdlbindingstest", "sdlgamepadtest", "sdlpumptest", "sdlruntimetest", "sdlwindowtest"},
@@ -163,7 +163,7 @@ bindingpatterntest callableconstructiontest checktest declarationwitnessestest d
 editionstructstest
 doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest heapfactstest nogctest nogclibrarytest storeeffectstest ownershipcyclestest ownershipeffectstest weakfieldstest
 sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest methodsoutsidetest typederrorstest
-methodtest methodprotocoltest operatormethodstest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest regiontest
+methodtest methodprotocoltest operatormethodstest orexittest privatenamestest automaticdestructiontest ownershipflowtest ownershipregiontest regiontest
 paralleljobstest
 packtest privateexporttest reifiablerecordtest snapshotpolicytest structtest editionliststest structvaluetest referencestructtest typechurntest unusedtest
 conststrtest deriveacceptancetest derivematerializetest derivetest fieldcodecmaterializetest
@@ -183,7 +183,7 @@ docheadingstest doclinkstest overloaddoctest duplicatestest searchtest compilerc
 randomprogramstest fmttest fmtwidthtest packagemanifesttest moduleexportstest cemitconstantstest spinavigationtest
 cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest declarationstest builderstest safepointstest scalarpassestest vectorpassestest escapepasstest nativesectiontest breakpointstest typedruntest pointerindexingtest bytecodeformattest bytecodeverifytest
-gpulanetest framerootstest frozenregiontest objectadmissiontest ownershipplantest ownershipclaimstest ownershiploadtest allocationsitestest fallbackreporttest ownershipreporttest placementtest typedargumentstest typedownerstest typedrecordstest provednumberstest exacttypestest irverifytest irowedtest irnativetest irobjecttest irvaluestest irgroupstest firstedittest irlowertest irinterprettest irdynamictest irscalarstest irwiretest iremittest iradmittest irexampletest irunwindtest irsavetest iradaptertest typedforeigntest typedsectionstest unwindtest debugrowstest debugreporttest debugchangestest debugrunstest debugservertest genericversionstest flattokenstest syntaxtreetest ircleanuptest irhostedtest irschematest irprogramstest irrequiretest
+gpulanetest gpuroutinestest gpusourcetest framerootstest frozenregiontest objectadmissiontest ownershipplantest ownershipclaimstest ownershiploadtest allocationsitestest fallbackreporttest ownershipreporttest placementtest typedargumentstest typedownerstest typedrecordstest provednumberstest exacttypestest irverifytest irowedtest irnativetest irobjecttest irvaluestest irgroupstest firstedittest irlowertest irinterprettest irdynamictest irscalarstest irwiretest iremittest iradmittest irexampletest irunwindtest irsavetest iradaptertest typedforeigntest typedsectionstest unwindtest debugrowstest debugreporttest debugchangestest debugrunstest debugservertest genericversionstest flattokenstest syntaxtreetest ircleanuptest irhostedtest irschematest irprogramstest irrequiretest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"
@@ -232,7 +232,7 @@ rusttoolchaintest toolchaintest
 end
 
 for name in (
-    "compressiontest digestboundarytest eventstest gpudevicetest gpusnapshottest gpuspirvtest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
+    "compressiontest digestboundarytest eventstest gpudevicetest gpukerneltest gpusnapshottest gpuspirvtest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
@@ -883,6 +883,7 @@ requires(
     "the GPU providers, which bind their libraries only on the core",
     [[
 gpudevicetest
+gpukerneltest
 gpusnapshottest
 gpuspirvtest
 ]]

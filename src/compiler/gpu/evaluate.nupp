@@ -19,7 +19,11 @@ export type Data = {
     integers: {[integer]: {integer}},
     floats: {[integer]: {number}},
     scalars: {[integer]: integer},
-    reals: {[integer]: number}
+    reals: {[integer]: number},
+    -- A span of structs, by parameter position and then field name: each
+    -- field is held as a span of its type is, flat, with a matrix as
+    -- sixteen lanes and a boolean as 0 or 1.
+    fields: {[integer]: {[string]: {number}}}?
 }
 
 local type Values = {
@@ -256,6 +260,30 @@ local function sample(texels: {number}, width: integer, at: {number}): {number}
 end
 
 -- Runs the body from its first block and gives the RETURN it stops at.
+-- How many numbers hold one value of a type.
+local function lanesOf(t: integer): integer
+    if t == lane.F32X4X4 then
+        return 16
+    end
+
+    return lane.lanes(t) > 0 and lane.lanes(t) or 1
+end
+
+local function elements(k: lane.Lane, data: Data, position: integer): integer
+    local p = k.parameters[position]
+    local t = p.type
+    if t == lane.STRUCT then
+        local f = assert(p.fields)[1]
+
+        return #assert(assert(assert(data.fields)[position])[f.name]) // lanesOf(f.type)
+    end
+    if lane.float(t) then
+        return #assert(data.floats[position]) // (lane.lanes(t) > 0 and lane.lanes(t) or 1)
+    end
+
+    return #assert(data.integers[position])
+end
+
 local function body(k: lane.Lane, values: Values, data: Data): integer
     local ints, floats = values.integers, values.floats
     local slot: integer = lane.entryValues(k)
@@ -290,6 +318,14 @@ local function body(k: lane.Lane, values: Values, data: Data): integer
                 end
             elseif kind == lane.MUL and from == lane.F32X4X4 then
                 floats[to] = multiply(assert(floats[op.x + 1]), assert(floats[op.y + 1]))
+            elseif kind == lane.SELECT then
+                local choices = assert(k.operands[i])
+                local chosen = choices[ints[op.x + 1] ~= 0 and 1 or 2]
+                if lane.float(t) then
+                    floats[to] = assert(floats[chosen + 1])
+                else
+                    ints[to] = ints[chosen + 1]
+                end
             elseif kind == lane.CALL then
                 local arguments: {{number}} = {}
                 for j, v in ipairs(assert(k.operands[i])) do
@@ -354,6 +390,10 @@ local function body(k: lane.Lane, values: Values, data: Data): integer
                     end
                 end
                 floats[to] = result
+            elseif kind == lane.EXTRACT and k.types[op.x + 1] == lane.F32X4X4 then
+                -- A matrix is held by column.
+                local matrix = assert(floats[op.x + 1])
+                floats[to] = {matrix[op.y * 4 + 1], matrix[op.y * 4 + 2], matrix[op.y * 4 + 3], matrix[op.y * 4 + 4]}
             elseif kind == lane.EXTRACT then
                 floats[to] = {assert(floats[op.x + 1])[op.y + 1]}
             elseif kind == lane.SPLAT then
@@ -367,7 +407,30 @@ local function body(k: lane.Lane, values: Values, data: Data): integer
                 local p = k.parameters[position]
                 local width = lane.lanes(p.type) > 0 and lane.lanes(p.type) or 1
                 local at = ints[op.x + 1]
-                if kind == lane.LENGTH then
+                if p.type == lane.STRUCT and kind == lane.LENGTH then
+                    ints[to] = elements(k, data, position)
+                elseif p.type == lane.STRUCT then
+                    local f = assert(lane.field(p, k.names[i]))
+                    local span = assert(assert(assert(data.fields)[position])[f.name])
+                    width = lanesOf(f.type)
+                    assert(at >= 0 and at < elements(k, data, position), "a span index is out of bounds")
+                    if kind == lane.LOAD and lane.float(f.type) then
+                        local result: {number} = {}
+                        for j = 1, width do
+                            result[j] = math.f32.narrow(span[at * width + j])
+                        end
+                        floats[to] = result
+                    elseif kind == lane.LOAD then
+                        local n = assert(math.tointeger(span[at + 1]))
+                        ints[to] = f.type == lane.BOOL and (n ~= 0 and 1 or 0) or n
+                    elseif lane.float(f.type) then
+                        for j, n in ipairs(assert(floats[op.y + 1])) do
+                            span[at * width + j] = n
+                        end
+                    else
+                        span[at + 1] = ints[op.y + 1]
+                    end
+                elseif kind == lane.LENGTH then
                     if lane.float(p.type) then
                         ints[to] = #assert(data.floats[position]) // width
                     else
@@ -391,7 +454,10 @@ local function body(k: lane.Lane, values: Values, data: Data): integer
                 else
                     local span = assert(data.integers[position])
                     assert(at >= 0 and at < #span, "a span index is out of bounds")
-                    if kind == lane.LOAD then
+                    if kind == lane.LOAD and p.type == lane.BOOL then
+                        -- Any byte but zero is true.
+                        ints[to] = span[at + 1] ~= 0 and 1 or 0
+                    elseif kind == lane.LOAD then
                         ints[to] = span[at + 1]
                     else
                         assert(kind == lane.STORE)
@@ -462,13 +528,14 @@ export function run(k: lane.Lane, data: Data): nil
     local problem = lane.verify(k)
     assert(problem == nil, problem)
     assert(k.stage == lane.COMPUTE, "a shader function runs through shade")
-    local position = assert(lane.output(k))
-    local p = k.parameters[position]
-    local count: integer = 0
-    if lane.float(p.type) then
-        count = #assert(data.floats[position]) // (lane.lanes(p.type) > 0 and lane.lanes(p.type) or 1)
-    else
-        count = #assert(data.integers[position])
+    local count = elements(k, data, assert(lane.output(k)))
+    -- What a lane's read proofs assume of the spans it is given.
+    for position, p in ipairs(k.parameters) do
+        if p.span then
+            local length = elements(k, data, position)
+            assert(length == elements(k, data, lane.class(k, position)), "spans of one length class differ in length")
+            assert(length >= (k.least[position] or 0), "a span is shorter than the lane says it can be")
+        end
     end
     for index = 0, count - 1 do
         body(k, {integers = {index}, floats = {}}, data)

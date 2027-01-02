@@ -3,6 +3,8 @@ import compiler.edit.armfields
 import compiler.edit.branchbytes
 import compiler.edit.arrayabi
 import compiler.edit.packedfields
+import compiler.edit.memorybytes
+import compiler.edit.memoryfields
 import compiler.edit.native
 import compiler.edit.resumecode
 import compiler.edit.x64fields
@@ -22,15 +24,10 @@ local function scratch(arm: boolean): integer
 end
 
 local function address(arm: boolean, slot: integer, reg: integer): string
-    local offset = slot * 8
     if arm then
-        return word(0x910003e0 | armfields.scaled(offset, reg))
+        return memorybytes.arm(slot, 31, reg, memoryfields.ADDRESS)
     end
-    if offset < 128 then
-        return byte(0x48, 0x8d, 0x40 | modrm(reg, 4), 0x24, offset)
-    end
-
-    return byte(0x48, 0x8d, 0x80 | modrm(reg, 4), 0x24) .. word(offset)
+    return memorybytes.x64(slot, 4, reg, memoryfields.EXPLICIT | memoryfields.ADDRESS)
 end
 
 -- Borrowed storage has a descriptor pointer in its frame slot. An
@@ -63,27 +60,21 @@ end
 
 local function frameWord(arm: boolean, index: integer, reg: integer, read: boolean): string
     assert(index >= 0 and index < 16)
-    return arm and word((read and 0xf9400040 or 0xf9000040) | armfields.scaled(index, reg))
-        or byte(x64fields.rex(reg, 2), read and 0x8b or 0x89, 0x40 | modrm(reg, 2), index * 8)
+    local op = read and memoryfields.LOAD or memoryfields.STORE
+    if arm then
+        return memorybytes.arm(index, 2, reg, op)
+    end
+
+    return memorybytes.x64(index, 2, reg, memoryfields.EXPLICIT | op)
 end
 
 export function recordWord(arm: boolean, read: boolean, base: integer, value: integer, field: integer): string
+    local op = read and memoryfields.LOAD or memoryfields.STORE
     if arm then
-        return word((read and 0xf9400000 or 0xf9000000) | (base << 5) | armfields.scaled(field, value))
+        return memorybytes.arm(field, base, value, op)
     end
 
-    -- r12 requires a SIB and r13 needs a displacement even at offset zero.
-    local offset = field * 8
-    local mode = offset == 0 and base & 7 ~= 5 and 0 or offset < 128 and 0x40 or 0x80
-    local code = byte(x64fields.rex(value, base), read and 0x8b or 0x89, mode | modrm(value, base))
-    if base & 7 == 4 then
-        code ..= byte(0x24)
-    end
-    if mode ~= 0 then
-        code ..= mode == 0x40 and byte(offset) or word(offset)
-    end
-
-    return code
+    return memorybytes.x64(field, base, value, op)
 end
 
 -- Only after allocation can pointers into the payload be installed.
@@ -91,13 +82,13 @@ end
 local function installFields(arm: boolean, width: integer, arrays: integer): string
     local base = scratch(arm)
     local code = ""
-    local offset = width * 8
+    local offset = width
     for field = 0, width - 1 do
         if arrays & (1 << field) ~= 0 then
-            -- ADD x0,x9,#offset or LEA rax,[rcx+offset].
-            code ..= arm and word(0x91000120 | armfields.scaled(offset, 0)) or byte(0x48, 0x8d, 0x81) .. word(offset)
+            code ..= arm and memorybytes.arm(offset, base, 0, memoryfields.ADDRESS)
+                or memorybytes.x64(offset, base, 0, memoryfields.WIDE | memoryfields.ADDRESS)
             code ..= recordWord(arm, false, base, 0, field)
-            offset += arrayabi.WORDS * 8
+            offset += arrayabi.WORDS
         end
     end
 
@@ -186,8 +177,7 @@ end
 
 -- A borrowed descriptor lives in x9/rcx while we read its current fields.
 local function descriptorLength(arm: boolean, reg: integer): string
-    local temp = scratch(arm)
-    return arm and word(0xf9400120 | reg) or byte(x64fields.rex(reg, temp), 0x8b, modrm(reg, temp))
+    return recordWord(arm, true, scratch(arm), reg, 0)
 end
 
 local function descriptorField(arm: boolean, reg: integer, field: integer): string

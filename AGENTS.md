@@ -296,6 +296,10 @@ on `PATH` or uses the executable named by `CBMC`. See
   run. `tests/tools/repository/cichangeclassifiertest.nupp` and
   `.github/ci-coverage.json` hold the classifier, the nightly workflow and the
   test groups to one account of what is covered.
+- `docs/grammar.abnf` is the grammar. A change to the syntax changes it and
+  `scripts/grammar/cases.txt` together, and `scripts/seed-run scripts/script.nupp
+  scripts/grammar/check.nupp` holds the grammar to the cases, as `required-ci`
+  does when either changes.
 - Land finished work through a pull request into `main`. A ruleset holds
   `main` to a merge queue, so a direct push to it is refused. Push your
   branch by name, open its PR, and queue it at once with

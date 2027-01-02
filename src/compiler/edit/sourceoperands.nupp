@@ -4,6 +4,7 @@ import compiler.edit.digitspan
 import compiler.edit.arithmetic
 import compiler.edit.bitwise
 import compiler.edit.control
+import compiler.edit.floatbits
 import compiler.edit.flow
 import compiler.edit.graphbuilder
 import compiler.edit.infix
@@ -16,10 +17,12 @@ import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.tokens
 import compiler.edit.removed
+import compiler.edit.widths
 
 local type Scope = lexicalscope.Scope
 
 export type Context = {
+    choose: (function(Scope, tokens.Range, integer): integer)?,
     body: rows.Body,
     text: string,
     byteSpan: boolean?,
@@ -30,6 +33,9 @@ export type Context = {
     byteArrays: {[integer]: boolean},
     immutable: {[integer]: boolean},
     literals: {[integer]: integer},
+    -- The value of each literal by its value ID. A literal has no type of
+    -- its own and takes the one its context gives.
+    untyped: {[integer]: integer},
     constants: {integer},
     counts: {[integer]: boolean},
     offsets: {integer}
@@ -126,7 +132,36 @@ export function readBoolean(ctx: Context, t: tokens.Token): integer?
     return nil
 end
 
-export function readScalar(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer
+export function kindOf(ctx: Context, v: integer): integer
+    local scalars = ctx.body.scalars
+    return scalars and scalars[v] or widths.I64
+end
+
+local function mark(ctx: Context, v: integer, kind: integer): integer
+    if kind ~= widths.I64 then
+        local scalars = ctx.body.scalars or {}
+        ctx.body.scalars = scalars
+        scalars[v] = kind
+    end
+
+    return v
+end
+
+-- A block parameter has the type of the values that reach it.
+export function inherit(ctx: Context, v: integer, from: integer): nil
+    mark(ctx, v, kindOf(ctx, from))
+end
+
+local function plain(ctx: Context, v: integer, at: integer): integer
+    local kind = kindOf(ctx, v)
+    if kind ~= widths.I64 then
+        tokens.reject(ctx.text, at, "expected i64, got " .. widths.name(kind) .. "; convert it with i64(...)")
+    end
+
+    return v
+end
+
+local function typedScalar(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer
     if s.presences[t.text] ~= nil then
         tokens.reject(ctx.text, t.at, "decoder result may only be tested for nil")
     end
@@ -158,6 +193,14 @@ export function readScalar(ctx: Context, origin: integer, s: Scope, t: tokens.To
     if id ~= nil then
         return id
     end
+    local lead = assert(t.text:byte(1))
+    if (lead == 45 or lead >= 48 and lead <= 57) and t.text:find(".", 1, true) then
+        -- A literal with a fraction is an f32. Its bits are copied so the
+        -- value is not the integer literal that has the same bits.
+        local bits = floatbits.encode(assert(tonumber(t.text)))
+        local word = typedScalar(ctx, origin, s, {text = tostring(bits), at = t.at})
+        return mark(ctx, emit(ctx, bitwise.BOR, word, word, "|", t.at), widths.F32)
+    end
     if digitspan.decimal(t.text, 0) < 0 then
         tokens.reject(ctx.text, t.at, removed.unknown("integer", t.text))
     end
@@ -169,15 +212,196 @@ export function readScalar(ctx: Context, origin: integer, s: Scope, t: tokens.To
     if #ctx.body.blocks == 1 then
         local first = emit(ctx, ir.CONSTANT, 0, 0, "", t.at)
         ctx.body.numbers[#ctx.body.operations], ctx.literals[n] = n, first
+        ctx.untyped[first] = n
         control.countFact(ctx.counts, first, ir.CONSTANT, n, 0)
         return first
     end
     local v = graphbuilder.value(ctx.body, ctx.text, origin, ir.I64)
-    ctx.literals[n] = v
+    ctx.literals[n], ctx.untyped[v] = v, n
     control.countFact(ctx.counts, v, ir.CONSTANT, n, 0)
     ctx.constants[#ctx.constants + 1], ctx.offsets[#ctx.offsets + 1] = n, t.at
 
     return v
+end
+
+export function readScalar(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer
+    return plain(ctx, typedScalar(ctx, origin, s, t), t.at)
+end
+
+local function constant(ctx: Context, origin: integer, s: Scope, n: integer, at: integer): integer
+    return typedScalar(ctx, origin, s, {text = tostring(n), at = at})
+end
+
+local function apply(ctx: Context, kind: integer, x: integer, y: integer, op: string, at: integer): integer
+    local v = emit(ctx, kind, x, y, op, at)
+    control.countFact(ctx.counts, v, kind, x, y)
+
+    return v
+end
+
+-- The word holds the exact result of a 32-bit operation, or the word's
+-- own overflow has already trapped at this position.
+local function ranged(ctx: Context, origin: integer, s: Scope, v: integer, kind: integer, at: integer): integer
+    local low = constant(ctx, origin, s, widths.low(kind), at)
+    local limit = constant(ctx, origin, s, widths.limit(kind), at)
+    emit(ctx, flow.ASSERT, v, low, "ge", at, -1)
+    emit(ctx, flow.ASSERT, v, limit, "lt", at, -1)
+
+    return mark(ctx, v, kind)
+end
+
+local function low32(ctx: Context, origin: integer, s: Scope, v: integer, at: integer): integer
+    return apply(ctx, bitwise.BAND, v, constant(ctx, origin, s, 4294967295, at), "&", at)
+end
+
+-- Copy bit 31 of a value below 2^32 into the upper half of its word.
+local function signExtend(ctx: Context, origin: integer, s: Scope, v: integer, at: integer): integer
+    local bit = constant(ctx, origin, s, 2147483648, at)
+    local flipped = apply(ctx, bitwise.BXOR, v, bit, "~", at)
+
+    return mark(ctx, apply(ctx, arithmetic.SUB, flipped, bit, "-", at), widths.I32)
+end
+
+local function floatConstant(ctx: Context, origin: integer, s: Scope, x: number, at: integer): integer
+    local word = constant(ctx, origin, s, floatbits.encode(x), at)
+
+    return mark(ctx, apply(ctx, bitwise.BOR, word, word, "|", at), widths.F32)
+end
+
+-- One side of an f32 operation. An integer literal becomes the f32
+-- nearest it, and nothing else converts without being asked.
+local function floatOperand(ctx: Context, origin: integer, s: Scope, v: integer, at: integer): integer
+    local n = ctx.untyped[v]
+    if n ~= nil then
+        return floatConstant(ctx, origin, s, n + 0.0, at)
+    end
+    local kind = kindOf(ctx, v)
+    if kind ~= widths.F32 then
+        tokens.reject(ctx.text, at, "cannot mix f32 and " .. widths.name(kind) .. "; convert it with f32(...)")
+    end
+
+    return v
+end
+
+local function floatBinary(
+    ctx: Context,
+    origin: integer,
+    s: Scope,
+    x: integer,
+    y: integer,
+    op: string,
+    at: integer
+): integer
+    local a, b = floatOperand(ctx, origin, s, x, at), floatOperand(ctx, origin, s, y, at)
+    local kind: integer, name: string
+    if op == "+" then
+        kind, name = bitwise.FADD, "f+"
+    elseif op == "-" then
+        kind, name = bitwise.FSUB, "f-"
+    elseif op == "*" then
+        kind, name = bitwise.FMUL, "f*"
+    elseif op == "/" then
+        kind, name = bitwise.FDIV, "/"
+    else
+        tokens.reject(ctx.text, at, "f32 has only + - * and /")
+    end
+
+    return mark(ctx, apply(ctx, kind, a, b, name, at), widths.F32)
+end
+
+-- The one type of two operands. A literal takes the other's type.
+local function common(ctx: Context, x: integer, y: integer, at: integer): integer
+    local m, n = ctx.untyped[x], ctx.untyped[y]
+    if m ~= nil and n ~= nil then
+        return widths.I64
+    end
+    local a, b = kindOf(ctx, x), kindOf(ctx, y)
+    if m ~= nil or n ~= nil then
+        local kind = m ~= nil and b or a
+        local value = m ~= nil and m or assert(n)
+        if not widths.fits(kind, value) then
+            tokens.reject(ctx.text, at, "constant " .. tostring(value) .. " does not fit " .. widths.name(kind))
+        end
+        return kind
+    end
+    if a ~= b then
+        local left, right = widths.name(a), widths.name(b)
+        tokens.reject(
+            ctx.text,
+            at,
+            "cannot mix "
+            .. left
+            .. " and "
+            .. right
+            .. "; convert one with "
+            .. left
+            .. "(...) or "
+            .. right
+            .. "(...)"
+        )
+    end
+
+    return a
+end
+
+-- Give a value the type a binding, assignment or result expects.
+local function coerce(ctx: Context, origin: integer, s: Scope, v: integer, kind: integer, at: integer): integer
+    local n = ctx.untyped[v]
+    if n ~= nil then
+        if kind == widths.F32 then
+            return floatConstant(ctx, origin, s, n + 0.0, at)
+        end
+        if not widths.fits(kind, n) then
+            tokens.reject(ctx.text, at, "constant " .. tostring(n) .. " does not fit " .. widths.name(kind))
+        end
+        if kind == widths.I64 then
+            return v
+        end
+        return mark(ctx, apply(ctx, bitwise.BOR, v, v, "|", at), kind)
+    end
+    local from = kindOf(ctx, v)
+    if from ~= kind then
+        local wanted = widths.name(kind)
+        tokens.reject(
+            ctx.text,
+            at,
+            "expected " .. wanted .. ", got " .. widths.name(from) .. "; convert it with " .. wanted .. "(...)"
+        )
+    end
+
+    return v
+end
+
+-- The checked conversion. A value that does not fit traps here.
+local function convert(ctx: Context, origin: integer, s: Scope, kind: integer, x: integer, at: integer): integer
+    if ctx.untyped[x] ~= nil or kindOf(ctx, x) == kind then
+        return coerce(ctx, origin, s, x, kind, at)
+    end
+    if kind == widths.F32 then
+        return mark(ctx, apply(ctx, bitwise.ITOF, x, x, "f32", at), kind)
+    elseif kindOf(ctx, x) == widths.F32 then
+        tokens.reject(ctx.text, at, "a conversion from f32 to an integer is not supported yet")
+    end
+    local copy = apply(ctx, bitwise.BOR, x, x, "|", at)
+    if kind == widths.I64 then
+        return copy
+    end
+
+    return ranged(ctx, origin, s, copy, kind, at)
+end
+
+local function negate(ctx: Context, origin: integer, s: Scope, x: integer, at: integer): integer
+    local kind = ctx.untyped[x] == nil and kindOf(ctx, x) or widths.I64
+    if kind == widths.U32 then
+        tokens.reject(ctx.text, at, "unary - needs a signed integer, and u32 has no sign")
+    elseif kind == widths.F32 then
+        -- The sign is the top bit of the 32.
+        local sign = constant(ctx, origin, s, 2147483648, at)
+        return mark(ctx, apply(ctx, bitwise.BXOR, x, sign, "~", at), kind)
+    end
+    local v = apply(ctx, arithmetic.SUB, constant(ctx, origin, s, 0, at), x, "-", at)
+
+    return kind == widths.I32 and ranged(ctx, origin, s, v, kind, at) or v
 end
 
 export function subscript(ctx: Context, origin: integer, s: Scope, t: tokens.Token): (integer, integer)
@@ -186,12 +410,20 @@ export function subscript(ctx: Context, origin: integer, s: Scope, t: tokens.Tok
     if ctx.textOwners[owner] then
         tokens.reject(ctx.text, t.at, "expected a byte span for indexing a string")
     end
-    local index = readScalar(ctx, origin, s, {text = sub.left.text, at = sub.left.at})
+    local index = typedScalar(ctx, origin, s, {text = sub.left.text, at = sub.left.at})
+    if kindOf(ctx, index) == widths.F32 then
+        tokens.reject(ctx.text, sub.left.at, "an index is an integer, and this is an f32")
+    end
     local right = sub.right
     if right then
         local op = assert(sub.op)
-        local offset = readScalar(ctx, origin, s, {text = right.text, at = right.at})
-        index = emit(ctx, assert(arithmetic.classify(op)), index, offset, op, assert(sub.operatorAt))
+        local offset = typedScalar(ctx, origin, s, {text = right.text, at = right.at})
+        local at = assert(sub.operatorAt)
+        local kind = common(ctx, index, offset, at)
+        index = emit(ctx, assert(arithmetic.classify(op)), index, offset, op, at)
+        if kind ~= widths.I64 then
+            index = ranged(ctx, origin, s, index, kind, at)
+        end
     end
 
     return owner, index
@@ -220,12 +452,13 @@ local function operand(ctx: Context, origin: integer, s: Scope, t: tokens.Token)
         return arrayOp(ctx, flow.LOAD, owner, index, -1, bracket)
     end
 
-    return readScalar(ctx, origin, s, t)
+    return typedScalar(ctx, origin, s, t)
 end
 
 -- A count that is not known to be in 0..63 is checked where it runs:
--- a negative count fails, and a count of 64 or more gives 0. The
--- mask is all ones exactly when the count is below 64.
+-- a negative count fails, and a count of 64 or more gives 0, or the
+-- sign fill for `~>>`. The mask is all ones exactly when the count is
+-- below 64.
 local function shift(
     ctx: Context,
     origin: integer,
@@ -255,8 +488,53 @@ local function shift(
     local count = emit(ctx, bitwise.BAND, y, number("63"), "&", at)
     control.countFact(ctx.counts, count, bitwise.BAND, y, number("63"))
     local moved = emit(ctx, kind, x, count, op, at)
+    local kept = emit(ctx, bitwise.BAND, moved, mask, "&", at)
+    if kind ~= bitwise.SAR then
+        return kept
+    end
+    -- At 64 or more every bit is the sign.
+    local fill = emit(ctx, bitwise.SAR, x, number("63"), op, at)
+    local outside = emit(ctx, bitwise.BXOR, mask, number("-1"), "~", at)
+    local signs = emit(ctx, bitwise.BAND, fill, outside, "&", at)
 
-    return emit(ctx, bitwise.BAND, moved, mask, "&", at)
+    return emit(ctx, bitwise.BOR, kept, signs, "|", at)
+end
+
+-- Floor division and its remainder. The machine forms cannot fail, so
+-- the divisor is checked here, and so is the one quotient outside i64.
+-- A literal divisor that passes needs no check.
+local function quotient(
+    ctx: Context,
+    origin: integer,
+    s: Scope,
+    kind: integer,
+    x: integer,
+    y: integer,
+    op: string,
+    at: integer,
+    width: integer
+): integer
+    local divisor = ctx.untyped[y]
+    if divisor == nil or divisor == 0 then
+        emit(ctx, flow.ASSERT, y, constant(ctx, origin, s, 0, at), "ne", at, -1)
+    end
+    if kind == bitwise.DIV and width == widths.I64 and (divisor == nil or divisor == -1) then
+        -- Both differences are zero only for the least integer over -1.
+        local least = apply(ctx, bitwise.BXOR, x, constant(ctx, origin, s, math.mininteger, at), "~", at)
+        local ones = apply(ctx, bitwise.BXOR, y, constant(ctx, origin, s, -1, at), "~", at)
+        local either = apply(ctx, bitwise.BOR, least, ones, "|", at)
+        emit(ctx, flow.ASSERT, either, constant(ctx, origin, s, 0, at), "ne", at, -1)
+    end
+    local v = apply(ctx, kind, x, y, op, at)
+    if width == widths.I64 then
+        return v
+    elseif kind == bitwise.MOD or width == widths.U32 then
+        -- A remainder is nearer zero than its divisor, and an unsigned
+        -- quotient is no larger than its dividend.
+        return mark(ctx, v, width)
+    end
+
+    return ranged(ctx, origin, s, v, width, at)
 end
 
 local function binary(
@@ -270,45 +548,114 @@ local function binary(
     at: integer,
     right: tokens.Token
 ): integer
-    if (kind == bitwise.SHL or kind == bitwise.SHR) and not ctx.counts[y] then
-        return shift(ctx, origin, s, kind, x, y, op, at, right)
+    if kindOf(ctx, x) == widths.F32 or kindOf(ctx, y) == widths.F32 then
+        return floatBinary(ctx, origin, s, x, y, op, at)
+    elseif kind == bitwise.FDIV then
+        tokens.reject(ctx.text, at, "/ divides f32: integers divide with // and %")
     end
-    local v = emit(ctx, kind, x, y, op, at)
-    control.countFact(ctx.counts, v, kind, x, y)
+    local shifting = bitwise.shifts(kind)
 
-    return v
+    -- A count not known to be in 0..63 is checked where it runs.
+    local function moved(word: integer): integer
+        if ctx.counts[y] then
+            return apply(ctx, kind, word, y, op, at)
+        end
+        return shift(ctx, origin, s, kind, word, y, op, at, right)
+    end
+
+    local width: integer
+    if shifting then
+        -- The count has a type of its own. The result has the left one's.
+        width = ctx.untyped[x] == nil and kindOf(ctx, x) or widths.I64
+    else
+        width = common(ctx, x, y, at)
+    end
+    if bitwise.divides(kind) then
+        return quotient(ctx, origin, s, kind, x, y, op, at, width)
+    end
+    if width == widths.I64 then
+        return shifting and moved(x) or apply(ctx, kind, x, y, op, at)
+    end
+    if kind == bitwise.SHL then
+        -- A count of 32 or more leaves no bit in the low half: the result is 0.
+        local low = low32(ctx, origin, s, moved(x), at)
+        return width == widths.U32 and mark(ctx, low, width) or signExtend(ctx, origin, s, low, at)
+    elseif kind == bitwise.SHR then
+        -- Logical at both signs, so an i32 shifts as its 32 bits.
+        if width == widths.U32 then
+            return mark(ctx, moved(x), width)
+        end
+        return signExtend(ctx, origin, s, moved(low32(ctx, origin, s, x, at)), at)
+    elseif kind == bitwise.SAR then
+        -- The word already carries the sign, or zeros for a u32.
+        return mark(ctx, moved(x), width)
+    elseif bitwise.contains(kind) then
+        return mark(ctx, apply(ctx, kind, x, y, op, at), width)
+    end
+
+    return ranged(ctx, origin, s, apply(ctx, kind, x, y, op, at), width, at)
 end
 
-export function read(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer
+-- Descend by subtree boundaries so an if can place its children in
+-- separate blocks. Evaluate ordinary operands strictly left to right.
+export function subtree(ctx: Context, origin: integer, s: Scope, terms: tokens.Range, id: integer): integer
+    local nodes = terms.syntax.nodes
+    local children = nodes.children[id]
+    if children == 3 then
+        return assert(ctx.choose)(s, terms, id)
+    end
+    local term = tokens.term(terms, id)
+    if children == 0 then
+        return operand(ctx, origin, s, term)
+    elseif children == 1 then
+        local x = subtree(ctx, origin, s, terms, id - 1)
+        if term.text == infix.NEGATE then
+            return negate(ctx, origin, s, x, term.at)
+        end
+        return convert(ctx, origin, s, widths.named(term.text) or widths.I64, x, term.at)
+    end
+    local kind = assert(arithmetic.classify(term.text) or bitwise.classify(term.text))
+    local x = subtree(ctx, origin, s, terms, nodes.first[id - 1] - 1)
+    local y = subtree(ctx, origin, s, terms, id - 1)
+
+    return binary(ctx, origin, s, kind, x, y, term.text, term.at, tokens.term(terms, id - 1))
+end
+
+local function readTyped(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer
     local terms = t.infix
     if not terms then
         return operand(ctx, origin, s, t)
     end
-    -- Emit in source evaluation order. Every checked operation keeps
-    -- its own site, even when an enclosing operation discards its value.
-    local stack: {integer} = {}
-    local depth: integer = 0
-    local previous = t
-    for id = terms.first, terms.last do
-        local term = tokens.term(terms, id)
-        if terms.syntax.nodes.children[id] == 2 then
-            local kind = assert(arithmetic.classify(term.text) or bitwise.classify(term.text))
-            assert(depth >= 2)
-            depth -= 1
-            stack[depth] = binary(ctx, origin, s, kind, stack[depth], stack[depth + 1], term.text, term.at, previous)
-        else
-            depth += 1
-            stack[depth] = operand(ctx, origin, s, term)
-        end
-        previous = term
-    end
-    assert(depth == 1)
 
-    return stack[1]
+    return subtree(ctx, origin, s, terms, terms.last)
 end
 
-export function evaluate(ctx: Context, origin: integer, s: Scope, e: infix.Expression): integer
-    local x = read(ctx, origin, s, e.left)
+-- Both arms have already jumped. An integer literal taking the other
+-- arm's f32 type needs its bit pattern in the shared entry constant pool.
+export function join(ctx: Context, s: Scope, at: integer, x: integer, y: integer): (integer, integer, integer)
+    local kind = common(ctx, x, y, at)
+    local result = graphbuilder.value(ctx.body, ctx.text, at, ir.I64)
+    if kind == widths.F32 then
+        local a, b = ctx.untyped[x], ctx.untyped[y]
+        if a ~= nil then
+            x = constant(ctx, at, s, floatbits.encode(a + 0.0), at)
+        end
+        if b ~= nil then
+            y = constant(ctx, at, s, floatbits.encode(b + 0.0), at)
+        end
+    end
+
+    return mark(ctx, result, kind), x, y
+end
+
+-- Every reader but the typed ones below gives an i64, which is what an
+-- index, an element, a field and a call argument are.
+export function read(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer
+    return plain(ctx, readTyped(ctx, origin, s, t), t.at)
+end
+
+local function evaluateTyped(ctx: Context, origin: integer, s: Scope, e: infix.Expression): integer
+    local x = readTyped(ctx, origin, s, e.left)
     if e.op == "" then
         return x
     end
@@ -316,8 +663,72 @@ export function evaluate(ctx: Context, origin: integer, s: Scope, e: infix.Expre
     if not kind then
         tokens.reject(ctx.text, assert(e.operatorAt), "expected a checked scalar operation")
     end
+    local y = readTyped(ctx, origin, s, e.right)
 
-    return binary(ctx, origin, s, kind, x, read(ctx, origin, s, e.right), e.op, assert(e.operatorAt), e.right)
+    return binary(ctx, origin, s, kind, x, y, e.op, assert(e.operatorAt), e.right)
+end
+
+export function evaluate(ctx: Context, origin: integer, s: Scope, e: infix.Expression): integer
+    return plain(ctx, evaluateTyped(ctx, origin, s, e), e.left.at)
+end
+
+-- A local's initializer. An annotation fixes its type, and without one
+-- it has the type of its value.
+export function bind(
+    ctx: Context,
+    origin: integer,
+    s: Scope,
+    e: infix.Expression,
+    width: integer?,
+    annotated: boolean
+): integer
+    local v = evaluateTyped(ctx, origin, s, e)
+    if width or annotated then
+        return coerce(ctx, origin, s, v, width or widths.I64, e.left.at)
+    end
+
+    return v
+end
+
+-- An assignment keeps the local's type. A local bound to a literal is i64.
+export function assign(ctx: Context, origin: integer, s: Scope, e: infix.Expression, old: integer): integer
+    local kind = ctx.untyped[old] == nil and kindOf(ctx, old) or widths.I64
+
+    return coerce(ctx, origin, s, evaluateTyped(ctx, origin, s, e), kind, e.left.at)
+end
+
+export function returned(ctx: Context, origin: integer, s: Scope, e: infix.Expression, kind: integer?): integer
+    return coerce(ctx, origin, s, evaluateTyped(ctx, origin, s, e), kind or widths.I64, e.left.at)
+end
+
+-- Both sides of a comparison, which must have one type.
+export function compare(
+    ctx: Context,
+    origin: integer,
+    s: Scope,
+    left: tokens.Token,
+    right: tokens.Token,
+    at: integer,
+    op: string
+): (integer, integer, string)
+    local x = readTyped(ctx, origin, s, left)
+    local y = readTyped(ctx, origin, s, right)
+    if kindOf(ctx, x) == widths.F32 or kindOf(ctx, y) == widths.F32 then
+        -- An f32 comparison is an operation that gives 1 or 0, so a pair
+        -- that has no order fails every test but `~=`.
+        local a, b = floatOperand(ctx, origin, s, x, at), floatOperand(ctx, origin, s, y, at)
+        if op == ">" or op == ">=" then
+            a, b = b, a
+        end
+        local strict = op == "<" or op == ">"
+        local equal = op == "==" or op == "~="
+        local kind = equal and bitwise.FEQ or strict and bitwise.FLT or bitwise.FLE
+        local test = apply(ctx, kind, a, b, equal and "f==" or strict and "f<" or "f<=", at)
+        return test, constant(ctx, origin, s, 0, at), op == "~=" and "==" or "~="
+    end
+    common(ctx, x, y, at)
+
+    return x, y, op
 end
 
 export function element(ctx: Context, origin: integer, s: Scope, owner: integer, e: infix.Expression): integer
@@ -398,7 +809,8 @@ export function condition(
         end
         v = emit(ctx, ir.COMPARE, flag, expected, "eq", position)
     else
-        local name, x, y, invert = ir.comparison(test.op, read(ctx, at, s, test.left), read(ctx, at, s, test.right))
+        local left, right, op = compare(ctx, at, s, test.left, test.right, position, test.op)
+        local name, x, y, invert = ir.comparison(op, left, right)
         v, flip = emit(ctx, ir.COMPARE, x, y, name, position), invert
     end
 

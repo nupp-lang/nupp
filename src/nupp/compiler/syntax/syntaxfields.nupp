@@ -1038,8 +1038,8 @@ function FieldDecl.name(view: View, record: any): any
     return token(view, record, 37, 1, "name", "FieldDecl.name")
 end
 
---- The `@private` annotation name when only the declaration's canonical module may
---- reach the field.
+--- The field's name when it starts with `_`, which keeps the field to the file
+--- declaring it.
 function FieldDecl.privacy(view: View, record: any): any
     return token(view, record, 37, 2, "privacy", "FieldDecl.privacy")
 end

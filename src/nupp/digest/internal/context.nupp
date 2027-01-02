@@ -27,22 +27,22 @@ function StateOwner.close(takes self): nil
 end
 
 local record Context is Digest
-    @private state: affine(digestprovider.State)
-    @private name: string
-    @private size: integer
+    _state: affine(digestprovider.State)
+    _name: string
+    _size: integer
 
 end
 
 function Context.close(takes self): nil
-    self.state:close()
+    self._state:close()
 end
 
 function Context.algorithm(self): string
-    return self.name
+    return self._name
 end
 
 function Context.digestsize(self): integer
-    return self.size
+    return self._size
 end
 
 function Context.write(exclusive self, bytes: string): (boolean, string?)
@@ -50,20 +50,20 @@ function Context.write(exclusive self, bytes: string): (boolean, string?)
         error("nupp: Digest:write bytes must be a string", 2)
     end
     local update = (
-        self.state as any
+        self._state as any
     ).updatestring as(function(exclusive state: digestprovider.State, bytes: string): nil)?
     if update ~= nil then
-        update(self.state, bytes)
+        update(self._state, bytes)
     else
         local view = span.fromstring(bytes)
-        self.state:update(view)
+        self._state:update(view)
     end
 
     return true, nil
 end
 
 function Context.writespan(exclusive self, borrows bytes: span.Span<uint8>): (integer?, string?)
-    self.state:update(bytes)
+    self._state:update(bytes)
 
     return #bytes, nil
 end
@@ -75,9 +75,9 @@ end
 function Context.digest(takes self, exclusive destination: span.ByteWriteSpan): integer
     -- Take custody before any operation that can raise, including allocation
     -- and destination validation. The context closes on every exit.
-    local size = self.size
+    local size = self._size
     do
-        local owner = StateOwner(state = self.state)
+        local owner = StateOwner(state = self._state)
         if #destination < size then
             error("digest destination needs " .. size .. " bytes", 2)
         end
@@ -88,9 +88,9 @@ function Context.digest(takes self, exclusive destination: span.ByteWriteSpan): 
 end
 
 function Context.digest(takes self): string
-    local size = self.size
+    local size = self._size
     do
-        local owner = StateOwner(state = self.state)
+        local owner = StateOwner(state = self._state)
         local bytes = storage.allocateBytes(size)
         local output = span.writecarray(bytes, size)
         owner.state:finish(output)
@@ -100,9 +100,9 @@ function Context.digest(takes self): string
 end
 
 function Context.hexdigest(takes self): string
-    local size = self.size
+    local size = self._size
     do
-        local owner = StateOwner(state = self.state)
+        local owner = StateOwner(state = self._state)
         local bytes = storage.allocateBytes(size)
         local output = span.writecarray(bytes, size)
         owner.state:finish(output)
@@ -112,5 +112,5 @@ function Context.hexdigest(takes self): string
 end
 
 export function wrap(takes state: digestprovider.State, name: string, size: integer): Digest
-    return Context(state = state, name = name, size = size)
+    return Context(_state = state, _name = name, _size = size)
 end

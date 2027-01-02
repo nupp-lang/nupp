@@ -15,13 +15,13 @@ export function empty(): Scope
     return {order = {}, values = {}, arrays = {}, presences = {}, structs = {}}
 end
 
-export function fork(scope: Scope): Scope
+export function fork(scope: Scope, valuesOnly: boolean?): Scope
     return {
-        order = table.clone(scope.order),
+        order = valuesOnly and scope.order or table.clone(scope.order),
         values = table.clone(scope.values),
-        arrays = table.clone(scope.arrays),
-        presences = table.clone(scope.presences),
-        structs = table.clone(scope.structs)
+        arrays = valuesOnly and scope.arrays or table.clone(scope.arrays),
+        presences = valuesOnly and scope.presences or table.clone(scope.presences),
+        structs = valuesOnly and scope.structs or table.clone(scope.structs)
     }
 end
 

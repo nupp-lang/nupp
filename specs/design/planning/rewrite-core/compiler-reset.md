@@ -468,6 +468,8 @@ Use the typed graph for source loops and variable indexing. Follow
 | Multiply a bounded integer by a fixed factor | Drop the overflow exit only when both endpoint products fit. Reverse the range for a negative factor |
 | Assert a comparison already established by the incoming facts | Omit the comparison and failure edge. Keep any failures in the operands |
 | Assert the same index bound after clearing the array | Check it against the new length |
+| Read `xs[0]` under `#xs > 0` after a call to a function whose body keeps every length | No bounds check. The summary is read from the callee's body and is part of the caller's key |
+| Make the same read after a call that may clear an alias of `xs` | Keep the check |
 | Read `xs[i]` after `assert(i >= 0 and i < #xs)` | Use both successful comparisons to discharge the check. Report a failed comparison at the assertion |
 | Test `i >= 0 and i < #xs and xs[i] > 0` | Use the first two branch edges to discharge the check on the third term |
 | Change the second `and` to `or` | Keep the check on the path that reaches the read without both bounds |

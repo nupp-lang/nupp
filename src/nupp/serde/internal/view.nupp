@@ -30,8 +30,8 @@ export record View<T is own.Copyable>
     --- The binding the view reads its value through.
     @readonly binding: internal.value.Binding<T>
 
-    @private @readonly value: T
-    @private @readonly source: internal.value.Context?
+    @readonly _value: T
+    @readonly _source: internal.value.Context?
 end
 
 --- Returns the context the view carries.
@@ -40,13 +40,13 @@ end
 --- given, and a decoded view the context it was read under.
 --- @return the context, or nil when the view has none
 function View.context(self): internal.value.Context?
-    return self.source
+    return self._source
 end
 
 --- Builds the document tree of the value's current state.
 --- @return the document, carrying the view's context
 function View.document(self): internal.document.Document
-    return documentcodec.fromBinding(self.binding, self.value, self.source)
+    return documentcodec.fromBinding(self.binding, self._value, self._source)
 end
 
 --- Returns a view of an independent copy of the value.
@@ -59,8 +59,8 @@ end
 function View.snapshot(self): View<T>
     return View<T>(
         binding = self.binding,
-        value = documentcodec.into(self.binding, self:document()),
-        source = self.source
+        _value = documentcodec.into(self.binding, self:document()),
+        _source = self._source
     )
 end
 
@@ -75,11 +75,11 @@ end
 
 function Contents.write(self, borrows value: View<T>, exclusive writer: internal.value.Writer<M>): nil
     assert(value.binding == self.binding, "typed document belongs to another binding")
-    self.original:write(value.value, writer)
+    self.original:write(value._value, writer)
 end
 
 function Contents.read(self, exclusive reader: internal.value.Reader<M>): View<T>
-    return View<T>(binding = self.binding, value = self.original:read(reader), source = reader:context())
+    return View<T>(binding = self.binding, _value = self.original:read(reader), _source = reader:context())
 end
 
 local record Select<T is own.Copyable> is internal.value.Consumer<T, nil, nil>
@@ -108,7 +108,7 @@ end
 function Adapter.readcontents(self, exclusive reader: internal.value.DocumentReader): View<T>
     local source = reader:context()
     local logical = internal.document.adapter():readcontents(reader)
-    return View<T>(binding = self.binding, value = documentcodec.into(self.binding, logical), source = source)
+    return View<T>(binding = self.binding, _value = documentcodec.into(self.binding, logical), _source = source)
 end
 
 function Adapter.discard(self, takes value: View<T>): nil
@@ -126,7 +126,7 @@ export function view<T is own.Copyable>(
     value: T,
     context: internal.value.Context?
 ): View<T>
-    return View<T>(binding = binding, value = value, source = context)
+    return View<T>(binding = binding, _value = value, _source = context)
 end
 
 --- Returns the document adapter for views of one binding.
