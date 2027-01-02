@@ -2,6 +2,7 @@
 -- allocation holds the fields, a borrowed descriptor and the UTF-8 bytes.
 -- The last possible failure precedes publication of any interior pointer.
 import compiler.edit.transfers
+import compiler.edit.runtimesymbols
 import compiler.edit.arrayabi
 import compiler.edit.arraycode
 import compiler.edit.frame
@@ -47,7 +48,7 @@ export function encode(
             to = to,
             order = order,
             invert = false,
-            callee = call and transfers.REALLOC or "",
+            callee = call and runtimesymbols.REALLOC or "",
             call = call
         }
         put(native.branchSpace(arm, call))

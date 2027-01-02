@@ -5,6 +5,7 @@ import compiler.edit.branchslots
 import compiler.edit.capacity
 import compiler.edit.evaluator
 import compiler.edit.native
+import compiler.edit.runtimesymbols
 import compiler.edit.transfers
 import compiler.edit.transferrows
 import compiler.edit.packedfields
@@ -19,17 +20,18 @@ end
 
 local function providers(): nil
     local targets = {
-        [transfers.PUSH] = arrayabi.PUSH,
-        [transfers.PUSH_BYTE] = arrayabi.PUSH_BYTE,
-        [transfers.REALLOC] = arrayabi.REALLOC,
-        [transfers.FREE] = arrayabi.FREE,
-        [transfers.DIGEST] = arrayabi.DIGEST,
-        [transfers.DIGEST_RANGE] = arrayabi.DIGEST_RANGE,
-        [transfers.FILE_READ] = arrayabi.FILE_READ
+        [runtimesymbols.PUSH] = arrayabi.PUSH,
+        [runtimesymbols.PUSH_BYTE] = arrayabi.PUSH_BYTE,
+        [runtimesymbols.REALLOC] = arrayabi.REALLOC,
+        [runtimesymbols.FREE] = arrayabi.FREE,
+        [runtimesymbols.DIGEST] = arrayabi.DIGEST,
+        [runtimesymbols.DIGEST_RANGE] = arrayabi.DIGEST_RANGE,
+        [runtimesymbols.FILE_READ] = arrayabi.FILE_READ
     }
     for name, destination in pairs(targets) do
         local call = name:startswith("$array.")
-        assert(transfers.runtime[name] == destination)
+        local symbol = assert(runtimesymbols.lookup(name))
+        assert(branchslots.runtime(symbol, call and 1 or 0) == destination)
         for _, arm in ipairs({true, false}) do
             local code = native.branchSpace(arm, true)
             local list = assert(transfers.new(arm, true))

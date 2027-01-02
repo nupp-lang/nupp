@@ -5,6 +5,7 @@ import compiler.edit.source
 import compiler.edit.binary
 import compiler.edit.packedfields
 import compiler.edit.transfers
+import compiler.edit.runtimesymbols
 import compiler.edit.control
 import compiler.edit.macho
 import compiler.edit.modules
@@ -198,7 +199,7 @@ local function relaxed(target: native.Target): nil
     } = {
         {index = 1, to = 7, order = "", invert = false, callee = ""},
         {index = 3, to = 0, order = "", invert = false, callee = "helper"},
-        {index = 4, to = 0, order = "", invert = false, callee = transfers.PUSH, call = true}
+        {index = 4, to = 0, order = "", invert = false, callee = runtimesymbols.PUSH, call = true}
     }
 
     local function parts(): {string}

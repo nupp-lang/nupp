@@ -1,4 +1,4 @@
--- Parse frozen string-keyed map literals. Binding resolves their values.
+-- Parse frozen string-keyed map literals. Binding resolves keys and values.
 import compiler.edit.tokens
 import compiler.edit.names
 import compiler.edit.statementrows
@@ -30,16 +30,10 @@ end
 export function parse(c: tokens.Cursor, typed: boolean): {Pair}
     expect(c, "{")
     local entries: {Pair} = {}
-    local seen: {[string]: boolean} = {}
     if not take(c, "}") then
         repeat
             expect(c, "[")
-            local key = advance(c)
-            local decoded = key.literal
-            if decoded == nil or seen[decoded] then
-                reject(c.source, key.at, "expected a distinct string key")
-            end
-            seen[decoded] = true
+            local key = c.literal ~= nil and advance(c) or operand(c)
             expect(c, "]")
             expect(c, "=")
             local value = c.literal ~= nil and advance(c) or operand(c)

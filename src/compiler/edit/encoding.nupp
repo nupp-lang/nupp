@@ -1,6 +1,8 @@
 -- Emit the checked block plan. A and B are x0/x1 or rax/rsi. The
 -- incoming frame pointer is x2 or rdx and is private to the encoder.
 import compiler.edit.transfers
+import compiler.edit.runtimesymbols
+import compiler.edit.branchslots
 import compiler.edit.budgetfactory
 import compiler.edit.allocation
 import compiler.edit.armfields
@@ -879,13 +881,16 @@ export function encode(
         -- span and task frame unchanged. No frame or spills survive it.
         assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.SPAN_PROVIDER)
         local ranged = f.graph.digest and f.graph.body.arity == 4
-        local symbol = ranged and transfers.DIGEST_RANGE or f.graph.digest and transfers.DIGEST or transfers.FILE_READ
+        local symbol = ranged and runtimesymbols.DIGEST_RANGE
+            or f.graph.digest and runtimesymbols.DIGEST
+            or runtimesymbols.FILE_READ
         local prefix = ranged and digestrange.fromSlice(arm and 1 or 0) or ""
         local jump = native.branchSpace(arm, true)
         if fixups then
             transfers.add(fixups, #prefix, symbol, false)
         else
-            jump = native.jump(f.target, assert(transfers.runtime[symbol]) - base - #prefix, false)
+            local address = branchslots.runtime(assert(runtimesymbols.lookup(symbol)), 0)
+            jump = native.jump(f.target, address - base - #prefix, false)
         end
         return {
             code = prefix .. jump,
@@ -1162,7 +1167,7 @@ export function encode(
                 local total = graphinputs.managedWidth(assert(constructor), width)
                 put(native.load(f.target, arm and 0 or 7, 0))
                 put(native.load(f.target, arm and 1 or 6, total * 8))
-                patch(0, "", false, transfers.REALLOC)
+                patch(0, "", false, runtimesymbols.REALLOC)
                 put(stack(arm, p.words, 2, true))
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
                 guard(ins, taskabi.ALLOCATION, "eq", false)
@@ -1179,7 +1184,7 @@ export function encode(
             elseif ins.kind == flow.PUSH then
                 tests += 1
                 arrayArguments(ins, step)
-                patch(0, "", false, byteArray(f, ins.owner) and transfers.PUSH_BYTE or transfers.PUSH)
+                patch(0, "", false, byteArray(f, ins.owner) and runtimesymbols.PUSH_BYTE or runtimesymbols.PUSH)
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
                 guard(ins, taskabi.ALLOCATION, "eq", false)
             elseif ins.kind == flow.RESULT_CALL and localRecord(f, ins.owner) then
@@ -1391,12 +1396,12 @@ export function encode(
                 if layout.arrays & (1 << field) ~= 0 then
                     put(stack(arm, slot + arrayabi.DATA, arg, true))
                     put(recordWord(arm, true, arg, arg, field))
-                    patch(0, "", false, transfers.FREE)
+                    patch(0, "", false, runtimesymbols.FREE)
                 end
             end
         end
         put(arraycode.descriptor(arm, slot, false, arg))
-        patch(0, "", false, transfers.FREE)
+        patch(0, "", false, runtimesymbols.FREE)
         if layout then
             mark(SKIP_DROP - owner)
         end
