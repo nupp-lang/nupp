@@ -259,7 +259,7 @@ export function spansOfAStage(): nil
     agrees(k, g, {{0.25, 0.5, 4}, {0}}, none)
 end
 
-const FADE = [[
+export const FADE = [[
 local struct Pixel
     at: f32x4
     uv: f32x2
