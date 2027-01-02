@@ -882,6 +882,15 @@ return use
         docs = "docs/learn/language/modules.md#imports",
     },
     {
+        code = "NUPP2183",
+        summary = "A module calls load, loadstring, loadfile or dofile",
+        rule = "A file that is one of its project's modules is compiled with the project, and does not "
+        .. "compile text itself as the program runs. `load`, `loadstring`, `loadfile` and `dofile` are "
+        .. "not written there. Write the code as a module and name it in an `import`.",
+        related = {"NUPP2182"},
+        docs = "docs/learn/language/modules.md#imports",
+    },
+    {
         code = "NUPP2168",
         summary = "A declaration gets a second public name",
         rule = "Every exported function, type and constant has one public name, so one search finds all its uses. An `export const` or `export type` that only names another module's declaration gives it a second one, and so does `export a.b.{x}` when `a.b` is public already. Publish an internal module's declaration with `export a.internal.b.{x}`, or delete the extra export. A function with its own body, a type alias that fixes an argument and a copied number, string or boolean are declarations of their own. It is an error in edition 2 and a warning in edition 1.",
