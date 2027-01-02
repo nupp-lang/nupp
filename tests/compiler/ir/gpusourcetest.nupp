@@ -191,7 +191,7 @@ function M.aVectorRefusesWhatItCannotDo(): nil
     refused(vector("out[i] = a[i] % 2.0"), "a vector has only + - * and /", "% 2.0")
     refused(vector("out[i] = a[i] + f32x2(1.0, 2.0)"), "cannot mix f32x3 and f32x2", "+ f32x2")
     refused(vector("out[i] = f32x3(1.0, 2.0)"), "f32x3(...) takes 3 f32 values, or one for every lane", "f32x3(1.0")
-    refused(vector("out[i] = f32x3(a[i].w)"), "f32x3 has lanes x to z, read one at a time", "w)")
+    refused(vector("out[i] = f32x3(a[i].w)"), "f32x3 has lanes x to z, up to four at a time", "w)")
     refused(vector("if a[i] < a[i] then out[i] = a[i] end"), "vectors have no order: compare a lane", "< a[i]")
     refused(vector("out[i] = a[i] * m"), "a matrix has only *, with an f32x4 or another matrix on its right", "* m")
     refused(vector("out[i] = 1.0"), "a number is not f32x3", "1.0")
@@ -324,6 +324,62 @@ function M.aModuleHoldsShaderFunctionsBesideOrdinaryOnes(): nil
     )
     assert(not ok)
     has(tostring(problem), "i32, u32, f32, boolean")
+end
+
+function M.aShaderFunctionReturnsEarlyAndPicksLanes(): nil
+    local text = "local struct Pixel\n    @position at: f32x4\n    uv: f32x2\nend\n"
+        .. "@fragment\nfunction fade(input: Pixel, tint: f32x4, cut: f32): f32x4\n"
+        .. "    local base = tint.zyx * input.uv.xyx\n"
+        .. "    if input.uv.x < cut then\n        return f32x4(base, 0.0)\n"
+        .. "    elseif input.uv.y < cut then\n        base = base * 2\n"
+        .. "    else\n        return f32x4(tint.wz, input.uv)\n    end\n"
+        .. "    return f32x4(base.yx, 1.0, tint.w)\nend\n"
+    local k = kernelsource.parseAll(text)[1].lane
+    local shader = wgsl.emit(k).text
+    local first = assert(shader:find("return Outputs(", 1, true))
+    local second = assert(shader:find("return Outputs(", first + 1, true))
+    assert(shader:find("return Outputs(", second + 1, true), shader)
+
+    local function run(u: number, v: number): string
+        local out = evaluate.shade(k, {{0, 0, 0, 1}, {u, v}}, {
+            integers = {},
+            floats = {[1] = {1, 2, 3, 4}},
+            scalars = {},
+            reals = {[2] = 0.5}
+        })
+
+        return table.concat(out[1], " ")
+    end
+
+    -- base = (3, 2, 1) * (u, v, u)
+    assert.eq(run(0.25, 1), table.concat({0.75, 2.0, 0.25, 0.0}, " "))
+    assert.eq(run(1, 0.25), table.concat({1.0, 6.0, 1.0, 4.0}, " "))
+    assert.eq(run(1, 1), table.concat({4.0, 3.0, 1.0, 1.0}, " "))
+
+    local function body(lines: string): string
+        return "local struct Pixel\n    @position at: f32x4\nend\n@fragment\nfunction f(input: Pixel, n: u32): f32x4\n"
+            .. lines
+            .. "\nend\n"
+    end
+
+    refused(
+        body(
+            "    if n > 1 then\n        return f32x4(0.0)\n    else\n        return f32x4(1.0)\n    end\n    return f32x4(2.0)"
+        ),
+        "every arm of this if returns: write the last return after the if",
+        "if n > 1"
+    )
+    refused(
+        body("    for i in range(n) do\n        return f32x4(0.0)\n    end\n    return f32x4(2.0)"),
+        "a shader function does not return from inside a loop",
+        "return f32x4(0.0)"
+    )
+    refused(
+        body("    if n > 1 then\n        return f32x4(0.0)\n        n = 2\n    end\n    return f32x4(2.0)"),
+        "nothing follows a return in its block",
+        "n = 2"
+    )
+    refused(body("    return f32x4(input.at.xyzwx)"), "f32x4 has lanes x to w, up to four at a time", "xyzwx")
 end
 
 function M.aModuleKeepsItsKernelsApart(): nil
