@@ -414,10 +414,7 @@ function M.checkOfACycleAnswersAlikeInEveryOrderAndFromTheCache(): nil
             [
                 "src/native.nupp"
             ] = "import graph\n" .. "export function ready(): boolean\n    return graph.limit() > 0\nend\n",
-            [
-                "src/graph.nupp"
-            ] = "import calls\nexport const MAX = calls.MAX\n"
-            .. "export function limit(): integer\n    return MAX\nend\n",
+            ["src/graph.nupp"] = "import calls\nexport function limit(): integer\n    return calls.MAX\nend\n",
         }
     end
 

@@ -29,6 +29,7 @@ local function diagnostics(source: any): ...any
     local text = (imported or "") .. RESOURCE .. "\n" .. (rest or source)
     local result = parser.parse(text, "ownership-flow.nupp")
     assert(#result.errors == 0, result.errors[1] and result.errors[1].message)
+
     return check.check(result, "ownership-flow.nupp", env)
 end
 
