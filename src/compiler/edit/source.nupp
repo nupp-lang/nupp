@@ -1101,7 +1101,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         c.flagResult = nil
         c.optionals = nil
         local cells = c.optionalCells ~= nil
-        c.optionalCells = nil
+        c.optionalCells, c.optionalMaps = nil, nil
         local maps = borrowedMap ~= nil
         if c.localMaps and not maps then
             for _, action in ipairs(actions) do

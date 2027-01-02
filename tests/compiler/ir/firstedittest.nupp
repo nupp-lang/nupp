@@ -1591,6 +1591,7 @@ M.orderedWordMaps = wordmapcases.adoption
 M.localMaps = maplocals.adoption
 M.mapRemoval = mapremoval.adoption
 M.optionalElements = optionalelements.adoption
+M.optionalMaps = optionalelements.maps
 M.borrowedMaps = mapinputs.adoption
 M.mapIteration = mapiteration.adoption
 M.mapPredicates = mappredicates.adoption

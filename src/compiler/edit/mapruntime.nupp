@@ -37,9 +37,14 @@ end
 
 export function check(text: string, helpers: {tokens.Token}, declarations: {source.Declaration}): nil
     for _, t in ipairs(helpers) do
-        local put = t.text == PATH .. ".put" or t.text == PATH .. ".store"
+        local put = t.text == PATH .. ".put" or t.text == PATH .. ".store" or t.text == PATH .. ".optionalPut"
         assert(
             put
+            or t.text == PATH .. ".optionalFind"
+            or t.text == PATH .. ".optionalClear"
+            or t.text == PATH .. ".optionalRemove"
+            or t.text == PATH .. ".optionalBounds"
+            or t.text == PATH .. ".optionalEntry"
             or t.text == PATH .. ".cell"
             or t.text == PATH .. ".find"
             or t.text == PATH .. ".remove"

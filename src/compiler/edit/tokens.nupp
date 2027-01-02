@@ -179,6 +179,8 @@ export type Cursor = {
     localMaps: boolean?,
     -- Each local Array<i64?> by name: the hidden array of its cells.
     optionalCells: {[string]: string}?,
+    -- The local maps that hold nil, by name.
+    optionalMaps: {[string]: boolean}?,
     -- Set when a declaration names i32 or u32, converts or negates.
     typedScalars: boolean?,
     byteSpan: string?,
@@ -403,6 +405,20 @@ export function name(c: Cursor): Token
     end
 
     return advance(c)
+end
+
+-- Reads the `<i64, i64?>` of a map that holds nil, if it is next.
+export function optionalMapType(c: Cursor): boolean
+    local look = lookahead(c)
+    if not (take(look, "<") and take(look, "i64") and take(look, ",") and take(look, "i64") and take(look, "?")) then
+        return false
+    end
+    if not take(look, ">") then
+        return false
+    end
+    accept(c, look)
+
+    return true
 end
 
 export function wordMapType(c: Cursor): nil

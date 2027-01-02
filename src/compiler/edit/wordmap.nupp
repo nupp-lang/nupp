@@ -234,3 +234,241 @@ export function store(cells: {integer}, index: integer, value: integer, tag: int
 
     return 0, 0
 end
+
+-- A map that holds nil, Map<i64, i64?>, keeps a tag beside each value.
+-- Header: size, seed, capacity and one unused word. Each following
+-- entry is four words: key, value, a tag that is 0 for nil, and a hash
+-- slot. A slot is zero or a one-based ordinal into the insertion log.
+
+local function optionalSlot(cells: {integer}, key: integer, seed: integer, capacity: integer): (integer, integer)
+    local low = key & 4294967295
+    local high = (key >> 32) & 4294967295
+    local factor = 65599 | ((seed & 65535) << 1)
+    local mixed = low * factor + high * 131071
+    mixed = mixed ~ (mixed >> 23) ~ seed
+    local mask = capacity - 1
+    local at = mixed & mask
+    local probes: integer = 0
+    while probes < capacity do
+        local hashAt = 7 + (at << 2)
+        local ordinal = cells[hashAt + 1]
+        if ordinal == 0 then
+            return -1, hashAt
+        end
+        local keyAt = ordinal << 2
+        if cells[keyAt + 1] == key then
+            return keyAt, hashAt
+        end
+        at = (at + 1) & mask
+        probes += 1
+    end
+
+    assert(probes < capacity)
+
+    return -1, 0
+end
+
+-- Clear every slot and enter each of the first `size` keys again.
+local function optionalIndex(cells: {integer}, size: integer, seed: integer, capacity: integer): (integer, integer)
+    local i: integer = 0
+    while i < capacity do
+        local hashAt = 7 + (i << 2)
+        cells[hashAt + 1] = 0
+        i += 1
+    end
+    i = 0
+    while i < size do
+        local keyAt = 4 + (i << 2)
+        local existing = cells[keyAt + 1]
+        local found, hashAt = optionalSlot(cells, existing, seed, capacity)
+        assert(found < 0)
+        cells[hashAt + 1] = i + 1
+        i += 1
+    end
+
+    return size, capacity
+end
+
+-- Store a value and its tag. Returns the value that was there and 1, or
+-- 0 and 0 for a new key or for one that held nil.
+local function optionalSet(cells: {integer}, key: integer, value: integer, tag: integer): (integer, integer)
+    local seedAt: integer = 1
+    local seed = cells[seedAt + 1]
+    local capacityAt: integer = 2
+    local capacity = cells[capacityAt + 1]
+    local hashAt: integer = 0
+    if capacity > 0 then
+        local found, position = optionalSlot(cells, key, seed, capacity)
+        if found >= 0 then
+            local valueAt = found + 1
+            local tagAt = found + 2
+            local previous = cells[valueAt + 1]
+            local present = cells[tagAt + 1]
+            cells[valueAt + 1] = value
+            cells[tagAt + 1] = tag
+            return previous, present
+        end
+        hashAt = position
+    end
+    local sizeAt: integer = 0
+    local size = cells[sizeAt + 1]
+    local half = capacity >> 1
+    if size >= half then
+        assert(capacity < 144115188075855872)
+        local nextCapacity: integer = 4
+        if capacity > 0 then
+            nextCapacity = capacity << 1
+        end
+        local finish = 4 + (nextCapacity << 2)
+        -- Finish all potentially allocating appends before changing old slots.
+        while #cells < finish do
+            cells[#cells + 1] = 0
+        end
+        local entered, slots = optionalIndex(cells, size, seed, nextCapacity)
+        assert(entered == size and slots == nextCapacity)
+        cells[capacityAt + 1] = nextCapacity
+        local found, position = optionalSlot(cells, key, seed, nextCapacity)
+        assert(found < 0)
+        hashAt = position
+    end
+    local keyAt = 4 + (size << 2)
+    local valueAt = keyAt + 1
+    local tagAt = keyAt + 2
+    local nextSize = size + 1
+    cells[keyAt + 1] = key
+    cells[valueAt + 1] = value
+    cells[tagAt + 1] = tag
+    cells[hashAt + 1] = nextSize
+    cells[sizeAt + 1] = nextSize
+
+    return 0, 0
+end
+
+local function optionalStart(cells: {integer}, seed: integer, width: integer): (integer, integer)
+    local seedAt: integer = 1
+    if #cells < width then
+        while #cells < width do
+            cells[#cells + 1] = 0
+        end
+        cells[seedAt + 1] = seed
+    end
+    assert(cells[seedAt + 1] == seed)
+
+    return 0, 0
+end
+
+-- The value under a key and 1, or 0 and 0 for a stored nil and for a
+-- key that is not there.
+export function optionalFind(cells: {integer}, key: integer, seed: integer): (integer, integer)
+    if #cells < 4 then
+        return 0, 0
+    end
+    local seedAt: integer = 1
+    assert(cells[seedAt + 1] == seed)
+    local capacityAt: integer = 2
+    local capacity = cells[capacityAt + 1]
+    if capacity == 0 then
+        return 0, 0
+    end
+    local found, _ = optionalSlot(cells, key, seed, capacity)
+    if found < 0 then
+        return 0, 0
+    end
+    local valueAt = found + 1
+    local tagAt = found + 2
+
+    return cells[valueAt + 1], cells[tagAt + 1]
+end
+
+export function optionalPut(cells: {integer}, key: integer, value: integer, seed: integer): (integer, integer)
+    local started, header = optionalStart(cells, seed, 4)
+    assert(started == header)
+    local previous, present = optionalSet(cells, key, value, 1)
+
+    return previous, present
+end
+
+-- `m[k] = nil` stores nil under the key. The key stays in the map.
+export function optionalClear(cells: {integer}, key: integer, seed: integer): (integer, integer)
+    local started, header = optionalStart(cells, seed, 4)
+    assert(started == header)
+    local previous, present = optionalSet(cells, key, 0, 0)
+
+    return previous, present
+end
+
+-- Take a key out. Later entries move down one ordinal, so the insertion
+-- order holds, and every slot is rebuilt from the log.
+export function optionalRemove(cells: {integer}, key: integer, seed: integer): (integer, integer)
+    if #cells < 4 then
+        return 0, 0
+    end
+    local seedAt: integer = 1
+    assert(cells[seedAt + 1] == seed)
+    local capacityAt: integer = 2
+    local capacity = cells[capacityAt + 1]
+    if capacity == 0 then
+        return 0, 0
+    end
+    local found, _ = optionalSlot(cells, key, seed, capacity)
+    if found < 0 then
+        return 0, 0
+    end
+    local valueAt = found + 1
+    local tagAt = found + 2
+    local previous = cells[valueAt + 1]
+    local present = cells[tagAt + 1]
+    local sizeAt: integer = 0
+    local left = cells[sizeAt + 1] - 1
+    local last = 4 + (left << 2)
+    local at = found
+    while at < last do
+        local from = at + 4
+        local fromValue = from + 1
+        local fromTag = from + 2
+        local toValue = at + 1
+        local toTag = at + 2
+        cells[at + 1] = cells[from + 1]
+        cells[toValue + 1] = cells[fromValue + 1]
+        cells[toTag + 1] = cells[fromTag + 1]
+        at = from
+    end
+    local lastValue = last + 1
+    local lastTag = last + 2
+    cells[last + 1] = 0
+    cells[lastValue + 1] = 0
+    cells[lastTag + 1] = 0
+    cells[sizeAt + 1] = left
+    local entered, slots = optionalIndex(cells, left, seed, capacity)
+    assert(entered == left and slots == capacity)
+
+    return previous, present
+end
+
+export function optionalBounds(cells: {integer}, first: integer, seed: integer): (integer, integer)
+    assert(first >= 0)
+    if #cells == 0 then
+        return first, 0
+    end
+    local seedAt: integer = 1
+    local sizeAt: integer = 0
+    assert(cells[seedAt + 1] == seed)
+    local size = cells[sizeAt + 1]
+    assert(size >= 0 and 4 + (size << 2) <= #cells)
+
+    return first, size
+end
+
+-- The key at an ordinal of the insertion log, and the tag of its value.
+export function optionalEntry(cells: {integer}, index: integer, seed: integer): (integer, integer)
+    assert(#cells >= 4)
+    local seedAt: integer = 1
+    assert(cells[seedAt + 1] == seed)
+    local sizeAt: integer = 0
+    assert(index >= 0)
+    assert(index < cells[sizeAt + 1])
+    local keyAt = 4 + (index << 2)
+    local tagAt = keyAt + 2
+
+    return cells[keyAt + 1], cells[tagAt + 1]
+end
