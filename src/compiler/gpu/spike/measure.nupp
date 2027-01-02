@@ -120,9 +120,9 @@ local function device(context: any, text: string, expected: {{integer}}?): nil
     check(gpudevice.setbuffer(context, two, false, 0, classBuffer, 0, size * 4))
     check(gpudevice.setbuffer(context, two, false, 1, ruleBuffer, 0, 64))
     check(gpudevice.setbuffer(context, two, true, 0, kindBuffer, 0, size * 4))
-    -- count, a count for each span in parameter order, then their offsets.
-    local firstUniforms = words({size, size, padded // 4, 256, 0, 0, 0})
-    local secondUniforms = words({size, size, size, 16, 0, 0, 0})
+    -- count, a count for each span in binding order, then their offsets.
+    local firstUniforms = words({size, padded // 4, 256, size, 0, 0, 0})
+    local secondUniforms = words({size, size, 16, size, 0, 0, 0})
     local output = wgpumemory.new("uint32_t[?]", size)
     check(gpudevice.synchronize(context))
 

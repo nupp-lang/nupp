@@ -974,9 +974,6 @@ export function parse(c: Cursor): Kernel
         if take(c, "Span") then
             expect(c, "<")
             local t = readType(st)
-            if t == lane.BOOL then
-                reject(c.source, name.at, "a span of boolean is not supported yet")
-            end
             expect(c, ">")
             k.parameters[position] = {name = name.text, type = t, span = true, writable = exclusive}
             st.spans[name.text], st.classes[position] = position, position

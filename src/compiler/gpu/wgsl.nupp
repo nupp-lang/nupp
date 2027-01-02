@@ -15,7 +15,10 @@ import compiler.gpu.lane
 export const WORKGROUP_THREADS: integer = 256
 
 -- Where the binder finds each parameter. A span's binding is its storage
--- buffer, texture or sampler. A scalar's word is where it starts in the
+-- buffer, texture or sampler, and a span's word is its count in the
+-- uniform block, with its offset one word for each span after that: the
+-- block holds the counts and then the offsets in binding order, as the
+-- runtime writes them. A scalar's word is where it starts in the
 -- uniform block, in 32-bit words: a vector or a matrix is aligned as the
 -- device lays it out, so words are not consecutive.
 export type Slot = {
@@ -170,7 +173,7 @@ export function emit(k: lane.Lane): Module
         for pass = 1, 2 do
             for i, p in ipairs(k.parameters) do
                 if p.span and p.writable == (pass == 2) then
-                    slots[#slots + 1] = {parameter = i, binding = buffers, word = 0}
+                    slots[#slots + 1] = {parameter = i, binding = buffers, word = 1 + buffers}
                     line(
                         (
                             "@group(0) @binding(%d) var<storage, %s> storage_%d: array<%s>;"
@@ -183,12 +186,13 @@ export function emit(k: lane.Lane): Module
         line("struct Uniforms {")
         line("  count: u32,")
         bytes = 4
+        -- The runtime writes a count for each buffer and then an offset
+        -- for each, in the order it binds them: the spans that are only
+        -- read, then the output.
         for _, field in ipairs({"count", "offset"}) do
-            for i, p in ipairs(k.parameters) do
-                if p.span then
-                    line(("  %s_%d: u32,"):format(field, i))
-                    bytes += 4
-                end
+            for _, slot in ipairs(slots) do
+                line(("  %s_%d: u32,"):format(field, slot.parameter))
+                bytes += 4
             end
         end
         place(buffers)

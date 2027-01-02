@@ -66,3 +66,18 @@ export function mix(exclusive out: Span<i32>, keys: Span<u32>, table: Span<i32>,
     end
 end
 ]]
+
+export const MARK = [[
+@gpu
+export function mark(exclusive out: Span<boolean>, seen: Span<boolean>, ages: Span<u32>, limit: u32): nil
+    assert(#seen == #out)
+    assert(#ages == #out)
+    for i in range(#out) do
+        local fresh = not seen[i] or ages[i] < limit
+        if ages[i] == limit then
+            fresh = fresh ~= seen[i]
+        end
+        out[i] = fresh
+    end
+end
+]]
