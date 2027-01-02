@@ -798,15 +798,16 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 or arrayMask ~= 0
                 or arrayResult
                 or resultType
-                or booleanResult
+                or booleanResult and #params ~= 1
                 or nilResult
                 or pairResult
                 or optionalResult
                 or suspended
             then
-                reject(text, fn.at, "expected a synchronous string reader returning i64")
+                reject(text, fn.at, "expected a synchronous string reader returning i64 or a predicate of one string")
             end
             byteSpan, arrayMask, textInput = textInput, 1, nil
+            arrayPredicate = booleanResult
         elseif slice then
             if suspended or generic or parameterTypes or boolMask ~= 0 or arrayMask ~= 0 or #params > 3 then
                 reject(text, fn.at, "expected a string and up to two i64 parameters")

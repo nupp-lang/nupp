@@ -207,6 +207,10 @@ export function length(arm: boolean, slot: integer, borrowed: boolean, reg: inte
     return descriptor(arm, slot, true, scratch(arm)) .. descriptorLength(arm, reg)
 end
 
+export function ownedView(arm: boolean, slot: integer, data: integer, size: integer): string
+    return length(arm, slot, false, size) .. stack(arm, slot + arrayabi.DATA, data, true)
+end
+
 -- Span<u8> receives data and length, leaving x2/rdx for the task frame.
 -- An earlier mutation through an alias may have replaced both fields.
 export function view(arm: boolean, slot: integer, borrowed: boolean, growing: boolean): string
@@ -219,9 +223,11 @@ export function view(arm: boolean, slot: integer, borrowed: boolean, growing: bo
             scratch(arm)
         ) .. descriptorLength(arm, size) .. descriptorField(arm, data, arrayabi.DATA)
     end
-    local pointer = growing and stack(arm, slot + arrayabi.DATA, data, true) or address(arm, slot + 1, data)
+    if growing then
+        return ownedView(arm, slot, data, size)
+    end
 
-    return length(arm, slot, false, size) .. pointer
+    return length(arm, slot, false, size) .. address(arm, slot + 1, data)
 end
 
 -- A discarded pop changes only the descriptor length. Both inline

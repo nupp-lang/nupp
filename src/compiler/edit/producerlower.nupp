@@ -63,15 +63,30 @@ local function wordOperands(
     return input, other or evaluate(second), other ~= nil
 end
 
+local function textOwner(ctx: Context, names: {[string]: integer}, e: infix.Expression): integer
+    local name = not e.left.index and not e.left.widenByte and not e.left.infix and statements.arrayName(e)
+    local input = name and names[name]
+    if not input or not ctx.textOwners[input] then
+        tokens.reject(ctx.source, e.left.at, "expected a string argument")
+    end
+
+    return assert(input)
+end
+
 export function predicate(
     ctx: Context,
     names: {[string]: integer},
     a: statements.Action,
     evaluate: function(infix.Expression): integer
 ): (integer, integer, integer)
-    local x, y, pair = wordOperands(ctx, names, a.args, evaluate)
     local callee = assert(a.callee)
     local leaves = ctx.leaves
+    if leaves and leaves[callee.text] == control.TEXT_TEST then
+        local left = textOwner(ctx, names, a.args[1])
+        local right = textOwner(ctx, names, a.args[2])
+        return flow.TEXT_TEST, left, right
+    end
+    local x, y, pair = wordOperands(ctx, names, a.args, evaluate)
     if leaves and leaves[callee.text] ~= (pair and control.SET_TEST or control.WORD_TEST) then
         tokens.reject(ctx.source, callee.at, "expected a boolean predicate matching the argument types")
     end

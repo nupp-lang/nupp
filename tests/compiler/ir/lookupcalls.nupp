@@ -3,7 +3,7 @@ import compiler.edit.decisions
 import compiler.edit.ir
 import compiler.edit.link
 import compiler.edit.modules
-import compiler.edit.removed
+import compiler.edit.removednames
 import compiler.edit.removedhints
 import compiler.edit.session
 import compiler.edit.source
@@ -23,14 +23,14 @@ local function diagnostics(): nil
     ir.verify(body, known)
     for _, pair in ipairs(assert(source.parseModule(text).constants[1].entries)) do
         local key = assert(pair.key.literal)
-        assert(removed.name(key) and removedhints.contains(key, key))
+        assert(removednames.contains(key) and removedhints.contains(key, key))
         assert(ir.evaluateText(body, key, key, helpers) == 1)
     end
     for _, name in ipairs({"warning", "warn.more", "package.loaded", "string.packx", "x", "", "é.abc"}) do
         local at = name:find(".", 1, true)
         local head = at and name:sub(1, at - 1) or name
         local expected = name == "package.loaded" or name == "warn.more"
-        assert(removed.name(name) == expected)
+        assert(removednames.contains(name) == expected)
         assert(ir.evaluateText(body, name, head, helpers) == (expected and 1 or 0))
     end
     for _, collide in ipairs({false, true}) do

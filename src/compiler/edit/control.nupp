@@ -99,6 +99,10 @@ export const OPTIONAL_TEXT_SLICE: integer = -46
 export const BINARY_BYTES: integer = -47
 export const EMPTY_RECORD: integer = -48
 export const WORD_DESTINATION_PAIR: integer = -50
+-- A leaf borrows two pointer/length pairs and returns one boolean.
+-- A reader has a frame and may fail while computing those arguments.
+export const TEXT_TEST: integer = -78
+export const TEXT_GUARD: integer = -79
 export const TEXT_READER: integer = -54
 export const TEXT_UNARY: integer = -55
 export const SPAN_WRITE: integer = -56
@@ -951,6 +955,18 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     "expected a unary leaf"
                 )
                 calls = true
+            elseif k == flow.TEXT_TEST then
+                assert(g.textReader and not g.waits and b.numbers[cursor] == 0)
+                assert(textOwners[op.x] and textOwners[op.y] and leaves[b.names[cursor]] == TEXT_TEST)
+                if op.x == 1 or op.y == 1 then
+                    -- The original pointer is saved in the frame. Its
+                    -- length must still be live when either argument uses it.
+                    assert(paramsByOwner[1] == 1 and allocated >= 1)
+                    use(1)
+                end
+                local guard = b.operations[cursor + 1]
+                assert(j + 2 == block.count and guard.kind == ir.COMPARE and guard.x == v)
+                calls = true
             elseif k == flow.WORD_TEST or k == flow.SET_TEST then
                 local function input(owner: integer): nil
                     assert(not mapOwners[owner] and not owned[owner])
@@ -975,7 +991,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             elseif k == ir.COMPARE then
                 -- Both arguments and field reads carry normalized values.
                 local prior = j > 1 and b.operations[cursor - 1]
-                if prior and (prior.kind == flow.WORD_TEST or prior.kind == flow.SET_TEST) then
+                if prior
+                    and (prior.kind == flow.WORD_TEST or prior.kind == flow.SET_TEST or prior.kind == flow.TEXT_TEST)
+                then
                     assert(b.names[cursor] == "eq" and literals[op.y] == 1, "invalid predicate guard")
                 elseif b.types[op.x + 1] == ir.BOOL then
                     assert(b.names[cursor] == "eq" and literals[op.y] == 1, "invalid boolean guard")
@@ -1077,7 +1095,13 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             if produces then
                 define(
                     v,
-                    (k == ir.COMPARE or k == flow.WORD_TEST or k == flow.SET_TEST or k == flow.GETFIELD and loaded[v])
+                    (
+                        k == ir.COMPARE
+                        or k == flow.WORD_TEST
+                        or k == flow.SET_TEST
+                        or k == flow.TEXT_TEST
+                        or k == flow.GETFIELD and loaded[v]
+                    )
                     and ir.BOOL
                     or ir.I64
                 )

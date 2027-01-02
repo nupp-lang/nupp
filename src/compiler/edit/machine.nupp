@@ -155,6 +155,11 @@ export function select(g: graphinputs.Graph, target: native.Target, facts: contr
                         -- Only the second input, when present, is SSA. Keep it tied to
                         -- B just like a staged scalar call.
                         ins.owner, ins.x, ins.arity = op.x, -1, b.numbers[i]
+                    elseif k == flow.TEXT_TEST then
+                        -- The original string keeps its length in SSA value 1.
+                        -- Produced strings store both fields in their owner slots.
+                        ins.owner, ins.secondOwner, ins.x = op.x, op.y, -1
+                        ins.y = (op.x == 1 or op.y == 1) and 1 or -1
                     elseif machinekinds.arrayTest(k) or machinekinds.forwardWords(k) then
                         -- Descriptors have owner slots. Only a scalar second
                         -- argument belongs in the register allocator.
@@ -406,6 +411,11 @@ export function listing(f: Function): string
                     input ..= ", " .. y
                 end
                 s ..= "call.array " .. ins.name .. "(" .. input .. ") -> array" .. tostring(ins.owner)
+            elseif ins.kind == flow.TEXT_TEST then
+                local other = assert(ins.secondOwner)
+                local first = ins.owner == 1 and "span1" or "array" .. tostring(ins.owner)
+                local second = other == 1 and "span1" or "array" .. tostring(other)
+                s ..= "test.text " .. ins.name .. "(" .. first .. ", " .. second .. ")"
             elseif machinekinds.arrayTest(ins.kind) or machinekinds.forwardWords(ins.kind) then
                 local other = ins.secondOwner and "array" .. tostring(ins.secondOwner) or x
                 s = (

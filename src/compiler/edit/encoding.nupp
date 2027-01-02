@@ -582,6 +582,35 @@ local function byteArray(f: machine.Function, owner: integer): boolean
     return packed ~= nil and packed[owner] == true
 end
 
+local function textArguments(arm: boolean, p: allocation.Plan, ins: machine.Instruction, step: allocation.Step): string
+    local other = assert(ins.secondOwner)
+    local size = arm and 1 or 6
+    local otherSize = arm and 3 or 1
+    local code = ""
+    if ins.y >= 0 then
+        -- Copy the original length before either pointer or descriptor load
+        -- overwrites its register. If both inputs alias, copy to both sizes.
+        local length = register(arm, step.right)
+        if other == 1 then
+            code ..= moveRegister(arm, length, otherSize)
+        end
+        if ins.owner == 1 then
+            code ..= moveRegister(arm, length, size)
+        end
+    end
+
+    local function pair(owner: integer, data: integer, count: integer): string
+        local slot = p.arrays[owner]
+        if owner == 1 then
+            return stack(arm, slot, data, true)
+        end
+
+        return arraycode.ownedView(arm, slot, data, count)
+    end
+
+    return code .. pair(ins.owner, arm and 0 or 7, size) .. pair(other, 2, otherSize)
+end
+
 local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instruction, step: allocation.Step): string
     local arm = f.target == "arm64"
     local slot = p.arrays[ins.owner]
@@ -771,6 +800,9 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 if ins.kind == flow.RESULT_CALL then
                     size += arm and 4 or 5
                 end
+            elseif ins.kind == flow.TEXT_TEST then
+                -- Two pointers and the second length, then the call and frame reload.
+                size += arm and 20 or 23
             elseif machinekinds.arrayCall(ins.kind) or machinekinds.scalarCall(ins.kind) and ins.kind ~= ir.CALL then
                 -- Argument setup, call, frame reload, status test and branch.
                 size += arm and (machinekinds.scalarCall(ins.kind) and 20 or 24)
@@ -1203,7 +1235,9 @@ export function encode(
                         put(moveRegister(false, 7, 9))
                     end
                 end
-                if ins.kind == flow.SLICE_WRITE then
+                if ins.kind == flow.TEXT_TEST then
+                    put(textArguments(arm, p, ins, step))
+                elseif ins.kind == flow.SLICE_WRITE then
                     sliceArguments(ins, step)
                 elseif machinekinds.arrayCall(ins.kind) then
                     arrayArguments(ins, step)
@@ -1216,7 +1250,7 @@ export function encode(
                 end
                 patch(0, "", false, ins.name)
                 put(stack(arm, p.words, 2, true))
-                if ins.kind ~= ir.CALL or ins.checked then
+                if ins.kind ~= flow.TEXT_TEST and (ins.kind ~= ir.CALL or ins.checked) then
                     local distance = distancesByName and assert(distancesByName[ins.name])
                         or slotDistance(base, assert(slots[ins.name]))
                     assert(distance > 0 and distance <= 0x7fffffff)

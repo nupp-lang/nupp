@@ -46,6 +46,7 @@ export const WORD_PRODUCER: integer = opcodes.WORD_PRODUCER
 export const YIELD: integer = opcodes.YIELD
 export const WORD_UPDATE: integer = opcodes.WORD_UPDATE
 export const STRUCT_CALL: integer = opcodes.STRUCT_CALL
+export const TEXT_TEST: integer = opcodes.TEXT_TEST
 export const WORD_TEST: integer = opcodes.WORD_TEST
 export const SET_TEST: integer = opcodes.SET_TEST
 export const FORWARD_UPDATE: integer = opcodes.FORWARD_UPDATE
