@@ -321,6 +321,7 @@ local function interpret(
                     case "poke32" -> poke(a, 4, c)
                     case "poke8" -> poke(a, 1, c)
                     case "i64" -> truncated(floatbits.decode(a))
+                    case "sqrt" -> floatbits.encode(math.sqrt(floatbits.decode(a)))
                     case "frame@" -> peek(FRAME + c, 8)
                     case "frame=" -> poke(FRAME + a, 8, c)
                     else -> error("invalid bit operation")
@@ -760,9 +761,11 @@ local function interpret(
             then
                 local child = assert(assert(helpers)[b.names[i]])
                 local pair = k == flow.PAIR_CALL
+                local tagged = i < #b.operations and b.operations[i + 1].kind == flow.PRESENCE
                 local optional = pair and child.optionalResult == true and not child.pairResult
-                if optional then
-                    assert(child.body.arity == 1 and b.operations[i + 1].kind == flow.PRESENCE)
+                    or k == flow.WORD_VALUE and tagged
+                if optional and pair then
+                    assert(child.body.arity == 1 and tagged)
                 elseif pair then
                     assert(scalarPair(child) and child.body.arity == 1)
                 elseif k == flow.BYTE_CALL then
@@ -771,7 +774,7 @@ local function interpret(
                     local params = assert(child.arrayParams)
                     assert(not child.byteMask and child.body.arity == 2 and params[1] == 1 and not params[2])
                     assert(not child.byteSpan and not child.span and not child.pairResult and not child.boolResult)
-                    assert(not child.optionalResult and not child.arrayResult)
+                    assert((child.optionalResult == true) == tagged and not child.arrayResult)
                 elseif k == flow.BUFFER_CALL then
                     local params = assert(child.arrayParams)
                     assert(child.byteMask == 1 and child.body.arity == 2 and params[1] == 1 and params[2] == 2)

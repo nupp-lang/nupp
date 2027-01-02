@@ -1,0 +1,141 @@
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.graphinputs
+import compiler.edit.ir
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+
+const FIND = [[export function find(xs: Array<i64>, value: i64): i64?
+    local i = 0
+    while i < #xs do
+        if xs[i] == value then return i end
+        i += 1
+    end
+    return nil
+end
+]]
+
+const CODE = FIND
+    .. [[export function after(xs: Array<i64>, v: i64): i64
+    local at = find(xs, v)
+    if at ~= nil then
+        local n = #xs
+        if at + 1 < n then return xs[at + 1] end
+        return -2
+    end
+    return -1
+end
+export function index(xs: Array<i64>, v: i64): i64
+    local at = find(xs, v)
+    if at == nil then return -1 end
+    return at
+end
+export function either(xs: Array<i64>, v: i64): i64
+    local t = 0
+    local at = find(xs, v)
+    if at then
+        t = at + 100
+    else
+        t = -7
+    end
+    return t
+end
+export function shifted(xs: Array<i64>, v: i64): i64?
+    local at = find(xs, v)
+    if at == nil then return nil end
+    return at + 1
+end]]
+
+const SHORT = [[export function positive(xs: Array<i64>, i: i64): i64?
+    if i > 0 then return i end
+    return nil
+end
+export function orZero(xs: Array<i64>, v: i64): i64
+    local r = positive(xs, v)
+    if r == nil then return 0 end
+    return r
+end]]
+
+local function unexpected(name: string, value: integer): integer
+    error("unexpected leaf " .. name .. " " .. value)
+end
+
+local function refused(misses: {string}, text: string, expected: string): nil
+    local ok, message = pcall(function(): nil
+        session.compile(text, "arm64", store.new(), nil, true, 1)
+    end)
+    if ok or not tostring(message):find(expected, 1, true) then
+        misses[#misses + 1] = expected .. " <= " .. tostring(message)
+    end
+end
+
+-- local at = find(xs, v) reads the i64? of a function that borrows an
+-- Array<i64>. A nil test on it is the next statement, and the index is
+-- an ordinary i64 where the test says it is there.
+export function calls(): nil
+    local ds = source.parse(CODE)
+    local find = sourcegraph.lower(ds[1], {})
+    control.verify(find, {})
+    local signatures: ir.Signatures = {find = control.OPTIONAL_WORD}
+    local helpers: {[string]: graphinputs.Graph} = {find = find}
+    local graphs: {graphinputs.Graph} = {}
+    for i = 2, 5 do
+        local graph = sourcegraph.lower(ds[i], signatures)
+        control.verify(graph, signatures)
+        graphs[#graphs + 1] = graph
+    end
+    local lists: {{integer}} = {{}, {0}, {3, 3}, {5, -3, 9, -3}, {1, 2, 3, 4, 5, 0}}
+    for _, xs in ipairs(lists) do
+        for v = -4, 10 do
+            local at: integer? = nil
+            for i, x in ipairs(xs) do
+                if x == v then
+                    at = i - 1
+                    break
+                end
+            end
+            local expected: {integer} = {-1, -1, -7}
+            local moved: integer? = nil
+            if at ~= nil then
+                expected = {at + 1 < #xs and xs[at + 2] or -2, at, at + 100}
+                moved = at + 1
+            end
+            for n = 1, 3 do
+                local value, site = evaluator.evaluate(graphs[n], 0, v, unexpected, {xs}, helpers)
+                assert(site == 0 and value == expected[n], "function " .. n .. " for " .. v .. " in " .. #xs)
+            end
+            local shifted, site = evaluator.evaluateOptionalArrays(graphs[4], 0, v, {xs}, helpers)
+            assert(site == 0 and shifted == moved, "shifted for " .. v .. " in " .. #xs)
+        end
+    end
+    -- A callee that is only a tree of returns keeps a frame too, since
+    -- it borrows an array.
+    local short = source.parse(SHORT)
+    local positive = sourcegraph.lower(short[1], {})
+    control.verify(positive, {})
+    local leaves: ir.Signatures = {positive = control.OPTIONAL_WORD}
+    local caller = sourcegraph.lower(short[2], leaves)
+    control.verify(caller, leaves)
+    for v = -2, 3 do
+        local value, site = evaluator.evaluate(caller, 0, v, unexpected, {{}}, {positive = positive})
+        assert(site == 0 and value == (v > 0 and v or 0), "a short callee for " .. v)
+    end
+    session.compile(SHORT, "arm64", store.new(), nil, true, 1)
+    session.compile(SHORT, "x86_64", store.new(), nil, true, 1)
+    session.compile(CODE, "arm64", store.new(), nil, true, 1)
+    session.compile(CODE, "x86_64", store.new(), nil, true, 1)
+
+    local misses: {string} = {}
+    local head = "export function f(xs: Array<i64>, v: i64): i64 "
+    -- Outside the block the index does not exist.
+    local outside = "local at = find(xs, v) if at ~= nil then return at end return at end"
+    refused(misses, FIND .. head .. outside, "unknown integer at")
+    -- Without a nil test next, the result is not an i64.
+    refused(misses, FIND .. head .. "local at = find(xs, v) return at end", "expected")
+    local plain = "export function at(xs: Array<i64>, i: i64): i64 local n = #xs return n + i end\n"
+    local tested = "local r = at(xs, v) if r ~= nil then return r end return 0 end"
+    refused(misses, plain .. head .. tested, "a nil test needs an optional result")
+    assert(#misses == 0, table.concat(misses, "\n"))
+end

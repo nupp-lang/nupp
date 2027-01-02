@@ -260,6 +260,29 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                     tokens.reject(d.source, callee.at, "expected a synchronous (Span<u8>, Array<i64>) helper")
                 end
                 growth = true
+            elseif a.byteCall and a.optionalCall then
+                if d.suspended
+                    or called & SUSPENDS ~= 0
+                    or known[name] ~= control.OPTIONAL_ARRAYS
+                    or masks[name] ~= 1
+                then
+                    tokens.reject(
+                        d.source,
+                        callee.at,
+                        "a nil test needs an optional result: "
+                        .. name
+                        .. " does not take an Array<i64> and an i64 and return an i64?"
+                    )
+                elseif not synchronous then
+                    tokens.reject(
+                        d.source,
+                        callee.at,
+                        "cannot bind the i64? of "
+                        .. name
+                        .. " yet: it has no statements, so it keeps no frame for its tag"
+                    )
+                end
+                growth = true
             elseif a.byteCall then
                 local scalar = known[name] == 2 and masks[name] == callabi.FIRST_BYTE_ARRAY
                 local buffers = known[name] == control.BUFFER_CALL and masks[name] == callabi.BUFFER_ARRAYS
