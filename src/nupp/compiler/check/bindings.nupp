@@ -9,6 +9,7 @@ operator and the assignment together.
 A write is also the thing that invalidates a narrowing, and, when the target is
 the module's own table, what publishes a member of it.
 ]]
+import nupp.compiler.check.privatenames
 import nupp.compiler.syntax.lexer
 import nupp.compiler.apiidentity
 import nupp.compiler.native
@@ -166,6 +167,11 @@ export function install(c: Checker): StatHandlers
                     end
                 else
                     fieldType, definition = c.fieldType(sourceType, fieldName)
+                    if fieldType
+                        and privatenames.refuse(c, sourceType, fieldName, definition, nameTok or entry, nil)
+                    then
+                        fieldType = types.any
+                    end
                     definition = definition or builtinextensions.definition(c, source, fieldName)
                 end
                 if not entry.typeOnly then

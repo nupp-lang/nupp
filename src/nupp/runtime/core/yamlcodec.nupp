@@ -332,22 +332,22 @@ end
 
 -- The C memory one parse holds: the parser and the input it reads.
 local record ParserMemory is own.Closeable
-    @private parser: voidptr? = nil
-    @private initialized: boolean = false
-    @private input: voidptr? = nil
+    _parser: voidptr? = nil
+    _initialized: boolean = false
+    _input: voidptr? = nil
 end
 
 function ParserMemory.close(takes self): nil
-    if self.parser ~= nil then
-        if self.initialized then
-            yaml_parser_delete(self.parser)
+    if self._parser ~= nil then
+        if self._initialized then
+            yaml_parser_delete(self._parser)
         end
-        free(self.parser)
-        self.parser = nil
+        free(self._parser)
+        self._parser = nil
     end
-    if self.input ~= nil then
-        free(self.input)
-        self.input = nil
+    if self._input ~= nil then
+        free(self._input)
+        self._input = nil
     end
 end
 
@@ -374,24 +374,24 @@ end
 export function parse(text: string, visit: function(Item): nil): Problem?
     prepare()
     local memory = ParserMemory()
-    memory.parser = malloc(PARSER_BYTES)
-    memory.input = malloc((#text + 1) as uint64)
-    if memory.parser == nil or memory.input == nil then
+    memory._parser = malloc(PARSER_BYTES)
+    memory._input = malloc((#text + 1) as uint64)
+    if memory._parser == nil or memory._input == nil then
         error("cannot allocate a YAML parser", 0)
     end
     if #text > 0 then
         local source: any = text
-        local _ = memcpy(memory.input, source, #text as uint64)
+        local _ = memcpy(memory._input, source, #text as uint64)
     end
-    if yaml_parser_initialize(memory.parser) == 0 then
+    if yaml_parser_initialize(memory._parser) == 0 then
         error("cannot initialize a YAML parser", 0)
     end
-    memory.initialized = true
-    yaml_parser_set_input_string(memory.parser, memory.input, #text as uint64)
+    memory._initialized = true
+    yaml_parser_set_input_string(memory._parser, memory._input, #text as uint64)
     while true do
         local event = Event()
-        if yaml_parser_parse(memory.parser, event) == 0 then
-            return problem(memory.parser)
+        if yaml_parser_parse(memory._parser, event) == 0 then
+            return problem(memory._parser)
         end
         local read = item(event)
         yaml_event_delete(event)
@@ -414,40 +414,40 @@ end
 
 -- The C memory one emit holds: the emitter and the sink it writes into.
 local record EmitterMemory is own.Closeable
-    @private emitter: voidptr? = nil
-    @private initialized: boolean = false
-    @private sink: voidptr? = nil
+    _emitter: voidptr? = nil
+    _initialized: boolean = false
+    _sink: voidptr? = nil
 end
 
 function EmitterMemory.close(takes self): nil
-    if self.emitter ~= nil then
-        if self.initialized then
-            yaml_emitter_delete(self.emitter)
+    if self._emitter ~= nil then
+        if self._initialized then
+            yaml_emitter_delete(self._emitter)
         end
-        free(self.emitter)
-        self.emitter = nil
+        free(self._emitter)
+        self._emitter = nil
     end
-    if self.sink ~= nil then
-        nuppreleasebytes(self.sink)
-        free(self.sink)
-        self.sink = nil
+    if self._sink ~= nil then
+        nuppreleasebytes(self._sink)
+        free(self._sink)
+        self._sink = nil
     end
 end
 
 --- Writes events through libyaml's emitter, for as long as the [](emit) that
 --- made it runs.
 export record Emitter
-    @private handle: voidptr? = nil
+    _handle: voidptr? = nil
 end
 
 function Emitter.send(self, event: Event): nil
-    if self.handle == nil then
+    if self._handle == nil then
         error("the YAML emitter is finished", 2)
     end
-    if yaml_emitter_emit(self.handle, event) == 0 then
+    if yaml_emitter_emit(self._handle, event) == 0 then
         local errors = EmitterErrors()
         local target: any = errors
-        local _ = memcpy(target, self.handle, EMITTER_ERRORS_BYTES)
+        local _ = memcpy(target, self._handle, EMITTER_ERRORS_BYTES)
         error("the YAML emitter failed: " .. (copied(errors.problem, nil) or "out of memory"), 0)
     end
 end
@@ -520,19 +520,19 @@ end
 export function emit(width: integer, build: function(Emitter): nil): string
     prepare()
     local memory = EmitterMemory()
-    memory.emitter = malloc(EMITTER_BYTES)
-    memory.sink = calloc(1ULL, SINK_BYTES)
-    if memory.emitter == nil or memory.sink == nil then
+    memory._emitter = malloc(EMITTER_BYTES)
+    memory._sink = calloc(1ULL, SINK_BYTES)
+    if memory._emitter == nil or memory._sink == nil then
         error("cannot allocate a YAML emitter", 0)
     end
-    if yaml_emitter_initialize(memory.emitter) == 0 then
+    if yaml_emitter_initialize(memory._emitter) == 0 then
         error("cannot initialize a YAML emitter", 0)
     end
-    memory.initialized = true
-    yaml_emitter_set_output(memory.emitter, appender(), memory.sink)
-    yaml_emitter_set_unicode(memory.emitter, 1)
-    yaml_emitter_set_width(memory.emitter, width as int32)
-    local emitter = Emitter(handle = memory.emitter)
+    memory._initialized = true
+    yaml_emitter_set_output(memory._emitter, appender(), memory._sink)
+    yaml_emitter_set_unicode(memory._emitter, 1)
+    yaml_emitter_set_width(memory._emitter, width as int32)
+    local emitter = Emitter(_handle = memory._emitter)
     local event = Event()
     assert(yaml_stream_start_event_initialize(event, UTF8_ENCODING) == 1)
     emitter:send(event)
@@ -542,16 +542,16 @@ export function emit(width: integer, build: function(Emitter): nil): string
         assert(yaml_stream_end_event_initialize(ending) == 1)
         ok, failure = pcall(emitter.send, emitter, ending)
     end
-    emitter.handle = nil
+    emitter._handle = nil
     if not ok then
         error(failure, 0)
     end
-    if yaml_emitter_flush(memory.emitter) == 0 then
+    if yaml_emitter_flush(memory._emitter) == 0 then
         error("the YAML emitter could not flush", 0)
     end
     local sink = Sink()
     local target: any = sink
-    local _ = memcpy(target, memory.sink, SINK_BYTES)
+    local _ = memcpy(target, memory._sink, SINK_BYTES)
     if sink.failed ~= 0ULL then
         error("the YAML emitter's output could not be kept", 0)
     end

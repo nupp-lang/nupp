@@ -37,7 +37,7 @@ function M.bundledBenchmarkChecksWithItsFinalNamesWithoutCheckoutModuleRoots(): 
     assert.eq(legacy.rawget(bench, "SCHEMA"), nil)
     assert.eq(legacy.rawget(bench, "OLDEST_BASELINE_SCHEMA"), nil)
     local standalone = envMod.new(".", {config = {include = {}}, typeRoots = {}, cache = false})
-    local source = [[local bench = require("debug.bench")
+    local source = [[import debug.bench
 assert(debug.bench == bench)
 bench.case("standalone", function(case)
     bench.keep(case.n)

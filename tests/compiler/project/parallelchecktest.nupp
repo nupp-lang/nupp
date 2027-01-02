@@ -68,7 +68,7 @@ return resource
         [
             "src/left.nupp"
         ] = [[
-local box = require("box")
+import box
 
 local function value(): number
     return box.newValue(20).number
@@ -79,7 +79,7 @@ return {value = value}
         [
             "src/right.nupp"
         ] = [[
-local resource = require("resource")
+import resource
 
 local function value(): number
     local handle = resource.open(22)
@@ -91,8 +91,8 @@ return {value = value}
         [
             "src/join.nupp"
         ] = [[
-local left = require("left")
-local right = require("right")
+import left
+import right
 
 local function answer(): number
     return left.value() + right.value()
@@ -117,7 +117,7 @@ return {value = value}
         [
             "src/cycle_a.nupp"
         ] = [[
-local cycleB = require("cycle_b")
+import cycle_b
 local cycleA = {}
 
 function cycleA.base(): number
@@ -125,7 +125,7 @@ function cycleA.base(): number
 end
 
 function cycleA.value(): number
-    return cycleB.value() + 1
+    return cycle_b.value() + 1
 end
 
 return cycleA
@@ -133,11 +133,11 @@ return cycleA
         [
             "src/cycle_b.nupp"
         ] = [[
-local cycleA = require("cycle_a")
+import cycle_a
 local cycleB = {}
 
 function cycleB.value(): number
-    return cycleA.base() + 1
+    return cycle_a.base() + 1
 end
 
 return cycleB
@@ -145,10 +145,8 @@ return cycleB
         [
             "src/external.nupp"
         ] = "local function add(a: number, b: number): number return a + b end\nreturn {add = add}\n",
-        [
-            "src/external_user.nupp"
-        ] = [[
-local external = require("external")
+        ["src/external_user.nupp"] = [[
+import external
 local value: number = external.add(20, 22)
 return value
 ]],
@@ -197,11 +195,11 @@ local function checkState(directory: any): ...any
         write(
             reader,
             [[
-local cache = require("nupp.tools.build.cache")
-local checkstate = require("nupp.tools.build.checkstate")
-local fingerprint = require("nupp.compiler.project.fingerprint")
-local store = require("nupp.compiler.project.store")
-local stable = require("nupp.compiler.stable")
+import nupp.tools.build.cache
+import nupp.tools.build.checkstate
+import nupp.compiler.project.fingerprint
+import nupp.compiler.project.store
+import nupp.compiler.stable
 local directory = assert(arg[1])
 local contentCache = fingerprint.sharedCacheDir(directory .. "/build/cache")
 local moduleHash = cache.moduleRecordFingerprint(contentCache, fingerprint.contentDigest(true))
@@ -694,14 +692,11 @@ function M.builtinReadsOrderTheirImplementations(): nil
     local header = loader("nupp.compiler.project.header")
     local moduleobject = loader("nupp.tools.build.moduleobject")
     local path = "builtins.nupp"
-    local parsed = parser.parse(
-        [[
+    local parsed = parser.parse([[
 local checked = assert(true)
 local values: table.Array<integer>?
-local os = require("os")
-]],
-        path
-    )
+import os
+]], path)
     assert(#parsed.errors == 0)
     local supported = {["nupp.runtime.standardos"] = false}
     local emitted = moduleobject.emit(path, parsed, header.of(path, "builtins", parsed), {supportedModules = supported})
@@ -762,7 +757,7 @@ export function legacy(): integer return 1 end
     write(
         directory .. "/src/reader.nupp",
         [[
-const library = require("library")
+import library
 export function read(): integer return library.legacy() end
 ]]
     )
@@ -813,7 +808,7 @@ end
 
     local declaration = emit("reader", reader)
     declaration.path = "dependency/reader.nupp"
-    local caller = emit("caller", "local reader = require(\"reader\")")
+    local caller = emit("caller", "import reader")
     linked = moduleobject.link({caller, declaration, emit("schema", definitions)}, {[declaration.path] = true})
     assert(#linked.components == 2)
     assert(table.concat(linked.components[1], ",") == "schema.nupp")
@@ -1025,7 +1020,7 @@ return {stamp = stamp}
             directory .. ("/src/user%d.nupp"):format(index),
             (
                 [[
-local clock = require("clock")
+import clock
 local files = require("io.http")
 local time = require("coroutine")
 
@@ -1097,7 +1092,7 @@ return {count = count}
             directory .. ("/src/user%d.nupp"):format(index),
             (
                 [[
-local world = require("world")
+import world
 local files = require("io.http")
 
 local function value(path: string): integer
@@ -1161,12 +1156,7 @@ end
 
 return {make = make}
 ]]
-            ):format(
-                explicit and "const ann = require(\"lib.ann\")" or "",
-                index,
-                explicit and "ann.noop()" or "",
-                index
-            )
+            ):format(explicit and "import lib.ann" or "", index, explicit and "ann.noop()" or "", index)
         )
     end
     write(
@@ -1461,7 +1451,7 @@ return M
     for index, held in ipairs(HELD) do
         write(
             directory .. "/src/use" .. index .. ".nupp",
-            "local gen = require(\"gen\")\nlocal held: gen.Maybe(" .. held .. ") = nil\nreturn held\n"
+            "import gen\nlocal held: gen.Maybe(" .. held .. ") = nil\nreturn held\n"
         )
     end
     -- The runner may give its lanes a cache of their own; this one reads the project's.
@@ -1515,14 +1505,14 @@ function M.aLibraryAModuleMayLoadIsReadOnceForEveryModuleThatReachesIt(): nil
     assert(os.remove(directory))
     -- `good` and `shared` reach each other; `bad` reaches them and a host
     -- module nothing answers, and `viabad` reaches `bad`.
-    write(directory .. "/src/lib/good.nupp", "local shared = require(\"lib.shared\")\nreturn {}\n")
-    write(directory .. "/src/lib/shared.nupp", "local good = require(\"lib.good\")\nreturn {}\n")
+    write(directory .. "/src/lib/good.nupp", "import lib.shared\nreturn {}\n")
+    write(directory .. "/src/lib/shared.nupp", "import lib.good\nreturn {}\n")
     write(
         directory .. "/src/lib/bad.nupp",
-        "local shared = require(\"lib.shared\")\nlocal host = require(\"nupp.vm.nohostanswersthis\")\nreturn {}\n"
+        "import lib.shared\nlocal host = require(\"nupp.vm.nohostanswersthis\")\nreturn {}\n"
     )
-    write(directory .. "/src/lib/viabad.nupp", "local bad = require(\"lib.bad\")\nreturn {}\n")
-    write(directory .. "/src/lib/other.nupp", "local shared = require(\"lib.shared\")\nreturn {}\n")
+    write(directory .. "/src/lib/viabad.nupp", "import lib.bad\nreturn {}\n")
+    write(directory .. "/src/lib/other.nupp", "import lib.shared\nreturn {}\n")
 
     local function reached(names: any, known: any): any
         local source = "-- @requires-dynamically " .. names .. "\nreturn {}\n"
@@ -1563,7 +1553,7 @@ function M.aLibraryAModuleMayLoadIsReadOnceForEveryModuleThatReachesIt(): nil
     -- What is known is not read again.
     assert(os.remove(directory .. "/src/lib/shared.nupp"))
     assert(os.remove(directory .. "/src/lib/good.nupp"))
-    write(directory .. "/src/lib/third.nupp", "local shared = require(\"lib.shared\")\nreturn {}\n")
+    write(directory .. "/src/lib/third.nupp", "import lib.shared\nreturn {}\n")
     assert.eq(reached("lib.third, lib.viabad", known), "src/lib/third")
 
     assert(os.remove(directory, true))
@@ -1729,7 +1719,7 @@ end
     write(
         directory .. "/src/split/caller.nupp",
         [[
-const counter = require("split.counter")
+import split.counter
 
 export function step(of: counter.Counter): integer
     return of:step() + of:step(2)

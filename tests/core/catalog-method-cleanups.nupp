@@ -1,4 +1,4 @@
-local own = require("own")
+import own
 
 local closed = 0
 

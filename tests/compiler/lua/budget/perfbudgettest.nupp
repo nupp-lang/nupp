@@ -373,8 +373,8 @@ function M.aVectorProgramRunsFromItsBinary(): nil
         dir .. "/src/main.nupp",
         [[
 local array = table.Array
-local span = require("bytes.span")
-local simd = require("simd")
+import bytes.span
+import simd
 
 local function count(borrows text: span.Span<uint8>, needle: uint32): uint32
     local found: uint32 = 0

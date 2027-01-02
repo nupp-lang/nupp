@@ -23,7 +23,7 @@ end
 export record Path
 
     --- The UTF-8 display or native path text.
-    @private _text: string
+    _text: string
 
     metamethod __tostring: function(self): string
     metamethod __eq: function(self, any): boolean

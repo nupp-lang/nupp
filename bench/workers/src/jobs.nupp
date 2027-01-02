@@ -1,4 +1,4 @@
-local byteapi = require("bytes")
+import bytes
 
 export record Payload
     id: integer
@@ -33,17 +33,17 @@ export function echoSparse(value: Sparse): Sparse
     return value
 end
 
-const sharedbytes = byteapi.SharedBytes
+const sharedbytes = bytes.SharedBytes
 
-export function regionSize(corpus: byteapi.SharedBytes): integer
+export function regionSize(corpus: bytes.SharedBytes): integer
     return corpus:len()
 end
 
-export function countRange(corpus: byteapi.SharedBytes, offset: integer, count: integer): integer
-    const bytes = corpus:view(offset, count)
+export function countRange(corpus: bytes.SharedBytes, offset: integer, count: integer): integer
+    const view = corpus:view(offset, count)
     local zeros: integer = 0
-    for index = 1, #bytes do
-        if bytes[index] == 0x0A then
+    for index = 1, #view do
+        if view[index] == 0x0A then
             zeros = zeros + 1
         end
     end

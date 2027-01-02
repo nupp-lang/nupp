@@ -5,8 +5,9 @@ import nupp.suspension.cancellation
 import nupp.internal.metatable
 import nupp.workers.internal.valuecodec
 import nupp.workers.internal.channeltypes
+import bytes
 
-local byteapi = require("bytes")
+local byteapi = bytes
 
 local endpoints: {[any]: any} = metatable.weak("k")
 local senderMT = {__index = channeltypes.Sender}
@@ -99,30 +100,30 @@ end
 local function encode(value: any): string
     local packed = {values = {value}, count = 1}
     valuecodec.validate({values = {}, count = 0}, packed)
-    local bytes = valuecodec.encode(packed)
-    if #bytes > MAX_WIRE_BYTES then
+    local bytesValue = valuecodec.encode(packed)
+    if #bytesValue > MAX_WIRE_BYTES then
         error("nupp: browser channel payload exceeds 512 KiB", 3)
     end
 
-    return bytes
+    return bytesValue
 end
 
-local function offer(owner: any, bytes: string): string
-    if #bytes > owner.bytes then
+local function offer(owner: any, bytesValue: string): string
+    if #bytesValue > owner.bytes then
         error("nupp: channel payload exceeds its byte limit", 3)
     elseif owner.closed then
         return "closed"
     elseif owner.sent - owner.consumed >= owner.messages
-        or owner.sentBytes - owner.consumedBytes + #bytes > owner.bytes
+        or owner.sentBytes - owner.consumedBytes + #bytesValue > owner.bytes
     then
         watch(owner)
         return "full"
     end
     owner.sent = owner.sent + 1
-    owner.sentBytes = owner.sentBytes + #bytes
+    owner.sentBytes = owner.sentBytes + #bytesValue
     effects.request(
         "channel",
-        {operation = "send", handle = owner.handle, payload = byteapi.base64encode(bytes)},
+        {operation = "send", handle = owner.handle, payload = byteapi.base64encode(bytesValue)},
         function(response: any): nil
             if owner.live then
                 update(owner, response)
@@ -145,10 +146,10 @@ local function trySend(endpoint: any, value: any): (string, any)
 end
 
 local function send(endpoint: any, value: any): nil
-    local bytes = encode(value)
+    local bytesValue = encode(value)
     while true do
         local owner = state(endpoint, "sender")
-        local status = offer(owner, bytes)
+        local status = offer(owner, bytesValue)
         if status == "sent" then
             return
         elseif status == "closed" then
@@ -234,18 +235,14 @@ local function wrap(owner: any, descriptor: any): any
     return endpoint
 end
 
-export function create(owner: any, messages: integer, bytes: integer): (any, any)
+export function create(owner: any, messages: integer, bytesValue: integer): (any, any)
     if owner._resourcesClosed then
         error("nupp: cannot create a channel in a closed scope", 2)
     end
     local answer: any = suspension.suspend("worker channel create", function(resume: function(any)): function()
         return effects.request(
             "channel",
-            {
-                operation = "create",
-                messages = messages,
-                bytes = bytes
-            },
+            {operation = "create", messages = messages, bytes = bytesValue},
             resume,
             function(response: any): nil
                 if response ~= nil and response.ok == true then

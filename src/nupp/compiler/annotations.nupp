@@ -335,14 +335,6 @@ local BUILTINS = {
         docsPath = "docs/learn/language/types/properties.md#declaring-a-capability",
     },
     {
-        name = "private",
-        arguments = "none",
-        builtin = true,
-        targets = {"field"},
-        doc = "Restricts a record field to its declaring module.",
-        docsPath = "docs/learn/language/types/records-and-structs.md#private-fields",
-    },
-    {
         name = "unsafe",
         arguments = "none",
         builtin = true,

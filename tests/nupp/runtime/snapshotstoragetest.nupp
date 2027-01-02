@@ -1,7 +1,7 @@
 import nupp.snapshot
 import nupp.runtime.storage
 
-local bytes = require("bytes")
+import bytes
 local loader: any = require
 local compactsave: any = loader("nupp.runtime.compactsave")
 local M = {}
@@ -174,7 +174,7 @@ end
 function M.aCStructIsSavedByItsLayout(): nil
     local answer = program(
         [[
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 cdef struct SavedPoint
     x: int32
     y: float64
@@ -211,7 +211,7 @@ end
 function M.aCStructsUntypedPointerIsRefusedUnlessNull(): nil
     local problem = program(
         [[
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 cdef struct Holder
     opaque: voidptr
 end

@@ -15,7 +15,7 @@ Combine the owner with each name in its row. `Global` has no prefix.
 Rows include functions, explicit constructors, methods, metamethods and
 compile-time operations. The last column includes types, constants, fields
 and callback slots. Overloads share a name. Inherited members appear on the
-declaring type. `assert` and `warn` are callable globals. `math.geometry`
+declaring type. `assert` is a callable global. `math.geometry`
 is a namespace whose three children have their own entries.
 
 - **Keep** the operation for its Nupp use case. Preserve its checked
@@ -137,7 +137,6 @@ shipped; the rest are proposed.
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
 | Global | Keep | `assert`, `error`, `ipairs`, `next`, `pairs`, `print`, `select`, `tonumber`, `tostring`, `type` | `Add`, `Bits`, `Close`, `Concat`, `Div`, `Drop`, `Eq`, `FromLiteral`, `FromMapLiteral`, `Hash`, `IDiv`, `Index`, `IndexMut`, `Iterable`, `Iterator`, `Len`, `Mod`, `Mul`, `Neg`, `Numeric`, `Ord`, `Pow`, `Set`, `Sub`, `ToString` |
-| Global | Keep | `warn` |  |
 | `errors` | Keep | `settle` | `Text` |
 | `errors.Text` | Keep | `chain`, `find`, `message` | `cause`, `error`, `text`, `typename` |
 | Global | Change | `collectgarbage` |  |

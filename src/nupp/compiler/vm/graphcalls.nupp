@@ -1141,8 +1141,6 @@ export function libraryModule(name: string): string
         return "nupp.runtime.luaio"
     elseif name == "os" then
         return "nupp.runtime.luaos"
-    elseif name == "warn" then
-        return WARN_MODULE
     elseif loadValues[name] then
         return LOAD_MODULE
     elseif schedulerValues[name] then

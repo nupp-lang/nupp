@@ -21,7 +21,7 @@ local SHAPES = table.concat({"export record Point", "    x: integer", "    y: in
 
 local LIB = table.concat(
     {
-        "local shapes = require(\"shapes\")",
+        "import shapes",
         "",
         "export function double(value: integer): integer",
         "    return value * 2",
@@ -38,10 +38,7 @@ local LIB = table.concat(
 -- Where `double` is declared in LIB, as an LSP position.
 local LIB_LINE, LIB_CHARACTER = 2, 16
 
-local MAIN = table.concat(
-    {"local lib = require(\"lib\")", "local answer = lib.double(21)", "print(answer + lib.point().x)", "",},
-    "\n"
-)
+local MAIN = table.concat({"import lib", "local answer = lib.double(21)", "print(answer + lib.point().x)", "",}, "\n")
 
 local function project(extra: any): any
     local files = {
@@ -144,7 +141,7 @@ function M.bodyAndInterfaceEditsAndARevertMatchAFreshRun(): nil
 end
 
 function M.addedDeletedAndRenamedFilesMatchAFreshRun(): nil
-    local dir = project({["user.nupp"] = "local extra = require(\"extra\")\nprint(extra.value)\n"})
+    local dir = project({["user.nupp"] = "import extra\nprint(extra.value)\n"})
     local server, connect = shared.inProcess(dir)
     local cli = connect("headers")
     assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "missing")) ~= "", "a missing module is reported")
@@ -169,7 +166,7 @@ function M.addedDeletedAndRenamedFilesMatchAFreshRun(): nil
 end
 
 function M.retiredEditorBuffersNeverSupplyModules(): nil
-    local dir = project({["user.nupp"] = "local outside = require(\"outside\")\nprint(outside.value + 1)\n"})
+    local dir = project({["user.nupp"] = "import outside\nprint(outside.value + 1)\n"})
     local server, connect = shared.inProcess(dir)
     local cli = connect("headers")
     local path = dir .. "/outside.d.nupp"

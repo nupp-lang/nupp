@@ -403,6 +403,7 @@ portableiocontractstest       | keep        | -                     | upload bod
 prefercomptimetest            | keep        | -                     | comptime and derive: reports closed runtime work with the computed result; offers an api preserving comptime fix
 preludecachetest              | keep        | -                     | the project model: The cached prelude has to be the checked prelude
 privateexporttest             | keep        | -                     | the checker: warns when an exported record reaches a private record; walks function signatures and containers
+privatenamestest              | keep        | -                     | the checker: a member named with a leading underscore is used in its folder and refused above, below and beside it
 processargumenttest           | keep        | -                     | the compiler: only issued process record and exact file import forward errors; process forwarding rejects changed callee and missing import site
 processdrivingtest            | keep        | -                     | the standard library: the process state machine under a suspension handler and in task scopes makes progress on every stream without blocking the platform
 processcompat_test            | keep        | -                     | The tecs Process surface, using the shared popen command argument
@@ -621,7 +622,6 @@ vmindexkeytest                | retire-with | native-code           | checks ind
 vmopcodetabletest             | retire-with | native-code           | checks the opcode table the untyped bytecode and its graphs share, which native-code deletes
 vmqualifiedcleanuptest        | keep        | -                     | the compiler: generic method rearms a qualified export terminal; loaded checked module does not need its source
 vmspanaccesstest              | retire-with | native-code           | checks span access in the current core's graphs, which native-code deletes
-warntest                      | keep        | -                     | the standard library: starts enabled and concatenates without formatting; single control strings toggle warnings
 weakfieldstest                | keep        | -                     | the checker: a `weak` field is an optional shared reference of a record or struct
 weakmetatabletest             | keep        | -                     | the standard library: a weak table drops entries nothing else holds and keeps the rest
 widereadtest                  | keep        | -                     | the standard library: the fixed-width reads of a string match the shifts at every offset and refuse a read past the end

@@ -100,13 +100,13 @@ local function step(
 end
 
 local record Encoder is contracts.Encoder
-    @private handle: voidptr?
+    _handle: voidptr?
 end
 
 function Encoder.close(takes self): nil
-    if self.handle ~= nil then
-        local _ = ZSTD_freeCCtx(self.handle)
-        self.handle = nil
+    if self._handle ~= nil then
+        local _ = ZSTD_freeCCtx(self._handle)
+        self._handle = nil
     end
 end
 
@@ -115,32 +115,32 @@ function Encoder.write(
     borrows input: span.Span<uint8>,
     exclusive output: span.ByteWriteSpan
 ): (integer?, integer?, integer?, string?)
-    assert(self.handle ~= nil, "zstd encoder is closed")
-    return step(self.handle, true, input, output, CONTINUE)
+    assert(self._handle ~= nil, "zstd encoder is closed")
+    return step(self._handle, true, input, output, CONTINUE)
 end
 
 function Encoder.flush(exclusive self, exclusive output: span.ByteWriteSpan): (integer?, integer?, string?)
-    assert(self.handle ~= nil, "zstd encoder is closed")
+    assert(self._handle ~= nil, "zstd encoder is closed")
     local empty = ""
-    local _, made, status, why = step(self.handle, true, span.fromstring(empty), output, FLUSH)
+    local _, made, status, why = step(self._handle, true, span.fromstring(empty), output, FLUSH)
     return made, status, why
 end
 
 function Encoder.finish(exclusive self, exclusive output: span.ByteWriteSpan): (integer?, integer?, string?)
-    assert(self.handle ~= nil, "zstd encoder is closed")
+    assert(self._handle ~= nil, "zstd encoder is closed")
     local empty = ""
-    local _, made, status, why = step(self.handle, true, span.fromstring(empty), output, END_FRAME)
+    local _, made, status, why = step(self._handle, true, span.fromstring(empty), output, END_FRAME)
     return made, status, why
 end
 
 local record Decoder is contracts.Decoder
-    @private handle: voidptr?
+    _handle: voidptr?
 end
 
 function Decoder.close(takes self): nil
-    if self.handle ~= nil then
-        local _ = ZSTD_freeDCtx(self.handle)
-        self.handle = nil
+    if self._handle ~= nil then
+        local _ = ZSTD_freeDCtx(self._handle)
+        self._handle = nil
     end
 end
 
@@ -149,14 +149,14 @@ function Decoder.read(
     borrows input: span.Span<uint8>,
     exclusive output: span.ByteWriteSpan
 ): (integer?, integer?, integer?, string?)
-    assert(self.handle ~= nil, "zstd decoder is closed")
-    return step(self.handle, false, input, output, CONTINUE)
+    assert(self._handle ~= nil, "zstd decoder is closed")
+    return step(self._handle, false, input, output, CONTINUE)
 end
 
 function Decoder.finishinput(exclusive self, exclusive output: span.ByteWriteSpan): (integer?, integer?, string?)
-    assert(self.handle ~= nil, "zstd decoder is closed")
+    assert(self._handle ~= nil, "zstd decoder is closed")
     local empty = ""
-    local _, made, status, why = step(self.handle, false, span.fromstring(empty), output, CONTINUE)
+    local _, made, status, why = step(self._handle, false, span.fromstring(empty), output, CONTINUE)
     return made, status, why
 end
 
@@ -166,21 +166,21 @@ end
 
 function Format.createencoder(self, options: contracts.FormatOptions?): contracts.Encoder
     local level = options ~= nil and options.level or 3
-    local state = Encoder(handle = nil)
-    state.handle = ZSTD_createCCtx()
-    assert(state.handle ~= nil, "zstd encoder allocation failed")
-    check(ZSTD_CCtx_setParameter(state.handle, LEVEL, math.i32.wrap(level)))
-    check(ZSTD_CCtx_setParameter(state.handle, CHECKSUM, 1))
+    local state = Encoder(_handle = nil)
+    state._handle = ZSTD_createCCtx()
+    assert(state._handle ~= nil, "zstd encoder allocation failed")
+    check(ZSTD_CCtx_setParameter(state._handle, LEVEL, math.i32.wrap(level)))
+    check(ZSTD_CCtx_setParameter(state._handle, CHECKSUM, 1))
 
     return state
 end
 
 function Format.createdecoder(self, options: contracts.FormatOptions?): contracts.Decoder
-    local state = Decoder(handle = nil)
-    state.handle = ZSTD_createDCtx()
-    assert(state.handle ~= nil, "zstd decoder allocation failed")
+    local state = Decoder(_handle = nil)
+    state._handle = ZSTD_createDCtx()
+    assert(state._handle ~= nil, "zstd decoder allocation failed")
     -- Bound the decoder history separately from the facade's output cap.
-    check(ZSTD_DCtx_setParameter(state.handle, WINDOW_LOG_MAX, 23))
+    check(ZSTD_DCtx_setParameter(state._handle, WINDOW_LOG_MAX, 23))
 
     return state
 end

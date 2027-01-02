@@ -163,7 +163,7 @@ end
 ]]
 
 const READER = [[
-const first = require("first")
+import first
 const {type First} = require("first")
 
 export function read(it: First): integer
@@ -309,7 +309,7 @@ end
 -- it.
 function M.theLibrarysTypesOutliveTheCheckThatLoadedThem(): nil
     const USES = [[
-const io = require("nupp.io")
+import nupp.io
 
 export const source = io
 ]]

@@ -4,16 +4,16 @@ import nupp.serde.internal.structure
 
 --- A typed field of a [](Layout).
 export record Slot<V is own.Copyable>
-    @private @readonly owner: table
-    @private @readonly position: integer
-    @private @readonly valueType: (function(value: V): V)?
+    @readonly _owner: table
+    @readonly _position: integer
+    @readonly _valueType: (function(value: V): V)?
 end
 
 --- One record of a [](Layout), read and written through its slots.
 export record IndexedValue
-    @private @readonly owner: table
-    @private @readonly values: {[integer]: unknown} = {}
-    @private @readonly present: {[integer]: boolean} = {}
+    @readonly _owner: table
+    @readonly _values: {[integer]: unknown} = {}
+    @readonly _present: {[integer]: boolean} = {}
 end
 
 --- Returns whether a slot holds a value, explicit null included.
@@ -26,8 +26,8 @@ end
 --- @return whether the slot is present
 --- @raises string when the slot belongs to another layout
 function IndexedValue.has<V is own.Copyable>(self, slot: Slot<V>): boolean
-    assert(slot.owner == self.owner, "slot belongs to another layout")
-    return self.present[slot.position] == true
+    assert(slot._owner == self._owner, "slot belongs to another layout")
+    return self._present[slot._position] == true
 end
 
 --- Returns the value a slot holds.
@@ -40,8 +40,8 @@ end
 --- @return the value, or nil when the slot is absent or explicitly null
 --- @raises string when the slot belongs to another layout
 function IndexedValue.get<V is own.Copyable>(self, slot: Slot<V>): V?
-    assert(slot.owner == self.owner, "slot belongs to another layout")
-    return self.values[slot.position] as V?
+    assert(slot._owner == self._owner, "slot belongs to another layout")
+    return self._values[slot._position] as V?
 end
 
 --- Stores a value under a slot and marks it present.
@@ -50,9 +50,9 @@ end
 --- @param value the value, which is nil for an explicit null
 --- @raises string when the slot belongs to another layout
 function IndexedValue.set<V is own.Copyable>(self, slot: Slot<V>, value: V): nil
-    assert(slot.owner == self.owner, "slot belongs to another layout")
-    self.values[slot.position] = value
-    self.present[slot.position] = true
+    assert(slot._owner == self._owner, "slot belongs to another layout")
+    self._values[slot._position] = value
+    self._present[slot._position] = true
 end
 
 --- Clears a slot, making it absent.
@@ -60,9 +60,9 @@ end
 --- @param slot the slot to clear
 --- @raises string when the slot belongs to another layout
 function IndexedValue.remove<V is own.Copyable>(self, slot: Slot<V>): nil
-    assert(slot.owner == self.owner, "slot belongs to another layout")
-    self.values[slot.position] = nil
-    self.present[slot.position] = nil
+    assert(slot._owner == self._owner, "slot belongs to another layout")
+    self._values[slot._position] = nil
+    self._present[slot._position] = nil
 end
 
 local record Builder is own.Closeable
@@ -87,9 +87,9 @@ function Field.describe(self, direction: internal.value.Direction): internal.val
 end
 
 function Field.write(self, borrows source: IndexedValue, exclusive writer: internal.value.Writer<M>): nil
-    assert(source.owner == self.slot.owner, "value belongs to another layout")
+    assert(source._owner == self.slot._owner, "value belongs to another layout")
     if source:has(self.slot) then
-        self.adapter:write(source.values[self.slot.position] as V, writer)
+        self.adapter:write(source._values[self.slot._position] as V, writer)
     elseif self.hasdefault then
         self.adapter:write(assert(self.default)(), writer)
     else
@@ -112,7 +112,7 @@ function Field.accept<R>(self, consumer: structure.FieldConsumer<IndexedValue, B
         end,
         structure.borrowedget<IndexedValue, V>(function(borrows source: IndexedValue): V borrows (source)
             assert(source:has(slot), "absent indexed member")
-            return source.values[slot.position] as V
+            return source._values[slot._position] as V
         end),
         function(exclusive state: Builder, value: V): nil
             assert(state.value, "closed indexed builder"):set(slot, value)
@@ -129,18 +129,18 @@ local record Construction<M is internal.value.Member> is structure.Construction<
 end
 
 function Construction.begin(self): Builder
-    return Builder(value = IndexedValue(owner = self.owner))
+    return Builder(value = IndexedValue(_owner = self.owner))
 end
 
 function Construction.finish(self, takes state: Builder): IndexedValue
     local owned: Builder = state
     local value = assert(owned.value)
     for index, field in ipairs(self.fields) do
-        if not value.present[index] then
+        if not value._present[index] then
             assert(not field.required or field.hasdefault, "missing required indexed member: " .. field.member.name)
             if field.hasdefault then
-                value.values[index] = assert(self.defaults[index])()
-                value.present[index] = true
+                value._values[index] = assert(self.defaults[index])()
+                value._present[index] = true
             end
         end
     end
@@ -228,11 +228,11 @@ export interface Layout<M is internal.value.Member>
 end
 
 local record Mapping<M is internal.value.Member> is Layout<M>
-    @private @readonly member: M
-    @private @readonly owner: table = {}
-    @private @readonly fields: {structure.Field<IndexedValue, Builder, M>} = {}
-    @private @readonly defaults: {[integer]: function(): unknown} = {}
-    @private selected: internal.value.Binding<IndexedValue>?
+    @readonly _member: M
+    @readonly _owner: table = {}
+    @readonly _fields: {structure.Field<IndexedValue, Builder, M>} = {}
+    @readonly _defaults: {[integer]: function(): unknown} = {}
+    _selected: internal.value.Binding<IndexedValue>?
 end
 
 function Mapping.define<V is own.Copyable>(
@@ -243,14 +243,14 @@ function Mapping.define<V is own.Copyable>(
     default: (function(): V)?,
     hasDefault: boolean
 ): Slot<V>
-    assert(self.selected == nil, "indexed layout is sealed")
+    assert(self._selected == nil, "indexed layout is sealed")
     assert(adapter:describe("write").member == member, "adapter describes another member")
-    for _, field in ipairs(self.fields) do
+    for _, field in ipairs(self._fields) do
         assert(field.member ~= member, "duplicate indexed member")
     end
-    local position = #self.fields + 1
-    local slot = Slot<V>(owner = self.owner, position = position)
-    self.fields[
+    local position = #self._fields + 1
+    local slot = Slot<V>(_owner = self._owner, _position = position)
+    self._fields[
         position
     ] = Field<V, M>(
         member = member,
@@ -261,7 +261,7 @@ function Mapping.define<V is own.Copyable>(
         default = default
     )
     if default ~= nil then
-        self.defaults[position] = default
+        self._defaults[position] = default
     end
 
     return slot
@@ -286,23 +286,23 @@ function Mapping.adddefault<V is own.Copyable>(
 end
 
 function Mapping.value(self): IndexedValue
-    return IndexedValue(owner = self.owner)
+    return IndexedValue(_owner = self._owner)
 end
 
 function Mapping.binding(self): internal.value.Binding<IndexedValue>
-    local selected = self.selected
+    local selected = self._selected
     if selected == nil then
         selected = internal.value.Bound<IndexedValue, M>(
             adapter = structure.structure(
-                self.member,
-                self.fields,
-                Construction<M>(owner = self.owner, fields = self.fields, defaults = self.defaults),
+                self._member,
+                self._fields,
+                Construction<M>(owner = self._owner, fields = self._fields, defaults = self._defaults),
                 nil,
                 nil,
                 true
             )
         )
-        self.selected = selected
+        self._selected = selected
     end
 
     return selected
@@ -313,5 +313,5 @@ end
 --- @param member the member the record sits at
 --- @return the layout
 export function layout<M is internal.value.Member>(member: M): Layout<M>
-    return Mapping<M>(member = member)
+    return Mapping<M>(_member = member)
 end

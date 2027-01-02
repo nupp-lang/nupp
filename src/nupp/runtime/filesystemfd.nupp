@@ -13,8 +13,8 @@ export const PRIVATE = 64
 export const DIRECTORY = 128
 
 export record Descriptor is own.Closeable
-    @private _value: integer
-    @private _closed: boolean
+    _value: integer
+    _closed: boolean
     close: @nosuspend function(takes self: Descriptor): nil
 end
 

@@ -6,11 +6,12 @@ import nupp.runtime.storagecalls
 import bytes.span
 import nupp.internal.metatable
 import nupp.vm.files
+import nupp.mem
 
 local byteTypes = bytestypes
 export type SharedBytes = byteTypes.SharedBytes
 export const SharedBytes = byteTypes.SharedBytes
-local spanImplementation = require("nupp.mem.span")
+local spanImplementation = mem.span
 local storage = heapstorage
 local calls = storagecalls
 

@@ -18,26 +18,26 @@ local function validKey(key: any): boolean
 end
 
 local record HashSet<T> is Set<T>
-    @private hash: Hash<T>
-    @private buckets: Buckets<T>
-    @private count: integer
+    _hash: Hash<T>
+    _buckets: Buckets<T>
+    _count: integer
 end
 
 function HashSet.__contains(self, member: T): boolean
     if not validKey(member) then
         return false
     end
-    local bucket = self.buckets[hashCode(self.hash, member)]
+    local bucket = self._buckets[hashCode(self._hash, member)]
 
     return bucket ~= nil and bucket[member] ~= nil
 end
 
 function HashSet.__len(self): integer
-    return self.count
+    return self._count
 end
 
 function HashSet.__pairs(self): (function(any, any): ((T, true) | (nil)), nil, nil)
-    local buckets = self.buckets
+    local buckets = self._buckets
     local code, bucket = next(buckets)
     local cursor: any = nil
 
@@ -85,5 +85,5 @@ export function new<T>(hash: Hash<T>, ...: T): Set<T>
         end
     end
 
-    return HashSet(hash = hash, buckets = buckets, count = count)
+    return HashSet(_hash = hash, _buckets = buckets, _count = count)
 end

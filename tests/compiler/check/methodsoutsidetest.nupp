@@ -234,7 +234,7 @@ function M.protocolMethodsInstall(): nil
     assert.eq(
         runs(
             [[
-local protocol = require("nupp.protocol")
+import nupp.protocol
 
 local record V
     x: integer
@@ -644,7 +644,7 @@ function M.aTypeTakesFunctionsOnlyWhereItIsDeclared(): nil
         "same scope"
     )
     refuses(
-        "local shelved = require(\"tests.helpers.shelved\")\nfunction shelved.Shelved.other(self): integer\n    return 1\nend\n",
+        "import tests.helpers.shelved\nfunction shelved.Shelved.other(self): integer\n    return 1\nend\n",
         "NUPP2118",
         "declared in tests.helpers.shelved"
     )

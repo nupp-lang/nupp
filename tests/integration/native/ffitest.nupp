@@ -119,7 +119,7 @@ function M.theCNamespaceHoldsWhatThisFileDeclared(): nil
         diagsOf(
             table.concat(
                 {
-                    "local ffi = require(\"ffi\")",
+                    "import ffi",
                     "ffi.declare([[int nuppProbeDeclared(int);]])",
                     "local n: integer = ffi.C.nuppProbeDeclared(1)",
                 },
@@ -131,9 +131,7 @@ function M.theCNamespaceHoldsWhatThisFileDeclared(): nil
     )
 
     assert.eq(
-        diagsOf(
-            table.concat({"local ffi = require(\"ffi\")", "local n: integer = ffi.C.nuppProbeNeverDeclared(1)",}, "\n")
-        ),
+        diagsOf(table.concat({"import ffi", "local n: integer = ffi.C.nuppProbeNeverDeclared(1)",}, "\n")),
         "NUPP2004",
         "a symbol this file never declared is not"
     )
@@ -146,7 +144,7 @@ function M.anotherProgramsDeclarationsAreNotVisible(): nil
         diagsOf(
             table.concat(
                 {
-                    "local ffi = require(\"ffi\")",
+                    "import ffi",
                     "ffi.declare([[int nuppLeakProbe(int);]])",
                     "local n: integer = ffi.C.nuppLeakProbe(1)",
                 },
@@ -158,7 +156,7 @@ function M.anotherProgramsDeclarationsAreNotVisible(): nil
     )
 
     assert.eq(
-        diagsOf(table.concat({"local ffi = require(\"ffi\")", "local n: integer = ffi.C.nuppLeakProbe(1)",}, "\n")),
+        diagsOf(table.concat({"import ffi", "local n: integer = ffi.C.nuppLeakProbe(1)",}, "\n")),
         "NUPP2004",
         "a program that declared nothing does not"
     )
@@ -168,11 +166,7 @@ function M.checkingTheSameSourceTwiceKeepsItsDeclarations(): nil
     -- LuaJIT holds the block after the first check, so a second run declares
     -- nothing new. The names have to come back anyway.
     local source = table.concat(
-        {
-            "local ffi = require(\"ffi\")",
-            "ffi.declare([[int nuppRepeatProbe(int);]])",
-            "local n: integer = ffi.C.nuppRepeatProbe(1)",
-        },
+        {"import ffi", "ffi.declare([[int nuppRepeatProbe(int);]])", "local n: integer = ffi.C.nuppRepeatProbe(1)",},
         "\n"
     )
     assert.eq(diagsOf(source), "", "first check")
@@ -186,7 +180,7 @@ function M.aGuardedCdefStillDeclares(): nil
         diagsOf(
             table.concat(
                 {
-                    "local ffi = require(\"ffi\")",
+                    "import ffi",
                     "pcall(ffi.declare, \"int nuppGuardedProbe(int);\")",
                     "local n: integer = ffi.C.nuppGuardedProbe(1)",
                 },
@@ -200,7 +194,7 @@ end
 
 -- `ffi.declare` declares C, since `cdef` is a keyword.
 function M.declareReadsABlockAsCdefDoes(): nil
-    const use = "local ffi = require(\"ffi\")\n%s\nlocal n: integer = ffi.C.%s(1)"
+    const use = "import ffi\n%s\nlocal n: integer = ffi.C.%s(1)"
     assert.eq(
         diagsOf(use:format("ffi.declare([[int nuppDeclareProbe(int);]])", "nuppDeclareProbe")),
         "",
@@ -211,11 +205,7 @@ function M.declareReadsABlockAsCdefDoes(): nil
         "",
         "a guarded block declares"
     )
-    assert.eq(
-        diagsOf("local ffi = require(\"ffi\")\nffi.declare([[ this is not C ]])"),
-        "NUPP2303",
-        "a block that is not C is refused"
-    )
+    assert.eq(diagsOf("import ffi\nffi.declare([[ this is not C ]])"), "NUPP2303", "a block that is not C is refused")
 end
 
 function M.ffiLoadCarriesTheSameNamespace(): nil
@@ -223,7 +213,7 @@ function M.ffiLoadCarriesTheSameNamespace(): nil
         diagsOf(
             table.concat(
                 {
-                    "local ffi = require(\"ffi\")",
+                    "import ffi",
                     "ffi.declare([[int nuppLoadProbe(int);]])",
                     "local lib = ffi.load(\"probe\")",
                     "local n: integer = lib.nuppLoadProbe(1)",
@@ -239,7 +229,7 @@ function M.ffiLoadCarriesTheSameNamespace(): nil
         diagsOf(
             table.concat(
                 {
-                    "local ffi = require(\"ffi\")",
+                    "import ffi",
                     "local lib = ffi.load(\"probe\")",
                     "local n: integer = lib.nuppUndeclaredThroughLoad(1)",
                 },
@@ -253,7 +243,7 @@ end
 
 function M.unsignedBytePointerCastsAreIndexableUnderUnsafe(): nil
     -- "unsigned char *" and "uint8_t *" name the bytes of a value, not text
-    local V = P .. "\nlocal ffi = require(\"ffi\")\nlocal v = P(1.0, 2.0)\n"
+    local V = P .. "\nimport ffi\nlocal v = P(1.0, 2.0)\n"
     assert.eq(
         diagsOf(
             V .. table.concat(

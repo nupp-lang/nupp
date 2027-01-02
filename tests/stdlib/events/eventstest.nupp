@@ -1,7 +1,7 @@
 -- events: addressed synchronous delivery over pooled and arena-backed storage.
 import assert
 
-local events = require("events")
+import events
 local {type Pool} = require("table")
 const Pool = table.Pool
 
@@ -122,7 +122,7 @@ end
 -- The bus's default allocator for an event type, reached through the
 -- private state so a test can watch it rewind.
 local function defaultAllocatorOf(borrows bus: Bus, event: any): any
-    return (bus as any).state.allocators[events.id(event)]
+    return (bus as any)._state._allocators[events.id(event)]
 end
 
 ----------------------------------------------------------------------------
@@ -536,7 +536,7 @@ function M.removalDuringDeliveryTakesEffectNowAndCompactsAfterTheDeliveryLeaves(
     assert(bus:contains(7, Damage))
 
     -- After the outermost delivery left, the list holds only what remains.
-    local list = (bus as any).state.byAddress[7][events.id(Damage)]
+    local list = (bus as any)._state._byAddress[7][events.id(Damage)]
     assert.eq(list.n, 1, "tombstones were compacted out")
     assert.eq(list[1], "second")
     assert.eq(#list, 3, "one registration is three slots")
@@ -559,7 +559,7 @@ function M.removingTheLastRegistrationDuringDeliveryPrunesTheAddressAfterwards()
     )
     bus:emit(7, Damage, amount = 1, source = 1)
     assert.eq(bus:count(), 0)
-    assert((bus as any).state.byAddress[7] == nil, "the emptied address was pruned after delivery")
+    assert((bus as any)._state._byAddress[7] == nil, "the emptied address was pruned after delivery")
     bus:emit(7, Damage, amount = 1, source = 1)
     -- The address is usable again.
     local runs = 0
@@ -900,7 +900,7 @@ function M.aRemovalMadeBeforeAFailureIsStillCompacted(): nil
         "boom"
     )
     assert.eq(bus:count(), 1)
-    local list = (bus as any).state.byAddress[7][events.id(Damage)]
+    local list = (bus as any)._state._byAddress[7][events.id(Damage)]
     assert.eq(list.n, 1, "the dirty list was compacted although the delivery raised")
     assert.eq(list[1], "first")
 end

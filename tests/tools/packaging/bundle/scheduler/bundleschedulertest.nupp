@@ -27,15 +27,13 @@ export function next(): integer
     count = count + 1
     return count
 end]],
-        [
-            "src/counter/init.nupp"
-        ] = [[
-const implementation = require("counter.provider")
-export const next = implementation.next]],
+        ["src/counter/init.nupp"] = [[
+import counter.provider
+export const next = provider.next]],
         [
             "src/jobs.nupp"
         ] = [[
-local counter = require("counter")
+import counter
 export function nextCounter(): integer
     return counter.next()
 end
@@ -202,9 +200,9 @@ end
         [
             "src/nupp/internal/workerapp.nupp"
         ] = [[
-const capture = require("capture")
-const jobs = require("jobs")
-const progressJobs = require("nupp.internal.progressjobs")
+import capture
+import jobs
+import nupp.internal.progressjobs
 const tasks = require("coroutine")
 const sharedbytes = bytes.SharedBytes
 
@@ -227,7 +225,7 @@ do
     local scope = tasks.scope(observationms = 3600000)
     local go, incoming = scope:channel<boolean>(1, 64)
     local signal, ready = scope:channel<boolean>(1, 64)
-    const worker = scope:work(incoming, signal, progressJobs.collect)
+    const worker = scope:work(incoming, signal, progressjobs.collect)
     const kind, started = ready:receive()
     assert(kind == "value" and started)
     const startedTask = worker:inspect()
@@ -248,7 +246,7 @@ end
 do
     const ok, problem = pcall(function(): nil
         local scope = tasks.scope()
-        const failed = scope:work(progressJobs.fail)
+        const failed = scope:work(progressjobs.fail)
         const completed = pcall(function(): nil
             failed:await()
         end)
@@ -305,7 +303,7 @@ do
     assert(not ok and tostring(problem):find("deliberate worker failure", 1, true) ~= nil)
 end
 
-local counter = require("counter")
+import counter
 for index = 1, 100 do assert(counter.next() == index) end
 do local scope = tasks.scope() ;
     local independent = scope:work(jobs.nextCounter)
@@ -470,7 +468,7 @@ print(builder:freeze():tostring())
         [
             "src/capture.nupp"
         ] = [[
-const jobs = require("jobs")
+import jobs
 const tasks = require("coroutine")
 
 export function run(base: integer): integer
@@ -512,7 +510,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/taskcheckpoints.nupp"
         ] = [[
-local snapshot = require("nupp.vm.snapshot")
+import nupp.vm.snapshot
 
 local progress = {count = 0}
 
@@ -748,7 +746,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/meters.nupp"
         ] = [[
-local snapshot = require("nupp.snapshot")
+import nupp.snapshot
 
 export record Meter
     name: string
@@ -771,8 +769,8 @@ export const policy = snapshot.policy<Meter, MeterState>({
         [
             "src/nupp/internal/heldresources.nupp"
         ] = [[
-local snapshot = require("nupp.vm.snapshot")
-local meters = require("nupp.internal.meters")
+import nupp.vm.snapshot
+import nupp.internal.meters
 local net: any = require("nupp.io.net")
 
 local struct Node
@@ -874,7 +872,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/librarycheckpoints.nupp"
         ] = [[
-local snapshot = require("nupp.vm.snapshot")
+import nupp.vm.snapshot
 
 local function game(): integer
     local scripts: {thread} = {}
@@ -951,8 +949,8 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/datastackcheckpoints.nupp"
         ] = [[
-local snapshot = require("nupp.vm.snapshot")
-const hostcalls = require("nupp.runtime.hostcalls")
+import nupp.vm.snapshot
+import nupp.runtime.hostcalls
 
 const PUSH = 0
 const VALUE = 1

@@ -238,7 +238,7 @@ export record Field
     --- Whether the declaration gives the field a default.
     @readonly hasdefault: boolean
 
-    @private @readonly owner: table
+    @readonly _owner: table
 end
 
 --- A parameter of a declaration's constructor, as an access lists it.
@@ -259,7 +259,7 @@ export record Parameter
     --- Whether construction may finish with the parameter unset.
     @readonly optional: boolean
 
-    @private @readonly owner: table
+    @readonly _owner: table
 end
 
 --- Collects constructor arguments for one value of a declaration.
@@ -267,12 +267,12 @@ end
 --- [](serde.Access.begin) opens one and
 --- [](serde.Access.finish) takes it.
 export record Builder<T is own.Copyable> is own.Closeable
-    @private @readonly owner: table
-    @private @readonly info: types.reflect.Info
-    @private values: {unknown}
-    @private present: {[integer]: boolean}
-    @private closed: boolean = false
-    @private @readonly _type: (function(value: T): T)?
+    @readonly _owner: table
+    @readonly _info: types.reflect.Info
+    _values: {unknown}
+    _present: {[integer]: boolean}
+    _closed: boolean = false
+    @readonly _type: (function(value: T): T)?
 end
 
 --- Sets one constructor argument.
@@ -286,23 +286,23 @@ end
 ---     another access or is already set, or the value does not fit the
 ---     parameter's type
 function Builder.set(exclusive self, parameter: const Parameter, value: unknown): nil
-    assert(not self.closed, "construction is closed")
-    assert(parameter.owner == self.owner, "foreign construction parameter")
-    assert(not self.present[parameter.index], "duplicate construction parameter")
-    if not checkValue(self.info, parameter.typeindex, value, parameter.name, {}) then
-        fail(parameter.name, self.info.types[parameter.typeindex].kind)
+    assert(not self._closed, "construction is closed")
+    assert(parameter._owner == self._owner, "foreign construction parameter")
+    assert(not self._present[parameter.index], "duplicate construction parameter")
+    if not checkValue(self._info, parameter.typeindex, value, parameter.name, {}) then
+        fail(parameter.name, self._info.types[parameter.typeindex].kind)
     end
-    self.values[parameter.index] = value
-    self.present[parameter.index] = true
+    self._values[parameter.index] = value
+    self._present[parameter.index] = true
 end
 
 --- Drops the arguments collected so far.
 ---
 --- A closed builder can neither be set nor finished.
 function Builder.close(takes self): nil
-    self.closed = true
-    self.values = {}
-    self.present = {}
+    self._closed = true
+    self._values = {}
+    self._present = {}
 end
 
 --- A declaration's fields and constructor, as an external model sees them.
@@ -326,14 +326,14 @@ export record Access<T is own.Copyable>
     --- needs a factory; `constructionerror` then says why.
     @readonly parameters: const{Parameter}
 
-    @private @readonly owner: table
-    @private @readonly target: Type<T>
-    @private @readonly defaults: {[string]: unknown}
-    @private @readonly constructorIndex: integer?
-    @private @readonly constructionProblem: string?
-    @private @readonly accessible: {[integer]: boolean}
-    @private @readonly nestedCache: {[integer]: Access<unknown>}
-    @private @readonly _type: (function(value: T): T)?
+    @readonly _owner: table
+    @readonly _target: Type<T>
+    @readonly _defaults: {[string]: unknown}
+    @readonly _constructorIndex: integer?
+    @readonly _constructionProblem: string?
+    @readonly _accessible: {[integer]: boolean}
+    @readonly _nestedCache: {[integer]: Access<unknown>}
+    @readonly _type: (function(value: T): T)?
 end
 
 --- Reads a field of a value, borrowed from it.
@@ -343,7 +343,7 @@ end
 --- @return the field's value
 --- @raises string when the field belongs to another access
 function Access.get(self, borrows value: T, field: const Field): unknown borrows (value)
-    assert(field.owner == self.owner, "foreign access field")
+    assert(field._owner == self._owner, "foreign access field")
     return (value as {[string]: unknown})[field.name]
 end
 
@@ -356,8 +356,8 @@ end
 --- @raises string when the declaration cannot be constructed; the message
 ---     is the one `constructionerror` returns
 function Access.begin(self): Builder<T>
-    assert(self.constructionProblem == nil, self.constructionProblem)
-    return Builder<T>(owner = self.owner, info = self.info, values = {}, present = {})
+    assert(self._constructionProblem == nil, self._constructionProblem)
+    return Builder<T>(_owner = self._owner, _info = self.info, _values = {}, _present = {})
 end
 
 --- Returns why the declaration cannot be constructed through this access.
@@ -371,7 +371,7 @@ end
 ---
 --- @return the problem, or nil when `begin` succeeds
 function Access.constructionerror(self): string?
-    return self.constructionProblem
+    return self._constructionProblem
 end
 
 --- Returns the access for a record or struct the declaration's storage
@@ -384,14 +384,14 @@ end
 --- @raises string when the type is not reachable through readable storage,
 ---     is not a record or struct, or has no runtime declaration
 function Access.nested(self, index: integer): Access<unknown>
-    assert(self.accessible[index], "type is not reachable through readable storage")
-    local cached = self.nestedCache[index]
+    assert(self._accessible[index], "type is not reachable through readable storage")
+    local cached = self._nestedCache[index]
     if cached ~= nil then
         return cached
     end
     local target = assert(reflect.runtimetype(self.info, index), "nested declaration is not available")
     local result = create<unknown>(target, self.info, index)
-    self.nestedCache[index] = result
+    self._nestedCache[index] = result
 
     return result
 end
@@ -411,26 +411,26 @@ end
 ---     not fit its declared type
 function Access.finish(self, takes builder: Builder<T>): T
     local state: Builder<T> = builder
-    assert(state.owner == self.owner, "foreign construction state")
-    assert(not state.closed, "construction is closed")
+    assert(state._owner == self._owner, "foreign construction state")
+    assert(not state._closed, "construction is closed")
     local arguments: any = {}
     for _, parameter in ipairs(self.parameters) do
-        if not state.present[parameter.index] and not parameter.optional then
+        if not state._present[parameter.index] and not parameter.optional then
             error("missing construction parameter: " .. parameter.name, 2)
         end
-        local value: any = state.values[parameter.index]
-        if not state.present[parameter.index] and self.constructorIndex == nil then
-            value = copyDefault(self.defaults[parameter.name])
+        local value: any = state._values[parameter.index]
+        if not state._present[parameter.index] and self._constructorIndex == nil then
+            value = copyDefault(self._defaults[parameter.name])
         end
         if not checkValue(self.info, parameter.typeindex, value, parameter.name, {}) then
             fail(parameter.name, self.info.types[parameter.typeindex].kind)
         end
         arguments[parameter.index] = value
     end
-    local target: any = self.target
+    local target: any = self._target
     local value: any
-    if self.constructorIndex ~= nil then
-        local construct = target["__nuppCtor" .. tostring(self.constructorIndex)]
+    if self._constructorIndex ~= nil then
+        local construct = target["__nuppCtor" .. tostring(self._constructorIndex)]
         value = construct(table.unpack(arguments, 1, #self.parameters))
     else
         value = self.info.types[self.typeindex].kind == "struct" and target() or metatable.set({}, target)
@@ -463,7 +463,7 @@ create = function<T is own.Copyable>(target: Type<T>, info: types.reflect.Info, 
                 index = #fields + 1,
                 typeindex = entry.read as integer,
                 hasdefault = entry.hasdefault == true,
-                owner = owner
+                _owner = owner
             )
             if entry.hasdefault then
                 defaults[entry.name] = entry.defaultvalue
@@ -492,7 +492,7 @@ create = function<T is own.Copyable>(target: Type<T>, info: types.reflect.Info, 
                 index = index,
                 typeindex = entry.type,
                 optional = entry.optional == true,
-                owner = owner
+                _owner = owner
             )
         end
     end
@@ -532,13 +532,13 @@ create = function<T is own.Copyable>(target: Type<T>, info: types.reflect.Info, 
         typeindex = index,
         fields = fields,
         parameters = parameters,
-        owner = owner,
-        target = target,
-        defaults = defaults,
-        constructorIndex = construction and construction.declared and construction.index or nil,
-        constructionProblem = problem,
-        accessible = accessible,
-        nestedCache = {}
+        _owner = owner,
+        _target = target,
+        _defaults = defaults,
+        _constructorIndex = construction and construction.declared and construction.index or nil,
+        _constructionProblem = problem,
+        _accessible = accessible,
+        _nestedCache = {}
     )
 
     return result

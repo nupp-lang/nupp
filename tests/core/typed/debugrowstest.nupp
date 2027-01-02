@@ -238,7 +238,7 @@ return Account(name = "a", token = "t").name
 ]==]
     assert.eq(marked(RECORD, "token"), true)
     assert.eq(marked(RECORD, "name"), false)
-    local derived = "local types = require(\"types\")\n@derive(types.debug)\n" .. RECORD
+    local derived = "import types\n@derive(types.debug)\n" .. RECORD
     assert.eq(marked(derived, "token"), true)
     assert.eq(marked(derived, "name"), false)
 end

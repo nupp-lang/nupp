@@ -35,10 +35,8 @@ function M.exportedLayoutChangesInvalidateOnlyTheirReaders(): nil
 return {include = {"src"}, build = {outDir = "out", entries = {"main"},
    layoutTarget = "x86_64-unknown-linux-gnu"}}
 ]],
-            [
-                "src/main.nupp"
-            ] = [[
-local models = require("models")
+            ["src/main.nupp"] = [[
+import models
 return comptime do return types.sizeof(models.Wire) end
 ]],
             ["src/models.nupp"] = MODEL,

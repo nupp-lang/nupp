@@ -50,23 +50,23 @@ end
 export record Bitset is Set<integer>
     --- Zero-based words, lowest bit first. Every word from `used` up to
     --- `capacity` is zero, which is the invariant every word loop relies on.
-    @private words: uint32[?]
+    _words: uint32[?]
 
     --- Words allocated.
-    @private capacity: integer
+    _capacity: integer
 
     --- An upper bound on the words that may hold a set bit: every word at or
     --- above it is zero. Deliberately not the exact high-water mark, because
     --- keeping that exact costs a backwards scan on every clear and every
     --- intersection.
-    @private used: integer
+    _used: integer
 
     --- The last resolved population, meaningful only when `stale` is false.
-    @private population: integer
+    _population: integer
 
     --- Whether `population` needs recomputing. Set algebra marks it rather than
     --- updating the count for each word when most callers never read it.
-    @private stale: boolean
+    _stale: boolean
 end
 
 --- Creates an empty set.
@@ -81,11 +81,11 @@ function Bitset.constructor(self, capacitybits: integer?)
         error("nupp: bitset cannot hold more than 2^31 bits", 2)
     end
     local words = wordsFor(bits)
-    self.words = storage.allocateArray(storage.scalar("uint32"), words) as uint32[?]
-    self.capacity = words
-    self.used = 0
-    self.population = 0
-    self.stale = false
+    self._words = storage.allocateArray(storage.scalar("uint32"), words) as uint32[?]
+    self._capacity = words
+    self._used = 0
+    self._population = 0
+    self._stale = false
 end
 
 --- Grows storage so at least `bits` bits fit. Only grows, and never returns
@@ -99,16 +99,16 @@ function Bitset.reserve(self, bits: number): nil
         error("nupp: bitset cannot hold more than 2^31 bits", 2)
     end
     local needed = wordsFor(count)
-    if needed <= self.capacity then
+    if needed <= self._capacity then
         return
     end
 
-    local doubled = self.capacity * 2
+    local doubled = self._capacity * 2
     local grown = needed > doubled ? needed : doubled
     local fresh = storage.allocateArray(storage.scalar("uint32"), grown) as uint32[?]
-    storage.copy(fresh as any, self.words as any, self.capacity * 4)
-    self.words = fresh
-    self.capacity = grown
+    storage.copy(fresh as any, self._words as any, self._capacity * 4)
+    self._words = fresh
+    self._capacity = grown
 end
 
 --- Adds a bit, growing when it is past the end.
@@ -120,20 +120,20 @@ function Bitset.set(self, index: number): nil
     end
 
     local word = wordIndex(index)
-    if word >= self.capacity then
+    if word >= self._capacity then
         self:reserve(index + 1)
     end
 
     @unsafe do
-        local previous = self.words[word]
+        local previous = self._words[word]
         local mask = math.u32.shiftleft(1, offsetOf(index))
         if math.u32.andbits(previous, mask) == 0 then
-            self.words[word] = math.u32.orbits(previous, mask)
-            if not self.stale then
-                self.population = self.population + 1
+            self._words[word] = math.u32.orbits(previous, mask)
+            if not self._stale then
+                self._population = self._population + 1
             end
-            if word >= self.used then
-                self.used = word + 1
+            if word >= self._used then
+                self._used = word + 1
             end
         end
     end
@@ -148,17 +148,17 @@ function Bitset.clear(self, index: number): nil
         return
     end
     local word = wordIndex(index)
-    if word >= self.used then
+    if word >= self._used then
         return
     end
 
     @unsafe do
-        local previous = self.words[word]
+        local previous = self._words[word]
         local mask = math.u32.shiftleft(1, offsetOf(index))
         if math.u32.andbits(previous, mask) ~= 0 then
-            self.words[word] = math.u32.andbits(previous, math.u32.notbits(mask))
-            if not self.stale then
-                self.population = self.population - 1
+            self._words[word] = math.u32.andbits(previous, math.u32.notbits(mask))
+            if not self._stale then
+                self._population = self._population - 1
             end
         end
     end
@@ -173,12 +173,12 @@ function Bitset.get(self, index: number): boolean
         return false
     end
     local word = wordIndex(index)
-    if word >= self.used then
+    if word >= self._used then
         return false
     end
 
     @unsafe do
-        return math.u32.andbits(self.words[word], math.u32.shiftleft(1, offsetOf(index))) ~= 0
+        return math.u32.andbits(self._words[word], math.u32.shiftleft(1, offsetOf(index))) ~= 0
     end
 end
 
@@ -218,12 +218,12 @@ function Bitset.setrange(self, low: number, high: number): nil
     -- full middle word ends as all ones, so its new population is known and
     -- only the old one is read. A word at or above `used` is zero, so it
     -- needs no read at all.
-    local exact = not self.stale
+    local exact = not self._stale
     local added = 0
     -- Hoisted after `reserve`, which is the only thing here that can replace
     -- the array. Every loop below is then one field read shorter per word.
-    local words = self.words
-    local used = self.used
+    local words = self._words
+    local used = self._used
     @unsafe do
         if firstWord == lastWord then
             local old = words[firstWord]
@@ -271,12 +271,12 @@ function Bitset.setrange(self, low: number, high: number): nil
         end
 
         if exact then
-            self.population = (self.population + added) as integer
+            self._population = (self._population + added) as integer
         end
     end
 
-    if lastWord >= self.used then
-        self.used = lastWord + 1
+    if lastWord >= self._used then
+        self._used = lastWord + 1
     end
 end
 
@@ -285,22 +285,22 @@ end
 --- reads it never pays.
 --- @return the number of set bits
 function Bitset.count(self): integer
-    if not self.stale then
-        return self.population
+    if not self._stale then
+        return self._population
     end
 
     -- Hoisted: nothing here grows, so the field read is loop-invariant and
     -- the loop should not repeat it per word.
-    local words = self.words
+    local words = self._words
     local total = 0
     @unsafe do
-        for word = 0, self.used - 1 do
+        for word = 0, self._used - 1 do
             total = total + math.u32.popcount(words[word])
         end
     end
     local resolved = total as integer
-    self.population = resolved
-    self.stale = false
+    self._population = resolved
+    self._stale = false
 
     return resolved
 end
@@ -314,12 +314,12 @@ end
 --- Removes every bit, keeping capacity so a set reused each frame stops
 --- allocating once it has reached its peak.
 function Bitset.clearall(self): nil
-    if self.used > 0 then
-        storage.fill(self.words as any, self.used * 4, 0)
-        self.used = 0
+    if self._used > 0 then
+        storage.fill(self._words as any, self._used * 4, 0)
+        self._used = 0
     end
-    self.population = 0
-    self.stale = false
+    self._population = 0
+    self._stale = false
 end
 
 --- Removes every bit, then adds exactly one.
@@ -339,7 +339,7 @@ end
 --- so it may exceed the exact high-water mark.
 --- @return the number of words a word-at-a-time walk must visit
 function Bitset.wordcount(self): integer
-    return self.used
+    return self._used
 end
 
 --- A stored 32-bit word. Word `w` holds positions `w * 32` through
@@ -349,12 +349,12 @@ end
 ---     negative, and 0 for any index outside the bound
 function Bitset.wordat(self, index: number): integer
     local position = math.tointeger(index)
-    if position == nil or not (position >= 0 and position < self.used) then
+    if position == nil or not (position >= 0 and position < self._used) then
         return 0
     end
 
     @unsafe do
-        return math.u32.toi32(self.words[position])
+        return math.u32.toi32(self._words[position])
     end
 end
 
@@ -370,12 +370,12 @@ function Bitset.nextsetbit(self, from: number): integer
         return -1
     end
     local first = wordIndex(start)
-    local used = self.used
+    local used = self._used
     if first >= used then
         return -1
     end
 
-    local words = self.words
+    local words = self._words
     @unsafe do
         local partial = words[first]
         local offset = offsetOf(start)
@@ -424,7 +424,7 @@ function Bitset.positionsinto(self, target: int32[?], capacity: integer, from: i
         return 0, -1
     end
     local first = wordIndex(start)
-    local used = self.used
+    local used = self._used
     if first >= used then
         return 0, -1
     end
@@ -432,7 +432,7 @@ function Bitset.positionsinto(self, target: int32[?], capacity: integer, from: i
         return 0, start
     end
 
-    local words = self.words
+    local words = self._words
     local offset = offsetOf(start)
     local written = 0
     -- Each pass clears one bit, so a word takes at most 32 passes.
@@ -470,13 +470,13 @@ end
 --- @return true when `other` is a subset. An empty `other` is contained by
 ---     anything.
 function Bitset.containsall(self, other: Bitset): boolean
-    local otherUsed = other.used
+    local otherUsed = other._used
     if otherUsed == 0 then
         return true
     end
 
-    local shared = self.used < otherUsed ? self.used : otherUsed
-    local words, theirWords = self.words, other.words
+    local shared = self._used < otherUsed ? self._used : otherUsed
+    local words, theirWords = self._words, other._words
     @unsafe do
         for word = 0, shared - 1 do
             local theirs = theirWords[word]
@@ -502,9 +502,9 @@ end
 --- @param other read and not modified, as is the receiver
 --- @return true when the two share a set bit
 function Bitset.overlaps(self, other: Bitset): boolean
-    local limit = self.used < other.used ? self.used : other.used
+    local limit = self._used < other._used ? self._used : other._used
 
-    local words, theirWords = self.words, other.words
+    local words, theirWords = self._words, other._words
     @unsafe do
         for word = 0, limit - 1 do
             if math.u32.andbits(words[word], theirWords[word]) ~= 0 then
@@ -527,24 +527,24 @@ end
 --- afterwards, and this keeps its own capacity when that is the larger.
 --- @param other read and not modified
 function Bitset.copyfrom(self, other: Bitset): nil
-    local otherUsed = other.used
-    if otherUsed > self.capacity then
+    local otherUsed = other._used
+    if otherUsed > self._capacity then
         self:reserve(otherUsed * BITS_PER_WORD)
     end
 
     if otherUsed > 0 then
-        storage.copy(self.words as any, other.words as any, otherUsed * 4)
+        storage.copy(self._words as any, other._words as any, otherUsed * 4)
     end
-    local words = self.words
+    local words = self._words
     @unsafe do
-        for word = otherUsed, self.used - 1 do
+        for word = otherUsed, self._used - 1 do
             words[word] = 0
         end
     end
 
-    self.used = otherUsed
-    self.population = other.population
-    self.stale = other.stale
+    self._used = otherUsed
+    self._population = other._population
+    self._stale = other._stale
 end
 
 --- Adds every bit set in `other`.
@@ -554,39 +554,39 @@ end
 --- changed, because that branch costs more than the write it saves.
 --- @param other read and not modified
 function Bitset.orwith(self, other: Bitset): nil
-    local otherUsed = other.used
+    local otherUsed = other._used
     if otherUsed == 0 then
         return
     end
-    if otherUsed > self.capacity then
+    if otherUsed > self._capacity then
         self:reserve(otherUsed * BITS_PER_WORD)
     end
 
     -- Hoisted after `reserve`, the only call above that can replace the array.
-    local words, theirWords = self.words, other.words
+    local words, theirWords = self._words, other._words
     @unsafe do
         for word = 0, otherUsed - 1 do
             words[word] = math.u32.orbits(words[word], theirWords[word])
         end
     end
 
-    if otherUsed > self.used then
-        self.used = otherUsed
+    if otherUsed > self._used then
+        self._used = otherUsed
     end
-    self.stale = true
+    self._stale = true
 end
 
 --- Keeps only the bits also set in `other`.
 --- @param other read and not modified. Words beyond the ones it uses are
 ---     cleared, so an empty `other` empties the receiver.
 function Bitset.andwith(self, other: Bitset): nil
-    local used = self.used
+    local used = self._used
     if used == 0 then
         return
     end
 
-    local shared = used < other.used ? used : other.used
-    local words, theirWords = self.words, other.words
+    local shared = used < other._used ? used : other._used
+    local words, theirWords = self._words, other._words
     @unsafe do
         for word = 0, shared - 1 do
             words[word] = math.u32.andbits(words[word], theirWords[word])
@@ -598,51 +598,51 @@ function Bitset.andwith(self, other: Bitset): nil
 
     -- Words at or above `shared` are now zero, so the bound narrows here for
     -- free. It is not otherwise scanned back.
-    self.used = shared
-    self.stale = true
+    self._used = shared
+    self._stale = true
 end
 
 --- Removes every bit set in `other`.
 --- @param other read and not modified. Words beyond the ones it uses keep
 ---     their bits, so an empty `other` changes nothing.
 function Bitset.andnotwith(self, other: Bitset): nil
-    local limit = self.used < other.used ? self.used : other.used
+    local limit = self._used < other._used ? self._used : other._used
     if limit == 0 then
         return
     end
 
-    local words, theirWords = self.words, other.words
+    local words, theirWords = self._words, other._words
     @unsafe do
         for word = 0, limit - 1 do
             words[word] = math.u32.andbits(words[word], math.u32.notbits(theirWords[word]))
         end
     end
 
-    self.stale = true
+    self._stale = true
 end
 
 --- Keeps only the bits set in exactly one of the two.
 --- @param other read and not modified
 function Bitset.xorwith(self, other: Bitset): nil
-    local otherUsed = other.used
+    local otherUsed = other._used
     if otherUsed == 0 then
         return
     end
-    if otherUsed > self.capacity then
+    if otherUsed > self._capacity then
         self:reserve(otherUsed * BITS_PER_WORD)
     end
 
-    local words, theirWords = self.words, other.words
+    local words, theirWords = self._words, other._words
     @unsafe do
         for word = 0, otherUsed - 1 do
             words[word] = math.u32.xorbits(words[word], theirWords[word])
         end
     end
 
-    if otherUsed > self.used then
-        self.used = otherUsed
+    if otherUsed > self._used then
+        self._used = otherUsed
     end
-    self.stale = true
+    self._stale = true
 end
 
 function Bitset.__contains(self, index: integer): boolean
@@ -659,7 +659,7 @@ end
 
 --- A new set of the positions either set holds.
 function Bitset.union(self, right: Bitset): Bitset
-    local result = Bitset((math.max(self.used, right.used) * BITS_PER_WORD) as integer)
+    local result = Bitset((math.max(self._used, right._used) * BITS_PER_WORD) as integer)
     result:copyfrom(self)
     result:orwith(right)
 
@@ -673,10 +673,10 @@ end
 --- A new set of the positions both sets hold.
 function Bitset.intersection(self, right: Bitset): Bitset
     local smaller, larger = self, right
-    if self.used > right.used then
+    if self._used > right._used then
         smaller, larger = right, self
     end
-    local result = Bitset((smaller.used * BITS_PER_WORD) as integer)
+    local result = Bitset((smaller._used * BITS_PER_WORD) as integer)
     result:copyfrom(smaller)
     result:andwith(larger)
 
@@ -689,7 +689,7 @@ end
 
 --- A new set of the positions `right` doesn't hold.
 function Bitset.difference(self, right: Bitset): Bitset
-    local result = Bitset((self.used * BITS_PER_WORD) as integer)
+    local result = Bitset((self._used * BITS_PER_WORD) as integer)
     result:copyfrom(self)
     result:andnotwith(right)
 
@@ -701,7 +701,7 @@ function Bitset.__sub(self, right: Bitset): Bitset
 end
 
 function Bitset.__bxor(self, right: Bitset): Bitset
-    local result = Bitset((math.max(self.used, right.used) * BITS_PER_WORD) as integer)
+    local result = Bitset((math.max(self._used, right._used) * BITS_PER_WORD) as integer)
     result:copyfrom(self)
     result:xorwith(right)
 

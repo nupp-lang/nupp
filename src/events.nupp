@@ -35,9 +35,6 @@ import nupp.derive
 import nupp.util.internal.pool
 import nupp.internal.metatable
 
-const derive2 = require("types.derive")
-const types2 = require("types")
-
 ----------------------------------------------------------------------------
 -- Declarations
 ----------------------------------------------------------------------------
@@ -87,7 +84,7 @@ end
 --- The parameters an event is constructed with, named, so `emit` binds them.
 @comptime
 local function Construction(E: type): typepack
-    return types2.construction(E)
+    return types.construction(E)
 end
 
 ----------------------------------------------------------------------------
@@ -182,38 +179,38 @@ end
 -- Private observer registrations and reusable storage for one bus.
 local record State<A>
 
-    @private byAddress: {[A]: {[integer]: any}}
+    _byAddress: {[A]: {[integer]: any}}
 
     count: integer
 
-    @private depth: integer
-    @private pending: boolean
-    @private dirty: {[A]: boolean}
-    @private detached: {any}
-    @private freeLists: {any}
-    @private freeMaps: {any}
-    @private allocators: {[integer]: any}
-    @private ownedArenas: {any}
+    _depth: integer
+    _pending: boolean
+    _dirty: {[A]: boolean}
+    _detached: {any}
+    _freeLists: {any}
+    _freeMaps: {any}
+    _allocators: {[integer]: any}
+    _ownedArenas: {any}
 end
 
 function State.constructor(self)
-    self.byAddress = {} as {[A]: {[integer]: any}}
+    self._byAddress = {} as {[A]: {[integer]: any}}
     self.count = 0
-    self.depth = 0
-    self.pending = false
-    self.dirty = {}
-    self.detached = {}
-    self.freeLists = {}
-    self.freeMaps = {}
-    self.allocators = {}
-    self.ownedArenas = {}
+    self._depth = 0
+    self._pending = false
+    self._dirty = {}
+    self._detached = {}
+    self._freeLists = {}
+    self._freeMaps = {}
+    self._allocators = {}
+    self._ownedArenas = {}
 end
 
 --- Synchronous event delivery with its own registrations and reusable storage.
 --- @export
 export record MessageBus<A>
 
-    @private state: State<A>
+    _state: State<A>
 
     observe: function<E is Emittable>(
         exclusive self: MessageBus<A>,
@@ -258,18 +255,18 @@ export record MessageBus<A>
 end
 
 function MessageBus.constructor(self)
-    self.state = State<A>()
+    self._state = State<A>()
 end
 
 --- Returns the number of live registrations across every address.
 --- @param self the bus
 --- @return the registration count
 function MessageBus.count(borrows self): integer
-    return self.state.count
+    return self._state.count
 end
 
 local function takeList(observers: any): any
-    local free = observers.freeLists
+    local free = observers._freeLists
     local count = #free
     if count > 0 then
         local list = free[count]
@@ -281,7 +278,7 @@ local function takeList(observers: any): any
 end
 
 local function takeMap(observers: any): any
-    local free = observers.freeMaps
+    local free = observers._freeMaps
     local count = #free
     if count > 0 then
         local map = free[count]
@@ -303,13 +300,13 @@ local function giveList(observers: any, list: any): nil
     list.n = 0
     list.once = 0
     list.holes = 0
-    local free = observers.freeLists
+    local free = observers._freeLists
     free[#free + 1] = list
 end
 
 local function giveMap(observers: any, map: any): nil
     table.clear(map)
-    local free = observers.freeMaps
+    local free = observers._freeMaps
     free[#free + 1] = map
 end
 
@@ -347,14 +344,14 @@ local function prune(observers: any, borrows address: any, eventId: integer, lis
     if list.n ~= 0 then
         return
     end
-    local map = observers.byAddress[address]
+    local map = observers._byAddress[address]
     if map == nil or map[eventId] ~= list then
         return
     end
     map[eventId] = nil
     giveList(observers, list)
     if next(map) == nil then
-        observers.byAddress[address] = nil
+        observers._byAddress[address] = nil
         giveMap(observers, map)
     end
 end
@@ -364,21 +361,21 @@ end
 --- arena the bus owns, all of which are safe only once no delivery holds
 --- anything.
 local function settle(observers: any): nil
-    local arenas = observers.ownedArenas
+    local arenas = observers._ownedArenas
     for index = 1, #arenas do
         arenas[index]:reset()
     end
-    if not observers.pending then
+    if not observers._pending then
         return
     end
-    observers.pending = false
+    observers._pending = false
     -- Keyed by the address a removal touched, so recording one during a
     -- delivery allocates nothing and holds the address as `byAddress` holds it:
     -- as a key.
     -- Every list at the address is compacted, which costs nothing for one with
     -- no tombstone; the walk stops when pruning has given the map back.
-    local dirty = observers.dirty
-    local byAddress = observers.byAddress
+    local dirty = observers._dirty
+    local byAddress = observers._byAddress
     for address in pairs(dirty) do
         dirty[address] = nil
         local map = byAddress[address]
@@ -395,7 +392,7 @@ local function settle(observers: any): nil
             end
         end
     end
-    local detached = observers.detached
+    local detached = observers._detached
     for index = #detached, 1, -1 do
         local item = detached[index]
         detached[index] = nil
@@ -410,9 +407,9 @@ end
 --- Records an address as holding a list that needs compaction, or compacts the
 --- list now when nothing is being delivered.
 local function touched(observers: any, borrows address: any, eventId: integer, list: any): nil
-    if observers.depth > 0 then
-        observers.dirty[address] = true
-        observers.pending = true
+    if observers._depth > 0 then
+        observers._dirty[address] = true
+        observers._pending = true
         return
     end
     compact(list)
@@ -444,12 +441,12 @@ local function register<A, E is Emittable>(
     id: string?,
     once: boolean
 ): nil
-    local observers = self.state as any
+    local observers = self._state as any
     local info = infoOf(event)
-    local map = observers.byAddress[address]
+    local map = observers._byAddress[address]
     if map == nil then
         map = takeMap(observers)
-        observers.byAddress[address] = map
+        observers._byAddress[address] = map
     end
     local list = map[info.id]
     if list == nil then
@@ -539,12 +536,12 @@ function MessageBus.stop<A, E is Emittable>(
     event: Type<E>,
     callbackorid: Observer<E> | string
 ): boolean
-    local observers = self.state as any
+    local observers = self._state as any
     if observers.count == 0 then
         return false
     end
     local info = infoOf(event)
-    local map = observers.byAddress[address]
+    local map = observers._byAddress[address]
     local list = map and map[info.id] or nil
     if list == nil then
         return false
@@ -590,11 +587,11 @@ function MessageBus.contains<A, E is Emittable>(
     borrows address: A,
     event: Type<E>
 ): boolean
-    local observers = self.state as any
+    local observers = self._state as any
     if observers.count == 0 then
         return false
     end
-    local map = observers.byAddress[address]
+    local map = observers._byAddress[address]
     local list = map and map[infoOf(event).id] or nil
 
     return list ~= nil and liveIn(list) > 0
@@ -603,10 +600,10 @@ end
 --- Detaches a list or map from the live state, recycling it now or once the
 --- outermost delivery has left.
 local function detach(observers: any, item: any): nil
-    if observers.depth > 0 then
-        local detached = observers.detached
+    if observers._depth > 0 then
+        local detached = observers._detached
         detached[#detached + 1] = item
-        observers.pending = true
+        observers._pending = true
     elseif item.n ~= nil then
         giveList(observers, item)
     else
@@ -622,12 +619,12 @@ end
 --- @param self the bus
 --- @param address the address to clear
 function MessageBus.clear(exclusive self, borrows address: A): nil
-    local observers = self.state as any
-    local map = observers.byAddress[address]
+    local observers = self._state as any
+    local map = observers._byAddress[address]
     if map == nil then
         return
     end
-    observers.byAddress[address] = nil
+    observers._byAddress[address] = nil
     for _, list in pairs(map) do
         observers.count = observers.count - liveIn(list)
         detach(observers, list)
@@ -641,9 +638,9 @@ end
 --- and the bus's own storage is reused by the next emission.
 --- @param self the bus
 function MessageBus.reset(exclusive self): nil
-    local observers = self.state as any
+    local observers = self._state as any
     local addresses: {any} = {}
-    for address in pairs(observers.byAddress) do
+    for address in pairs(observers._byAddress) do
         addresses[#addresses + 1] = address
     end
     for index = 1, #addresses do
@@ -669,29 +666,29 @@ function MessageBus.setallocator<A, E is Emittable>(
     event: Type<E>,
     allocator: Allocator<E>
 ): nil
-    local observers = self.state as any
-    if observers.depth > 0 then
+    local observers = self._state as any
+    if observers._depth > 0 then
         error("nupp: events allocator cannot change while a delivery is active", 2)
     end
-    observers.allocators[infoOf(event).id] = allocator
+    observers._allocators[infoOf(event).id] = allocator
 end
 
 --- Storage a bus creates for an event type it was never given one for: a
 --- pool for a record, or a struct pool reset at quiescence.
 local function allocatorFor(observers: any, info: Info): any
-    local existing = observers.allocators[info.id]
+    local existing = observers._allocators[info.id]
     if existing ~= nil then
         return existing
     end
     local made: any
     if info.representation == "struct" then
         made = pool.new(info.witness, 256)
-        local owned = observers.ownedArenas
+        local owned = observers._ownedArenas
         owned[#owned + 1] = made
     else
         made = pool.new(info.witness, 32)
     end
-    observers.allocators[info.id] = made
+    observers._allocators[info.id] = made
 
     return made
 end
@@ -744,8 +741,8 @@ local function finish(observers: any, allocator: any, storage: any, ok: boolean,
     if allocator ~= nil then
         released, releaseFailure = pcall(allocator.release, allocator, storage)
     end
-    observers.depth = observers.depth - 1
-    if observers.depth == 0 then
+    observers._depth = observers._depth - 1
+    if observers._depth == 0 then
         settle(observers)
     end
     if not released then
@@ -778,19 +775,19 @@ function MessageBus.emit<A, E is Emittable>(
     event: Type<E>,
     ...: unpackof Construction(E)
 ): nil
-    local observers = self.state as any
+    local observers = self._state as any
     if observers.count == 0 then
         return
     end
     local info = infoOf(event)
-    local map = observers.byAddress[address]
+    local map = observers._byAddress[address]
     local list = map and map[info.id] or nil
     if list == nil or list.n == 0 then
         return
     end
     local allocator = allocatorFor(observers, info)
     local storage = allocator:acquire() as E
-    observers.depth = observers.depth + 1
+    observers._depth = observers._depth + 1
     -- Two protected calls rather than one around a body that takes `...`: the
     -- initializer is the fixed-arity member the compiler minted, and the
     -- delivery loop is fixed-arity too, so both return into `pcall` from a
@@ -820,17 +817,17 @@ function MessageBus.deliver<A, E is Emittable>(
     event: Type<E>,
     instance: E
 ): nil
-    local observers = self.state as any
+    local observers = self._state as any
     if observers.count == 0 then
         return
     end
     local info = infoOf(event)
-    local map = observers.byAddress[address]
+    local map = observers._byAddress[address]
     local list = map and map[info.id] or nil
     if list == nil or list.n == 0 then
         return
     end
-    observers.depth = observers.depth + 1
+    observers._depth = observers._depth + 1
     local ok, failure = pcall(deliverTo, observers, list, instance, address, info.id)
     finish(observers, nil, nil, ok, failure)
 end
@@ -850,14 +847,14 @@ export const id = eventIdFor
 @comptime
 export function event(info: types.derive.Info): types.derive.Result<Emittable>
     if info.kind ~= "record" and info.kind ~= "struct" then
-        return derive2.error("events.event admits a record or a fixed-layout struct", info.reference)
+        return types.derive.error("events.event admits a record or a fixed-layout struct", info.reference)
     end
     local declaredName = option(info.annotations, "event", "name")
     if declaredName ~= nil and type(declaredName) ~= "string" then
-        return derive2.error("@event(name = ...) takes a string", info.reference)
+        return types.derive.error("@event(name = ...) takes a string", info.reference)
     end
 
-    return derive2.implement({
+    return types.derive.implement({
         data = {events = {name = declaredName or info.name, representation = info.kind}},
         initializer = true,
     })

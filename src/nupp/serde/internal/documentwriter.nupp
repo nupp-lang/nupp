@@ -22,25 +22,25 @@ local fromContents: function<D>(
 ): document.Document
 
 export record Output<M is internal.value.Member> is aggregate.Writer<M>
-    @private @readonly frames: {Frame} = {}
-    @private @readonly source: internal.value.Context?
-    @private @readonly depth: integer = 0
-    @private result: document.Document?
-    @private closed: boolean = false
+    @readonly _frames: {Frame} = {}
+    @readonly _source: internal.value.Context?
+    @readonly _depth: integer = 0
+    _result: document.Document?
+    _closed: boolean = false
 end
 
 function Output.live(self): nil
-    assert(not self.closed, "document writer scope has expired")
+    assert(not self._closed, "document writer scope has expired")
 end
 
 function Output.finish(self): document.Document
     self:live()
-    assert(#self.frames == 0, "unfinished document aggregate")
-    return (assert(self.result, "binding did not emit a value"))
+    assert(#self._frames == 0, "unfinished document aggregate")
+    return (assert(self._result, "binding did not emit a value"))
 end
 
 function Output.close(takes self): nil
-    self.closed = true
+    self._closed = true
 end
 
 function Output.include(exclusive self, member: M): boolean
@@ -50,13 +50,13 @@ end
 
 function Output.put(exclusive self, member: M, value: document.Document): nil
     self:live()
-    if self.source ~= nil and value:context() == nil then
-        value = document.withcontext(value, self.source)
+    if self._source ~= nil and value:context() == nil then
+        value = document.withcontext(value, self._source)
     end
-    local frame = self.frames[#self.frames]
+    local frame = self._frames[#self._frames]
     if frame == nil then
-        assert(self.result == nil, "binding emitted more than one value")
-        self.result = value
+        assert(self._result == nil, "binding emitted more than one value")
+        self._result = value
     elseif frame.kind == "structure" or frame.kind == "union" then
         assert(not frame.names[member.name], "duplicate logical document member")
         frame.names[member.name] = true
@@ -129,7 +129,7 @@ function Output.writedocument<D>(
     borrows value: D,
     adapter: internal.value.DocumentAdapter<D>
 ): nil
-    self:put(member, document.boundary(fromContents(adapter, value, self.depth + #self.frames + 1)))
+    self:put(member, document.boundary(fromContents(adapter, value, self._depth + #self._frames + 1)))
 end
 
 function Output.aggregate<S>(
@@ -141,11 +141,11 @@ function Output.aggregate<S>(
     emit: internal.value.Members<M, S>
 ): nil
     self:live()
-    if self.depth + #self.frames >= 128 then
+    if self._depth + #self._frames >= 128 then
         error(errors.Error(code = "limit", message = "document nesting limit exceeded", path = "$", cause = nil), 0)
     end
     local frame = Frame(kind = kind)
-    self.frames[#self.frames + 1] = frame
+    self._frames[#self._frames + 1] = frame
     emit:apply(source, self)
     local value: document.Document
     if kind == "structure" then
@@ -161,7 +161,7 @@ function Output.aggregate<S>(
         value = document.list(frame.elements)
     end
     assert(size == nil or value:size() == size, "wrong aggregate size")
-    table.remove(self.frames)
+    table.remove(self._frames)
     self:put(member, value)
 end
 
@@ -173,7 +173,7 @@ function Output.writeentry<K, V>(
     valueemit: internal.value.Members<M, V>
 ): nil
     self:live()
-    local frame = assert(self.frames[#self.frames], "entry outside map")
+    local frame = assert(self._frames[#self._frames], "entry outside map")
     assert(frame.kind == "map" and not frame.inEntry, "entry outside map")
     frame.inEntry, frame.readingKey = true, true
     keyemit:apply(key, self)
@@ -195,14 +195,14 @@ function Output.writeunknown<F is internal.value.WireField, D>(
     if not (field is document.Name) then
         error("wire field needs an explicit logical identity mapping", 2)
     end
-    local frame = assert(self.frames[#self.frames], "unknown field outside structure")
+    local frame = assert(self._frames[#self._frames], "unknown field outside structure")
     assert(frame.kind == "structure" or frame.kind == "union", "unknown field outside structure")
     local name = (field as document.Name).name
     assert(not frame.names[name], "unknown field collides with a logical member")
     frame.names[name] = true
     frame.fields[
         #frame.fields + 1
-    ] = document.Entry(name = name, value = fromContents(adapter, value, self.depth + #self.frames))
+    ] = document.Entry(name = name, value = fromContents(adapter, value, self._depth + #self._frames))
 end
 
 Output.writestruct = aggregate.Writer.writestruct
@@ -221,7 +221,7 @@ function Capture.apply<M is internal.value.Member>(
     adapter: internal.value.Adapter<T, M>,
     borrows value: T
 ): document.Document
-    local writer = Output<M>(source = self.context, depth = self.depth)
+    local writer = Output<M>(_source = self.context, _depth = self.depth)
     adapter:write(value, writer)
     return writer:finish()
 end

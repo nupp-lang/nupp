@@ -73,41 +73,41 @@ end
 
 export record Plan<M is value.Member>
     @readonly description: value.Description<M>
-    @private @readonly names: {[string]: M}
-    @private @readonly keys: {[M]: values.EncodedString}
-    @private @readonly wireNames: {[M]: string}
-    @private @readonly omittedNames: {[string]: boolean}
-    @private @readonly actions: {[M]: Selection}
-    @private @readonly children: {[M]: Plan<M>}
+    @readonly _names: {[string]: M}
+    @readonly _keys: {[M]: values.EncodedString}
+    @readonly _wireNames: {[M]: string}
+    @readonly _omittedNames: {[string]: boolean}
+    @readonly _actions: {[M]: Selection}
+    @readonly _children: {[M]: Plan<M>}
 end
 
 function Plan.member(self, name: string): M?
-    return self.names[name]
+    return self._names[name]
 end
 
 function Plan.key(self, member: M): values.EncodedString?
-    return self.keys[member]
+    return self._keys[member]
 end
 
 function Plan.wireName(self, member: M): string?
-    return self.wireNames[member]
+    return self._wireNames[member]
 end
 
 function Plan.omitsName(self, name: string): boolean
-    return self.omittedNames[name] == true
+    return self._omittedNames[name] == true
 end
 
 function Plan.action(self, member: M): Selection?
-    return self.actions[member]
+    return self._actions[member]
 end
 
 function Plan.child(self, member: M): Plan<M>?
-    return self.children[member]
+    return self._children[member]
 end
 
 function Plan.slot(self, index: integer): Plan<M>?
     local child = self.description.children[index]
-    local plan = child ~= nil and self.children[child.member] or nil
+    local plan = child ~= nil and self._children[child.member] or nil
     if plan ~= nil then
         return plan
     end
@@ -153,19 +153,19 @@ local function build<M is value.Member>(
     end
     local result = Plan<M>(
         description = description,
-        names = {},
-        keys = {},
-        wireNames = {},
-        omittedNames = {},
-        actions = {},
-        children = {}
+        _names = {},
+        _keys = {},
+        _wireNames = {},
+        _omittedNames = {},
+        _actions = {},
+        _children = {}
     )
     seen[description] = result
     for _, child in ipairs(description.children) do
         local member = child.member
         local childPath = path .. "[" .. values.encodevalue(member.name) .. "]"
         local action = policy:select(member, direction)
-        result.actions[member] = action
+        result._actions[member] = action
         if action ~= "traverse" and direction == "read" and child.required and not child.hasdefault then
             error(
                 errors.Error(
@@ -180,9 +180,9 @@ local function build<M is value.Member>(
         if description.kind == "structure" or description.kind == "union" then
             local name = policy:name(member)
             if action == "omit" then
-                result.omittedNames[name] = true
+                result._omittedNames[name] = true
             else
-                if result.names[name] ~= nil then
+                if result._names[name] ~= nil then
                     error(
                         errors.Error(
                             code = "contract",
@@ -193,9 +193,9 @@ local function build<M is value.Member>(
                         0
                     )
                 end
-                result.names[name] = member
-                result.keys[member] = values.encodedstring(name)
-                result.wireNames[member] = name
+                result._names[name] = member
+                result._keys[member] = values.encodedstring(name)
+                result._wireNames[member] = name
             end
         end
         if action == "traverse" then
@@ -203,7 +203,7 @@ local function build<M is value.Member>(
             if not ok then
                 error(errors.wraperror(described, childPath, nil), 0)
             end
-            result.children[member] = build(described as value.Description<M>, policy, direction, seen, childPath)
+            result._children[member] = build(described as value.Description<M>, policy, direction, seen, childPath)
         end
     end
 

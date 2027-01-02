@@ -34,7 +34,6 @@ local sealed interface Resource is own.Affine<self.close>
 end
 
 local record Box
-    @private
     @readonly
     value: integer
 
