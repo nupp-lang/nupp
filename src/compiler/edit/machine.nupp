@@ -27,6 +27,8 @@ export type Instruction = {
     returnTag: integer?,
     aliasOwner: integer?,
     scanOptional: boolean?,
+    -- A plain call whose callee can fail: its status is tested.
+    checked: boolean?,
     field: integer?,
     viewParent: integer?,
     name: string,
@@ -202,6 +204,9 @@ export function select(g: graphinputs.Graph, target: native.Target, facts: contr
                     ins.x, ins.argument = op.x, op.y
                 elseif machinekinds.scalarCall(k) then
                     ins.name, ins.x, ins.result = b.names[i], op.x, op.result
+                    if k == ir.CALL and g.failing and g.failing[b.names[i]] then
+                        ins.checked = true
+                    end
                     if k == flow.SCALAR_CALL then
                         ins.y, ins.arity = op.y, b.numbers[i]
                     elseif k == flow.RECORD_CALL then
@@ -443,7 +448,9 @@ export function listing(f: Function): string
             elseif ins.kind == flow.RECORD_CALL then
                 s ..= "call.record " .. ins.name .. "(" .. x .. ", #" .. tostring(ins.field) .. ")"
             elseif machinekinds.scalarCall(ins.kind) then
-                s ..= (ins.kind == flow.PAIR_CALL and "call.pair " or "call ") .. ins.name .. "(" .. x .. ")"
+                s ..= (
+                    ins.kind == flow.PAIR_CALL and "call.pair " or ins.checked and "call.checked " or "call "
+                ) .. ins.name .. "(" .. x .. ")"
             elseif machinekinds.frameRead(ins.kind) then
                 s ..= ins.kind == flow.UNPACK and "unpack" or "presence"
             elseif ins.kind == flow.SECOND then

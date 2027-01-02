@@ -81,6 +81,7 @@ export type Action = {
     scanMiss: ScanMiss?,
     -- A unary call whose i64? result is tested for nil right after it.
     optionalCall: boolean?,
+    nilArgument: boolean?,
     byteCall: boolean?,
     sliceAt: integer?,
     wordPair: boolean?,
@@ -239,8 +240,25 @@ end
 
 -- Hidden payload and tag names are local to the function. The action
 -- number stays stable when an earlier declaration changes token count.
+-- `f(nil)` passes an absent i64?. The callee's signature decides later
+-- whether it takes one.
+local function nilOperand(c: Cursor, action: Action): Expression?
+    if action.kind ~= "bind" or c.text ~= "nil" then
+        return nil
+    end
+    local look = tokens.lookahead(c)
+    tokens.skip(look)
+    if look.text ~= ")" then
+        return nil
+    end
+    local zero: tokens.Token = {text = "0", at = advance(c).at}
+    action.nilArgument = true
+
+    return {left = zero, right = zero, op = ""}
+end
+
 local function callArguments(c: Cursor, action: Action, id: integer): nil
-    local argument = callOperand(c)
+    local argument = nilOperand(c, action) or callOperand(c)
     action.args[1] = argument
     local span = not argument.left.index and not argument.left.widenByte and arrayName(argument)
     if span and span == c.byteSpan and take(c, ":") then
