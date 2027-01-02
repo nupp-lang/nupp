@@ -1,7 +1,6 @@
 -- The cases run.nupp selects and runs: IR text (nupp.compiler.backend.reader),
 -- runs of integer arguments with the result each must give, and what the
 -- selected code must or must not contain. `inspect` is run.nupp's.
-import nupp.internal.loading
 return function(inspect: {[string]: any}): {any}
     local arm: any = inspect.arm
 
@@ -1127,9 +1126,9 @@ block3():
                 -- word by exactly: keep x16, make the word's page address
                 -- in it, reach the word from there, reload x16. Any other
                 -- access to `reg` through x16 fails.
-                local function accesses(reg: any, loading.chunk: any): ...any
+                local function accesses(reg: any, load: any): ...any
                     local offset: any = base + (reg - 24) * 8
-                    local form: any = loading.chunk and arm.ldr or arm.str
+                    local form: any = load and arm.ldr or arm.str
                     local n: any = 0
                     for at, word in ipairs(words) do
                         if word & ~(0xfff << 10) == form(8, reg, 16, 0) then
