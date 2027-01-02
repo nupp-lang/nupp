@@ -1,4 +1,5 @@
 import assert
+import bench.realmodules
 import compiler.edit.allocation
 import compiler.edit.bounds
 import compiler.edit.callabi
@@ -270,7 +271,37 @@ end]]
     check("export function f(x: u32, y: u32): u32 assert(x + y > 3) return x end", 2, 1, 0, "assert")
 end
 
+local function signatures(): nil
+    local types = {widths.I64, widths.I32, widths.U32, widths.F32}
+    for mask = 0, 4095 do
+        local restored = 0
+        for slot = 0, 5 do
+            local kind = widths.parameter(mask, slot)
+            assert(kind == types[((mask >> (slot * 2)) & 3) + 1])
+            restored = restored | widths.bits(kind, slot)
+        end
+        assert(restored == mask)
+    end
+    local d, graph = lower("export function pick(x: u32, y: i64, z: i32, w: f32): i32 return z end")
+    local mask = 2 | (1 << 4) | (3 << 6)
+    assert(d.scalarMask == mask and callabi.parameterMask(d) >> callabi.TYPED == mask | (1 << 10))
+    local kinds = assert(graph.body.scalars)
+    assert(kinds[0] == widths.U32 and not kinds[1] and kinds[2] == widths.I32 and kinds[3] == widths.F32)
+    local plain = source.parse("export function plain(x: i64): i64 return x end")[1]
+    assert(plain.scalarMask == nil and callabi.parameterMask(plain) == 0)
+
+    local root = "compiler.edit.widths"
+    local files = realmodules.capture(root)
+    for _, arch in ipairs({"arm64", "x86_64"}) do
+        local w = workspace.open(root, arch == "arm64" and "arm64" or "x86_64", 1)
+        local revision = assert(workspace.refresh(w, files))
+        assert(#revision.entries == 7)
+        workspace.close(w)
+    end
+end
+
 export function refusals(): nil
+    signatures()
     local mix = "cannot mix i32 and i64"
     refused("export function f(x: i32, y: i64): i64 return x + y end", mix)
     refused("export function f(x: i32, y: i64): i64 if x < y then return 1 end return 2 end", mix)

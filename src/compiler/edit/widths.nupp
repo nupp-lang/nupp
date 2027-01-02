@@ -34,31 +34,51 @@ export function name(kind: integer): string
     return "i64"
 end
 
+export const RESULT_SLOT: integer = 5
+const SIGNED_LOW: integer = -2147483648
+const SIGNED_LIMIT: integer = 2147483648
+const UNSIGNED_LIMIT: integer = 4294967296
+
 export function low(kind: integer): integer
-    return kind == I32 and -2147483648 or 0
+    return kind == I32 and SIGNED_LOW or 0
 end
 
 -- One past the largest value.
 export function limit(kind: integer): integer
-    return kind == I32 and 2147483648 or 4294967296
+    return kind == I32 and SIGNED_LIMIT or UNSIGNED_LIMIT
 end
 
 export function fits(kind: integer, n: integer): boolean
-    return kind == I64 or kind == F32 or n >= low(kind) and n < limit(kind)
+    return kind == I64
+        or kind == F32
+        or kind == I32 and n >= SIGNED_LOW and n < SIGNED_LIMIT
+        or kind ~= I32 and n >= 0 and n < UNSIGNED_LIMIT
 end
 
--- Two bits for each of five parameters, then two for the result.
-export function code(kind: integer?): integer
-    return kind == I32 and 1 or kind == U32 and 2 or kind == F32 and 3 or 0
-end
-
-export function signature(parameters: {[integer]: integer}?, result: integer?): integer
-    local bits = code(result) << 10
-    if parameters then
-        for i = 1, 5 do
-            bits = bits | code(parameters[i]) << (2 * (i - 1))
-        end
+-- Two bits per parameter in declaration order, followed by the result.
+-- Zero is the default i64 and leaves other argument classes untouched.
+export function bits(kind: integer, slot: integer): integer
+    local shift = slot * 2
+    if kind == I32 then
+        return 1 << shift
+    elseif kind == U32 then
+        return 2 << shift
+    elseif kind == F32 then
+        return 3 << shift
     end
 
-    return bits
+    return 0
+end
+
+export function parameter(mask: integer, slot: integer): integer
+    local code = (mask >> (slot * 2)) & 3
+    if code == 1 then
+        return I32
+    elseif code == 2 then
+        return U32
+    elseif code == 3 then
+        return F32
+    end
+
+    return I64
 end

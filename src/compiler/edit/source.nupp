@@ -78,8 +78,8 @@ export type Declaration = {
     textReader: boolean?,
     textResult: boolean?,
     parameterTypes: {[integer]: tokens.Token}?,
-    -- The i32 and u32 parameters and result, by the numbers in widths.nupp.
-    scalarTypes: {[integer]: integer}?,
+    -- Two bits per i32, u32 or f32 parameter. The result keeps its type ID.
+    scalarMask: integer?,
     scalarResult: integer?,
     resultType: tokens.Token?,
     structInputs: boolean?,
@@ -484,7 +484,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         expect(c, "(")
         local params: {string} = {}
         local parameterTypes: {[integer]: tokens.Token}? = nil
-        local scalarTypes: {[integer]: integer}? = nil
+        local scalarMask: integer? = nil
         local firstNode = #c.syntax.nodes.tokens
         local arrayMask: integer, byteMask: integer, boolMask: integer = 0, 0, 0
         local textInput: string? = nil
@@ -560,8 +560,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 end
                 arrayMask = arrayMask | bit
             elseif widths.named(c.text) then
-                local types = scalarTypes or {}
-                types[#params], scalarTypes = assert(widths.named(advance(c).text)), types
+                local kind = assert(widths.named(advance(c).text))
+                scalarMask = (scalarMask or 0) | widths.bits(kind, #params - 1)
             elseif not take(c, "i64") then
                 parameterTypes = parameterTypes or {}
                 parameterTypes[#params] = typesyntax.namedType(c)
@@ -608,7 +608,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 reject(text, c.at, "an optional i32 or u32 result is not supported yet")
             end
         end
-        if (scalarTypes or scalarResult) and (suspended or generic or textInput or borrowedMap) then
+        if (scalarMask or scalarResult) and (suspended or generic or textInput or borrowedMap) then
             reject(text, fn.at, "i32 and u32 need a synchronous function of scalars, arrays or a byte span")
         end
         local nilResult = not pairResult and not booleanResult and not textResult and take(c, "nil")
@@ -875,7 +875,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 then
                     reject(text, fn.at, "expected a byte span followed by i64 or Array<i64> for a bytes result")
                 end
-            elseif #params ~= 1 and (#params < 2 or #params > 4 or bytesPair or arrayMask ~= 0 or scalarTypes) then
+            elseif #params ~= 1 and (#params < 2 or #params > 4 or bytesPair or arrayMask ~= 0 or scalarMask) then
                 reject(text, fn.at, "expected one to four i64 parameters or one array for a bytes result")
             end
         end
@@ -904,7 +904,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         end
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         -- The typed forms are lowered only by the graph.
-        local typed = scalarTypes ~= nil or scalarResult ~= nil or c.typedScalars == true
+        local typed = scalarMask ~= nil or scalarResult ~= nil or c.typedScalars == true
         local children = c.syntax.nodes.children
         for i = firstNode + 1, #children do
             typed = typed or children[i] == 1
@@ -955,7 +955,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             wordMapMask = borrowedMap and 1 or nil,
             pairResult = pairResult or nil,
             parameterTypes = parameterTypes,
-            scalarTypes = scalarTypes,
+            scalarMask = scalarMask,
             scalarResult = scalarResult,
             resultType = resultType,
             suspended = suspended or nil,
