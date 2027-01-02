@@ -717,6 +717,47 @@ function M.booleanSpansFromSourceRunOnTheDevice(): nil
     end
 end
 
+-- The integer edges, over a length one past a workgroup: both extremes,
+-- a multiply that wraps, and shifts by 0, 1, 31, 32, 33 and 4294967295.
+function M.integerEdgesFromSourceRunOnTheDevice(): nil
+    local extremes: {integer} = {-2147483648, 2147483647, -1, 0, 1, 46341, -98765}
+    local shifts: {integer} = {0, 1, 31, 32, 33, 4294967295}
+    for _, count in ipairs({1, 257, 42 * 7}) do
+        local xs: {integer}, counts: {integer} = {}, {}
+        for i = 1, count do
+            -- Every pair of a value and a count comes up within 42 elements.
+            xs[i] = extremes[(i - 1) % 7 + 1]
+            counts[i] = shifts[(i - 1) // 7 % 6 + 1]
+        end
+        local data: evaluate.Data = {
+            integers = {[1] = zeros(count), [2] = xs, [3] = counts},
+            floats = {},
+            scalars = {},
+            reals = {}
+        }
+        assert.eq(agrees(gpusourcecases.EDGES, data, 0.0), count)
+    end
+end
+
+-- Counted loops: a literal count, bounds read once, an empty range, a
+-- range that ends at the top of u32, and loops inside loops.
+function M.countedLoopsFromSourceRunOnTheDevice(): nil
+    local count: integer = 257
+    local xs: {integer} = {}
+    for i = 1, count do
+        xs[i] = i % 3 == 0 and 4294967290 + i % 6 or i * 2654435761 & 0xffffffff
+    end
+    for _, bounds in ipairs({{0, 0}, {5, 3}, {2, 7}, {4294967290, 4294967295}, {4294967295, 4294967295}}) do
+        local data: evaluate.Data = {
+            integers = {[1] = zeros(count), [2] = xs},
+            floats = {},
+            scalars = {[3] = bounds[1], [4] = bounds[2]},
+            reals = {}
+        }
+        assert.eq(agrees(gpusourcecases.COUNTED, data, 0.0), count)
+    end
+end
+
 function M.vectorsAndAMatrixFromSourceRunOnTheDevice(): nil
     local count: integer = 1537
     local points: {number} = {}
