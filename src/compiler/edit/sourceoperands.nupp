@@ -382,7 +382,25 @@ local function convert(ctx: Context, origin: integer, s: Scope, kind: integer, x
     if kind == widths.F32 then
         return mark(ctx, apply(ctx, bitwise.ITOF, x, x, "f32", at), kind)
     elseif kindOf(ctx, x) == widths.F32 then
-        tokens.reject(ctx.text, at, "a conversion from f32 to an integer is not supported yet")
+        -- The value is cut toward zero, so it fits when it is above the
+        -- whole number below the type's least and below the one past its
+        -- greatest. Both ends are tested as f32, where each is exact, and
+        -- a NaN, which is below nothing, fails the upper test.
+        local zero = constant(ctx, origin, s, 0, at)
+        local above: integer
+        if kind == widths.U32 then
+            above = apply(ctx, bitwise.FLT, floatConstant(ctx, origin, s, -1.0, at), x, "f<", at)
+        else
+            local least = kind == widths.I32 and -2147483648.0 or -9223372036854775808.0
+            above = apply(ctx, bitwise.FLE, floatConstant(ctx, origin, s, least, at), x, "f<=", at)
+        end
+        emit(ctx, flow.ASSERT, above, zero, "ne", at, -1)
+        local past = kind == widths.I32 and 2147483648.0 or kind == widths.U32 and 4294967296.0 or 9223372036854775808.0
+        local below = apply(ctx, bitwise.FLT, x, floatConstant(ctx, origin, s, past, at), "f<", at)
+        emit(ctx, flow.ASSERT, below, zero, "ne", at, -1)
+        local whole = apply(ctx, bitwise.FTOI, x, x, "i64", at)
+
+        return kind == widths.I64 and whole or ranged(ctx, origin, s, whole, kind, at)
     end
     local copy = apply(ctx, bitwise.BOR, x, x, "|", at)
     if kind == widths.I64 then

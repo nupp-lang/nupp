@@ -172,6 +172,62 @@ export function conversions(): nil
     check("export function f(x: u32, y: u32): f32 return f32(x) end", 4294967295, 0, bits(4294967296.0))
     check("export function f(x: f32, y: f32): f32 return f32(x) end", bits(1.5), 0, bits(1.5))
     check("export function f(x: i64, y: i64): f32 return f32(3) end", 0, 0, bits(3.0))
+
+    -- To an integer: cut toward zero, and a value that does not fit, a
+    -- NaN or an infinity traps at the conversion.
+    local toI32 = "export function f(x: f32, y: f32): i32 return i32(x) end"
+    local toU32 = "export function f(x: f32, y: f32): u32 return u32(x) end"
+    local toI64 = "export function f(x: f32, y: f32): i64 return i64(x) end"
+    local fits: integer, traps: integer = 0, 0
+
+    local function converts(text: string, x: number, expected: integer?): nil
+        if expected then
+            check(text, bits(x), 0, expected)
+            fits += 1
+        else
+            check(text, bits(x), 0, 0, assert(text:match("%w+%(x%)")))
+            traps += 1
+        end
+    end
+
+    for _, pair in ipairs({
+        {0.0, 0},
+        {-0.0, 0},
+        {1.75, 1},
+        {-1.75, -1},
+        {0.999, 0},
+        {-0.999, 0},
+        {16777216.0, 16777216}
+    }) do
+        converts(toI32, pair[1], assert(math.tointeger(pair[2])))
+        converts(toI64, pair[1], assert(math.tointeger(pair[2])))
+    end
+    -- The ends of each type: the greatest f32 below the limit fits, and the limit does
+    -- not.
+    converts(toI32, 2147483520.0, 2147483520)
+    converts(toI32, -2147483648.0, -2147483648)
+    converts(toI32, 2147483648.0, nil)
+    converts(toI32, -2147483904.0, nil)
+    converts(toU32, 4294967040.0, 4294967040)
+    converts(toU32, 3000000000.0, 3000000000)
+    converts(toU32, -0.75, 0)
+    converts(toU32, 4294967296.0, nil)
+    converts(toU32, -1.0, nil)
+    converts(toI64, 9223371487098961920.0, 9223371487098961920)
+    converts(toI64, -9223372036854775808.0, math.mininteger)
+    converts(toI64, 9223372036854775808.0, nil)
+    converts(toI64, -9223373136366403584.0, nil)
+    converts(toI64, 4294967296.0, 4294967296)
+    for _, text in ipairs({toI32, toU32, toI64}) do
+        converts(text, NAN, nil)
+        converts(text, 1 / 0, nil)
+        converts(text, -1 / 0, nil)
+    end
+    assert.eq(fits, 22)
+    assert.eq(traps, 15)
+    -- The result is an integer of its type from there on.
+    check("export function f(x: f32, y: f32): i64 return i64(i32(x)) + i64(u32(y)) end", bits(-2.5), bits(7.9), 5)
+    check("export function f(x: f32, y: f32): f32 return f32(i32(x * y)) end", bits(2.5), bits(3.0), bits(7.0))
 end
 
 export function refusals(): nil
@@ -185,10 +241,6 @@ export function refusals(): nil
     refused(binary("f32", "x << 1"), "f32 has only + - * and /")
     refused(binary("i64", "x / y"), "/ divides f32: integers divide with // and %")
     refused(binary("i32", "x / 2"), "/ divides f32: integers divide with // and %")
-    refused(
-        "export function f(x: f32, y: f32): i32 return i32(x) end",
-        "a conversion from f32 to an integer is not supported yet"
-    )
     refused("export function f(x: f32, y: f32): i64 return x end", "expected i64, got f32")
     refused("export function f(x: i64, y: i64): f32 return x end", "expected f32, got i64; convert it with f32(...)")
 end
@@ -202,6 +254,9 @@ export function encoded(): nil
         binary("f32", "x / y"),
         binary("f32", "-x * 2 + y / 0.5"),
         "export function f(x: i64, y: i64): f32 return f32(x) / f32(y) end",
+        "export function f(x: f32, y: f32): i32 return i32(x) end",
+        "export function f(x: f32, y: f32): u32 return u32(x) end",
+        "export function f(x: f32, y: f32): i64 return i64(x) + i64(i32(y)) end",
         "export function f(x: f32, y: f32): i64 if x < y then return 1 end return 0 end",
         "export function f(x: f32, y: f32): i64 if x <= y then return 1 end return 0 end",
         "export function f(x: f32, y: f32): i64 if x == y then return 1 end return 0 end",
