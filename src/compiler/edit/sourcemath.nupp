@@ -1,0 +1,161 @@
+-- The math functions of f32 in an ordinary function, each built from
+-- the operations a kernel's native form uses, in the same order, so a
+-- call here and a call in a kernel agree to the bit. A caller gives the
+-- two things that differ between lowerings: how an operation is
+-- emitted, and how a word constant is.
+import compiler.edit.floatbits
+
+export type Emit = {
+    apply: function(string, integer, integer): integer,
+    constant: function(integer): integer
+}
+
+-- How many arguments each function takes. These work lane by lane.
+export const LANEWISE: {
+    [string]: integer
+} = {
+    abs = 1,
+    floor = 1,
+    ceil = 1,
+    fract = 1,
+    sqrt = 1,
+    inversesqrt = 1,
+    min = 2,
+    max = 2,
+    step = 2,
+    clamp = 3,
+    mix = 3,
+    smoothstep = 3
+}
+
+-- These take whole vectors.
+export const JOINED: {[string]: integer} = {dot = 2, cross = 2, length = 1, distance = 2, normalize = 1, reflect = 2}
+
+-- Whether a function of whole vectors gives one f32.
+export const SCALAR: {[string]: boolean} = {dot = true, length = true, distance = true}
+
+const MAGNITUDE: integer = 2147483647
+-- The bits of 2^23, from which every f32 is whole.
+const WHOLE: integer = 0x4b000000
+
+export function arguments(name: string): integer?
+    return LANEWISE[name] or JOINED[name]
+end
+
+-- a where the 0 or 1 in choice is 1, else b.
+local function pick(e: Emit, choice: integer, a: integer, b: integer): integer
+    local chosen = e.apply("w-", e.constant(0), choice)
+    local other = e.apply("~", chosen, e.constant(-1))
+
+    return e.apply("|", e.apply("&", a, chosen), e.apply("&", b, other))
+end
+
+local function least(e: Emit, x: integer, y: integer): integer
+    return pick(e, e.apply("f<", y, x), y, x)
+end
+
+local function most(e: Emit, x: integer, y: integer): integer
+    return pick(e, e.apply("f<", x, y), y, x)
+end
+
+-- The whole number at or below x, or at or above it. A NaN, an
+-- infinity and a value of 2^23 or more pass through.
+local function whole(e: Emit, x: integer, up: boolean): integer
+    local size = e.apply("&", x, e.constant(MAGNITUDE))
+    local small = e.apply("f<", size, e.constant(WHOLE))
+    local near = e.apply("f32", e.apply("i64", x, x), x)
+    local one = e.constant(floatbits.encode(1.0))
+    local moved: integer
+    if up then
+        moved = pick(e, e.apply("f<", near, x), e.apply("f+", near, one), near)
+    else
+        moved = pick(e, e.apply("f<", x, near), e.apply("f-", near, one), near)
+    end
+
+    return pick(e, small, moved, x)
+end
+
+local function dot(e: Emit, x: {integer}, y: {integer}): integer
+    -- From zero, as a kernel sums.
+    local total = e.constant(0)
+    for j, part in ipairs(x) do
+        total = e.apply("f+", total, e.apply("f*", part, y[j]))
+    end
+
+    return total
+end
+
+local function root(e: Emit, x: integer): integer
+    return e.apply("sqrt", x, x)
+end
+
+-- One lane of a function that works lane by lane.
+export function lanewise(e: Emit, name: string, x: integer, y: integer, z: integer): integer
+    local zero, one = e.constant(0), e.constant(floatbits.encode(1.0))
+    if name == "abs" then
+        return e.apply("&", x, e.constant(MAGNITUDE))
+    elseif name == "floor" or name == "ceil" then
+        return whole(e, x, name == "ceil")
+    elseif name == "fract" then
+        return e.apply("f-", x, whole(e, x, false))
+    elseif name == "sqrt" then
+        return root(e, x)
+    elseif name == "inversesqrt" then
+        return e.apply("/", one, root(e, x))
+    elseif name == "min" then
+        return least(e, x, y)
+    elseif name == "max" then
+        return most(e, x, y)
+    elseif name == "clamp" then
+        return least(e, most(e, x, y), z)
+    elseif name == "step" then
+        return pick(e, e.apply("f<", y, x), zero, one)
+    elseif name == "mix" then
+        local rest = e.apply("f-", one, z)
+
+        return e.apply("f+", e.apply("f*", x, rest), e.apply("f*", y, z))
+    end
+    assert(name == "smoothstep", name)
+    local ratio = e.apply("/", e.apply("f-", z, x), e.apply("f-", y, x))
+    local t = least(e, most(e, ratio, zero), one)
+    local curve = e.apply("f-", e.constant(floatbits.encode(3.0)), e.apply("f*", e.constant(floatbits.encode(2.0)), t))
+
+    return e.apply("f*", e.apply("f*", t, t), curve)
+end
+
+-- A function of whole vectors: its lanes, or its one value.
+export function joined(e: Emit, name: string, x: {integer}, y: {integer}): {integer}
+    local list: {integer} = {}
+    if name == "dot" then
+        return {dot(e, x, y)}
+    elseif name == "length" then
+        return {root(e, dot(e, x, x))}
+    elseif name == "normalize" then
+        local size = root(e, dot(e, x, x))
+        for j, part in ipairs(x) do
+            list[j] = e.apply("/", part, size)
+        end
+
+        return list
+    elseif name == "distance" then
+        for j, part in ipairs(x) do
+            list[j] = e.apply("f-", part, y[j])
+        end
+
+        return {root(e, dot(e, list, list))}
+    elseif name == "reflect" then
+        local twice = e.apply("f*", e.constant(floatbits.encode(2.0)), dot(e, y, x))
+        for j, part in ipairs(x) do
+            list[j] = e.apply("f-", part, e.apply("f*", twice, y[j]))
+        end
+
+        return list
+    end
+    assert(name == "cross", name)
+    for j = 0, 2 do
+        local a, b = (j + 1) % 3 + 1, (j + 2) % 3 + 1
+        list[j + 1] = e.apply("f-", e.apply("f*", x[a], y[b]), e.apply("f*", x[b], y[a]))
+    end
+
+    return list
+end

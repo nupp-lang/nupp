@@ -31,6 +31,8 @@ export function register(suite: {[string]: any}): nil
     suite.floatRefusals = floatcases.refusals
     suite.floatVectors = floatcases.vectors
     suite.floatVectorRefusals = floatcases.vectorRefusals
+    suite.floatMathematics = floatcases.mathematics
+    suite.floatMathRefusals = floatcases.mathRefusals
     suite.floatSaturating = floatcases.saturating
     suite.floatLiteralsInAModule = floatcases.literalsInAModule
     suite.floatEncoded = floatcases.encoded
