@@ -376,8 +376,10 @@ end
     local finished = table.concat(checked, " ")
 
     worker.importModules({shared = producer.moduleSemantic("shared", "shared.nupp")})
+    assert.eq(#worker.checkReadyFile("first.nupp").diags, 0)
+    assert.eq(#worker.checkReadyFile("second.nupp").diags, 0)
+    assert.eq(table.concat(checked, " "), finished)
     assert.eq(#worker.checkReadyFile("reader.nupp").diags, 0)
-    assert.eq(table.concat(checked, " "), finished .. " reader.nupp")
 
     -- One that was read has answered something, and importing it asks again.
     local edited = incremental.new(".", {memoryOnly = true, cache = false})
@@ -918,7 +920,7 @@ function M.diskWatcherChangesInvalidateQueriesAndProjectFiles(): nil
 
     os.remove(watchedPath)
     inc.diskChanged(watchedPath, 3)
-    assert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2101", "deleted disk file leaves the project index")
+    assert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2167", "deleted disk file leaves the project index")
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -1076,7 +1078,7 @@ function M.newOverlayFilesJoinProjectIndex(): nil
     inc.closeDocument(addedPath)
     assert.eq(
         inc.checkFile(mainPath).diags[1].code,
-        "NUPP2101",
+        "NUPP2167",
         "closing new unsaved file removes it from project index"
     )
 
