@@ -6,6 +6,7 @@ import compiler.edit.callabi
 import compiler.edit.callmasks
 import compiler.edit.control
 import compiler.edit.ir
+import compiler.edit.predicates
 import compiler.edit.literals
 import compiler.edit.removed
 import compiler.edit.source
@@ -416,6 +417,11 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
         end
         if s.op == "forwardBytes" or s.op == "forwardWords" then
             flags = flags | forwardEffects(d, s.left, known, effects)
+        elseif predicates.presence(s.op) then
+            local name = s.left.text
+            if known[name] ~= ir.STRING_LOOKUP and known[name] ~= ir.INTEGER_LOOKUP or effects[name] ~= 0 then
+                tokens.reject(d.source, s.left.at, "expected a string lookup returning string? or i64?")
+            end
         elseif s.op == "call" then
             -- Tail transfers forward the leading ABI arguments unchanged.
             local target = masks[s.left.text] or 0

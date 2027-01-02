@@ -224,7 +224,7 @@ export function requireDecision(d: Declaration): nil
             continue
         end
         if step.op ~= "return"
-            and not (d.boolResult and step.op == "predicateCall")
+            and not (d.boolResult and (step.op == "predicateCall" or d.textInput and predicates.presence(step.op)))
             and not operatorclass.comparison(step.op)
         then
             reject(d.source, step.left.at, "expected a pure scalar decision")

@@ -1623,8 +1623,9 @@ Only literal maps with no writable alias qualify. A private, nonempty
 literal can infer its value type from the first constant. The remaining
 values must agree. An empty map and an exported map need a declared type.
 Expansion counts one block per key, one per distinct result and one
-for the miss. The 65-block budget fits 32 keys with distinct results
-or 63 keys with one shared result. Keys and distinct string results
+for the miss. The 129-block budget fits 64 keys with distinct results
+or 127 keys with one shared result. The 37 operators in the compiler
+use 75 blocks, including a miss. Keys and distinct string results
 each have a separate 512-byte budget. Each target still checks its
 final slot size.
 
@@ -1742,6 +1743,44 @@ migration accepts 18 roots, seven with no functions. The 23 distinct
 variants occupy 3,468 ARM64 bytes and 3,364 x64 bytes. The remaining
 decoder needs mixed parameters, construction of byte buffers, multiple
 results and conversion to validated strings.
+
+### Testing a lookup result for nil
+
+The [diagnostic dictionary](../../../../src/compiler/edit/removedhints.nupp)
+recognizes a retired name by its full name or its module. Both tests call
+one copy of the lookup function. An empty suggestion for `warn` still
+means that the name was found.
+
+```nupp
+export function contains(text: string, head: string): boolean
+    return lookup(text) ~= nil or head ~= text and lookup(head) ~= nil
+end
+```
+
+A string predicate can pass either input to a synchronous decision
+that takes one string and returns `string?` or `i64?`. The lookup
+must be total and free of effects. The verifier checks the callee
+signature and the argument position. A lookup returning a slice
+uses a different calling convention and cannot enter this decision.
+
+The BDD identifies each test by the bound callee, the argument
+position and the result type. Reversing the two outgoing edges
+implements `== nil`. Repeated tests of the same input can share one
+node. The [tests](../../../../tests/compiler/ir/lookupcalls.nupp)
+also force hash collisions and corrupt the input position.
+
+Both encoders preserve the borrowed inputs across the call. A string
+is present if its pointer is nonzero. An integer is present if its
+separate tag is set, even when the integer itself is zero. The caller
+records a call relocation and depends on the callee's signature.
+Changing a dictionary entry leaves the caller's code intact. Switching
+the result type changes which register the caller tests.
+
+The caller adds 152 bytes to the 2,808-byte lookup on ARM64 and
+91 bytes to the 1,729-byte lookup on x64. Editing a key selects
+only the lookup. Undo reuses both functions without checking or
+selecting either one. The signed executable returned the expected
+answers before the edit, after it and after undo on both targets.
 
 ### Borrowed records and wider scalar arguments
 

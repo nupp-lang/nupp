@@ -41,3 +41,9 @@ const HINTS = {
 export function lookup(text: string): string?
     return HINTS[text]
 end
+
+-- A qualified name may be retired as a whole or through its module.
+-- An empty suggestion is still a hit. Probe a bare name just once.
+export function contains(text: string, head: string): boolean
+    return lookup(text) ~= nil or head ~= text and lookup(head) ~= nil
+end

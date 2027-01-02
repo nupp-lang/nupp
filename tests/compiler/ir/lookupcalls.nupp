@@ -1,0 +1,157 @@
+import assert
+import compiler.edit.decisions
+import compiler.edit.ir
+import compiler.edit.link
+import compiler.edit.modules
+import compiler.edit.removed
+import compiler.edit.removedhints
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.store
+import compiler.edit.workspace
+
+const DICTIONARY = "compiler.edit.removedhints"
+
+-- Use the compiler's unmodified source, including a present empty hint.
+local function diagnostics(): nil
+    local text = link.read("src/compiler/edit/removedhints.nupp")
+    local declarations = modules.resolve(DICTIONARY, {[DICTIONARY] = text})
+    local lookup, contains = declarations[1], declarations[2]
+    local known = {[lookup.name] = ir.STRING_LOOKUP}
+    local body = ir.check(text, contains, known)
+    local helpers = {[lookup.name] = ir.check(text, lookup, {})}
+    ir.verify(body, known)
+    for _, pair in ipairs(assert(source.parseModule(text).constants[1].entries)) do
+        local key = assert(pair.key.literal)
+        assert(removed.name(key) and removedhints.contains(key, key))
+        assert(ir.evaluateText(body, key, key, helpers) == 1)
+    end
+    for _, name in ipairs({"warning", "warn.more", "package.loaded", "string.packx", "x", "", "é.abc"}) do
+        local at = name:find(".", 1, true)
+        local head = at and name:sub(1, at - 1) or name
+        local expected = name == "package.loaded" or name == "warn.more"
+        assert(removed.name(name) == expected)
+        assert(ir.evaluateText(body, name, head, helpers) == (expected and 1 or 0))
+    end
+    for _, collide in ipairs({false, true}) do
+        local plan = decisions.reduce(body, true, collide, 8192)
+        local seen: {[integer]: boolean} = {}
+        for _, node in ipairs(plan.nodes) do
+            if node.order == "textPresent" then
+                assert(node.target == lookup.name)
+                seen[node.left.parameter] = true
+            end
+        end
+        assert(seen[0] and seen[2])
+    end
+    local closed = session.compileClosed(declarations, {contains.name}, "arm64", store.new(), 1)
+    assert(#closed.entries == 2 and closed.entries[1].name == lookup.name)
+    assert.raises(function()
+        ir.verify(body, {[lookup.name] = ir.INTEGER_LOOKUP})
+    end)
+    local first = body.operations[1]
+    assert(first.kind == ir.LOOKUP_PRESENT)
+    first.x = 2
+    assert.raises(function()
+        ir.verify(body, known)
+    end)
+end
+
+export const CODES = [[export function get(x: string): i64?
+    if x == "zero" then return 0 end
+    if x == "negative" then return -1 end
+    return nil
+end]]
+
+export const CLIENT = [[import codes
+export function missing(key: string): boolean
+    return codes.get(key) == nil
+end
+export function both(a: string, b: string): boolean
+    if codes.get(b) ~= nil then
+        return codes.get(a) ~= nil and a ~= b
+    end
+    return a == "missing" and b == ""
+end
+export function repeated(key: string): boolean
+    return codes.get(key) ~= nil or codes.get(key) ~= nil
+end]]
+
+local function callers(): nil
+    local files = {client = CLIENT, codes = CODES}
+    local declarations = modules.resolve("client", files)
+    local callee = declarations[1]
+    local helpers = {[callee.name] = ir.check(CODES, callee, {})}
+    local known = {[callee.name] = ir.INTEGER_LOOKUP}
+    local missing = ir.check(CLIENT, declarations[2], known)
+    local both = ir.check(CLIENT, declarations[3], known)
+    local repeated = ir.check(CLIENT, declarations[4], known)
+    assert(ir.evaluateText(missing, "zero", nil, helpers) == 0)
+    assert(ir.evaluateText(missing, "n/a", nil, helpers) == 1)
+    assert(ir.evaluateText(both, "zero", "negative", helpers) == 1)
+    assert(ir.evaluateText(both, "zero", "zero", helpers) == 0)
+    assert(ir.evaluateText(both, "missing", "", helpers) == 1)
+    assert(ir.evaluateText(both, "absent", "negative", helpers) == 0)
+    for _, collide in ipairs({false, true}) do
+        local plan = decisions.reduce(repeated, true, collide, 8192)
+        assert(#plan.nodes == 3 and plan.nodes[plan.root].order == "integerPresent")
+    end
+
+    local work = workspace.open("client", "arm64", 1)
+    local initial = assert(workspace.refresh(work, files))
+    local edited = assert(workspace.edit(work, "codes", (CODES:gsub("negative", "other"))))
+    assert(#edited.selected == 1 and edited.selected[1] == callee.name)
+    local strings = [[export function get(x: string): string?
+    if x == "zero" then return "" end
+    return nil
+end]]
+    local changed = assert(workspace.edit(work, "codes", strings))
+    local fresh = session.compileDeclarations(
+        modules.resolve("client", {
+            client = CLIENT,
+            codes = strings
+        }),
+        "arm64",
+        store.new(),
+        nil,
+        true,
+        1
+    )
+    for i, entry in ipairs(changed.entries) do
+        assert(entry.key ~= initial.entries[i].key)
+        assert(entry.key == fresh.entries[i].key and entry.code == fresh.entries[i].code)
+    end
+    for _, wrong in ipairs({
+        "export function get(x: string): i64 return 0 end",
+        "export function get(x: i64): i64? return nil end",
+        "export function get(x: string): string return \"x\" end",
+        "export function get(x: string): boolean return true end"
+    }) do
+        assert.raises(function()
+            workspace.edit(work, "codes", wrong)
+        end)
+        assert(work.current == changed and work.files.codes == strings)
+    end
+    local undo = assert(workspace.edit(work, "codes", CODES))
+    assert(#undo.selected == 0)
+    workspace.close(work)
+end
+
+export function adoption(): nil
+    diagnostics()
+    callers()
+    for _, expr in ipairs({
+        "x(x) == nil",
+        "x.get(x) ~= nil",
+        "get(unknown) == nil",
+        "get(x) == \"nil\"",
+        "get(x) ~= 0",
+        "get(x, x) == nil",
+        "get(x)",
+        "get(x) == nil or absent(x) == nil and 1"
+    }) do
+        assert.raises(function()
+            source.parse("export function check(x: string): boolean return " .. expr .. " end")
+        end)
+    end
+end

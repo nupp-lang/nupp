@@ -645,9 +645,13 @@ now unpacks that pair and appends the bytes to a
   at the original operator for `4611686018427387905 * -2`.
 
   The simple escape lookup
-  returns an optional static string. Synchronous helpers can grow a
-  caller's packed byte array. The escape decoder consumes paired
-  optional codes and offsets from both hex and Unicode readers.
+  returns an optional static string. The diagnostic dictionary uses
+  [nil tests on lookup calls](unified-backend.md#testing-a-lookup-result-for-nil)
+  to share one lookup across full names and module names. The caller
+  can also test an optional integer returned from a string lookup.
+  Synchronous helpers can grow a caller's packed byte array. The
+  escape decoder consumes paired optional codes and offsets from
+  both hex and Unicode readers.
   Nested integer expressions preserve checked evaluation order.
   The [guard tests](../../../../tests/compiler/ir/logicalguards.nupp)
   exercise short-circuit `and` and `or` in `if`, `elseif` and `while`.
