@@ -265,38 +265,6 @@ local function shipsWithCompiler(env: any, name: string?): boolean
         or env ~= nil and env.bundledImplementation ~= nil and env.bundledImplementation(name) ~= nil
 end
 
---- Every node the typed layer is written with: the type productions themselves, the
---- declarations that introduce a type, and the cast that names one.
-local TYPED_LAYER: {
-    [string]: string
-} = {
-    recordDecl = "a type declaration",
-    typeAlias = "a type alias",
-    castExpr = "an `as` cast",
-    tname = "a type annotation",
-    tarray = "a type annotation",
-    tmap = "a type annotation",
-    tshape = "a type annotation",
-    ttuple = "a type annotation",
-    tunion = "a type annotation",
-    tintersection = "a type annotation",
-    topt = "a type annotation",
-    tfunc = "a type annotation",
-    tpack = "a type annotation",
-    tparen = "a type annotation",
-    tptr = "a type annotation",
-    tcarray = "a type annotation",
-    tconst = "a type annotation",
-    tliteral = "a type annotation",
-    tborrows = "a type annotation",
-    tpreserves = "a type annotation",
-    tpredicate = "a type annotation",
-    istring = "an interpolated string",
-    switchExpr = "a switch expression",
-    doExpr = "a do expression",
-    orExitExpr = "an exit suffix",
-}
-
 --- The most locals a module's top level may declare.
 ---
 --- This is the limit the Lua generator needed, and the VM lowering does not share

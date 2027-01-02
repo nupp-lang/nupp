@@ -895,7 +895,7 @@ export function lex(source: string, filename: string?): {Token}, {LexError}
             pos = endpos
             if terminated then
                 kind = "string"
-                if ch == 39 and typedRules then
+                if ch == 39 then
                     singleQuoted(start)
                 end
             else
