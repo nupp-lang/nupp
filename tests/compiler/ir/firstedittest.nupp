@@ -94,6 +94,7 @@ import tests.compiler.ir.stringabi
 import tests.compiler.ir.optionalcalls
 import tests.compiler.ir.optionalarrays
 import tests.compiler.ir.optionalcases
+import tests.compiler.ir.optionalflagresults
 import tests.compiler.ir.optionalflags
 import tests.compiler.ir.optionalinputs
 import tests.compiler.ir.optionalwords
@@ -1426,6 +1427,7 @@ M.optionalArrayResults = optionalarrays.results
 M.wordValueCalls = wordvalues.calls
 M.optionalParameters = optionalinputs.parameters
 M.optionalBooleanConditions = optionalflags.conditions
+M.optionalBooleanResults = optionalflagresults.results
 M.optionalArguments = optionalinputs.arguments
 M.optionalWordCalls = optionalwords.calls
 M.optionalCalls = optionalcalls.guarded

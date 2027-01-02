@@ -1,0 +1,92 @@
+-- A boolean? result is true, false or nil.
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+
+const CODE = [[export function sign(x: i64): boolean?
+    if x > 0 then return true end
+    if x < 0 then return false end
+    return nil
+end
+export function small(x: i64, limit: i64): boolean?
+    local t = x * 2
+    if t > limit then
+        return false
+    elseif t == limit then
+        return nil
+    end
+    return true
+end
+export function never(x: i64): boolean?
+    return nil
+end]]
+
+local function refused(misses: {string}, text: string, expected: string): nil
+    local ok, message = pcall(function(): nil
+        session.compile(text, "arm64", store.new(), nil, true, 1)
+    end)
+    if ok or not tostring(message):find(expected, 1, true) then
+        misses[#misses + 1] = expected .. " <= " .. tostring(message)
+    end
+end
+
+-- A function that is only a tree of returns has no graph.
+local function run(d: source.Declaration, x: integer, y: integer): integer?
+    assert(d.flagResult and d.optionalResult and not d.boolResult, d.name)
+    if not d.structured then
+        return ir.evaluateOptional(ir.check(d.source, d, {}), x, y)
+    end
+    local graph = sourcegraph.lower(d, {})
+    control.verify(graph, {})
+    local value, site = evaluator.evaluateOptionalScalar(graph, x, y)
+    assert(site == 0, d.name)
+
+    return value
+end
+
+export function results(): nil
+    local ds = source.parse(CODE)
+    assert(not ds[1].structured and ds[2].structured and not ds[3].structured)
+    for x = -3, 3 do
+        local wanted: integer? = nil
+        if x > 0 then
+            wanted = 1
+        elseif x < 0 then
+            wanted = 0
+        end
+        assert(run(ds[1], x, 0) == wanted, "sign " .. x)
+        for limit = -4, 4 do
+            local expected: integer? = nil
+            if x * 2 > limit then
+                expected = 0
+            elseif x * 2 < limit then
+                expected = 1
+            end
+            assert(run(ds[2], x, limit) == expected, "small " .. x .. " " .. limit)
+        end
+        assert(run(ds[3], x, 0) == nil)
+    end
+    session.compile(CODE, "arm64", store.new(), nil, true, 1)
+    session.compile(CODE, "x86_64", store.new(), nil, true, 1)
+
+    local misses: {string} = {}
+    local head = "export function f(x: i64): boolean? "
+    local literal = "a function that returns boolean? returns true, false or nil for now"
+    refused(misses, head .. "return x > 0 end", literal)
+    refused(misses, head .. "return 1 end", literal)
+    refused(misses, head .. "if x > 0 then return x end return nil end", literal)
+    local plain = "a boolean? result needs a synchronous function of i64 parameters for now"
+    refused(misses, "export function f(x: Array<i64>): boolean? return nil end", plain)
+    refused(misses, "export function f(x: boolean): boolean? return nil end", plain)
+    refused(misses, "export function f(x: i64?): boolean? return nil end", plain)
+    -- No caller reads one yet.
+    local caller = "\nexport function g(a: i64): i64 local r = sign(a) return r end"
+    refused(misses, CODE .. caller, "expected an integer result")
+    local tested = "\nexport function g(a: i64): i64 local r = sign(a) if r == nil then return 0 end return 1 end"
+    refused(misses, CODE .. tested, "sign does not take one i64 and return an i64?")
+    assert(#misses == 0, table.concat(misses, "\n"))
+end
