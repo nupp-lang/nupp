@@ -29,12 +29,12 @@ local function rejectUses(): nil
     for _, body in ipairs({
         "return xs",
         "return xs[0]",
-        "xs[0] = 0 return #xs",
-        "xs:clear() return #xs",
-        "xs:push(1) return #xs",
-        "local alias = xs return #alias",
-        "local alias: Array<i64> = xs alias:clear() return #xs",
-        "local n = helper(xs) return n",
+        "xs[0] = 0; return #xs",
+        "xs:clear(); return #xs",
+        "xs:push(1); return #xs",
+        "local alias = xs; return #alias",
+        "local alias: Array<i64> = xs; alias:clear(); return #xs",
+        "local n = helper(xs); return n",
         "return helper(xs)"
     }) do
         assert.raises(function()
@@ -51,7 +51,7 @@ local function rejectUses(): nil
     for _, argument in ipairs({"x", "1", "#values", "values[0]"}) do
         files.app = "import live export function run(x: i64, values: Array<i64>): i64 local n = live.position("
             .. argument
-            .. ") return n end"
+            .. "); return n end"
         assert.raises(function()
             modules.resolve("app", files)
         end)

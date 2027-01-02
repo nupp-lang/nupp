@@ -131,13 +131,13 @@ export function adoption(): nil
     end
 
     for _, wrong in ipairs({
-        "export function arm(reg: boolean, n: i64): bytes local out: Array<u8> = {} return bytes(out) end",
-        "export function arm(a: i64, b: i64, bytes: i64): bytes local out: Array<u8> = {} return bytes(out) end",
-        "export function arm(a: i64, b: i64, c: u32): bytes local out: Array<u8> = {} return bytes(out) end",
-        "export function arm(a: Array<i64>, b: i64, c: i64): bytes local out: Array<u8> = {} return bytes(out) end",
-        "export function arm(a: i64, b: i64, c: i64, d: i64, e: i64): bytes local out: Array<u8> = {} return bytes(out) end",
-        "export function arm(reg: i64, n: i64): Array<u8> local out: Array<u8> = {} return bytes(out) end",
-        "export function arm(reg: i64, n: i64): bytes local out: Array<i64> = {} return bytes(out) end"
+        "export function arm(reg: boolean, n: i64): bytes local out: Array<u8> = {}; return bytes(out) end",
+        "export function arm(a: i64, b: i64, bytes: i64): bytes local out: Array<u8> = {}; return bytes(out) end",
+        "export function arm(a: i64, b: i64, c: u32): bytes local out: Array<u8> = {}; return bytes(out) end",
+        "export function arm(a: Array<i64>, b: i64, c: i64): bytes local out: Array<u8> = {}; return bytes(out) end",
+        "export function arm(a: i64, b: i64, c: i64, d: i64, e: i64): bytes local out: Array<u8> = {}; return bytes(out) end",
+        "export function arm(reg: i64, n: i64): Array<u8> local out: Array<u8> = {}; return bytes(out) end",
+        "export function arm(reg: i64, n: i64): bytes local out: Array<i64> = {}; return bytes(out) end"
     }) do
         assert.raises(function()
             workspace.edit(work, ROOT, wrong)

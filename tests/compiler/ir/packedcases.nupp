@@ -99,12 +99,12 @@ export function adoption(): nil
     end
 
     for _, declaration in ipairs({
-        "n: i64): i64 local data: Array<u8> = packedfields.word(n) return #data",
-        "n: i64): i64 local data: bytes = packedfields.words(n) return #data",
-        "n: Array<u8>): i64 local data: bytes = packedfields.words(n) return #data",
-        "n: Span<u8>): i64 local data: bytes = packedfields.words(n) return #data",
-        "n: i64): i64 local data: bytes = packedfields.word(n) data:push(1) return #data",
-        "n: i64): bytes local data: bytes = packedfields.word(n) return data"
+        "n: i64): i64 local data: Array<u8> = packedfields.word(n); return #data",
+        "n: i64): i64 local data: bytes = packedfields.words(n); return #data",
+        "n: Array<u8>): i64 local data: bytes = packedfields.words(n); return #data",
+        "n: Span<u8>): i64 local data: bytes = packedfields.words(n); return #data",
+        "n: i64): i64 local data: bytes = packedfields.word(n); data:push(1); return #data",
+        "n: i64): bytes local data: bytes = packedfields.word(n); return data"
     }) do
         local bad = IMPORT .. "export function invalid(" .. declaration .. " end"
         assert.raises(function()

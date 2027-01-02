@@ -103,17 +103,17 @@ end]]
     local site = assert(valid:find("u8(n)", 1, true))
     assert(session.failure(revision, "app.read", site):find("integer out of range for u8", 1, true))
     for _, body in ipairs({
-        "local xs: Array<u8> = {-1} return 0",
-        "local xs: Array<u8> = {256} return 0",
-        "local xs: Array<u8> = {n} return 0",
-        "local xs: Array<u8> = {1} return xs[0]",
-        "local xs: Array<u8> = {1} xs[0] = n return 0",
-        "local xs: Array<u8> = {} xs:push(n) return 0",
-        "local xs: Array<i64> = {u8(n)} return 0",
-        "local xs: Array<i64> = {1} return i64(xs[0])",
-        "local xs: Array<i64> = {} local ys: Array<u8> = xs return 0",
-        "local xs: Array<u8> = {} local ys: Array<i64> = xs return 0",
-        "local u8 = n local xs: Array<u8> = {u8(n)} return 0"
+        "local xs: Array<u8> = {-1}; return 0",
+        "local xs: Array<u8> = {256}; return 0",
+        "local xs: Array<u8> = {n}; return 0",
+        "local xs: Array<u8> = {1}; return xs[0]",
+        "local xs: Array<u8> = {1}; xs[0] = n; return 0",
+        "local xs: Array<u8> = {}; xs:push(n); return 0",
+        "local xs: Array<i64> = {u8(n)}; return 0",
+        "local xs: Array<i64> = {1}; return i64(xs[0])",
+        "local xs: Array<i64> = {}; local ys: Array<u8> = xs; return 0",
+        "local xs: Array<u8> = {}; local ys: Array<i64> = xs; return 0",
+        "local u8 = n; local xs: Array<u8> = {u8(n)}; return 0"
     }) do
         local bad = "export function read(n: i64): i64 " .. body .. " end"
         assert.raises(function()
@@ -183,11 +183,11 @@ export function widthEdits(): nil
     assert(first.entries[1].key == last.entries[1].key and last.entries[1].byteMask == 1)
     for _, bad in ipairs({
         [[local function f(xs: Array<i64>, x: i64): i64 return #xs end
-export function g(xs: Array<u8>): i64 local v = f(xs, 1) return v end]],
+export function g(xs: Array<u8>): i64 local v = f(xs, 1); return v end]],
         [[local function f(xs: Array<u8>, x: i64): i64 return #xs end
-export function g(xs: Array<i64>): i64 local v = f(xs, 1) return v end]],
+export function g(xs: Array<i64>): i64 local v = f(xs, 1); return v end]],
         [[local function f(xs: Array<u8>): i64 return #xs end
-export function g(xs: Array<u8>): i64 local v = f(xs, 1) return v end]],
+export function g(xs: Array<u8>): i64 local v = f(xs, 1); return v end]],
         [[export function f(xs: Array<u8>) yields () resumes (): i64 return #xs end]],
         [[export function f(xs: Array<u8>): i64 return xs[0] end]]
     }) do

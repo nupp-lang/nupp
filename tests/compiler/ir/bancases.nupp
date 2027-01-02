@@ -68,8 +68,8 @@ export function programs(): nil
     local misses: {string} = {}
     for _, name in ipairs(CALLS) do
         local missing = name .. " does not exist in Nupp"
-        refused(misses, "export function f(x: i64): i64 local y = " .. name .. "(x) return y end", missing)
-        refused(misses, "export function f(x: i64): i64 " .. name .. "(x) return x end", missing)
+        refused(misses, "export function f(x: i64): i64 local y = " .. name .. "(x); return y end", missing)
+        refused(misses, "export function f(x: i64): i64 " .. name .. "(x); return x end", missing)
         refused(misses, "export function f(x: i64): i64 return " .. name .. "(x) end", missing)
         refused(misses, "local m = " .. name .. "(\"m\") export function f(x: i64): i64 return x end", missing)
         refused(misses, name .. "(\"m\") export function f(x: i64): i64 return x end", missing)
@@ -77,14 +77,14 @@ export function programs(): nil
     refused(misses, "export function f(x: i64): i64 return package.loaded end", "package does not exist in Nupp")
     refused(
         misses,
-        "export function f(x: i64): i64 local y = package.path return y end",
+        "export function f(x: i64): i64 local y = package.path; return y end",
         "package does not exist in Nupp"
     )
     for _, name in ipairs({"_G", "_ENV"}) do
         refused(misses, "export function f(x: i64): i64 return " .. name .. ".x end", name .. " does not exist in Nupp")
         refused(
             misses,
-            "export function f(x: i64): i64 local y = " .. name .. ".x return y end",
+            "export function f(x: i64): i64 local y = " .. name .. ".x; return y end",
             name .. " does not exist in Nupp"
         )
     end
@@ -92,24 +92,24 @@ export function programs(): nil
     refused(misses, "export @private function f(x: i64): i64 return x end", "@private does not exist in Nupp")
 
     local jump = "goto and labels do not exist in Nupp"
-    refused(misses, "export function f(x: i64): i64 goto done return x end", jump)
+    refused(misses, "export function f(x: i64): i64 goto done; return x end", jump)
     refused(misses, "export function f(x: i64): i64 ::done:: return x end", jump)
-    refused(misses, "export function f(x: i64): i64 while x > 0 do goto done end return x end", jump)
+    refused(misses, "export function f(x: i64): i64 while x > 0 do goto done end; return x end", jump)
     local truth = "only a boolean or an optional is a condition"
-    refused(misses, "export function f(x: i64): i64 if x then return 1 end return 0 end", truth)
-    refused(misses, "export function f(x: i64): i64 while x do x -= 1 end return x end", truth)
-    refused(misses, "export function f(x: i64, y: i64): i64 if x and y > 0 then return 1 end return 0 end", truth)
+    refused(misses, "export function f(x: i64): i64 if x then return 1 end; return 0 end", truth)
+    refused(misses, "export function f(x: i64): i64 while x do x -= 1 end; return x end", truth)
+    refused(misses, "export function f(x: i64, y: i64): i64 if x and y > 0 then return 1 end; return 0 end", truth)
     refused(misses, "export function f(x: i64, y: i64): i64 return x ^ y end", "^ is defined on floats only")
     refused(
         misses,
-        "export function f(x: i64, y: i64): i64 local z = x ^ 2 return z end",
+        "export function f(x: i64, y: i64): i64 local z = x ^ 2; return z end",
         "^ is defined on floats only"
     )
     local single = "a for loop takes one iterator"
-    refused(misses, "export function f(xs: Array<i64>, n: i64): i64 for i, x in xs, n do end return n end", single)
+    refused(misses, "export function f(xs: Array<i64>, n: i64): i64 for i, x in xs, n do end; return n end", single)
     refused(
         misses,
-        "export function f(xs: Array<i64>, n: i64): i64 for i in range(n), n, 0 do end return n end",
+        "export function f(xs: Array<i64>, n: i64): i64 for i in range(n), n, 0 do end; return n end",
         single
     )
     for _, name in ipairs({
@@ -130,9 +130,9 @@ export function programs(): nil
     end
     -- A condition is a comparison or a boolean. An integer is never tested for truth.
     for _, text in ipairs({
-        "export function f(x: i64): i64 if x then return 1 end return 0 end",
-        "export function f(x: i64): i64 while x do x -= 1 end return x end",
-        "export function f(x: i64): i64 if not x then return 1 end return 0 end"
+        "export function f(x: i64): i64 if x then return 1 end; return 0 end",
+        "export function f(x: i64): i64 while x do x -= 1 end; return x end",
+        "export function f(x: i64): i64 if not x then return 1 end; return 0 end"
     }) do
         assert(not pcall(session.compile, text, "arm64", store.new(), nil, true, 1), text)
     end
@@ -144,7 +144,7 @@ export function programs(): nil
     for _, text in ipairs({
         "local function f(x) return x end",
         "function f(x) return x end",
-        "local M = {} function M.f(x) return x end return M",
+        "local M = {} function M.f(x) return x end; return M",
         "return {f = function(x) return x end}"
     }) do
         assert(not pcall(modules.resolve, "lua", {lua = text}), text)

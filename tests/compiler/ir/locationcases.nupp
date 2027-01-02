@@ -150,10 +150,10 @@ export function adoption(): nil
     assert(changed.entries[2].key ~= original.entries[2].key)
 
     for _, body in ipairs({
-        "local pos = locations.locate(text, offset) return pos.unknown",
-        "local pos = locations.locate(text, offset) return pos",
-        "local pos = locations.locate(text) return pos.line",
-        "local pos = locations.locate(offset, offset) return pos.line"
+        "local pos = locations.locate(text, offset); return pos.unknown",
+        "local pos = locations.locate(text, offset); return pos",
+        "local pos = locations.locate(text); return pos.line",
+        "local pos = locations.locate(offset, offset); return pos.line"
     }) do
         local bad = IMPORT .. "export function read(text: Span<u8>, offset: i64): i64 " .. body .. " end"
         assert.raises(function()

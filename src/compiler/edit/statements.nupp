@@ -794,7 +794,11 @@ export function sequence(
     booleanResult: boolean
 ): (boolean, boolean)
     local structured = false
+    local first = c.ordinal
     while true do
+        if c.ordinal ~= first then
+            tokens.separate(c)
+        end
         local kind = c.text
         local decision = kind == "if"
             and not c.nilResult

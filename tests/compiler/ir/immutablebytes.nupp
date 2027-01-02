@@ -174,12 +174,12 @@ end]]
     checkMutation(inspect, graphs, {0, 1001, 3068, 2066, 2255})
 
     for _, body in ipairs({
-        "local data: Array<u8> = storage.pack(output) return #data",
-        "local data: bytes = storage.pack(output) data[0] = 1 return #data",
-        "local data: bytes = storage.pack(output) data:push(1) return #data",
-        "local data: bytes = storage.pack(output) data:clear() return #data",
-        "local data: bytes = storage.pack(output) local alias = data return #alias",
-        "local data: bytes = storage.pack(output) local other: bytes = storage.pack(data) return #other"
+        "local data: Array<u8> = storage.pack(output); return #data",
+        "local data: bytes = storage.pack(output); data[0] = 1; return #data",
+        "local data: bytes = storage.pack(output); data:push(1); return #data",
+        "local data: bytes = storage.pack(output); data:clear(); return #data",
+        "local data: bytes = storage.pack(output); local alias = data; return #alias",
+        "local data: bytes = storage.pack(output); local other: bytes = storage.pack(data); return #other"
     }) do
         local bad = imports .. "export function run(output: Array<u8>): i64 " .. body .. " end"
         assert.raises(function()
@@ -334,12 +334,12 @@ end]]
     checkMutation(graph, graphs, {0, 1010, 3095, 2075, 2255})
 
     for _, body in ipairs({
-        "local data = literalbytes.checked(output) return #data",
-        "local data, data = literalbytes.checked(output) return #data",
-        "local data, invalid = literalbytes.checked(output) invalid:push(0) return 0",
-        "local data, invalid = literalbytes.checked(output) data[0] = 1 return invalid",
-        "local data, invalid = literalbytes.checked(output) local alias = data return #alias",
-        "local data, invalid = literalbytes.checked(output) return data"
+        "local data = literalbytes.checked(output); return #data",
+        "local data, data = literalbytes.checked(output); return #data",
+        "local data, invalid = literalbytes.checked(output); invalid:push(0); return 0",
+        "local data, invalid = literalbytes.checked(output); data[0] = 1; return invalid",
+        "local data, invalid = literalbytes.checked(output); local alias = data; return #alias",
+        "local data, invalid = literalbytes.checked(output); return data"
     }) do
         local bad = imports .. "export function inspect(output: Array<u8>): i64 " .. body .. " end"
         assert.raises(function()

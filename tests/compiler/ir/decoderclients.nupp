@@ -141,8 +141,8 @@ export function adoption(): nil
     check("\"" .. string.rep("a", 140) .. "\"", "B", 0)
 
     for _, body in ipairs({
-        "local size, cursor = quoted.scan(text, output, start) return size, cursor",
-        "local size, cursor = quoted.scan(text, output, start) if cursor == nil then return nil, cursor end return size, cursor"
+        "local size, cursor = quoted.scan(text, output, start); return size, cursor",
+        "local size, cursor = quoted.scan(text, output, start); if cursor == nil then return nil, cursor end; return size, cursor"
     }) do
         local bad = IMPORT
             .. "export function run(text: Span<u8>, output: Array<u8>, start: i64): (i64?, i64) "

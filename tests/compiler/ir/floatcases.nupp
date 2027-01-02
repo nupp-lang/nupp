@@ -123,13 +123,13 @@ export function arithmetic(): nil
     check(binary("f32", "-x"), bits(0.0), 0, bits(-0.0))
     check(binary("f32", "x + y * y"), bits(0.1), bits(0.2), bits(narrow(0.1) + narrow(narrow(0.2) * narrow(0.2))))
     check(
-        "export function f(x: f32, y: f32): f32 local half: f32 = 0.5 local t = x * half t = t + y return t end",
+        "export function f(x: f32, y: f32): f32 local half: f32 = 0.5; local t = x * half; t = t + y; return t end",
         bits(3.0),
         bits(0.25),
         bits(1.75)
     )
     check(
-        "export function f(x: f32, y: f32): f32 local n = y while x > 1.0 do x = x / 2 n = n + 1 end return n end",
+        "export function f(x: f32, y: f32): f32 local n = y; while x > 1.0 do x = x / 2; n = n + 1 end; return n end",
         bits(40.0),
         bits(0.0),
         bits(6.0)
@@ -139,7 +139,7 @@ end
 export function comparisons(): nil
     local count: integer = 0
     for _, op in ipairs({"<", "<=", ">", ">=", "==", "~="}) do
-        local text = ("export function f(x: f32, y: f32): i64 if x %s y then return 1 end return 0 end"):format(op)
+        local text = ("export function f(x: f32, y: f32): i64 if x %s y then return 1 end; return 0 end"):format(op)
         for _, a in ipairs(REALS) do
             for _, b in ipairs(REALS) do
                 local x, y = narrow(a), narrow(b)
@@ -157,10 +157,15 @@ export function comparisons(): nil
         end
     end
     assert.eq(count, 6 * 225)
-    check("export function f(x: f32, y: f32): i64 assert(x < y) return 1 end", bits(1.0), bits(2.0), 1)
-    check("export function f(x: f32, y: f32): i64 assert(x < y) return 1 end", bits(NAN), bits(2.0), 0, "assert")
-    check("export function f(x: f32, y: f32): i64 if x > 0 then return 1 end return 0 end", bits(0.5), 0, 1)
-    check("export function f(x: f32, y: f32): i64 if x < y + 1 then return 1 end return 0 end", bits(1.0), bits(0.5), 1)
+    check("export function f(x: f32, y: f32): i64 assert(x < y); return 1 end", bits(1.0), bits(2.0), 1)
+    check("export function f(x: f32, y: f32): i64 assert(x < y); return 1 end", bits(NAN), bits(2.0), 0, "assert")
+    check("export function f(x: f32, y: f32): i64 if x > 0 then return 1 end; return 0 end", bits(0.5), 0, 1)
+    check(
+        "export function f(x: f32, y: f32): i64 if x < y + 1 then return 1 end; return 0 end",
+        bits(1.0),
+        bits(0.5),
+        1
+    )
 end
 
 export function conversions(): nil
@@ -201,10 +206,10 @@ export function encoded(): nil
         binary("f32", "x / y"),
         binary("f32", "-x * 2 + y / 0.5"),
         "export function f(x: i64, y: i64): f32 return f32(x) / f32(y) end",
-        "export function f(x: f32, y: f32): i64 if x < y then return 1 end return 0 end",
-        "export function f(x: f32, y: f32): i64 if x <= y then return 1 end return 0 end",
-        "export function f(x: f32, y: f32): i64 if x == y then return 1 end return 0 end",
-        "export function f(x: f32, y: f32): f32 local n = y while x > 1.0 do x = x / 2 n = n + 1 end return n end"
+        "export function f(x: f32, y: f32): i64 if x < y then return 1 end; return 0 end",
+        "export function f(x: f32, y: f32): i64 if x <= y then return 1 end; return 0 end",
+        "export function f(x: f32, y: f32): i64 if x == y then return 1 end; return 0 end",
+        "export function f(x: f32, y: f32): f32 local n = y; while x > 1.0 do x = x / 2; n = n + 1 end; return n end"
     }) do
         local _, g = lower(text)
         encodes(g)

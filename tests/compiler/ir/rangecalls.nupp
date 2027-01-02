@@ -127,7 +127,9 @@ local function rejected(): nil
     local function attempt(helper: string, args: string, guard: string?): nil
         local head = "export function read(t: Span<u8>, a: i64"
         local body = "export function use(t: Span<u8>, a: i64, b: i64): i64 local v = read("
-        local text = head .. helper .. " end\n" .. body .. args .. ") " .. (guard or "") .. " return v end"
+        local text = head .. helper .. " end\n" .. body .. args .. "); " .. (
+            guard and guard .. "; " or ""
+        ) .. "return v end"
         assert(workspace.refresh(work, {app = text}))
     end
 

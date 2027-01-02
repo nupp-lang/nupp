@@ -10,6 +10,9 @@ const RETURN_LINE = "a returned value starts on the line of its `return`: move i
 
 const ARGUMENT_LINE = "an argument list opens on the line of its callee: move `(` up to that line"
 
+const SEPARATE = "a statement starts on a line of its own or after `;`"
+const ONLY_SEPARATES = "`;` only separates two statements"
+
 local function unexpected(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
@@ -200,10 +203,66 @@ local function deepConstant(): nil
     assert(source.parseModule("const K: i64 = 1\nexport function f(x: i64): i64\n    return x + K\nend"))
 end
 
+-- Two statements share a line only with a `;` between them. A long
+-- comment does not end the line, even one that holds a break.
+local function separation(): nil
+    local function body(text: string): string
+        return "export function f(x: i64): i64\n" .. text .. "\nend"
+    end
+
+    local function reject(text: string, message: string): nil
+        local reason = assert.raises(function()
+            source.parse(body(text))
+        end)
+        assert(tostring(reason):find(message, 1, true), text .. " gave " .. tostring(reason))
+    end
+
+    local plain = source.parse(body("    local y = x + 1\n    return y"))[1]
+    for _, text in ipairs({
+        "    local y = x + 1; return y",
+        "    local y = x + 1;\n    return y",
+        "    local y = x + 1 ;; return y",
+        "    local y = x + 1 -- one\n    return y",
+        "    local y = x + 1 --[[ c ]]\n    return y",
+        "    local y = x + 1; return y;"
+    }) do
+        local d = source.parse(body(text))[1]
+        assert(#d.actions == #plain.actions and d.actions[1].kind == plain.actions[1].kind, text)
+    end
+    reject("    local y = x + 1 return y", SEPARATE)
+    reject("    local y = x + 1 --[[ c ]] return y", SEPARATE)
+    reject("    local y = x + 1 --[[\n]] return y", SEPARATE)
+    reject("    local y = x + 1 y = y + 1\n    return y", SEPARATE)
+    reject("    if x > 0 then return 1 end return 0", SEPARATE)
+    reject("    if x > 0 then\n        x = x + 1 x = x + 2\n    end\n    return x", SEPARATE)
+    reject("    while x > 9 do x = x - 1 end return x", SEPARATE)
+    assert(source.parse(body("    if x > 0 then return 1 end; return 0")))
+    assert(source.parse(body("    if x > 0 then return 1 else return 0 end")))
+    assert(source.parse(body("    while x > 9 do x = x - 1 end\n    return x")))
+    reject("    local y = x +; 1\n    return y", ONLY_SEPARATES)
+    reject("    local y = x; + 1\n    return y", ONLY_SEPARATES)
+    reject("    local y = (x;)\n    return y", ONLY_SEPARATES)
+    -- An edit that joins two lines answers as a fresh parse does.
+    local text = body("    local y = x + 1\n    return y")
+    local original = source.parseModule(text)
+    local joined = text:gsub("x %+ 1\n    return", "x + 1 return")
+    assert(joined ~= text)
+    local refused = assert.raises(function()
+        source.parseModule(joined, original)
+    end)
+    local fresh = assert.raises(function()
+        source.parseModule(joined)
+    end)
+    assert(tostring(refused) == tostring(fresh) and tostring(refused):find(SEPARATE, 1, true))
+    local marked = text:gsub("x %+ 1\n    return", "x + 1; return")
+    sameTree(source.parseModule(marked, original), source.parseModule(marked))
+end
+
 export function run(): nil
     tokenFacts()
     returnLines()
     argumentLines()
     deepConstant()
+    separation()
     edits()
 end

@@ -109,7 +109,7 @@ export function adoption(): nil
     }) do
         local bad = "import compiler.edit.fieldwriter\nexport function bad("
             .. declaration
-            .. " = fieldwriter.encode(fields) return data end"
+            .. " = fieldwriter.encode(fields); return data end"
         assert.raises(function()
             workspace.edit(work, ROOT, bad)
         end)

@@ -95,9 +95,9 @@ end]]
 end
 
 local function productBoundary(guard: string, factor: string, x: integer, expected: integer?): nil
-    local text = "export function f(input: i64): i64 local x = input if "
+    local text = "export function f(input: i64): i64 local x = input; if "
         .. guard
-        .. " then return 0 end return x * "
+        .. " then return 0 end; return x * "
         .. factor
         .. " end"
     local g = graph(text)
@@ -230,9 +230,9 @@ end]]
 
     for _, bad in ipairs({
         [[export function bad(xs: Span<u8>): i64 return xs[0] end]],
-        [[export function bad(xs: Span<u8>): i64 xs[0] = 1 return 0 end]],
-        [[export function bad(xs: Span<u8>): i64 xs:push(1) return 0 end]],
-        [[export function bad(xs: Span<u8>): i64 xs:clear() return 0 end]],
+        [[export function bad(xs: Span<u8>): i64 xs[0] = 1; return 0 end]],
+        [[export function bad(xs: Span<u8>): i64 xs:push(1); return 0 end]],
+        [[export function bad(xs: Span<u8>): i64 xs:clear(); return 0 end]],
         [[local function scalar(x: i64): i64 return x end
 export function bad(xs: Span<u8>): i64 return scalar(xs) end]],
         [[local function array(xs: Array<i64>): i64 return #xs end
@@ -253,7 +253,7 @@ local function branchScopes(): nil
         local n = x
         if x < y then n = y else n = x end
         if n == 7 then return n end
-        if n < 0 then local z = n + 1 n = z end
+        if n < 0 then local z = n + 1; n = z end
         return n
     end]]
     local d = source.parse(text)[1]
@@ -286,7 +286,7 @@ local function branchScopes(): nil
     local one = graph(
         [[export function choose(x: i64, y: i64): i64
         local n = y
-        if x < y then n = x return n else n = n + 1 end
+        if x < y then n = x; return n else n = n + 1 end
         return n
     end]]
     )
@@ -300,7 +300,7 @@ export function joins(): nil
         [[export function pair(x: i64, y: i64): i64
         local a = x
         local b = y
-        if x >= y then a = x b = x else a = y b = y end
+        if x >= y then a = x; b = x else a = y; b = y end
         return a + b
     end]]
     )

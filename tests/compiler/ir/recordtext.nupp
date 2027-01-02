@@ -59,7 +59,7 @@ export function adoption(): nil
 
     local w = workspace.open(ROOT, "arm64", 1)
     local revision = assert(workspace.refresh(w, files))
-    for _, body in ipairs({"return t.text", "return t.text[0]", "local data = t.text data:clear() return 0"}) do
+    for _, body in ipairs({"return t.text", "return t.text[0]", "local data = t.text; data:clear(); return 0"}) do
         local wrong = TEXT:gsub("return t.at . #t.text", body)
         assert(wrong ~= TEXT, body)
         assert.raises(function()

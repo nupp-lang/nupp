@@ -88,15 +88,15 @@ export function adoption(): nil
 
     for _, body in ipairs({
         "return index.buckets[key]",
-        "local v = index.buckets[key] return v",
-        "local v = index.buckets[key] if v ~= nil then return v end return v + 1",
-        "local v = index.buckets[key] if v ~= nil then return v end index.buckets[v] = 0 return 0",
-        "local v = index.buckets[key] if v ~= nil then v = 2 end return 0",
-        "local v = index.buckets[key] if v ~= nil and v > 0 then return v end return 0",
-        "index.buckets[key] = index.buckets[key] return 0",
+        "local v = index.buckets[key]; return v",
+        "local v = index.buckets[key]; if v ~= nil then return v end; return v + 1",
+        "local v = index.buckets[key]; if v ~= nil then return v end; index.buckets[v] = 0; return 0",
+        "local v = index.buckets[key]; if v ~= nil then v = 2 end; return 0",
+        "local v = index.buckets[key]; if v ~= nil and v > 0 then return v end; return 0",
+        "index.buckets[key] = index.buckets[key]; return 0",
         "return #index.buckets",
-        "index.buckets:clear() return 0",
-        "index.buckets:push(1) return 0",
+        "index.buckets:clear(); return 0",
+        "index.buckets:push(1); return 0",
         "return index.buckets"
     }) do
         local bad = IMPORT .. "export function run(index: model.Index, key: i64): i64 " .. body .. " end"

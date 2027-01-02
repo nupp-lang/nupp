@@ -164,7 +164,7 @@ local function scalar(xs: Array<i64>, value: i64): i64 return #xs + value end
             .. args
             .. "): i64 if "
             .. condition
-            .. " then return 1 end return 0 end"
+            .. " then return 1 end; return 0 end"
         assert.raises(function()
             workspace.edit(work, ROOT, bad)
         end)

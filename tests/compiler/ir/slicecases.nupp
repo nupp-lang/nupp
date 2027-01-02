@@ -158,8 +158,8 @@ export function adoption(): nil
         evaluator.evaluateSlice(assert(graphs[ENTRY]), string.char(255), 0, 0, graphs, leaf)
     end)
     for _, bad in ipairs({
-        "local n = 0 if n == 0 then return 1 end return t:sub(0)",
-        "local n = 0 if n == 0 then return nil end return t:sub(0)",
+        "local n = 0; if n == 0 then return 1 end; return t:sub(0)",
+        "local n = 0; if n == 0 then return nil end; return t:sub(0)",
         "return other:sub(0)",
         "return t:sub(t, 0)",
         "return t:sub(0, 1, 2)"
@@ -195,12 +195,12 @@ export function adoption(): nil
     control.verify(reader, signatures)
     local original = assert(files[ROOT])
     for _, bad in ipairs({
-        "local value: string = prefix(s) return #value",
-        "local value: string = slice(s) return #value",
-        "local value: bytes = head(s) return #value",
-        "local value: string = head(s) value:push(0) return #value",
-        "local value: string = head(s) return i64(value[0])",
-        "local value: string = head(s) return i64(s[0])"
+        "local value: string = prefix(s); return #value",
+        "local value: string = slice(s); return #value",
+        "local value: bytes = head(s); return #value",
+        "local value: string = head(s); value:push(0); return #value",
+        "local value: string = head(s); return i64(value[0])",
+        "local value: string = head(s); return i64(s[0])"
     }) do
         local invalid = original .. "\nexport function invalid(s: string): i64 " .. bad .. " end"
         assert.raises(function()
@@ -208,7 +208,7 @@ export function adoption(): nil
         end)
         assert(work.current == revision)
     end
-    local raw = original .. "\nexport function raw(s: Span<u8>): i64 local value: string = head(s) return #value end"
+    local raw = original .. "\nexport function raw(s: Span<u8>): i64 local value: string = head(s); return #value end"
     assert.raises(function()
         workspace.edit(work, ROOT, raw)
     end)

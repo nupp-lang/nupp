@@ -177,8 +177,8 @@ export function adoption(): nil
     end)
 
     for _, wrong in ipairs({
-        "index: model.Packed): i64 local cells = index.cells local id, left = probe.intern(cells, 1, 2, 3) return id",
-        "index: model.Index): i64 local cells = index.count local id, left = probe.intern(cells, 1, 2, 3) return id"
+        "index: model.Packed): i64 local cells = index.cells; local id, left = probe.intern(cells, 1, 2, 3); return id",
+        "index: model.Index): i64 local cells = index.count; local id, left = probe.intern(cells, 1, 2, 3); return id"
     }) do
         local bad = IMPORTS .. "export function run(" .. wrong .. " end"
         assert.raises(function()

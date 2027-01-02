@@ -159,7 +159,7 @@ export function typed(): nil
     end
     check(binary("u32", "x // 16 % 10"), 4294967295, 0, 5)
     check(binary("i32", "x % 10 - y // 4"), -7, 9, 1)
-    check("export function f(x: i32, y: i32): i32 local q: i32 = x // y return q * y + x % y end", -17, 5, -17)
+    check("export function f(x: i32, y: i32): i32 local q: i32 = x // y; return q * y + x % y end", -17, 5, -17)
 end
 
 -- Division by zero stops at the operator, and so does the one quotient
@@ -193,7 +193,7 @@ export function encoded(): nil
         binary("i32", "x // y"),
         binary("i32", "x % y"),
         binary("u32", "x // y % 10"),
-        "export function f(x: i64, y: i64): i64 local q = x // y local r = x % y while r > 0 do q = q // 2 + r % 3 r = r - 1 end return q end"
+        "export function f(x: i64, y: i64): i64 local q = x // y; local r = x % y; while r > 0 do q = q // 2 + r % 3; r = r - 1 end; return q end"
     }) do
         local _, g = lower(text)
         encodes(g)

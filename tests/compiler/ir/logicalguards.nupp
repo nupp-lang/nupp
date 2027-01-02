@@ -253,7 +253,7 @@ end
 
 local function limits(): nil
     local head = "export function f(x: i64): i64 if "
-    local tail = " then return 1 end return 0 end"
+    local tail = " then return 1 end; return 0 end"
     local full = head .. "x == 0" .. string.rep(" or x == 1", 31)
     assert(source.parse(full .. tail))
     assert.raises(function()
@@ -284,13 +284,13 @@ local function limits(): nil
     end
 
     local predicate = "export function f(xs: Array<i64>, x: i64): i64 if "
-    local decoder = "export function f(xs: Span<u8>, i: i64): i64? local x = read(xs, i) if "
+    local decoder = "export function f(xs: Span<u8>, i: i64): i64? local x = read(xs, i); if "
     assert(source.parse(predicate .. "has(xs, x)" .. tail))
-    assert(source.parse(decoder .. "x == nil then return nil end return x end"))
+    assert(source.parse(decoder .. "x == nil then return nil end; return x end"))
     for _, bad in ipairs({
         predicate .. "has(xs, x) and x > 0" .. tail,
         predicate .. "x > 0 and has(xs, x)" .. tail,
-        decoder .. "x == nil or i < 0 then return nil end return x end"
+        decoder .. "x == nil or i < 0 then return nil end; return x end"
     }) do
         assert.raises(function()
             source.parse(bad)

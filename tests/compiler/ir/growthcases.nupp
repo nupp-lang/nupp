@@ -154,9 +154,9 @@ function M.syntax(): nil
 
     for _, broken in ipairs({
         "export function f(xs: Array<number>): i64 return #xs end",
-        "export function f(xs: Array<i64>): i64 xs:push() return #xs end",
-        "export function f(xs: Array<i64>): i64 xs:push(1, 2) return #xs end",
-        "export function f(xs: Array<i64>): i64 xs:insert(0, 1) return #xs end"
+        "export function f(xs: Array<i64>): i64 xs:push(); return #xs end",
+        "export function f(xs: Array<i64>): i64 xs:push(1, 2); return #xs end",
+        "export function f(xs: Array<i64>): i64 xs:insert(0, 1); return #xs end"
     }) do
         assert.raises(function()
             source.parse(broken)
@@ -164,8 +164,8 @@ function M.syntax(): nil
     end
     for _, broken in ipairs({
         "export function f(xs: Array<i64>): Array<i64> return xs end",
-        "export function f(x: i64): i64 x:push(0) return x end",
-        "export function f(xs: Array<i64>): i64 xs:push(xs) return #xs end",
+        "export function f(x: i64): i64 x:push(0); return x end",
+        "export function f(xs: Array<i64>): i64 xs:push(xs); return #xs end",
         "export function f(xs: Array<i64>): i64 return xs end"
     }) do
         assert.raises(function()

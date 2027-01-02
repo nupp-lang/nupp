@@ -136,15 +136,15 @@ end
 
 export function rejections(): nil
     for _, text in ipairs({
-        [[export function f(x: string): i64 elseif x == "" then return 1 end return 0 end]],
-        [[export function f(x: string): i64 if x == "\xFF" then return 1 end return 0 end]],
-        [[export function f(x: string): i64 if x == "\xC0\xAF" then return 1 end return 0 end]],
-        [[export function f(x: string): i64 if x == "\u{D800}" then return 1 end return 0 end]],
-        [[export function f(x: string): i64 if x == "\x1" then return 1 end return 0 end]],
-        [[export function f(x: string, y: i64): i64 if x == "" then return y end return 0 end]],
-        [[export function f(x: string): i64 if x == 0 then return 1 end return 0 end]],
-        [[export function f(x: string): i64 if x < "y" then return 1 end return 0 end]],
-        [[export function f(x: i64): i64 if x == "y" then return 1 end return 0 end]],
+        [[export function f(x: string): i64 elseif x == "" then return 1 end; return 0 end]],
+        [[export function f(x: string): i64 if x == "\xFF" then return 1 end; return 0 end]],
+        [[export function f(x: string): i64 if x == "\xC0\xAF" then return 1 end; return 0 end]],
+        [[export function f(x: string): i64 if x == "\u{D800}" then return 1 end; return 0 end]],
+        [[export function f(x: string): i64 if x == "\x1" then return 1 end; return 0 end]],
+        [[export function f(x: string, y: i64): i64 if x == "" then return y end; return 0 end]],
+        [[export function f(x: string): i64 if x == 0 then return 1 end; return 0 end]],
+        [[export function f(x: string): i64 if x < "y" then return 1 end; return 0 end]],
+        [[export function f(x: i64): i64 if x == "y" then return 1 end; return 0 end]],
         [[export function f(a: string, b: string): boolean return a < b end]],
         [[export function f(a: string, b: string): boolean return b == unknown end]],
         [[export function f(a: string, b: string): boolean return b[0] == "" end]],
@@ -152,7 +152,7 @@ export function rejections(): nil
         [[export function f(a: string, b: string): boolean return a == unknown end]],
         [[export function f(a: string, b: string, c: string): boolean return a == b end]],
         [[export function f(a: string, b: string): i64 return b end]],
-        [[export function f(a: string, b: string): i64 local n = 1 return n end]],
+        [[export function f(a: string, b: string): i64 local n = 1; return n end]],
         [[export function f(x: string): string return nil end]],
         [[export function f(x: string): string? return 1 end]],
         [[export function f(x: string): string return x end]]

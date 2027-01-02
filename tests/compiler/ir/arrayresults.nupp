@@ -78,10 +78,10 @@ export function adoption(): nil
 
     for _, bad in ipairs({
         "export function bad(xs: Array<u8>): Array<u8> return xs end",
-        "export function bad(x: i64): Array<u8> local xs: Array<i64> = {} return xs end",
-        "export function bad(x: i64): Array<i64> local xs: Array<i64> = {} return x end",
-        "export function bad(x: i64): Array<i64> local xs: Array<i64> = {x} return xs end",
-        "export function bad(x: i64): Array<i64> local xs: Array<i64> = {} if x > 0 then return xs end return 0 end"
+        "export function bad(x: i64): Array<u8> local xs: Array<i64> = {}; return xs end",
+        "export function bad(x: i64): Array<i64> local xs: Array<i64> = {}; return x end",
+        "export function bad(x: i64): Array<i64> local xs: Array<i64> = {x}; return xs end",
+        "export function bad(x: i64): Array<i64> local xs: Array<i64> = {}; if x > 0 then return xs end; return 0 end"
     }) do
         assert.raises(function()
             workspace.edit(work, ROOT, bad)

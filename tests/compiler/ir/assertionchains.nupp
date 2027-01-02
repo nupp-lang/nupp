@@ -204,7 +204,7 @@ export function adoption(): nil
     end
 
     local prefix = "export function run(x: i64): i64 assert("
-    local suffix = ") return x end"
+    local suffix = "); return x end"
     local terms = string.rep("x == 1 or ", 31) .. "x == 2"
     check(lower(prefix .. terms .. suffix), 2, 0, 2, 0)
     assert.raises(function()
