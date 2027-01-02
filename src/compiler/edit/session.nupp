@@ -355,21 +355,33 @@ end
 -- The ranges a call has to prove to meet the whole of `d`'s precondition.
 -- Only a function of i64 scalars has them.
 local function demanded(d: source.Declaration): {bounds.Range}?
+    -- With an array, only the shape a call passes as an array and an i64.
+    local words = d.arrayMask == 1 and #d.parameters == 2 and not d.byteMask
     if d.provedEntry
         or #d.parameters == 0
         or #d.parameters > 4
-        or d.arrayMask
+        or d.arrayMask and not words
         or d.suspended
         or d.scalarMask
         or d.parameterTypes
         or d.boolMask
         or d.textInput
         or d.byteSpan
+        or d.optionalResult
     then
         return nil
     end
+    local ranges = resultrange.demands(d.requires, d.parameters)
+    for n, range in ipairs(ranges or {}) do
+        -- A length is of the array, and the array itself has no range.
+        if range.below and not (words and range.below == 1 and n == 2)
+            or words and n == 1 and (range.lo ~= math.mininteger or range.hi ~= math.maxinteger)
+        then
+            return nil
+        end
+    end
 
-    return resultrange.demands(d.requires, d.parameters)
+    return ranges
 end
 
 -- A function whose precondition a call can prove has a second copy that
@@ -401,9 +413,12 @@ local function retarget(g: graphinputs.Graph, facts: bounds.Facts, index: Index)
     for i in pairs(facts.met or {}) do
         local name = b.names[i]
         local copy = name .. PROVED
-        if b.operations[i].kind == flow.SCALAR_CALL and index.known[copy] then
-            local masks = assert(g.callMasks)
-            masks[copy] = assert(masks[name])
+        local k = b.operations[i].kind
+        if (k == flow.SCALAR_CALL or k == flow.WORD_VALUE) and index.known[copy] then
+            if k == flow.SCALAR_CALL then
+                local masks = assert(g.callMasks)
+                masks[copy] = assert(masks[name])
+            end
             b.names[i] = copy
             moved = true
         end
@@ -457,9 +472,8 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                 and control.OPTIONAL_WORD
                 or signature
             -- A proved call goes to the copy without the entry tests.
-            local proved = known[callee.text .. PROVED]
-            if proved then
-                leaves[callee.text .. PROVED] = proved
+            if known[callee.text .. PROVED] then
+                leaves[callee.text .. PROVED] = assert(leaves[callee.text])
             end
         end
     end
@@ -941,7 +955,8 @@ local function compileBodies(
                 return nil
             end
         else
-            if entryOnly then
+            -- A call sent to a copy that cannot fail cannot fail either.
+            if entryOnly or d.provedEntry and flags & FAILS == 0 then
                 index.entryOnly[d.name] = true
             end
             rememberContract(index, effects, d, signature, trackFailure, flags, directRecord, keepsLengths)
