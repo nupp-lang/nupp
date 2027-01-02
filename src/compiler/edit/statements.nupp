@@ -858,7 +858,25 @@ export function sequence(
     local structured = false
     while true do
         local kind = c.text
+        -- A nil test on an i64? parameter is a statement, never the
+        -- start of the tree of returns.
+        local tested: tokens.OptionalArm? = nil
+        local absent = false
+        local optionals = c.optionals
+        if kind == "if" and optionals and not c.optionalArm then
+            local look = tokens.lookahead(c)
+            tokens.skip(look)
+            tested = optionals[look.text]
+            if tested then
+                tokens.skip(look)
+                absent = look.text == "=="
+                if not absent and look.text ~= "~=" and look.text ~= "then" then
+                    tested = nil
+                end
+            end
+        end
         local decision = kind == "if"
+            and not tested
             and not c.nilResult
             and not booleanResult
             and not c.byteSpan
@@ -944,13 +962,14 @@ export function sequence(
             -- An elseif opens a nested false arm but shares the final end.
             local chain: {integer} = {}
             local complete = kind == "if"
+            local guardExits = false
             repeat
                 local header = advance(c)
                 if depth + #chain >= 16 then
                     reject(c.source, header.at, "control nesting exceeds 16")
                 end
                 local id = reserve(builder, #actions + 1)
-                local arm = c.optionalArm
+                local arm = c.optionalArm or #chain == 0 and not absent and tested or nil
                 c.optionalArm = nil
                 local region: Region, callee: tokens.Token?, args: {Expression}?
                 if arm then
@@ -961,6 +980,17 @@ export function sequence(
                     end
                     local flag: tokens.Token = {text = arm.present, at = at}
                     region = {test = {left = flag, right = {text = "0", at = at}, op = "~=", operatorAt = at}, id = id}
+                elseif tested and absent and #chain == 0 then
+                    -- `if x == nil then return ... end` leaves x an i64
+                    -- for the rest of the function.
+                    local at = advance(c).at
+                    expect(c, "==")
+                    expect(c, "nil")
+                    if depth ~= 0 then
+                        reject(c.source, at, "test an i64? parameter for nil with == at the top of the function")
+                    end
+                    local flag: tokens.Token = {text = tested.present, at = at}
+                    region = {test = {left = flag, right = {text = "0", at = at}, op = "==", operatorAt = at}, id = id}
                 else
                     region, callee, args = guardRegion(c, id)
                 end
@@ -982,18 +1012,31 @@ export function sequence(
                 end
                 local _, exits = sequence(c, layouts, inputs, actions, builder, depth + #chain, booleanResult)
                 complete = complete and exits
+                guardExits = #chain == 1 and exits
                 regionrows.split(assert(builder.ranges), id, #actions + 1)
             until kind ~= "if" or c.text ~= "elseif"
             if kind == "if" and take(c, "else") then
                 local _, exits = sequence(c, layouts, inputs, actions, builder, depth + #chain, booleanResult)
                 complete = complete and exits
+                guardExits = false
             else
                 complete = false
             end
             for _, id in ipairs(chain) do
                 regionrows.close(assert(builder.ranges), id, #actions + 1)
             end
+            local closing = c.at
             expect(c, "end")
+            if tested and absent then
+                if #chain ~= 1 or not guardExits then
+                    reject(c.source, closing, "the nil arm of an i64? parameter has to return, with no else")
+                end
+                local payload: tokens.Token = {text = tested.payload, at = tested.name.at}
+                actions[
+                    #actions + 1
+                ] = {kind = "bind", key = tested.name, fields = {}, args = {{left = payload, right = payload, op = ""}}}
+                assert(optionals)[tested.name.text] = nil
+            end
             if complete and (c.text == "end" or c.text == "else" or c.text == "elseif") then
                 return true, true
             end

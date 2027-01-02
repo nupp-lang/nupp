@@ -70,6 +70,7 @@ export type Declaration = {
     recordArguments: {[string]: RecordArgument}?,
     byteSpan: boolean?,
     optionalResult: boolean?,
+    optionalInput: boolean?,
     nilResult: boolean?,
     arrayResult: string?,
     digest: boolean?,
@@ -535,6 +536,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local borrowedMap: tokens.Token? = nil
         local byteSpan: string? = nil
         local seen: {[string]: boolean} = {}
+        local optionalInput: tokens.OptionalArm? = nil
         while c.text ~= ")" do
             local param = name(c)
             if seen[param.text] then
@@ -561,6 +563,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             seen[param.text] = true
             params[#params + 1] = param.text
             expect(c, ":")
+            local plain = c.text == "i64" and not borrowedMap and not generic
             if borrowedMap then
                 expect(c, "i64")
             elseif generic then
@@ -608,6 +611,16 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             elseif not take(c, "i64") then
                 parameterTypes = parameterTypes or {}
                 parameterTypes[#params] = typesyntax.namedType(c)
+            end
+            if plain and c.text == "?" then
+                -- An i64? arrives as two words: the value, then a tag
+                -- that is 0 for nil. Neither has a source name.
+                tokens.skip(c)
+                if #params ~= 1 or c.text ~= ")" then
+                    reject(text, param.at, "an i64? parameter has to be the only parameter for now")
+                end
+                optionalInput = {name = param, payload = "$payload0", present = "$present0"}
+                params[1], params[2] = optionalInput.payload, optionalInput.present
             end
             if not take(c, ",") then
                 break
@@ -675,6 +688,20 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local signatureEnd = c.arena.rows.stops[c.ordinal - 1]
         if nilResult and (optionalResult or suspended or generic or textInput or byteSpan or borrowedMap) then
             reject(text, fn.at, "expected a synchronous nil result")
+        end
+        if optionalInput
+            and (
+                suspended
+                or pairResult
+                or booleanResult
+                or textResult
+                or nilResult
+                or scalarResult
+                or arrayResult
+                or resultType
+            )
+        then
+            reject(text, fn.at, "an i64? parameter needs a synchronous function with an i64 or i64? result for now")
         end
         c.nilResult = nilResult or nil
         if #params == 0 and not arrayResult and not resultType then
@@ -759,6 +786,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local structured = false
         local wide = #params > 2 and not byteSpan
         c.byteSpan, c.pairResult = byteSpan, pairResult or nil
+        c.optionals = optionalInput and {[optionalInput.name.text] = optionalInput} or nil
         c.forwardBytes = bytesPair and optionalResult or nil
         local wordBody = #params == 2
             and not byteSpan
@@ -915,6 +943,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         end
         assert(#edges.operators == #body)
         c.byteSpan, c.pairResult, c.booleans, c.textSlice, c.nilResult = nil, nil, nil, nil, nil
+        c.optionals = nil
         local maps = borrowedMap ~= nil
         if c.localMaps and not maps then
             for _, action in ipairs(actions) do
@@ -1057,6 +1086,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             textResult = textResult or nil,
             byteSpan = byteSpan and true or nil,
             optionalResult = optionalResult or nil,
+            optionalInput = optionalInput ~= nil or nil,
             nilResult = nilResult or nil,
             arrayResult = slice and "bytes" or arrayResult,
             textSlice = slice or nil,
