@@ -79,6 +79,7 @@ const ORDINARY_ROOTS: {
     bytes = true,
     coroutine = true,
     errors = true,
+    grammar = true,
     os = true,
     regex = true,
     region = true,

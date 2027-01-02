@@ -17,8 +17,24 @@ export type Parameter = {
     element: string?,
     -- The width of a scalar, or of a span's element where it has one.
     kind: integer,
-    exclusive: boolean
+    exclusive: boolean,
+    -- The type of a vector or matrix scalar, which is held only to be
+    -- passed on: one word for each of its `lanes`.
+    vector: string?,
+    lanes: integer?
 }
+
+-- The scalars wider than one word, each with its count of f32 lanes.
+const VECTORS: {[string]: integer} = {f32x2 = 2, f32x3 = 3, f32x4 = 4, f32x4x4 = 16}
+const VECTOR_NAMES: {
+    [integer]: string
+} = {[lane.F32X2] = "f32x2", [lane.F32X3] = "f32x3", [lane.F32X4] = "f32x4", [lane.F32X4X4] = "f32x4x4",}
+
+-- What source calls the type of a vector or matrix scalar an `@gpu`
+-- function takes, or nil for any other.
+export function vector(p: lane.Parameter): string?
+    return not p.span and VECTOR_NAMES[p.type] or nil
+end
 
 -- The names of the two register parameters.
 export const REGISTERS: {string} = {" x", " y"}
@@ -55,6 +71,7 @@ export function parse(c: tokens.Cursor, text: string): {Parameter}
         seen[param.text] = true
         tokens.expect(c, ":")
         local element: string? = nil
+        local wide: string? = nil
         local kind = widths.I64
         if tokens.take(c, "Span") then
             tokens.expect(c, "<")
@@ -68,12 +85,28 @@ export function parse(c: tokens.Cursor, text: string): {Parameter}
             tokens.expect(c, ">")
         elseif exclusive then
             tokens.reject(text, param.at, "only a span parameter is exclusive")
+        elseif VECTORS[c.text] then
+            wide = tokens.advance(c).text
         elseif widths.named(c.text) then
             kind = assert(widths.named(tokens.advance(c).text))
         elseif not tokens.take(c, "i64") then
-            tokens.reject(text, c.at, "expected i64, i32, u32, f32 or a typed span beside a typed span")
+            tokens.reject(
+                text,
+                c.at,
+                "expected i64, i32, u32, f32, a vector of f32 or a typed span beside a typed span"
+            )
         end
-        list[#list + 1] = {name = param.text, at = param.at, element = element, kind = kind, exclusive = exclusive}
+        list[
+            #list + 1
+        ] = {
+            name = param.text,
+            at = param.at,
+            element = element,
+            kind = kind,
+            exclusive = exclusive,
+            vector = wide,
+            lanes = wide and VECTORS[wide] or nil
+        }
         if not tokens.take(c, ",") then
             break
         end
@@ -128,7 +161,7 @@ end
 export function words(list: {Parameter}): integer
     local count: integer = 0
     for _, p in ipairs(list) do
-        count += p.element and 2 or 1
+        count += p.element and 2 or p.lanes or 1
     end
 
     return count
