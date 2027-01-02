@@ -1,5 +1,6 @@
 -- An `@gpu` function as a plain CPU call: the kernel's verified lane
--- lowered to the native graph as one loop over its output.
+-- lowered to the native graph as one loop over its output. A `@vertex` or
+-- `@fragment` function is lowered to one call, which `shader` describes.
 --
 -- The native entry takes its arguments in the task frame a synchronous call chain
 -- shares, as 8-byte words from `frame.KERNEL_ARGUMENTS`: for each span in parameter
@@ -19,208 +20,38 @@
 -- entry checks: every gather read has a proof the lane verifier worked
 -- out again, and the entry refuses spans that differ in length inside
 -- a length class or are shorter than the lane's least.
-import compiler.edit.bitwise
-import compiler.edit.control
 import compiler.edit.graphinputs
 import compiler.edit.floatbits
 import compiler.edit.flow
 import compiler.edit.frame
 import compiler.edit.ir
+import compiler.edit.kernelgraph
 import compiler.edit.rows
 import compiler.gpu.lane
 
-local type State = {
-    g: graphinputs.Graph,
-    k: lane.Lane,
-    -- The native value of each lane value.
-    values: {[integer]: integer},
-    -- The native value of each lane of a lane value that is a vector
-    -- or a matrix.
-    lanes: {[integer]: {integer}},
-    constants: {[integer]: integer},
-    next: integer,
-    -- Where an entry check points when it stops the call.
-    refusal: integer?
-}
-
-local function fresh(st: State): integer
-    local v = st.next
-    st.next += 1
-    st.g.body.types[v + 1] = ir.I64
-
-    return v
-end
-
-local function open(st: State, params: {integer}): nil
-    local b = st.g.body
-    st.g.parameters[#st.g.parameters + 1] = params
-    b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
-end
-
-local function emit(st: State, kind: integer, result: integer, x: integer, y: integer, name: string, n: integer): nil
-    local b = st.g.body
-    local i = #b.operations + 1
-    b.blocks[#b.blocks].count += 1
-    b.operations[i] = {kind = kind, result = result, x = x, y = y}
-    -- Each operation is its own failure site.
-    local at = kind == flow.ASSERT and st.refusal or assert(b.first) + i - 1
-    b.positions[i], b.names[i], b.numbers[i] = at, name, n
-end
-
-local function constant(st: State, n: integer): integer
-    local known = st.constants[n]
-    if known ~= nil then
-        return known
-    end
-    local v = fresh(st)
-    emit(st, ir.CONSTANT, v, 0, 0, "", n)
-    st.constants[n] = v
-
-    return v
-end
-
-local function apply(st: State, name: string, x: integer, y: integer): integer
-    local v = fresh(st)
-    emit(st, assert(bitwise.classify(name)), v, x, y, name, 0)
-
-    return v
-end
-
-local function edge(st: State, dest: integer, args: {integer}): nil
-    local e = #st.g.arguments + 1
-    st.g.body.edges[e], st.g.arguments[e] = dest, args
-end
-
-local function jump(st: State, dest: integer, args: {integer}): nil
-    emit(st, control.JUMP, 0, 0, #st.g.arguments, "", 0)
-    edge(st, dest, args)
-end
-
--- Goes to `yes` when x `name` y holds.
-local function test(
-    st: State,
-    x: integer,
-    y: integer,
-    name: string,
-    yes: integer,
-    yesArgs: {integer},
-    no: integer,
-    noArgs: {integer}
-): nil
-    local v = st.next
-    st.next += 1
-    st.g.body.types[v + 1] = ir.BOOL
-    emit(st, ir.COMPARE, v, x, y, name, 0)
-    emit(st, ir.BRANCH, 0, v, #st.g.arguments, "", 0)
-    edge(st, yes, yesArgs)
-    edge(st, no, noArgs)
-end
-
--- 1 when the word is negative, else 0.
-local function negative(st: State, x: integer): integer
-    return apply(st, ">>", x, constant(st, 63))
-end
-
--- 1 when x is not zero, for an x of at most 33 bits.
-local function nonzero(st: State, x: integer): integer
-    local low = apply(st, "&", x, constant(st, 0xffffffff))
-    return negative(st, apply(st, "w-", constant(st, 0), low))
-end
-
--- All ones when the 0 or 1 in x is 1, else zero.
-local function mask(st: State, x: integer): integer
-    return apply(st, "w-", constant(st, 0), x)
-end
-
--- The value as its type holds it: an i32 sign-extended, a u32 zero-extended.
-local function wrap(st: State, t: integer, x: integer): integer
-    if t == lane.I32 then
-        local shift = constant(st, 32)
-        return apply(st, "~>>", apply(st, "<<", x, shift), shift)
-    end
-
-    return apply(st, "&", x, constant(st, 0xffffffff))
-end
-
-local function compare(st: State, name: string, x: integer, y: integer): integer
-    if name == "lt" then
-        return negative(st, apply(st, "w-", x, y))
-    elseif name == "le" then
-        return apply(st, "~", negative(st, apply(st, "w-", y, x)), constant(st, 1))
-    end
-    local differs = nonzero(st, apply(st, "~", x, y))
-
-    return name == "ne" and differs or apply(st, "~", differs, constant(st, 1))
-end
-
-local function shift(st: State, kind: integer, t: integer, x: integer, y: integer): integer
-    -- 1 when the count is past the width.
-    local past = negative(st, apply(st, "w-", constant(st, 31), y))
-    local low = apply(st, "&", y, constant(st, 31))
-    if kind == lane.ASHR and t == lane.I32 then
-        -- Past the width every bit is the sign, which a count of 31 gives.
-        local count = apply(st, "&", apply(st, "|", low, mask(st, past)), constant(st, 31))
-        return apply(st, "~>>", x, count)
-    end
-    local keep = apply(st, "w-", past, constant(st, 1))
-    if kind == lane.SHL then
-        return apply(st, "&", wrap(st, t, apply(st, "<<", x, low)), keep)
-    end
-    local moved = apply(st, ">>", apply(st, "&", x, constant(st, 0xffffffff)), low)
-
-    return apply(st, "&", wrap(st, t, moved), keep)
-end
-
-local function saturate(st: State, t: integer, x: integer): integer
-    if t == lane.U32 then
-        -- A negative i32 becomes 0.
-        return apply(st, "&", x, apply(st, "w-", negative(st, x), constant(st, 1)))
-    end
-    local most = constant(st, 2147483647)
-    local past = negative(st, apply(st, "w-", most, x))
-    local kept = apply(st, "&", x, apply(st, "w-", past, constant(st, 1)))
-
-    return apply(st, "|", kept, apply(st, "&", mask(st, past), most))
-end
-
-local function integral(t: integer): boolean
-    return t == lane.I32 or t == lane.U32 or t == lane.BOOL
-end
-
--- A type a word holds here: the integers, and an f32 as its bits.
-local function held(t: integer): boolean
-    return integral(t) or t == lane.F32
-end
-
-const SIGN: integer = 0x80000000
-
--- How many words hold one value of a type.
-local function width(t: integer): integer
-    if t == lane.F32X4X4 then
-        return 16
-    end
-
-    return math.max(1, lane.lanes(t))
-end
-
--- The native values of a lane value: one, or one for each lane.
-local function parts(st: State, v: integer): {integer}
-    local list = st.lanes[v]
-    if list ~= nil then
-        return list
-    end
-    local one: integer = assert(st.values[v], "a value no block has defined")
-
-    return {one}
-end
-
-local function define(st: State, v: integer, list: {integer}): nil
-    if width(st.k.types[v + 1]) == 1 then
-        st.values[v] = list[1]
-    else
-        st.lanes[v] = list
-    end
-end
+local type State = kernelgraph.State
+local type Texture = kernelgraph.Texture
+const SIGN = kernelgraph.SIGN
+const fresh = kernelgraph.fresh
+const open = kernelgraph.open
+const emit = kernelgraph.emit
+const constant = kernelgraph.constant
+const apply = kernelgraph.apply
+const edge = kernelgraph.edge
+const jump = kernelgraph.jump
+const test = kernelgraph.test
+const negative = kernelgraph.negative
+const nonzero = kernelgraph.nonzero
+const mask = kernelgraph.mask
+const wrap = kernelgraph.wrap
+const compare = kernelgraph.compare
+const shift = kernelgraph.shift
+const saturate = kernelgraph.saturate
+const integral = kernelgraph.integral
+const held = kernelgraph.held
+const width = kernelgraph.width
+const parts = kernelgraph.parts
+const define = kernelgraph.define
 
 -- An f32 comparison. Nothing compares as true with a NaN but `ne`.
 local function compareFloats(st: State, name: string, x: integer, y: integer): integer
@@ -446,10 +277,12 @@ const ONE: integer = 0x3f800000
 const TWO: integer = 0x40000000
 const THREE: integer = 0x40400000
 const WHOLE: integer = 0x4b000000
+-- The bits of 255.0, the most a channel of a texel holds.
+const FULL: integer = 0x437f0000
 
--- a where the 0 or 1 in test is 1, else b.
-local function pick(st: State, test: integer, a: integer, b: integer): integer
-    local chosen = mask(st, test)
+-- a where the 0 or 1 in choice is 1, else b.
+local function pick(st: State, choice: integer, a: integer, b: integer): integer
+    local chosen = mask(st, choice)
     local other = apply(st, "~", chosen, constant(st, -1))
 
     return apply(st, "|", apply(st, "&", a, chosen), apply(st, "&", b, other))
@@ -597,6 +430,29 @@ local function called(st: State, i: integer): {integer}?
     return list
 end
 
+-- The column or the row that holds a coordinate from 0 to 1 of a
+-- texture `size` across, the nearest texel with the edge repeated:
+-- the product is rounded to an f32 and held between 0 and `last`
+-- before its fraction is dropped.
+local function nearest(st: State, at: integer, size: integer, last: integer): integer
+    local inside = least(st, most(st, apply(st, "f*", at, size), constant(st, 0)), last)
+
+    return apply(st, "i64", inside, inside)
+end
+
+-- The four channels of one texel, each byte over 255.
+local function texel(st: State, image: Texture, column: integer, row: integer): {integer}
+    local index = apply(st, "w+", apply(st, "w*", row, image.width), column)
+    local first = apply(st, "<<", index, constant(st, 2))
+    local list: {integer} = {}
+    for j = 0, 3 do
+        local byte = apply(st, "peek8", image.texels, j == 0 and first or apply(st, "w+", first, constant(st, j)))
+        list[j + 1] = apply(st, "/", apply(st, "f32", byte, byte), constant(st, FULL))
+    end
+
+    return list
+end
+
 -- One lane operation that is not a terminator, or why it has no native form yet.
 local function operation(st: State, i: integer, spans: {[integer]: {integer}}): string?
     local k = st.k
@@ -639,7 +495,22 @@ local function operation(st: State, i: integer, spans: {[integer]: {integer}}): 
     elseif kind == lane.APPLY then
         return "a helper function has no native form in a kernel yet"
     elseif kind == lane.TEXEL or kind == lane.SAMPLE then
-        return "a texture has no native form"
+        local image = st.textures[assert(math.tointeger(k.numbers[i]))]
+        if image == nil then
+            return "a texture has no native form in a kernel"
+        end
+        local column: integer, row: integer
+        if kind == lane.TEXEL then
+            column = pick(st, compare(st, "lt", x, image.width), x, image.column)
+            row = pick(st, compare(st, "lt", y, image.height), y, image.row)
+        else
+            local at = parts(st, op.x)
+            column = nearest(st, at[1], image.across, image.right)
+            row = nearest(st, at[2], image.down, image.bottom)
+        end
+        define(st, op.result, texel(st, image, column, row))
+
+        return nil
     elseif not held(t) or kind ~= lane.CONSTANT and kind ~= lane.SELECT and not held(k.types[op.x + 1]) then
         local list, problem = vector(st, i)
         if list == nil then
@@ -710,13 +581,19 @@ export function argumentWords(k: lane.Lane): integer
     return words
 end
 
--- The native graph of a compute kernel, or why it has none yet. A
--- kernel compiled from a module gives where its text starts and where
--- an entry check points: the place its first `assert` is written.
-export function lower(k: lane.Lane, origin: integer?, refusal: integer?): (graphinputs.Graph?, string?)
-    if k.stage ~= lane.COMPUTE then
-        return nil, "only a compute kernel runs as a loop"
+-- The argument words of a shader function's call: the three block
+-- addresses, a data address and a length for each span, and a texel
+-- address, a width and a height for each texture.
+export function stageWords(k: lane.Lane): integer
+    local words: integer = 3
+    for _, p in ipairs(k.parameters) do
+        words += p.span and 2 or p.type == lane.TEXTURE and 3 or 0
     end
+
+    return words
+end
+
+local function start(k: lane.Lane, origin: integer?, refusal: integer?): State
     local body: rows.Body = {
         arity = 2,
         blocks = {},
@@ -729,54 +606,30 @@ export function lower(k: lane.Lane, origin: integer?, refusal: integer?): (graph
         framed = true,
         first = origin or 1
     }
-    local st: State = {
+
+    return {
         g = {body = body, parameters = {}, arguments = {}},
         k = k,
         values = {},
         lanes = {},
         constants = {},
+        nearby = {},
         next = 2,
-        refusal = refusal
+        refusal = refusal,
+        textures = {}
     }
-    local output = assert(lane.output(k))
+end
 
-    local needed = argumentWords(k)
-    if needed > frame.KERNEL_WORDS then
-        return nil, (
-            "%s takes %d argument words and a kernel call carries at most %d"
-        ):format(k.name, needed, frame.KERNEL_WORDS)
-    end
+-- Argument word n, from the task frame.
+local function argument(st: State, n: integer): integer
+    local offset = constant(st, (frame.KERNEL_ARGUMENTS + n) * 8)
 
-    -- The word of the task frame that holds argument word n.
-    local function argument(n: integer): integer
-        local offset = constant(st, (frame.KERNEL_ARGUMENTS + n) * 8)
-        return apply(st, "frame@", offset, offset)
-    end
+    return apply(st, "frame@", offset, offset)
+end
 
-    -- Entry: read the argument words and refuse spans the lane was not proved for.
-    open(st, {0, 1})
-    local spans: {[integer]: {integer}} = {}
-    local words: integer = 0
-    for position, p in ipairs(k.parameters) do
-        if p.span then
-            local data = argument(words)
-            local length = argument(words + 1)
-            spans[position] = {data, length}
-            words += 2
-        end
-    end
-    local slot: integer = lane.entryValues(k)
-    for _, p in ipairs(k.parameters) do
-        if lane.scalar(p) then
-            local list: {integer} = {}
-            for j = 1, width(p.type) do
-                list[j] = argument(words)
-                words += 1
-            end
-            define(st, slot, list)
-            slot += 1
-        end
-    end
+-- Refuses spans the lane was not proved for.
+local function check(st: State, spans: {[integer]: {integer}}): nil
+    local k = st.k
     for position in ipairs(k.parameters) do
         local span = spans[position]
         if span == nil then
@@ -794,9 +647,13 @@ export function lower(k: lane.Lane, origin: integer?, refusal: integer?): (graph
         emit(st, flow.ASSERT, -1, span[2], constant(st, 0x100000000), "lt", 0)
         emit(st, flow.ASSERT, -1, span[2], constant(st, 0), "ge", 0)
     end
-    -- The constants every block may use are defined here, where they
-    -- reach every block.
-    for _, n in ipairs({0, 1, 2, 31, 32, 63, -1, 0xffffffff, 2147483647, SIGN, ONE, TWO, THREE, WHOLE}) do
+end
+
+-- Defines the constants any block may use in the entry block, which
+-- reaches every block.
+local function constants(st: State): nil
+    local k = st.k
+    for _, n in ipairs({0, 1, 2, 3, 31, 32, 63, -1, 0xffffffff, 2147483647, SIGN, ONE, TWO, THREE, WHOLE, FULL}) do
         constant(st, n)
     end
     for i, op in ipairs(k.operations) do
@@ -806,18 +663,17 @@ export function lower(k: lane.Lane, origin: integer?, refusal: integer?): (graph
             constant(st, floatbits.encode(assert(k.numbers[i])))
         end
     end
-    local count = assert(spans[output])[2]
-    local header: integer = 1
-    local first: integer = 2
-    local finish = first + #k.blocks
-    jump(st, header, {constant(st, 0)})
+end
 
-    -- The loop over the output. Lane value 0 is the element index.
-    local index = fresh(st)
-    st.values[0] = index
-    open(st, {index})
-    test(st, index, count, "lt", first, {}, finish, {})
-
+-- The lane's blocks from native block `first` on, or why one has no
+-- native form. `returned` ends a block that returns.
+local function blocks(
+    st: State,
+    first: integer,
+    spans: {[integer]: {integer}},
+    returned: function(integer): nil
+): string?
+    local k = st.k
     -- A block parameter is defined by its block, before any block runs.
     for b = 1, #k.blocks do
         for _, v in ipairs(k.params[b] or {}) do
@@ -828,6 +684,18 @@ export function lower(k: lane.Lane, origin: integer?, refusal: integer?): (graph
             define(st, v, list)
         end
     end
+
+    local function passed(e: integer): {integer}
+        local list: {integer} = {}
+        for _, v in ipairs(k.arguments[e] or {}) do
+            for _, part in ipairs(parts(st, v)) do
+                list[#list + 1] = part
+            end
+        end
+
+        return list
+    end
+
     -- A lane value an edge passes may be defined in a block lowered
     -- later only when it is a block parameter, which the loop above
     -- covers: every other value is defined before its use in block order.
@@ -843,24 +711,12 @@ export function lower(k: lane.Lane, origin: integer?, refusal: integer?): (graph
         for i = block.first + 1, last - 1 do
             local problem = operation(st, i, spans)
             if problem then
-                return nil, problem
+                return problem
             end
         end
         local exit = k.operations[last]
-
-        local function passed(e: integer): {integer}
-            local list: {integer} = {}
-            for _, v in ipairs(k.arguments[e] or {}) do
-                for _, part in ipairs(parts(st, v)) do
-                    list[#list + 1] = part
-                end
-            end
-
-            return list
-        end
-
         if exit.kind == lane.RETURN then
-            jump(st, header, {apply(st, "w+", index, constant(st, 1))})
+            returned(last)
         elseif exit.kind == lane.JUMP then
             jump(st, k.edges[exit.y + 1] + first, passed(exit.y + 1))
         else
@@ -878,6 +734,180 @@ export function lower(k: lane.Lane, origin: integer?, refusal: integer?): (graph
                 passed(yes)
             )
         end
+    end
+
+    return nil
+end
+
+-- The native graph of a compute kernel, or why it has none yet. A
+-- kernel compiled from a module gives where its text starts and where
+-- an entry check points: the place its first `assert` is written.
+export function lower(k: lane.Lane, origin: integer?, refusal: integer?): (graphinputs.Graph?, string?)
+    if k.stage ~= lane.COMPUTE then
+        return nil, "only a compute kernel runs as a loop"
+    end
+    local needed = argumentWords(k)
+    if needed > frame.KERNEL_WORDS then
+        return nil, (
+            "%s takes %d argument words and a kernel call carries at most %d"
+        ):format(k.name, needed, frame.KERNEL_WORDS)
+    end
+    local st = start(k, origin, refusal)
+    local output = assert(lane.output(k))
+
+    open(st, {0, 1})
+    local spans: {[integer]: {integer}} = {}
+    local words: integer = 0
+    for position, p in ipairs(k.parameters) do
+        if p.span then
+            local data = argument(st, words)
+            local length = argument(st, words + 1)
+            spans[position] = {data, length}
+            words += 2
+        end
+    end
+    local slot: integer = lane.entryValues(k)
+    for _, p in ipairs(k.parameters) do
+        if lane.scalar(p) then
+            local list: {integer} = {}
+            for j = 1, width(p.type) do
+                list[j] = argument(st, words)
+                words += 1
+            end
+            define(st, slot, list)
+            slot += 1
+        end
+    end
+    check(st, spans)
+    constants(st)
+    local count = assert(spans[output])[2]
+    local header: integer = 1
+    local first: integer = 2
+    local finish = first + #k.blocks
+    jump(st, header, {constant(st, 0)})
+
+    -- The loop over the output. Lane value 0 is the element index.
+    local index = fresh(st)
+    st.values[0] = index
+    open(st, {index})
+    test(st, index, count, "lt", first, {}, finish, {})
+    local problem = blocks(st, first, spans, function(_: integer): nil
+        jump(st, header, {apply(st, "w+", index, constant(st, 1))})
+    end)
+    if problem then
+        return nil, problem
+    end
+    open(st, {})
+    emit(st, ir.RETURN, 0, constant(st, 0), 0, "", 0)
+
+    return st.g, nil
+end
+
+-- The words of a block that hold a value of type `t`, `start` 4-byte
+-- words into it, each as its type holds it in a native value.
+local function fetched(st: State, block: integer, start: integer, t: integer): {integer}
+    local list: {integer} = {}
+    for j = 1, width(t) do
+        local word = apply(st, "peek32", block, constant(st, start + j - 1))
+        if t == lane.BOOL then
+            word = nonzero(st, word)
+        elseif t == lane.I32 then
+            word = wrap(st, lane.I32, word)
+        end
+        list[j] = word
+    end
+
+    return list
+end
+
+-- A texture's three argument words, and what every read of it needs.
+local function texture(st: State, words: integer): Texture
+    local columns, lines = argument(st, words + 1), argument(st, words + 2)
+    local one = constant(st, 1)
+    local across, down = apply(st, "f32", columns, columns), apply(st, "f32", lines, lines)
+
+    return {
+        texels = argument(st, words),
+        width = columns,
+        height = lines,
+        column = apply(st, "w-", columns, one),
+        row = apply(st, "w-", lines, one),
+        across = across,
+        down = down,
+        right = apply(st, "f-", across, constant(st, ONE)),
+        bottom = apply(st, "f-", down, constant(st, ONE))
+    }
+end
+
+-- The native graph of a `@vertex` or `@fragment` function, one call for
+-- one vertex or one fragment, or why it has none yet.
+--
+-- Argument word 0 is the address of the input block, word 1 of the
+-- output block and word 2 of the uniform block, which is 0 for a
+-- function that reads none. Then, in parameter order, come a data
+-- address and a length in elements for each span and a texel address,
+-- a width and a height for each texture, whose texels are 4 bytes of
+-- RGBA each, row by row. A sampler takes no word. A block holds its
+-- stage's fields where `lane.offsets` puts them, and the uniform block
+-- is the one the shader reads: a count and then an offset for each
+-- span, neither read here, and then the other parameters.
+export function shader(k: lane.Lane, origin: integer?, refusal: integer?): (graphinputs.Graph?, string?)
+    if k.stage ~= lane.VERTEX and k.stage ~= lane.FRAGMENT then
+        return nil, "only a vertex or a fragment function runs as one call"
+    end
+    local needed = stageWords(k)
+    if needed > frame.KERNEL_WORDS then
+        return nil, (
+            "%s takes %d argument words and a shader call carries at most %d"
+        ):format(k.name, needed, frame.KERNEL_WORDS)
+    end
+    local st = start(k, origin, refusal)
+    open(st, {0, 1})
+    constants(st)
+    local input, output, uniform = argument(st, 0), argument(st, 1), argument(st, 2)
+    local starts = lane.offsets(k.inputs)
+    for j, f in ipairs(k.inputs) do
+        define(st, j - 1, fetched(st, input, starts[j] // 4, f.type))
+    end
+    local spans: {[integer]: {integer}} = {}
+    local words: integer = 3
+    -- The block starts with a count and an offset for each span.
+    local bytes: integer = 0
+    for position, p in ipairs(k.parameters) do
+        if p.span then
+            spans[position] = {argument(st, words), argument(st, words + 1)}
+            words += 2
+            bytes += 8
+        elseif p.type == lane.TEXTURE then
+            st.textures[position] = texture(st, words)
+            words += 3
+        end
+    end
+    local slot: integer = lane.entryValues(k)
+    for _, p in ipairs(k.parameters) do
+        if lane.scalar(p) then
+            local size, alignment = lane.layout(p.type)
+            bytes = (bytes + alignment - 1) // alignment * alignment
+            define(st, slot, fetched(st, uniform, bytes // 4, p.type))
+            bytes += size
+            slot += 1
+        end
+    end
+    check(st, spans)
+    local first: integer = 1
+    local finish = first + #k.blocks
+    jump(st, first, {})
+    local ends = lane.offsets(k.outputs)
+    local problem = blocks(st, first, spans, function(last: integer): nil
+        for j, v in ipairs(assert(k.operands[last])) do
+            for l, part in ipairs(parts(st, v)) do
+                apply(st, "poke32", apply(st, "w+", output, constant(st, ends[j] + (l - 1) * 4)), part)
+            end
+        end
+        jump(st, finish, {})
+    end)
+    if problem then
+        return nil, problem
     end
     open(st, {})
     emit(st, ir.RETURN, 0, constant(st, 0), 0, "", 0)
