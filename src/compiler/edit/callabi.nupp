@@ -48,6 +48,9 @@ export function wordPairArity(signature: integer?): integer?
 end
 
 export function classify(d: source.Declaration): (integer, boolean)
+    if d.tripleResult then
+        return d.recordWidths and control.RECORD_TRIPLE or control.TRIPLE, true
+    end
     if d.byteSpan and d.arrayMask == 3 and not d.byteMask then
         if d.arrayResult == "bytes" then
             assert(#d.parameters == 2 and not d.pairResult and not d.suspended and not d.optionalResult)

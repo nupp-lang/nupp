@@ -157,9 +157,9 @@ local function columns(): nil
     end)
     assert(#rows.kinds == 2 and #rows.starts == 2 and #rows.stops == 2 and #rows.nameIds == 2)
 
-    local scanner = realmodules.read("compiler.edit.tokenarena")
+    local scanner = realmodules.read("compiler.edit.tokenscan")
     assert(not scanner:find("grammarlex", 1, true))
-    assert(scanner:find("tokenstep.scan(a.text, a.scratch, start)", 1, true))
+    assert(scanner:find("tokenstep.scan(a.text, a.scratch, at)", 1, true))
     local files = sources()
     local work = workspace.open(ROOT, "arm64", 1)
     local revision = assert(workspace.refresh(work, files))

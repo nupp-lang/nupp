@@ -172,10 +172,12 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
         elseif callee and (a.recordCall or control.takesRecord(known[callee.text])) then
             local called = effects[callee.text] or 0
             if not a.recordCall
-                or known[callee.text] ~= control.recordHelper(#a.args, a.recordPair)
+                or known[
+                    callee.text
+                ] ~= (a.unpackThird and control.RECORD_TRIPLE or control.recordHelper(#a.args, a.recordPair))
                 or not a.ownedRecordCall and not d.recordKeys
                 or (a.kind ~= "bind" and a.kind ~= "call")
-                or a.unpack
+                or a.unpack and not a.unpackThird
                 or a.span
                 or a.byteView
                 or a.scan
@@ -278,7 +280,8 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                     or a.scanMiss and control.SCAN
                     or known[name] == control.STRUCT_PAIR and control.STRUCT_PAIR
                     or control.OFFSET
-                local field = a.scanField and (signature == control.SCAN_RANGE or signature == control.OFFSET)
+                local field = a.scanField
+                    and (signature == control.SCAN_RANGE or signature == control.OFFSET or signature == control.DECODE)
                 if not (d.byteSpan or field) or not synchronous or known[name] ~= signature then
                     local returns = a.unpack and "(i64?, i64)" or a.scanMiss and "i64?" or "i64"
                     local inputs = a.wordDestination and "(Span<u8>, Array<i64>, i64)"
@@ -416,10 +419,13 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 end
             end
         end
+        local miss = a.scanMiss
         if a.key.bracket
+            or miss and (mayFail(miss.second) or mayFail(miss.third))
             or a.sliceAt
             or a.kind == "assert"
             or mayFail(a.second)
+            or mayFail(a.third)
             or region and (mayFail(region.test.left) or mayFail(region.test.right))
         then
             flags = flags | FAILS
@@ -444,6 +450,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
             or mayFail(s.left)
             or mayFail(s.right)
             or mayFail(s.second)
+            or mayFail(s.third)
         then
             flags = flags | FRAMED | FAILS
         end

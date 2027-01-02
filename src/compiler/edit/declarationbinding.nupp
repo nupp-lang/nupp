@@ -78,6 +78,11 @@ export function bind(
         end
     end
 
+    for path, field in pairs(recordFields or {}) do
+        if field.byteArray then
+            bytes[path] = true
+        end
+    end
     local locals: {[string]: string} = {}
     local ownedKeys: {[string]: string} = {}
     local arrayMembers: {[string]: {
@@ -174,6 +179,10 @@ export function bind(
             elseif field.array then
                 field.borrowed = true
             end
+            return t.text
+        end
+        -- A lane of a vector local. Lowering knows whether the local is one.
+        if locals[root] and t.text:match("^[%a_][%w_]*%.[xyzw]$") then
             return t.text
         end
         if locals[root] and nameguards.nested(t.text) then
@@ -308,8 +317,31 @@ export function bind(
         if not (action and action.mapHelper) and (records[root] or aggregates and aggregates[root]) then
             tokens.reject(d.source, t.at, "cannot call an aggregate parameter")
         end
+        if action and action.unpackThird then
+            local receiver = action.args[1].left
+            if not records[receiver.text] or receiver.index or receiver.infix or receiver.widenByte then
+                tokens.reject(d.source, receiver.at, "expected a borrowed record for a three-result call")
+            end
+            action.recordCall = true
+        end
         if action and action.decode then
             local target = action.args[2].left
+            if action.scanField then
+                local input = action.args[1].left
+                local from = recordFields and recordFields[input.text]
+                local to = recordFields and recordFields[target.text]
+                if not from
+                    or not from.stringField
+                    or not to
+                    or not to.byteArray
+                    or target.index
+                    or target.infix
+                    or target.widenByte
+                    or input.widenByte
+                then
+                    tokens.reject(d.source, target.at, "expected a string field and a mutable Array<u8> field")
+                end
+            end
             if not array(target.text) or d.byteSpan and target.text == d.parameters[1] then
                 tokens.reject(d.source, target.at, "expected a mutable array destination")
             end
@@ -424,8 +456,8 @@ export function bind(
                 and field.stringField
             then
                 if action.kind ~= "bind"
-                    or not action.byteCall
-                    or action.unpack
+                    or not action.byteCall and not action.decode
+                    or action.unpack and not action.decode
                     or action.sliceAt
                     or action.nilArgument
                     or #action.args ~= 2 and #action.args ~= 3
@@ -585,7 +617,7 @@ export function bind(
                 and (action.kind == "bind" or action.kind == "call")
                 and (j == 1 or j == 2 and action.recordCall and not action.ownedRecordCall and not owned)
                 and action.callee
-                and not action.unpack
+                and (not action.unpack or action.unpackThird and j == 1)
                 and arg.op == ""
                 and not arg.left.index
                 and not arg.left.infix
@@ -600,6 +632,9 @@ export function bind(
             if arg.op ~= "" then
                 arg.right = resolve(arg.right)
             end
+        end
+        if action.third then
+            action.third = resolve(action.third)
         end
         if action.second then
             action.second = resolve(action.second)
@@ -639,6 +674,9 @@ export function bind(
                     local bit = 1 << (i - 1)
                     if managed and managed.arrays & bit ~= 0 and managed.maps & bit == 0 then
                         arrayMembers[field] = {owner = action, bit = bit}
+                        if (managed.bytes or 0) & bit ~= 0 then
+                            bytes[field] = true
+                        end
                         added[#added + 1] = field
                     elseif action.textField ~= i and hidden & bit == 0 then
                         locals[field] = "ownedField"
@@ -730,12 +768,20 @@ export function bind(
                         first.left = resolve(first.left)
                         first.right = first.op == "" and first.left or resolve(first.right)
                     end
-                    local second = miss.second
-                    action.scanMiss = {first = first, second = second and resolve(second) or nil, at = miss.at}
+                    local second, third = miss.second, miss.third
+                    action.scanMiss = {
+                        first = first,
+                        second = second and resolve(second) or nil,
+                        third = third and resolve(third) or nil,
+                        at = miss.at
+                    }
                 end
                 bindLocal(action, added)
                 if extra and not miss then
                     bindExtra(extra)
+                    if action.unpackThird then
+                        bindExtra(action.unpackThird)
+                    end
                     -- A bare `if v then` reads one more hidden name.
                     local truth = action.truth
                     if truth then
@@ -833,6 +879,9 @@ export function bind(
             if s.op ~= "return" then
                 s.right = resolve(s.right)
             end
+        end
+        if s.third then
+            s.third = resolve(s.third)
         end
         if s.second then
             s.second = resolve(s.second)

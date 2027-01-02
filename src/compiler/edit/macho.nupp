@@ -61,6 +61,7 @@ export type Probe = {
     arrayResult: string?,
     optionalResult: boolean?,
     pairResult: boolean?,
+    tripleResult: boolean?,
     wordMap: {integer}?,
     xs: {integer}?,
     ys: {integer}?,
@@ -71,6 +72,8 @@ export type Probe = {
     childrenY: Children?,
     stringsX: integer?,
     stringsY: integer?,
+    bytesX: integer?,
+    bytesY: integer?,
     arraysX: Children?,
     arraysY: Children?,
     alias: boolean?,
@@ -116,6 +119,30 @@ export function requireMapStorage(cells: {integer}): nil
     for i = 1, n do
         assert(cells[i] == expected[i], "invalid packed map layout")
     end
+end
+
+export function requireTripleResult(p: Probe): nil
+    assert(
+        p.pairResult == true
+        and not p.optionalResult
+        and not p.arrayResult
+        and not p.recordResult
+        and not p.textResult
+        and p.mode == "finish"
+        and not p.transfer
+        and not p.text
+        and not p.byteSpan
+        and not p.wordMap
+        and not p.xs
+        and not p.ys
+        and not p.recordY
+        and not p.alias
+        and p.z == nil
+        and p.w == nil
+        and p.fifth == nil
+        and (not p.countFrees or p.arraysX),
+        "invalid synchronous result triple arguments for " .. p.name
+    )
 end
 
 export function requireWordMap(p: Probe, growth: boolean): nil
@@ -377,7 +404,13 @@ local function recordAddress(arm: boolean, at: integer, reg: integer): string
     return byte(0x48, 0x8d, 0x84 | (reg << 3), 0x24) .. word(at)
 end
 
-local function recordSpace(items: {integer}?, children: Children?, arrays: Children?, strings: integer?): integer
+-- Strings and mutable byte arrays share packed storage in the launcher.
+local function packedFields(strings: integer?, bytes: integer?): integer
+    assert((strings or 0) & (bytes or 0) == 0, "overlapping packed record fields")
+    return (strings or 0) | (bytes or 0)
+end
+
+local function recordSpace(items: {integer}?, children: Children?, arrays: Children?, packed: integer): integer
     local count = items and #items or 0
     if children then
         assert(items and not emptiness.none(children), "unexpected record children")
@@ -393,9 +426,13 @@ local function recordSpace(items: {integer}?, children: Children?, arrays: Child
         for field, values in pairs(arrays) do
             assert(field >= 1 and field <= #items and items[field] == 0)
             assert(not (children and children[field]), "overlapping record fields")
-            count += space(values, (strings or 0) & (1 << (field - 1)) ~= 0)
+            local bit = 1 << (field - 1)
+            count += space(values, packed & bit ~= 0)
+            packed = packed & ~bit
         end
     end
+
+    assert(packed == 0, "missing packed record fields")
 
     return count
 end
@@ -410,7 +447,7 @@ local function recordArgument(
     children: Children?,
     arrays: Children?,
     descriptors: {integer},
-    strings: integer?
+    packedMask: integer?
 ): string
     local arm = target == "arm64"
     local scratch = arm and 9 or 0
@@ -425,7 +462,7 @@ local function recordArgument(
         elseif values then
             local slot = nextChild // 8
             descriptors[#descriptors + 1] = slot
-            local packed = (strings or 0) & (1 << (i - 1)) ~= 0
+            local packed = (packedMask or 0) & (1 << (i - 1)) ~= 0
             code ..= argument(target, values, slot, scratch, packed)
             nextChild += space(values, packed) * 8
         else
@@ -552,7 +589,9 @@ local function entry(
             local arrays = (probe.xs and 1 or 0) | ((probe.ys or probe.alias) and 2 or 0)
             assert(mask & arrays == mask and (not probe.alias or mask == 3), "invalid byte array probe")
         end
-        if probe.pairResult and probe.xs then
+        if probe.tripleResult then
+            requireTripleResult(probe)
+        elseif probe.pairResult and probe.xs then
             assert(
                 (probe.arrayResult == "bytes" or wideArray(probe))
                 and (not probe.countFrees or growth and probe.report),
@@ -702,8 +741,8 @@ local function entry(
             probe.recordX,
             probe.childrenX,
             probe.arraysX,
-            probe.stringsX
-        ) + recordSpace(probe.recordY, probe.childrenY, probe.arraysY, probe.stringsY)
+            packedFields(probe.stringsX, probe.bytesX)
+        ) + recordSpace(probe.recordY, probe.childrenY, probe.arraysY, packedFields(probe.stringsY, probe.bytesY))
         local bytes_ = probe.byteMask or 0
         storage = math.max(
             storage,
@@ -721,7 +760,7 @@ local function entry(
                 size += 8
             end
             if probe.pairResult then
-                size += 8
+                size += probe.tripleResult and 16 or 8
             end
         end
     end
@@ -824,13 +863,18 @@ local function entry(
                     probe.childrenX,
                     probe.arraysX,
                     descriptors,
-                    probe.stringsX
+                    packedFields(probe.stringsX, probe.bytesX)
                 )
                 or native.load(target, a, probe.x)
             if probe.alias then
                 code ..= recordAddress(arm, firstByte, b)
             else
-                local secondByte = firstByte + recordSpace(recordX, probe.childrenX, probe.arraysX, probe.stringsX) * 8
+                local secondByte = firstByte + recordSpace(
+                    recordX,
+                    probe.childrenX,
+                    probe.arraysX,
+                    packedFields(probe.stringsX, probe.bytesX)
+                ) * 8
                 code ..= recordY
                     and recordArgument(
                         target,
@@ -840,7 +884,7 @@ local function entry(
                         probe.childrenY,
                         probe.arraysY,
                         descriptors,
-                        probe.stringsY
+                        packedFields(probe.stringsY, probe.bytesY)
                     )
                     or native.load(target, b, probe.y)
             end
@@ -941,19 +985,22 @@ local function entry(
                 save()
             end
             if probe.pairResult then
-                -- A failure may leave the previous call's value in this slot.
-                code ..= native.load(target, 0, 0)
-                if arm then
-                    code ..= words({
-                        0xf9400049,
-                        0xf100013f | (taskabi.DONE << 10),
-                        0x54000041,
-                        0xf9400040 | (frame.SECOND << 10)
-                    })
-                else
-                    code ..= byte(0x48, 0x83, 0x3a, taskabi.DONE, 0x75, 4, 0x48, 0x8b, 0x42, frame.SECOND * 8)
+                for result = 2, probe.tripleResult and 3 or 2 do
+                    local slot = result == 2 and frame.SECOND or frame.THIRD
+                    -- A failure may leave the previous call's value in this slot.
+                    code ..= native.load(target, 0, 0)
+                    if arm then
+                        code ..= words({
+                            0xf9400049,
+                            0xf100013f | (taskabi.DONE << 10),
+                            0x54000041,
+                            0xf9400040 | (slot << 10)
+                        })
+                    else
+                        code ..= byte(0x48, 0x83, 0x3a, taskabi.DONE, 0x75, 4, 0x48, 0x8b, 0x42, slot * 8)
+                    end
+                    save()
                 end
-                save()
             end
             if probe.mode == "pause" then
                 -- Record the suspended state before destroying the task.

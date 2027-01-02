@@ -44,7 +44,8 @@ const ELEMENT = 11
 const PAYLOAD = 12
 export const ARRAY: integer = ARRAY_NAME | (LEFT << 4) | (ELEMENT << 8) | (RIGHT << 12)
 export const MAP: integer = LEFT | (I64 << 4) | (COMMA << 8) | (I64 << 12) | (RIGHT << 16)
-export const PAIR: integer = OPEN | (PAYLOAD << 4) | (OPTIONAL << 8) | (COMMA << 12) | (I64 << 16) | (CLOSE << 20)
+export const PAIR_PREFIX: integer = OPEN | (PAYLOAD << 4) | (OPTIONAL << 8) | (COMMA << 12) | (I64 << 16)
+export const PAIR: integer = PAIR_PREFIX | (CLOSE << 20)
 export const ABSENT: integer = -16
 
 -- Zero completes a form. Negative results leave the current token in

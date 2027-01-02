@@ -157,7 +157,7 @@ export function adoption(): nil
     invalid(work)
     shifted(work)
     local original = assert(files[ROOT])
-    local swapped, count = original:gsub("(text: string)(%s+)(scratch: Array<i64>)", "%3%2%1")
+    local swapped, count = original:gsub("(text: string)(%s+)(scratch: Array<u8>)", "%3%2%1")
     assert(count == 1)
     local edited = assert(workspace.edit(work, ROOT, swapped))
     assert(#edited.selected == 1 and edited.selected[1] == ENTRY)

@@ -27,6 +27,8 @@ export const JUMP: integer = blockflow.JUMP
 export const SPAN: integer = -1
 -- A unary scalar call that writes a second i64 into the frame.
 export const PAIR: integer = -2
+export const TRIPLE: integer = -77
+export const RECORD_TRIPLE: integer = -78
 -- One i64 in, an i64 and its presence out: the pair convention with a tag.
 export const OPTIONAL_UNARY: integer = -68
 -- The caller's view of f(xs: Array<i64>, v: i64): i64.
@@ -143,6 +145,7 @@ end
 
 export function takesRecord(signature: integer?): boolean
     return signature == RECORD_CALL
+        or signature == RECORD_TRIPLE
         or signature ~= nil and signature <= RECORD_PAIR and signature >= RECORD_PAIR - 3
         or signature == WIDE_RECORD_CALL
         or signature ~= nil and signature >= RECORD_FOUR and signature <= RECORD_TWO
@@ -207,10 +210,34 @@ export function straight(b: rows.Body): Graph
     return {body = b, parameters = {args}, arguments = {}}
 end
 
+-- A third integer reuses the first array-result slot. No descriptor
+-- result, presence tag or suspended continuation can share that slot.
+export function triple(g: Graph): boolean
+    if not g.tripleResult
+        or not g.pairResult
+        or g.waits
+        or g.byteSpan
+        or g.span
+        or g.optionalResult
+        or g.boolResult
+        or g.arrayResult
+        or g.recordResult
+        or g.boolMask
+    then
+        return false
+    end
+    if g.recordWidths then
+        return g.body.arity == 2 and g.recordWidths[1] ~= nil and not g.recordWidths[2]
+    end
+
+    return g.body.arity >= 1 and g.body.arity <= 2 and not g.arrays and not g.arrayParams
+end
+
 -- Scalar pairs have two result words, no presence tag and no hidden
 -- input words or borrowed storage.
 export function scalarPair(g: Graph): boolean
     return g.pairResult == true
+        and not g.tripleResult
         and not g.byteSpan
         and not g.optionalResult
         and g.body.arity >= 1
@@ -304,7 +331,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local boolMask = g.boolMask or 0
     assert(boolMask >> b.arity == 0, "boolean mask exceeds parameter count")
     local snapshotPair = bytesPair(g)
-    if g.pairResult then
+    if g.tripleResult then
+        assert(triple(g), "invalid triple result shape")
+    elseif g.pairResult then
         assert(
             g.byteSpan and not g.waits or scalarPair(g) or arrayPair(g) or snapshotPair,
             "expected a synchronous byte span, scalar, or word-array pair"
@@ -703,7 +732,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     assert(owner == 1)
                     use(1)
                 else
-                    assert(k == flow.SCAN_RANGE or k == flow.SCAN and op.y == 0)
+                    assert(k == flow.DECODE or k == flow.SCAN_RANGE or k == flow.SCAN and op.y == 0)
                     graphinputs.checkStringField(g, owner, allocated)
                 end
                 if k == flow.STRUCT_CALL then
@@ -721,7 +750,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                         local dest = op.y
                         local signature = byteArrays[dest] and DECODE or WORD_DESTINATION_PAIR
                         assert(pair and leaves[b.names[cursor]] == signature and not g.waits)
-                        assert(dest > 1 and arrays[dest] ~= nil and filled[dest] == arrays[dest])
+                        assert(dest ~= owner and arrays[dest] ~= nil and filled[dest] == arrays[dest])
+                        if not g.byteSpan then
+                            graphinputs.checkByteField(g, dest, allocated)
+                        end
                         assert(not immutable[dest] and not mapOwners[dest] and not owned[dest])
                         assert(paramsByOwner[dest] or growing[dest])
                         pushed[dest] = true
@@ -885,15 +917,21 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(j < block.count and b.operations[cursor + 1].kind == after)
                 calls = true
             elseif k == flow.UNPACK then
-                assert(op.x == -1 and op.y == -1 and j > 1)
+                assert(op.x == -1 and j > 1)
                 local previous = b.operations[cursor - 1].kind
-                assert(
-                    previous == flow.PAIR_CALL
-                    or previous == flow.WORD_PAIR_CALL
-                    or previous == flow.STRUCT_CALL
-                    or previous == flow.PRESENCE
-                    or previous == flow.ARRAY_PRODUCER and immutable[b.numbers[cursor - 1]]
-                )
+                if op.y == -1 then
+                    assert(
+                        previous == flow.PAIR_CALL
+                        or previous == flow.WORD_PAIR_CALL
+                        or previous == flow.STRUCT_CALL
+                        or previous == flow.PRESENCE
+                        or previous == flow.ARRAY_PRODUCER and immutable[b.numbers[cursor - 1]]
+                    )
+                else
+                    assert(op.y == 0 or op.y == 1 and previous == flow.UNPACK and j > 2)
+                    local at = cursor - 1 - op.y
+                    assert(b.operations[at].kind == flow.SCALAR_CALL and leaves[b.names[at]] == RECORD_TRIPLE)
+                end
             elseif k == flow.OWNED_RECORD_CALL then
                 local name = b.names[cursor]
                 local arity = b.numbers[cursor]
@@ -968,7 +1006,16 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 if takesRecord(leaves[name]) then
                     local arg = op.x + 1
                     local paired = b.types[op.y + 1] == ir.RECORD
-                    assert(leaves[name] == recordHelper(arity, paired) and mask == 0 and widths[arg])
+                    assert(mask == 0 and widths[arg])
+                    if leaves[name] == RECORD_TRIPLE then
+                        assert(arity == 2 and not paired and j + 2 <= block.count)
+                        for offset = 0, 1 do
+                            local result = b.operations[cursor + 1 + offset]
+                            assert(result.kind == flow.UNPACK and result.y == offset)
+                        end
+                    else
+                        assert(leaves[name] == recordHelper(arity, paired))
+                    end
                     if paired then
                         assert(op.x == 0 and op.y == 1 and widths[2])
                         graphinputs.checkPair(g, name)
@@ -1054,8 +1101,11 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(b.names[cursor] == "eq" or b.names[cursor] == "lt")
                 assert(j + 1 == block.count and b.operations[cursor + 1].kind == ir.BRANCH)
             elseif k == flow.SECOND then
-                assert(g.pairResult and j + 1 == block.count and b.operations[cursor + 1].kind == ir.RETURN)
-                assert(op.y == 0 and v == -1)
+                local distance = block.count - j
+                local count = g.tripleResult and 2 or 1
+                assert(g.pairResult and distance >= 1 and distance <= count)
+                assert(op.y == count - distance and v == -1)
+                assert(b.operations[cursor + 1].kind == (distance == 1 and ir.RETURN or flow.SECOND))
                 use(op.x)
                 produces = false
             elseif k == flow.FORWARD_UPDATE or k == flow.FORWARD_WORDS then
@@ -1137,7 +1187,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     assert(length.kind == flow.LENGTH and length.result == op.x)
                     assert(b.numbers[cursor - before] == returned)
                 end
-                assert(not g.pairResult or (j >= 2 and b.operations[cursor - 1].kind == flow.SECOND))
+                if g.pairResult then
+                    local count = g.tripleResult and 2 or 1
+                    assert(j > count and b.operations[cursor - count].kind == flow.SECOND)
+                end
                 use(op.x)
                 if g.optionalResult then
                     assert(op.y == ir.PRESENT or op.y == ir.ABSENT and literals[op.x] == 0)

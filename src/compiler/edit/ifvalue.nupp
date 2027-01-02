@@ -66,7 +66,7 @@ export function tail(
     s: lexicalscope.Scope,
     terms: tokens.Range,
     branch: Branch,
-    finish: function(lexicalscope.Scope, infix.Expression?, tokens.Token?): nil
+    finish: function(lexicalscope.Scope, infix.Expression?, tokens.Token?, tokens.Token?): nil
 ): nil
     local yes, no, selected, fallback = split(g, ctx, s, terms, terms.last, branch)
 

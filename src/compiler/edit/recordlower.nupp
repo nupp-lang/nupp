@@ -109,6 +109,7 @@ export function input(
     local keys, params = assert(d.recordKeys), g.arrayParams
     for owner in pairs(g.arrayFields or {}) do
         if keys[assert(assert(params)[owner])] == actual
+            and not (g.immutable and g.immutable[owner])
             and (link or not graphinputs.stableDescriptors(g, parameter))
         then
             tokens.reject(d.source, argument.at, "cannot call through a record with a live borrowed array field")

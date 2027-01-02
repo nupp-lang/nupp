@@ -9,6 +9,9 @@ import tests.compiler.ir.recordarrays
 import tests.compiler.ir.recordtext
 import tests.compiler.ir.arenafactorycases
 import tests.compiler.ir.fieldspancases
+import tests.compiler.ir.triplecases
+import tests.compiler.ir.bytefieldcases
+import tests.compiler.ir.tokenscancases
 
 export const cases: {
     [string]: function(): nil
@@ -24,5 +27,8 @@ export const cases: {
     ownedRecordText = recordtext.factory,
     arenaFactory = arenafactorycases.adoption,
     fieldSpans = fieldspancases.adoption,
+    tripleResults = triplecases.run,
+    packedByteFields = bytefieldcases.run,
+    tokenScan = tokenscancases.run,
     recordTextCaller = recordtext.caller
 }

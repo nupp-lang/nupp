@@ -55,6 +55,7 @@ export function sameProducer(a: RecordProducer?, b: RecordProducer?): boolean
         and left.key == right.key
         and left.arrays == right.arrays
         and left.maps == right.maps
+        and (left.bytes or 0) == (right.bytes or 0)
         and left.flags == right.flags
 end
 

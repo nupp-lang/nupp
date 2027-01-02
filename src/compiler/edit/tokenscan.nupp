@@ -1,0 +1,32 @@
+-- The caller owns the scratch buffer. Only a quoted token publishes
+-- its contents. On a fault the tag is zero and both offsets point at
+-- the diagnostic, including faults at byte zero.
+import compiler.edit.arenafactory
+import compiler.edit.grammarlex
+import compiler.edit.tokenstep
+
+export function read(a: arenafactory.Arena, at: integer): (integer, integer, integer)
+    local first, stop = tokenstep.scan(a.text, a.scratch, at)
+    if first == nil then
+        return 0, stop, stop
+    end
+    local kind = tokenstep.kind(a.text, first, stop)
+
+    return kind, first, stop
+end
+
+-- Ends are exclusive. Invalid rows use an empty range at the fault
+-- position so both returned cursor positions preserve the diagnostic.
+export function scan(a: arenafactory.Arena, at: integer): (integer, integer, integer)
+    local tag, start, endAt = grammarlex.scan(a.text, at)
+    if tag ~= 0 then
+        return tag, start, endAt
+    end
+    local kind, first, stop = read(a, start)
+    if kind == 0 then
+        local fault = tokenstep.faultKind(a.text, start)
+        return fault, first, stop
+    end
+
+    return kind, first, stop
+end
