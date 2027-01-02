@@ -46,7 +46,7 @@ same job" is not a reason, so `string.len` stays beside `#s`.
 | --- | --- |
 | Any value in a condition, `nil` and `false` being false | A condition is a `boolean` or an optional. An optional passes when it isn't `nil`; a `boolean?` passes only when it is `true`. Anything else is refused |
 | `a and b`, `a or b` return an operand | Same |
-| `c and a or b` as a ternary | A compile error when the type of `a` is a boolean or an optional, where it can give `b` for a true `c`. Legal otherwise |
+| `c and a or b` as a ternary | A compile error when the type of `a` is a boolean or an optional, where it can give `b` for a true `c`. The fix is the [`if` expression](if-expressions.md). Legal otherwise |
 | `..` converts numbers | Accepts strings, integers and floats. Anything else is refused |
 | `^` on any number | Floats only. `math.<width>.pow` raises an integer |
 | `>>` | Logical. `~>>` is arithmetic. A count at or past the width gives 0, and a negative count traps |
