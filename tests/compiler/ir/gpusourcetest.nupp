@@ -6,6 +6,7 @@ written here in plain code. Also what a kernel refuses, and where.
 
 import assert
 import compiler.edit.kernelsource
+import compiler.edit.kernelvalue
 import compiler.edit.source
 import compiler.gpu.evaluate
 import compiler.gpu.lane
@@ -211,6 +212,76 @@ function M.loopsNestToTheShaderLimit(): nil
         close = close .. "end\n"
     end
     refused(body(open_ .. "out[i] = n\n" .. close), "loops nest deeper than 4", "for j5")
+end
+
+-- What the runtime's kernel constructor takes for a kernel from source.
+function M.aKernelBecomesWhatTheRuntimeBinds(): nil
+    local brighten = assert(kernelvalue.specify(kernelsource.parseAll(gpusourcecases.BRIGHTEN)[1]))
+    assert.eq(brighten.name, "brighten")
+    assert.eq(brighten.entrypoint, "brighten")
+    assert(brighten.shader:find("@compute", 1, true), brighten.shader)
+    -- `bind(out, pixels)`: pixels is read in slot 0 and out is written.
+    assert.eq(#brighten.readonly, 1)
+    assert.eq(brighten.readonly[1], 2)
+    assert.eq(#brighten.writable, 1)
+    assert.eq(brighten.writable[1], 1)
+    assert.eq(brighten.countSource, 1)
+    -- The count, two counts, two offsets, then `amount`.
+    assert.eq(brighten.uniformBytes, 24)
+    assert.eq(#brighten.uniforms, 1)
+    assert.eq(brighten.uniforms[1].kind, "uint32")
+    assert.eq(brighten.uniforms[1].word, 1)
+    assert.eq(brighten.threads, 256)
+    assert.eq(brighten.least, 0)
+
+    local shade = assert(kernelvalue.specify(kernelsource.parseAll(gpusourcecases.SHADE)[1]))
+    assert.eq(shade.readonly[1], 2)
+    assert.eq(shade.writable[1], 1)
+    assert.eq(shade.uniformBytes, 28)
+    assert.eq(#shade.uniforms, 2)
+    assert.eq(shade.uniforms[1].kind, "float32")
+    assert.eq(shade.uniforms[1].word, 1)
+    assert.eq(shade.uniforms[2].kind, "uint32")
+    assert.eq(shade.uniforms[2].word, 2)
+
+    -- Spans in another order than their bindings, and scalars between them.
+    local several = assert(
+        kernelvalue.specify(
+            kernelsource.parseAll(
+                [[
+@gpu
+local function blend(a: Span<i32>, flag: boolean, exclusive out: Span<i32>, bias: i32, b: Span<i32>): nil
+    assert(#a == #out)
+    assert(#b == #out)
+    for i in range(#out) do
+        local x = a[i]
+        if flag then
+            x = b[i]
+        end
+        out[i] = math.i32.wrapadd(x, bias)
+    end
+end
+]]
+            )[1]
+        )
+    )
+    assert.eq(#several.readonly, 2)
+    assert.eq(several.readonly[1], 1)
+    assert.eq(several.readonly[2], 3)
+    assert.eq(several.writable[1], 2)
+    assert.eq(several.countSource, 2)
+    assert.eq(several.uniformBytes, 36)
+    assert.eq(several.uniforms[1].kind, "boolean")
+    assert.eq(several.uniforms[1].word, 1)
+    assert.eq(several.uniforms[2].kind, "int32")
+    assert.eq(several.uniforms[2].word, 2)
+
+    -- A bound kernel's buffers have one length, so a span of another is refused.
+    for _, text in ipairs({gpusourcecases.ROOTS, gpusourcecases.MIX}) do
+        local value, problem = kernelvalue.specify(kernelsource.parseAll(text)[1])
+        assert(value == nil)
+        assert(assert(problem):find("may have another length than out", 1, true), problem)
+    end
 end
 
 return M
