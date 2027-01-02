@@ -16,6 +16,7 @@ import compiler.edit.rows
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.tokens
+import compiler.edit.postorder
 import compiler.edit.removed
 import compiler.edit.widths
 
@@ -546,7 +547,7 @@ local function binary(
     y: integer,
     op: string,
     at: integer,
-    right: tokens.Token
+    right: tokens.Token?
 ): integer
     if kindOf(ctx, x) == widths.F32 or kindOf(ctx, y) == widths.F32 then
         return floatBinary(ctx, origin, s, x, y, op, at)
@@ -560,7 +561,7 @@ local function binary(
         if ctx.counts[y] then
             return apply(ctx, kind, word, y, op, at)
         end
-        return shift(ctx, origin, s, kind, word, y, op, at, right)
+        return shift(ctx, origin, s, kind, word, y, op, at, assert(right))
     end
 
     local width: integer
@@ -600,25 +601,27 @@ end
 -- separate blocks. Evaluate ordinary operands strictly left to right.
 export function subtree(ctx: Context, origin: integer, s: Scope, terms: tokens.Range, id: integer): integer
     local nodes = terms.syntax.nodes
-    local children = nodes.children[id]
+    local children = postorder.arity(nodes.shapes[id])
     if children == 3 then
         return assert(ctx.choose)(s, terms, id)
+    elseif children == 0 then
+        return operand(ctx, origin, s, tokens.term(terms, id))
     end
-    local term = tokens.term(terms, id)
-    if children == 0 then
-        return operand(ctx, origin, s, term)
-    elseif children == 1 then
+    local op, at = tokens.readTerm(terms, id)
+    if children == 1 then
         local x = subtree(ctx, origin, s, terms, id - 1)
-        if term.text == infix.NEGATE then
-            return negate(ctx, origin, s, x, term.at)
+        if op == infix.NEGATE then
+            return negate(ctx, origin, s, x, at)
         end
-        return convert(ctx, origin, s, widths.named(term.text) or widths.I64, x, term.at)
+        return convert(ctx, origin, s, widths.named(op) or widths.I64, x, at)
     end
-    local kind = assert(arithmetic.classify(term.text) or bitwise.classify(term.text))
+    local kind = assert(arithmetic.classify(op) or bitwise.classify(op))
     local x = subtree(ctx, origin, s, terms, nodes.first[id - 1] - 1)
     local y = subtree(ctx, origin, s, terms, id - 1)
 
-    return binary(ctx, origin, s, kind, x, y, term.text, term.at, tokens.term(terms, id - 1))
+    local right = bitwise.shifts(kind) and not ctx.counts[y] and tokens.term(terms, id - 1) or nil
+
+    return binary(ctx, origin, s, kind, x, y, op, at, right)
 end
 
 local function readTyped(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer

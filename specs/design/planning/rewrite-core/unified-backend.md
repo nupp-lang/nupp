@@ -2346,8 +2346,15 @@ checks the columns and executes all three paths.
 ### Postorder syntax storage
 
 The [parser](../../../../src/compiler/edit/postorder.nupp) stores a token
-byte position, child count and first subtree row in three parallel arrays.
-Its constructor takes no arguments. It returns one allocation holding
+byte position, packed child count and word, and first subtree row in
+three parallel arrays. Each expression has at most 127 rows. The
+child count fits in the low byte. The [word reader](../../../../src/compiler/edit/tokens.nupp)
+uses the remaining bits to recover the source length or a generated
+term. This removes a fourth array of string references. Operators can
+be read without constructing a token. The parser still uses the seed
+to slice the declaration text.
+
+The constructor takes no arguments. It returns one allocation holding
 the record and its empty descriptors. Each array can grow independently.
 The [native probe](../../../../bench/first-edit/arrayrecords.nupp)
 counts releases for an empty record and for all three grown arrays

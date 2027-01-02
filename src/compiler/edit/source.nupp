@@ -16,6 +16,7 @@ import compiler.edit.mapliteral
 import compiler.edit.statements
 import compiler.edit.tokenarena
 import compiler.edit.tokens
+import compiler.edit.postorder
 import compiler.edit.typesyntax
 import compiler.edit.predicates
 import compiler.edit.localmaps
@@ -221,7 +222,7 @@ local function checkSpan(text: string, param: string, actions: {Action}, body: {
         local parts = t.infix
         if parts then
             for i = parts.first, parts.last do
-                if parts.syntax.nodes.children[i] == 0 then
+                if postorder.arity(parts.syntax.nodes.shapes[i]) == 0 then
                     scalar(tokens.term(parts, i))
                 end
             end
@@ -512,7 +513,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             end
         end
         if #result > 0 then
-            c.syntax = tokens.expressions()
+            c.syntax = tokens.expressions(text)
         end
         local generic = typesyntax.parameter(c)
         expect(c, "(")
@@ -972,9 +973,13 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         -- The typed forms are lowered only by the graph.
         local typed = scalarMask ~= nil or scalarResult ~= nil or c.typedScalars == true
-        local children = c.syntax.nodes.children
-        for i = firstNode + 1, #children do
-            typed = typed or children[i] == 1 or children[i] == 3
+        local shapes = c.syntax.nodes.shapes
+        for i = firstNode + 1, #shapes do
+            local count = postorder.arity(shapes[i])
+            if count == 1 or count == 3 then
+                typed = true
+                break
+            end
         end
         c.typedScalars = nil
         structured = structured
@@ -1054,6 +1059,10 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             first = first
         }
         local d = result[#result]
+        -- A reused range keeps only this declaration, even after the
+        -- rest of the source changes. Positions remain file-relative.
+        c.syntax.text = d.text
+        c.syntax.base = first - 1
         markAliasResult(d)
         -- Named types can select a structured ABI after binding.
         if not parameterTypes and not resultType then

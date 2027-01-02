@@ -17,6 +17,7 @@ import compiler.edit.infix
 import compiler.edit.ifvalue
 import compiler.edit.textslice
 import compiler.edit.tokens
+import compiler.edit.postorder
 import compiler.edit.widths
 import compiler.edit.widecall
 import compiler.edit.emptiness
@@ -621,7 +622,7 @@ export function lower(
         end
         assert((second ~= nil) == (d.pairResult == true))
         local terms = e and e.op == "" and e.left.infix or nil
-        if terms and terms.syntax.nodes.children[terms.last] == 3 and not second and not d.ensures then
+        if terms and postorder.arity(terms.syntax.nodes.shapes[terms.last]) == 3 and not second and not d.ensures then
             ifvalue.tail(g, operandContext, s, terms, branch, finishWith)
             return
         end

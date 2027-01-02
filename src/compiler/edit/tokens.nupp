@@ -34,7 +34,8 @@ export type Term = {
     index: Index?
 }
 export record Syntax
-    words: {string}
+    text: string
+    base: integer
     nodes: postorder.Nodes
     operands: {[integer]: Term}
     guards: {[integer]: guardedges.Columns}?
@@ -55,23 +56,53 @@ export type Token = {
     bracket: integer?,
     index: Index?
 }
--- Operators and ordinary operands use the original token. Only compound
--- or normalized operands and changed bindings need additional storage.
-export function term(range: Range, id: integer): Token
+-- These words have no matching slice at their diagnostic position.
+-- Negative codes distinguish them from the positive byte lengths.
+export const ZERO_WORD: integer = -1
+export const ONE_WORD: integer = -2
+export const EQUAL_WORD: integer = -3
+export const BOOLEAN_WORD: integer = -4
+export const GUARD_WORD: integer = -5
+export const IF_WORD: integer = -6
+export const NEGATE_WORD: integer = -7
+const GENERATED = {
+    [ZERO_WORD] = "0",
+    [ONE_WORD] = "1",
+    [EQUAL_WORD] = "==",
+    [BOOLEAN_WORD] = "boolean",
+    [GUARD_WORD] = "@guard",
+    [IF_WORD] = "if",
+    [NEGATE_WORD] = "neg"
+}
+
+-- Read operators and simple terms without allocating a Token. Compound
+-- operands and replacements from binding keep their extra fields.
+export function readTerm(range: Range, id: integer): (string, integer, Term?)
     assert(id >= range.first and id <= range.last)
     local syntax, bound = range.syntax, range.overrides
     local value = bound and bound[id] or syntax.operands[id]
     if value then
-        return {
-            text = value.text,
-            at = value.at,
-            bracket = value.bracket,
-            index = value.index,
-            widenByte = value.widenByte
-        }
+        return value.text, value.at, value
     end
 
-    return {text = syntax.words[id], at = syntax.nodes.tokens[id]}
+    local nodes = syntax.nodes
+    local at = nodes.tokens[id]
+    local word = postorder.word(nodes.shapes[id])
+    if word < 0 then
+        return GENERATED[word], at, nil
+    end
+    local first = at - syntax.base
+
+    return syntax.text:sub(first, first + word - 1), at, nil
+end
+
+export function term(range: Range, id: integer): Token
+    local text, at, value = readTerm(range, id)
+    if value then
+        return {text = text, at = at, bracket = value.bracket, index = value.index, widenByte = value.widenByte}
+    end
+
+    return {text = text, at = at}
 end
 
 export function rewind(syntax: Syntax, count: integer): nil
@@ -80,7 +111,6 @@ export function rewind(syntax: Syntax, count: integer): nil
         if syntax.guards then
             syntax.guards[i] = nil
         end
-        table.remove(syntax.words)
     end
     postorder.truncate(syntax.nodes, count)
 end
@@ -149,14 +179,15 @@ export function reject(source: string, at: integer, message: string): never
     error(diagnostic(source, at, message), 0)
 end
 
--- Retain the word references and byte positions for this declaration.
+-- Keep the byte positions relative to the file even after the parser
+-- switches from the whole file to the text of this declaration.
 -- Keeping the cursor's arena here would pin every earlier revision.
-export function expressions(): Syntax
-    return Syntax(words = {}, nodes = postorder.new(), operands = {})
+export function expressions(text: string): Syntax
+    return Syntax(text = text, base = 0, nodes = postorder.new(), operands = {})
 end
 
 export function fromArena(arena: tokenarena.Arena): Cursor
-    local syntax = expressions()
+    local syntax = expressions(arena.text)
     return {source = arena.text, arena = arena, syntax = syntax, ordinal = 0, text = "", at = 1}
 end
 
@@ -522,7 +553,8 @@ local function scalarOperand(c: Cursor): Token
     if booleans and booleans[c.text] then
         reject(c.source, at, "a boolean parameter is only valid as a guard")
     end
-    if take(c, "#") then
+    if c.text == "#" then
+        skip(c)
         local root = name(c)
         if booleans and booleans[root.text] then
             reject(c.source, root.at, "a boolean parameter is only valid as a guard")
@@ -533,7 +565,10 @@ local function scalarOperand(c: Cursor): Token
         end
         return {text = "#" .. key, at = at}
     end
-    local negative = take(c, "-")
+    local negative = c.text == "-"
+    if negative then
+        skip(c)
+    end
     if c.arena.rows.kinds[c.ordinal] == tokenrows.NUMBER then
         local digits = c.text
         local numberAt = c.at
@@ -600,7 +635,7 @@ local function indexOperand(c: Cursor): tokenvalue.Value
 end
 
 local function access(c: Cursor, first: Token): Token
-    if not nameguards.start(first.text) then
+    if (c.text ~= "." and c.text ~= "[") or not nameguards.start(first.text) then
         return first
     end
     local target = take(c, ".") and member(c, first) or first
@@ -697,7 +732,7 @@ export function references(t: Token, key: string): boolean
     local infix = t.infix
     if infix then
         for i = infix.first, infix.last do
-            if infix.syntax.nodes.children[i] == 0 and references(term(infix, i), key) then
+            if postorder.arity(infix.syntax.nodes.shapes[i]) == 0 and references(term(infix, i), key) then
                 return true
             end
         end

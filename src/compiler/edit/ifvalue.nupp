@@ -25,10 +25,10 @@ local function region(terms: tokens.Range, id: integer): statements.Region
     local cursor = id - 1
     local tail: {infix.Expression} = {}
     for i = #paths.yes, 1, -1 do
-        local op = tokens.term(terms, cursor)
+        local op, at = tokens.readTerm(terms, cursor)
         local right = operand(terms, cursor - 1)
-        local left = op.text == "boolean" and right or operand(terms, syntax.nodes.first[cursor - 1] - 1)
-        local test: infix.Expression = {op = op.text, operatorAt = op.at, left = left, right = right}
+        local left = op == "boolean" and right or operand(terms, syntax.nodes.first[cursor - 1] - 1)
+        local test: infix.Expression = {op = op, operatorAt = at, left = left, right = right}
         if i == 1 then
             return {test = test, tail = tail, paths = paths, id = id}
         end

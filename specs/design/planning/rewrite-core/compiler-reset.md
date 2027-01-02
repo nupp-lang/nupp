@@ -759,9 +759,11 @@ now unpacks that pair and appends the bytes to a
   borrow UTF-8 input and return owned text. Empty text and a missing
   name remain distinct. The parser shares a [token arena](incremental-compiler.md#revision-owned-tokens)
   across speculative reads. Unchanged modules retain their token ranges
-  and name IDs. Scalar infix expressions now use postorder rows and
-  sparse bindings for resolved operands. The three [postorder storage](unified-backend.md#postorder-syntax-storage)
-  functions compile together on both targets after the seed migration.
+  and name IDs. Scalar infix expressions store their source lengths
+  or generated terms in [postorder rows](unified-backend.md#postorder-syntax-storage)
+  with sparse bindings for resolved operands. The constructor, append,
+  truncate and both field readers compile together on both targets
+  after the seed migration.
   An all-array constructor reserves the complete payload once and
   transfers its descriptors directly to the caller.
   A [parser client](../../../../tests/compiler/ir/recordprocedures.nupp)
