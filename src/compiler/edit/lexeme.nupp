@@ -23,8 +23,12 @@ local function commentEnd(text: string, at: integer): integer
             end
         end
     end
+    -- A line comment ends at a line feed or a carriage return.
     while body < size do
-        if assert(text:byte(body + 1)) == 10 then
+        local byte = assert(text:byte(body + 1))
+        if byte == 10 then
+            return body
+        elseif byte == 13 then
             return body
         end
         body += 1
