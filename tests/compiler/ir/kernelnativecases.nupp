@@ -15,6 +15,7 @@ import compiler.edit.flow
 import compiler.edit.frame
 import compiler.edit.kernelnative
 import compiler.edit.kernelsource
+import compiler.edit.kernelvalue
 import compiler.edit.locationcheck
 import compiler.edit.machine
 import compiler.edit.native
@@ -783,6 +784,62 @@ export function boundInASession(): nil
     local alone = session.compile(gpusourcecases.ROOTS, "arm64", store.new(), nil, true, 1)
     assert.eq(#alone.entries, 1)
     assert.eq(alone.entries[1].name, "roots")
+end
+
+-- A compiled module exports what a device runs: the `io.gpu` value of
+-- each exported kernel, under its name, is in the revision.
+export function exportedFromASession(): nil
+    local hidden = gpusourcecases.BRIGHTEN:gsub("export function brighten", "local function dim")
+    local text = "export function twice(x: i64): i64\n    return x + x\nend\n"
+        .. gpusourcecases.BRIGHTEN
+        .. gpusourcecases.QUAD
+        .. gpusourcecases.ROOTS
+        .. hidden
+        .. gpusourcecases.STEP
+        .. gpusourcecases.ORBIT
+    local revision = session.compile(text, "arm64", store.new(), nil, true, 1)
+    local kernels = assert(revision.kernels)
+    local names: {string} = {}
+    for name in pairs(kernels) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    -- Not the vertex and fragment pair, and not the function the module keeps.
+    assert.eq(table.concat(names, " "), "brighten roots step")
+    local refused: {string} = {}
+    for name, why in pairs(assert(revision.undispatched)) do
+        refused[#refused + 1] = name .. ": " .. why
+    end
+    assert.eq(table.concat(refused, "; "), "orbit: dispatch cannot pass turn")
+    for _, case in ipairs({gpusourcecases.BRIGHTEN, gpusourcecases.ROOTS}) do
+        local kernel = kernelsource.parseAll(case)[1]
+        local alone = assert(kernelvalue.specify(kernel))
+        local held = assert(kernels[kernel.name])
+        assert.eq(held.shader, alone.shader)
+        assert.eq(held.entrypoint, kernel.name)
+        assert.eq(table.concat(held.readonly, " "), table.concat(alone.readonly, " "))
+        assert.eq(table.concat(held.writable, " "), table.concat(alone.writable, " "))
+        assert.eq(held.uniformBytes, alone.uniformBytes)
+    end
+    -- The constructor a runtime gives makes each value, under its name.
+    local made: {string} = {}
+    local module = kernelvalue.installed(kernels, function(shader: string, entry: string): string
+        made[#made + 1] = entry
+        return shader
+    end)
+    assert.eq(#made, 3)
+    assert.eq(module["roots"], assert(kernels["roots"]).shader)
+    assert(module["dim"] == nil and module["project"] == nil)
+
+    local plain = session.compile(
+        "export function twice(x: i64): i64\n    return x + x\nend\n",
+        "arm64",
+        store.new(),
+        nil,
+        true,
+        1
+    )
+    assert(plain.kernels == nil and plain.undispatched == nil)
 end
 
 const CALLER = [[

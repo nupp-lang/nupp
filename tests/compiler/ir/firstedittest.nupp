@@ -1471,6 +1471,7 @@ M.kernelEdgesAndCountedLoops = kernelnativecases.edgesAndCountedLoops
 M.kernelEntryChecks = kernelnativecases.entryChecks
 M.kernelEncoded = kernelnativecases.encoded
 M.kernelBoundInASession = kernelnativecases.boundInASession
+M.kernelExportedFromASession = kernelnativecases.exportedFromASession
 M.kernelFrameSlots = kernelnativecases.frameSlots
 M.kernelCalledFromOrdinaryCode = kernelnativecases.calledFromOrdinaryCode
 M.floatPatterns = floatcases.patterns
