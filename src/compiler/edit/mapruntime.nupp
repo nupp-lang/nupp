@@ -1,4 +1,4 @@
--- Mutable local word maps call two fixed helpers from the supplied
+-- Mutable local word maps call fixed helpers from the supplied
 -- edition. These names never enter the user's import or local scope.
 import compiler.edit.callabi
 import compiler.edit.source
@@ -10,6 +10,7 @@ export const PATH: string = "compiler.edit.wordmap"
 -- visits its implicit dependency without rescanning function bodies.
 export function uses(declarations: {source.Declaration}): {tokens.Token}?
     local helpers: {tokens.Token}? = nil
+    local seen: {[string]: boolean}? = nil
     for _, d in ipairs(declarations) do
         if not d.localMaps then
             continue
@@ -17,10 +18,15 @@ export function uses(declarations: {source.Declaration}): {tokens.Token}?
         for _, action in ipairs(d.actions) do
             if action.mapHelper then
                 local t = assert(action.callee)
-                if not helpers then
-                    helpers = {t}
-                elseif t.text ~= helpers[1].text then
-                    return {helpers[1], t}
+                if not seen then
+                    seen = {}
+                end
+                if not seen[t.text] then
+                    seen[t.text] = true
+                    if not helpers then
+                        helpers = {}
+                    end
+                    helpers[#helpers + 1] = t
                 end
             end
         end
@@ -32,7 +38,7 @@ end
 export function check(text: string, helpers: {tokens.Token}, declarations: {source.Declaration}): nil
     for _, t in ipairs(helpers) do
         local put = t.text == PATH .. ".put"
-        assert(put or t.text == PATH .. ".find")
+        assert(put or t.text == PATH .. ".find" or t.text == PATH .. ".bounds" or t.text == PATH .. ".entry")
         local found = false
         for _, d in ipairs(declarations) do
             if d.name == t.text and d.public and not d.generic then

@@ -880,8 +880,15 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(not g.span and not (g.byteSpan and owner == 1))
                 assert(not owned[owner])
                 if mapOwners[owner] then
-                    local helper = arity == 3 and "compiler.edit.wordmap.find" or "compiler.edit.wordmap.put"
-                    assert(mapCalls[v] == owner and b.names[cursor] == helper, "invalid map helper")
+                    local name = b.names[cursor]
+                    local read = name == "compiler.edit.wordmap.find"
+                        or name == "compiler.edit.wordmap.entry"
+                        or name == "compiler.edit.wordmap.bounds"
+                    assert(
+                        mapCalls[v] == owner
+                        and (arity == 3 and read or arity == 4 and name == "compiler.edit.wordmap.put"),
+                        "invalid map helper"
+                    )
                     assert(literals[b.operations[cursor - 1].x] == 0, "expected a zero map seed")
                 end
                 assert((paramsByOwner[owner] or growing[owner]) and filled[owner] == arrays[owner])

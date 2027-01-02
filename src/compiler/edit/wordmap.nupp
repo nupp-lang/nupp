@@ -129,6 +129,22 @@ export function put(cells: {integer}, key: integer, value: integer, seed: intege
     return 0, 0
 end
 
+-- Capture the half-open insertion range once. A later grow may move
+-- the cells but preserves these ordinals, including overwritten keys.
+export function bounds(cells: {integer}, first: integer, seed: integer): (integer, integer)
+    assert(first >= 0)
+    if #cells == 0 then
+        return first, 0
+    end
+    local seedAt: integer = 1
+    local sizeAt: integer = 0
+    assert(cells[seedAt + 1] == seed)
+    local size = cells[sizeAt + 1]
+    assert(size >= 0 and 3 + size * 3 <= #cells)
+
+    return first, size
+end
+
 export function entry(cells: {integer}, index: integer, seed: integer): (integer, integer)
     assert(#cells >= 3)
     local seedAt: integer = 1
