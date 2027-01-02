@@ -1,5 +1,7 @@
 import assert
+import compiler.edit.grammarlex
 import compiler.edit.source
+import compiler.edit.tokenstep
 import compiler.edit.sourcetokens
 import grammar
 import grammar.abnf
@@ -109,6 +111,22 @@ local function projection(): nil
     assert(not a.accept and b.accept and graph[assert(b.edges[99])].accept)
 end
 
+-- Exercise every byte at a token boundary and as its continuation.
+-- A zero result delegates to tokenstep itself, including malformed input.
+local function bytePairs(): nil
+    local output: {integer} = {}
+    for a = 0, 255 do
+        for b = 0, 255 do
+            local text = string.char(a, b)
+            local kind, first, stop = grammarlex.scan(text, 0)
+            if kind ~= 0 then
+                local start, after = tokenstep.scan(text, output, 0)
+                assert(start == first and after == stop and tokenstep.kind(text, first, stop) == kind, a .. "," .. b)
+            end
+        end
+    end
+end
+
 -- Both input paths build the same semantic rows. A contract or a reused
 -- prefix must not leak into the next declaration.
 local function compiler(): nil
@@ -159,4 +177,5 @@ export function run(): nil
     alternatives()
     edits()
     projection()
+    bytePairs()
 end

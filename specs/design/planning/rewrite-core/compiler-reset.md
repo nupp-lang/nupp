@@ -779,8 +779,9 @@ now unpacks that pair and appends the bytes to a
   [native scanner](../../../../src/compiler/edit/sourcetokens.nupp)
   reads a source snapshot and writes token kinds, byte ranges,
   interned name IDs and shared, decoded literals. It borrows each
-  identifier directly from the snapshot during lookup. Only quoted
-  tokens need a scratch buffer for decoding. The
+  identifier directly from the snapshot during lookup. Both scanners
+  use [byte tests generated from ABNF](unified-backend.md#generating-the-byte-scanner).
+  Only quoted tokens need a scratch buffer for decoding. The
   [column builder](unified-backend.md#importing-packed-tokens)
   compiles for both targets. It tells the seed which rows need text.
   The parser can reuse the resulting arena for the next edit.

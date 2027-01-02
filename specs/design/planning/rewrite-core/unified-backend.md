@@ -2076,12 +2076,48 @@ leaves the bucket and entry count unchanged. The signed probes cover a
 key equal to a stored ID, exact and insufficient budgets, and growth
 when the new pair exceeds the allocation.
 
+### Generating the byte scanner
+
+The [generator](../../../../scripts/grammar/generate.nupp) projects
+`name-char`, `DIGIT` and the supported two-byte operators from
+[the grammar](../../../../docs/grammar.abnf). The seed searches for
+the first byte outside each run with a string pattern. The native
+reader compares bytes directly inside the loop. Both readers keep
+the same token boundaries. The parser still handles operators such
+as `//` that occupy two tokens.
+
+The [scanner test](../../../../tests/compiler/ir/grammarcases.nupp)
+tries every two-byte input. It compares the token kind and both byte
+offsets whenever the seed takes its fast path. Quotes, comments and
+hexadecimal prefixes delegate to the same reader. The
+[boundary cases](../../../../tests/compiler/ir/lexemes.nupp) exercise
+that reader directly and through the IR evaluator.
+
+| Scanner module on the MBP | ARM64 | x64 under Rosetta |
+| --- | ---: | ---: |
+| Emitted bytes | 1,608 → 1,580 | 1,635 → 1,499 |
+| Fresh compile, ms | 26.31 → 28.29 | 27.16 → 29.36 |
+| Edit, ms | 5.86 → 6.33 | 6.47 → 6.25 |
+| Two long tokens, 8,000 pairs, ms | 8.70 → 5.73 | 15.18 → 12.58 |
+
+The left value uses the handwritten reader. The right value uses the
+generated reader. Each compile used a fresh workspace with the same
+compiler. Each edit changed one comment delimiter and selected only
+`commentEnd`. Undo reused every function and restored the original
+bytes. The compile and edit timings are single observations.
+
+The signed executables scanned a 192-byte identifier and a 192-byte
+decimal integer, checking both end offsets. Times include launch and
+give the median of five alternating pairs after one warmup. Long runs
+isolate the cost of calling a classifier on every byte. Typical source
+contains many shorter tokens.
+
 ### Lexer offsets and larger functions
 
 The [byte scanner](../../../../src/compiler/edit/lexeme.nupp) skips
 whitespace, line comments and block comments, then finds the end of
-a name, number or operator. The compiler now uses those byte offsets
-in place of pattern matches in the token loop. The scanner leaves
+a name, number or operator. The native token loop uses
+those byte offsets. The scanner leaves
 malformed hexadecimal digits with the prefix so the integer parser
 can point at the error. An unterminated block comment reports its
 opening delimiter.
