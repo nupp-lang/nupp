@@ -11,6 +11,7 @@ import compiler.edit.capacity
 import compiler.edit.control
 import compiler.edit.graphinputs
 import compiler.edit.arithmetic
+import compiler.edit.resultrange
 import compiler.edit.sourcegraph
 import compiler.edit.selection
 import compiler.edit.ir
@@ -84,6 +85,8 @@ local type Index = {
     safeCalls: {[string]: boolean},
     -- Callees whose write boundary keeps the length of every array.
     keptLengths: {[string]: boolean},
+    -- The range each callee's `@ensures` lines state for its result.
+    resultRanges: {[string]: bounds.Range},
     digestCount: integer,
     digestRangeCount: integer,
     fileReadCount: integer,
@@ -287,6 +290,10 @@ local function identity(
         if index.keptLengths[name] then
             parts[#parts + 1] = "keeps-lengths-v1"
         end
+        -- The caller's proofs may rest on the range the callee ensures.
+        if index.resultRanges[name] then
+            parts[#parts + 1] = "ensures-range-v1:" .. resultrange.key(index.resultRanges[name])
+        end
     end
 
     calltargets.visit(d, dependency)
@@ -393,10 +400,10 @@ local function prepare(
     if optimize then
         localrecords.mark(g, index.localConstructors)
     end
-    local facts = bounds.analyze(g, capacity.WORK, index.keptLengths)
+    local facts = bounds.analyze(g, capacity.WORK, index.keptLengths, index.resultRanges)
     local failedAt = bounds.failure(g, facts, safeCalls)
     if failedAt and d.noraise then
-        local why = bounds.unproved(g, facts, failedAt, index.keptLengths)
+        local why = bounds.unproved(g, facts, failedAt, index.keptLengths, index.resultRanges)
         tokens.reject(
             d.source,
             g.body.positions[failedAt],
@@ -489,6 +496,7 @@ local function newIndex(): Index
         aggregates = {},
         safeCalls = {},
         keptLengths = {},
+        resultRanges = {},
         digestCount = 0,
         digestRangeCount = 0,
         fileReadCount = 0,
@@ -705,8 +713,16 @@ local function compileBodies(
             end
         end
         local flags, growth = calleffects.summary(d, effects, index)
+        local ensured = resultrange.of(d.ensures)
+        if reuse and resultrange.key(index.resultRanges[d.name]) ~= resultrange.key(ensured) then
+            -- Callers outside this batch read the range.
+            return nil
+        end
         if not reuse then
             masks[d.name] = callabi.parameterMask(d)
+            if ensured then
+                index.resultRanges[d.name] = ensured
+            end
             if recordInput then
                 index.recordInputs[d.name] = recordInput
             end
