@@ -102,7 +102,7 @@ end
 
 local STRESS_APP = [==[
 import nupp.internal.stressjobs
-import nupp.runtime.provider.channels
+import nupp.runtime.provider.channels local bridge = channels as any
 local provider = require("nupp.runtime.workersprovider").provider as any
 
 -- The seeds to run: the first and how many, from the command line.
@@ -122,7 +122,7 @@ end
 
 -- Whether the bridge has let go of the endpoint `handle` names.
 local function released(handle: integer): boolean
-    return channels.direction(handle) < 0
+    return bridge.direction(handle) < 0
 end
 
 -- A channel refuses a message past either bound, hands a refused one back
@@ -130,7 +130,7 @@ end
 local function bounds(): nil
     local services = provider.openscope(nil, nil)
     local messages = math.random(1, 4)
-    local sender, receiver = channels.create(services, messages, 4096)
+    local sender, receiver = bridge.create(services, messages, 4096)
     local sent: {string} = {}
     for index = 1, messages do
         local text = tostring(index) .. string.rep("m", math.random(0, 40))
@@ -148,7 +148,7 @@ local function bounds(): nil
     assert(receiver:tryreceive() == "empty")
 
     local bytes = math.random(64, 256)
-    local small, large = channels.create(services, 64, bytes)
+    local small, large = bridge.create(services, 64, bytes)
     assert(not pcall(small.trysend, small, string.rep("x", bytes + 1)), "an oversized message is refused")
     local piece = string.rep("p", bytes // 4)
     local taken = 0
@@ -181,8 +181,8 @@ end
 -- order and every message held on either side survives the collections.
 local function exchange(): nil
     local services = provider.openscope(nil, nil)
-    local commands, requests = channels.create(services, math.random(1, 3), 4096)
-    local replies, events = channels.create(services, math.random(1, 3), 4096)
+    local commands, requests = bridge.create(services, math.random(1, 3), 4096)
+    local replies, events = bridge.create(services, math.random(1, 3), 4096)
     local handles = {commands._state.handle, requests._state.handle, replies._state.handle, events._state.handle}
     local child = services:worker(stressjobs.pump, requests, replies, math.random(1, 1000000))
     assert(not pcall(requests.tryreceive, requests), "a moved receiver is refused where it was")
@@ -235,7 +235,7 @@ local function teardown(): nil
     local services = provider.openscope(nil, nil)
 
     local function abandon(keepSender: boolean): any
-        local sender, receiver = channels.create(services, 2, 64)
+        local sender, receiver = bridge.create(services, 2, 64)
         assert(sender:trysend("queued") == "sent")
         return keepSender and sender or receiver
     end
@@ -252,7 +252,7 @@ local function teardown(): nil
     receiver:close()
     sender:close()
 
-    local outer, inner = channels.create(services, 1, 64)
+    local outer, inner = bridge.create(services, 1, 64)
     assert(outer:trysend("unread") == "sent")
     local handles = {outer._state.handle, inner._state.handle}
     services:close()
@@ -261,14 +261,14 @@ local function teardown(): nil
     for _, handle in ipairs(handles) do
         assert(released(handle), "closing the scope released its endpoints")
     end
-    assert(not pcall(channels.create, services, 1, 64), "a closed scope makes no channel")
+    assert(not pcall(bridge.create, services, 1, 64), "a closed scope makes no channel")
 end
 
 -- A worker cancelled at a checkpoint or in a wait settles as cancelled and
 -- closes its endpoints, and a task cancelled in a send leaves nothing queued.
 local function cancellation(): nil
     local services = provider.openscope(nil, nil)
-    local output, started = channels.create(services, 1, 64)
+    local output, started = bridge.create(services, 1, 64)
     local spinner = services:worker(stressjobs.spin, output)
     assert(started:receive() == "value")
     jitter()
@@ -278,8 +278,8 @@ local function cancellation(): nil
     assert(started:receive() == "closed", "a cancelled worker closes its sender")
     started:close()
 
-    local commands, requests = channels.create(services, 1, 64)
-    local signal, ready = channels.create(services, 1, 64)
+    local commands, requests = bridge.create(services, 1, 64)
+    local signal, ready = bridge.create(services, 1, 64)
     local holder = services:worker(stressjobs.hold, requests, signal)
     assert(ready:receive() == "value")
     jitter()
@@ -291,9 +291,9 @@ local function cancellation(): nil
     commands:close()
     ready:close()
 
-    local sender, receiver = channels.create(services, 1, 64)
+    local sender, receiver = bridge.create(services, 1, 64)
     assert(sender:trysend(1) == "sent")
-    local began, entered = channels.create(services, 1, 64)
+    local began, entered = bridge.create(services, 1, 64)
     do
         local tasks = coroutine.scope()
         local child = tasks:spawn(function(): nil
@@ -423,13 +423,13 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
             "src/nupp/internal/channelapp.nupp"
         ] = [[
 import nupp.runtime.provider.channels
-import nupp.runtime.provider.workers local storage = workers
-import bytes.allocator local tasks = require("coroutine")
+import nupp.runtime.provider.workers
+import bytes.allocator local bridge = channels as any local storage = workers as any local tasks = require("coroutine")
 local allocators = allocator
 
 -- Byte bounds can refuse before the message-count bound, and nil is data.
 do
-    local sender, receiver = channels.create({}, 2, 10)
+    local sender, receiver = bridge.create({}, 2, 10)
     assert(sender:trysend("123") == "sent")
     local status, unsent = sender:trysend("456")
     assert(status == "full" and unsent == "456")
@@ -454,13 +454,13 @@ end
 -- Without a scope, collection closes each abandoned endpoint.
 do
     local function abandonedSender(): any
-        local sender, receiver = channels.create({}, 2, 64)
+        local sender, receiver = bridge.create({}, 2, 64)
         assert(sender:trysend("queued") == "sent")
         return receiver
     end
 
     local function abandonedReceiver(): any
-        local sender, receiver = channels.create({}, 2, 64)
+        local sender, receiver = bridge.create({}, 2, 64)
         assert(sender:trysend("queued") == "sent")
         assert(receiver ~= nil)
         return sender
@@ -481,7 +481,7 @@ end
 
 -- A refused move returns a usable owner; acceptance transfers it exactly once.
 do
-    local sender, receiver = channels.create({}, 1, 128)
+    local sender, receiver = bridge.create({}, 1, 128)
     assert(sender:trysend(nil) == "sent")
     local buffer = table.Array.alloc(ffi.typeof<uint8>(), 4)
     do local writing = buffer:write(); writing[1] = 23 end
@@ -513,14 +513,14 @@ end
 -- validation leaves the owners intact, and a failed consuming send drops them.
 do
     local arena = allocators.arena(64)
-    local sender, receiver = channels.create({}, 1, 128)
+    local sender, receiver = bridge.create({}, 1, 128)
     assert(sender:trysend(1) == "sent")
     local ordinary = table.Array.alloc(ffi.typeof<uint8>(), 4)
     local custom = table.Array.alloc(ffi.typeof<uint8>(), 4, allocator = arena)
     local systemArray: any = @unsafe own.release(ordinary)
     local arenaArray: any = @unsafe own.release(custom)
     local message: any = {systemArray, arenaArray}
-    local okay, problem = pcall(channels.prepare, message)
+    local okay, problem = pcall(bridge.prepare, message)
     assert(not okay and tostring(problem):find("allocator-backed storage", 1, true))
     assert(not systemArray.closed and not arenaArray.closed)
     assert(not pcall(arena.reset, arena))
@@ -538,7 +538,7 @@ end
 
 local observed = 0
 do local scope = tasks.scope(2, 1000) ;
-    local sender, receiver = channels.create({}, 1, 64)
+    local sender, receiver = bridge.create({}, 1, 64)
     scope:spawn(function(): nil
         for index = 1, 100 do sender:send(index) end
         sender:close()
@@ -557,10 +557,10 @@ assert(observed == 100)
 
 -- Cancellation removes a parked subscription without accepting its pending send.
 for _, sending in ipairs({false, true}) do
-    local sender, receiver = channels.create({}, 1, 64)
+    local sender, receiver = bridge.create({}, 1, 64)
     if sending then sender:send(1) end
     local entered = false
-    local began, started = channels.create({}, 1, 64)
+    local began, started = bridge.create({}, 1, 64)
     do local scope = tasks.scope(1, 1000) ;
         local child = scope:spawn(function(): nil
             entered = true
@@ -585,8 +585,8 @@ end
 -- An allocator-backed send fails before it can park at the cancellation point.
 do
     local arena = allocators.arena(64)
-    local sender, receiver = channels.create({}, 1, 128)
-    local began, started = channels.create({}, 1, 64)
+    local sender, receiver = bridge.create({}, 1, 128)
+    local began, started = bridge.create({}, 1, 64)
     assert(sender:trysend(1) == "sent")
     local rejected = false
     do local scope = tasks.scope(1, 1000) ;

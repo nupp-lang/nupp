@@ -1,8 +1,7 @@
--- This module hands itself to `types.derive.helper`. A module does not import itself,
--- and one written with `export` has no other name for itself yet.
-import tests.fixtures.derivewitness
-import tests.helpers.byname
-const derive2 = byname.load("types.derive")
+-- A module does not import itself, so the helper the derive calls is in another.
+import tests.fixtures.derivewitnesshelper
+import types.derive
+const derive2 = derive
 
 @annotation(targets = {"field", "record"})
 export record inspectWitness
@@ -14,10 +13,6 @@ export interface HasWitness
 end
 
 export record CompletionProvider
-end
-
-export function returnWitness(witness: any): any
-    return witness
 end
 
 @comptime
@@ -34,7 +29,7 @@ export function derive(info: types.derive.Info): types.derive.Result<HasWitness>
             return derive2.implement({
                 methods = {
                     witness = derive2.forward({
-                        helper = derive2.helper(derivewitness, "returnWitness"),
+                        helper = derive2.helper(derivewitnesshelper, "returnWitness"),
                         arguments = {derive2.witness(derive2.annotationtype(applied.arguments[1]))},
                     }),
                 },

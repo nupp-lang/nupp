@@ -23,9 +23,9 @@ function M.columnFieldsUsePackedDescriptorsAndEvaluateArgumentsOnce(): nil
     local env: any = envMod.new(HERE .. "/..", {cache = false})
     local parsed: any = parser.parse(
         [[
-local Array = table.Array
 import bytes.span
 import simd
+local Array = table.Array
 local struct Row
     x: float32
     y: float32
@@ -87,9 +87,9 @@ function M.checkedDynamicAndPackedFieldsReadTheNamedField(): nil
     }
     for _, entry in ipairs(entries) do
         local source: string = [[
-local Array = table.Array
 import simd
 import bytes.span
+local Array = table.Array
 local struct Row
     x: float32
     y: float32

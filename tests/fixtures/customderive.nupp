@@ -1,9 +1,9 @@
 -- A derive is an ordinary exported comptime function. It inspects the record
 -- being declared and returns checked recipes for the members it wants to add.
 import types.derive
-import tests.helpers.byname
+import types
 
-const types2 = byname.load("types")
+const types2 = types
 
 local labels = {}
 

@@ -344,7 +344,6 @@ function M.temporaryNamesAreNotDeprecated(): nil
         {
             "return os.tmpname()",
             "local system = os\nreturn system.tmpname()",
-            "import os local system = os\nreturn system.tmpname()",
             "const {tmpname} = os\nreturn tmpname()",
         } as any
     ) do

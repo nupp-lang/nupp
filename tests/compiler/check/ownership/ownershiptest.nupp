@@ -8477,8 +8477,8 @@ end
 
 function M.columnPointerReborrowsKeepTheirAncestorsAndRejectSiblings(): nil
     local prelude = [[
-local soa = table.Array
 import bytes.span
+local soa = table.Array
 local struct Particle
     x: float
     y: float

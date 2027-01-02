@@ -476,9 +476,8 @@ return a[0].x .. " " .. #a
     )
 end
 
-const SPANS = POINT
+const SPANS = "import bytes.span.{Span}\n" .. POINT
     .. [[
-import bytes.span.{Span}
 local function first(borrows view: Span<f64>): f64
     return view[0]
 end
@@ -628,9 +627,8 @@ local held = Held(
 
 function M.arraysComeBackFromASnapshot(): nil
     answers(
-        KEPT
+        "import nupp.snapshot\n" .. KEPT
         .. [[
-import nupp.snapshot
 local restored = snapshot.load(snapshot.save(held as any)) as Held
 held.points[0].x = 70
 held.whole[0] = 1

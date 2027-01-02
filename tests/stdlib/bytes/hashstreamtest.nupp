@@ -1,9 +1,9 @@
+import bytes
 import bytes.span
 
 import assert
-import tests.helpers.byname
 
-local byteapi = byname.load("bytes")
+local byteapi = bytes
 local digest = byteapi.digest
 local mac = byteapi.mac
 local checksum = byteapi.checksum
@@ -14,10 +14,10 @@ function M.hashFamiliesKeepSeparateAlgorithmCatalogs(): nil
     assert(not pcall(checksum, "sha256"))
     assert(not pcall(digest, "crc32"))
     assert(not pcall(mac, "sha256"))
-    assert(checksum == byname.load("bytes").checksum)
-    assert(digest == byname.load("bytes").digest)
-    assert(mac == byname.load("bytes").mac)
-    assert(byteapi == byname.load("bytes"))
+    assert(checksum == bytes.checksum)
+    assert(digest == bytes.digest)
+    assert(mac == bytes.mac)
+    assert(byteapi == bytes)
 end
 
 function M.descriptorsAreReusableAndDoNotRetainMacKeys(): nil
@@ -40,8 +40,8 @@ function M.publishedFnv1a64VectorsAndByteSpans(): nil
     assert(byteapi.fnv1a64("foobar") == "85944171f73967e8")
     assert(byteapi.fnv1a64("a\0b\255c") == "3e5746fc83766ddc")
 
-    local bytes = byteapi.Buffer.create("\0\1\127\128\255")
-    local view = bytes:span()
+    local data = byteapi.Buffer.create("\0\1\127\128\255")
+    local view = data:span()
     assert(byteapi.fnv1a64(view) == "a5bcd1d1065f84b6")
     assert(digest("sha256"):computehex(view) == digest("sha256"):computehex("\0\1\127\128\255"))
     assert(checksum("crc32"):compute(view) == checksum("crc32"):compute("\0\1\127\128\255"))
@@ -97,8 +97,8 @@ end
 function M.overloadedFinalizationWritesOnlyTheSuppliedSlice(): nil
     for _, name in ipairs(byteapi.formats("digest")) do
         local algorithm = digest(name)
-        local bytes = array.bytes(algorithm.digestsize + 2)
-        local output = bytes:write()
+        local data = array.bytes(algorithm.digestsize + 2)
+        local output = data:write()
         output[1] = 0xa5
         output[#output] = 0x5a
         local region = output:slice(2, algorithm.digestsize + 1)
@@ -120,8 +120,8 @@ end
 function M.shortDestinationIsRejected(): nil
     assert.raises(
         function(): nil
-            local bytes = array.bytes(31)
-            local output = bytes:write()
+            local data = array.bytes(31)
+            local output = data:write()
             local rolling = digest("sha256"):create()
             rolling:write("abc")
             rolling:digest(output)
@@ -261,8 +261,8 @@ end
 
 function M.crcViewsRespectOffsetsAndContextsAreIndependent(): nil
     local storage = "prefix" .. string.rep("a\0b\255c", 4097) .. "suffix"
-    local bytes = span.fromstring(storage)
-    local view = bytes:slice(7, #storage - 6)
+    local data = span.fromstring(storage)
+    local view = data:slice(7, #storage - 6)
     local payload = storage:sub(7, -7)
     for _, name in ipairs({"crc32", "crc32c", "crc64-ecma", "crc64nvme"}) do
         local first = checksum(name):create()

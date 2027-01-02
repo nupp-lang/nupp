@@ -204,6 +204,7 @@ end
 import capture
 import jobs
 import nupp.internal.progressjobs
+import counter
 const tasks = require("coroutine")
 const sharedbytes = bytes.SharedBytes
 
@@ -304,7 +305,6 @@ do
     assert(not ok and tostring(problem):find("deliberate worker failure", 1, true) ~= nil)
 end
 
-import counter
 for index = 1, 100 do assert(counter.next() == index) end
 do local scope = tasks.scope() ;
     local independent = scope:work(jobs.nextCounter)

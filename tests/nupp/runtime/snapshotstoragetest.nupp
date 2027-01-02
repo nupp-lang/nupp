@@ -42,13 +42,13 @@ function M.numericStorageRestoresValuesAndKeepsViewsOnOneOwner(): nil
     local scores: any = storage.allocateArray(storage.scalar("int32"), 2)
     scores[0], scores[1] = -1234, 2345
     local graph = {owner = owner, tail = tail, alias = tail, scores = scores}
-    local bytes = snapshot.save(graph)
-    local value = snapshot.load(bytes)
+    local saved = snapshot.save(graph)
+    local value = snapshot.load(saved)
     assert(value.tail == value.alias and value.tail ~= tail and value.owner ~= owner)
     assert(value.tail[0] == 99 and value.scores[0] == -1234 and value.scores[1] == 2345)
     value.tail[0] = 90
     assert(storage.string(value.owner, 6) == "abZdef" and storage.string(owner, 6) == "abcdef")
-    assert(not pcall(snapshot.loadData, bytes) and not pcall(snapshot.saveData, owner))
+    assert(not pcall(snapshot.loadData, saved) and not pcall(snapshot.saveData, owner))
 
     local durable = snapshot.durable(graph, {application = "test.storage", version = 1})
     local restored = snapshot.loadDurable(durable, {application = "test.storage"})
@@ -149,12 +149,12 @@ end
 -- are declared in a program.
 local function program(source: string): any
     local loader: any = byname.load
-    local bytes, problem = loader(
+    local chunk, problem = loader(
         "nupp.compiler.vm.corechunk"
     ).compileProgram(source, "cstructs.nupp", "@cstructs.nupp", "cstructs", nil, nil, true)
-    assert(bytes, problem)
+    assert(chunk, problem)
     -- Loading a program's chunk runs it.
-    local answer, failure = load(bytes as string, "@cstructs.nupp", "b")
+    local answer, failure = load(chunk as string, "@cstructs.nupp", "b")
     assert(failure == nil, failure)
 
     return answer

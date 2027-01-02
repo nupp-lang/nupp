@@ -73,8 +73,7 @@ end
 function M.httpResponseBodiesRetainOwnedIoSignatures(): nil
     local found = errors(
         [[
-import io.http
-import io local contracts = http
+import io.http local contracts = http
 local function copy(borrows response: contracts.Response): nil
 local destination = bytes.Buffer.create()
 response.body:readinto(destination, 0, 8)
@@ -97,7 +96,6 @@ function M.httpUploadsUseTheSharedOwnedReaderContract(): nil
     local found = errors(
         [[
 import io.http
-import io
 local function inspectReader(borrows reader: io.Reader): nil
     local buffer = bytes.Buffer.create()
     reader:readinto(buffer, 0, 8)
@@ -261,11 +259,11 @@ return provider
             "main.nupp"
         ] = [[
 import assembled
+import contract
+import provider
 const ready: boolean = assembled.ready
 const label: string = assembled.label
 const call: @nosuspend function(): string = assembled.call
-import contract
-import provider
 const selected: contract.Provider = provider
 const token: contract.Token = selected.make()
 const marked: {text: string} = selected.mark({text = token.text})

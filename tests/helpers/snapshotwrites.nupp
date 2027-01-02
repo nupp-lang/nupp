@@ -30,8 +30,11 @@ local function compiled(): any
         )
     )
     local value, problem = load(bytes, "@snapshotrequest.nupp", "b")
+    if value == nil then
+        error(problem, 0)
+    end
 
-    return assert(value, problem)
+    return value
 end
 
 local request: any = compiled()

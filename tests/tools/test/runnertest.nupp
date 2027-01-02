@@ -1124,7 +1124,7 @@ function M.aLaneKeepsTheHandleRegistriesOfTheModulesItKeeps(): nil
     -- `io.close`. Three pieces between two workers put two in one worker.
     local dir = temporaryProject()
     local suite = [=[
-import io local M = {}
+local M = {}
 local public = io
 function M.handlesAreKnownInEveryPiece()
     require("io.internal.portablefile")

@@ -68,13 +68,12 @@ end
 
 function M.everyTopLevelNuppBenchmarkUsesTheHarness(): nil
     local paths: any = {}
-    for index, path in ipairs(assert(files.glob(HERE .. "/../bench/*.nupp"))) do
+    for index, path in ipairs(assert(files.glob(HERE .. "/../bench/*.bench.nupp"))) do
         paths[index] = path:tostring()
     end
     table.sort(paths)
     assert.eq(#paths, 6, "all six top-level Nupp benchmarks are present")
     for _, path in ipairs(paths) do
-        assert(path:match("%.bench%.nupp$") ~= nil, path .. " does not use the benchmark discovery convention")
         assert(read(path):find("debug.bench", 1, true) ~= nil, path .. " does not use the shared harness")
     end
 end

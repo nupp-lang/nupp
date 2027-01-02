@@ -12,7 +12,7 @@ local function endpoint(path: string): io.URI
 end
 
 local function checkHost(): nil
-    for host, expected in pairs({
+    for name, expected in pairs({
         ["café.example"] = "xn--caf-dma.example",
         ["caf%C3%A9.example"] = "xn--caf-dma.example",
         ["cafe%CC%81%E3%80%82EXAMPLE"] = "xn--caf-dma.example",
@@ -20,7 +20,7 @@ local function checkHost(): nil
         ["faß.example"] = "xn--fa-hia.example",
         ["-abc.example"] = "-abc.example",
     }) do
-        local address = assert(io.URI.of("https://" .. host .. "/"))
+        local address = assert(io.URI.of("https://" .. name .. "/"))
         assert(address:host() == expected)
     end
     assert(io.URI.of("https://a%E2%80%8Db.example/") == nil)

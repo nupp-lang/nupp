@@ -694,9 +694,9 @@ function M.builtinReadsOrderTheirImplementations(): nil
     local moduleobject = loader("nupp.tools.build.moduleobject")
     local path = "builtins.nupp"
     local parsed = parser.parse([[
+import os
 local checked = assert(true)
 local values: table.Array<integer>?
-import os
 ]], path)
     assert(#parsed.errors == 0)
     local supported = {["nupp.runtime.standardos"] = false}

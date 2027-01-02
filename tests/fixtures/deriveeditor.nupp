@@ -1,7 +1,7 @@
 import types.derive
-import tests.helpers.byname
+import types
 
-const types2 = byname.load("types")
+const types2 = types
 
 local provider = {}
 

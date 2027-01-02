@@ -17,9 +17,9 @@ local env = envMod.new(HERE .. "/..")
 local M = {}
 
 local PRELUDE = [[
-local array = table.Array
 import bytes.span
 import simd
+local array = table.Array
 ]]
 
 local function compile(src: any)
