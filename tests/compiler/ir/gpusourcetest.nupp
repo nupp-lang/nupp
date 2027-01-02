@@ -135,6 +135,25 @@ function M.integersLoopGuardAndWrap(): nil
     end
 end
 
+function M.aSpanOfBooleansCompilesFromSource(): nil
+    local k = kernel(gpusourcecases.MARK)
+    local text = wgsl.emit(k).text
+    has(text, "var<storage, read_write> storage_1: array<atomic<u32>>;")
+    has(text, "var<storage, read> storage_2: array<u32>;")
+    has(text, "atomicOr(&storage_1[")
+    local seen: {integer} = {0, 1, 255, 0, 1, 1, 0}
+    local ages: {integer} = {3, 9, 2, 12, 10, 4, 10}
+    local out: {integer} = {7, 7, 7, 7, 7, 7, 7}
+    evaluate.run(k, {integers = {[1] = out, [2] = seen, [3] = ages}, floats = {}, scalars = {[4] = 10}, reals = {}})
+    for i = 1, #seen do
+        local fresh = seen[i] == 0 or ages[i] < 10
+        if ages[i] == 10 then
+            fresh = fresh ~= (seen[i] ~= 0)
+        end
+        assert.eq(out[i], fresh and 1 or 0, tostring(i))
+    end
+end
+
 function M.aModuleKeepsItsKernelsApart(): nil
     local unit = source.parseModule(
         gpusourcecases.BRIGHTEN
