@@ -775,7 +775,9 @@ function M.queuedRequestsCanBeCancelledWhileComptimeIsInFlight(): nil
     local path = projectDir .. "/main.nupp"
     local uri = fileUri(path)
     local source = "return comptime do while true do end end\n"
-    local out = runStdioSession(
+    -- One read carries them all, so the cancellation has arrived before the request it
+    -- names is taken up. Over a pipe that depends on how fast the relay writes.
+    local out = runLiveSession(
         {
             {jsonrpc = "2.0", id = 1, method = "initialize", params = {}},
             {
