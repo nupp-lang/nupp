@@ -2,6 +2,7 @@
 -- into the revision, including the minus sign on a signed literal.
 import compiler.edit.declarationprefix
 import compiler.edit.digitspan
+import compiler.edit.guardedges
 import compiler.edit.importrows
 import compiler.edit.names
 import compiler.edit.valuepredicates
@@ -32,15 +33,11 @@ export type Term = {
     bracket: integer?,
     index: Index?
 }
-export type GuardEdges = {
-    yes: {integer},
-    no: {integer}
-}
 export record Syntax
     words: {string}
     nodes: postorder.Nodes
     operands: {[integer]: Term}
-    guards: {[integer]: GuardEdges}?
+    guards: {[integer]: guardedges.Columns}?
 end
 export record Range
     syntax: Syntax

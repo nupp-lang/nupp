@@ -5,6 +5,7 @@ import compiler.edit.bitwise
 import compiler.edit.digitspan
 import compiler.edit.literals
 import compiler.edit.infix
+import compiler.edit.guardedges
 import compiler.edit.guardpaths
 import compiler.edit.regionrows
 import compiler.edit.tokens
@@ -26,7 +27,7 @@ local type Expression = infix.Expression
 export type Region = {
     test: Expression,
     tail: {Expression}?,
-    paths: guardpaths.Paths?,
+    paths: guardedges.Columns?,
     id: integer
 }
 
@@ -136,9 +137,9 @@ local function guardRegion(c: Cursor, id: integer): (Region, tokens.Token?, {Exp
         requireChainTerm(c, test)
         first = test
     end
-    local paths = guardpaths.new()
+    local paths = guardedges.new()
     if started then
-        guardpaths.append(paths)
+        guardedges.append(paths)
     end
     local tail: {Expression} = {}
     guardpaths.parse(c, paths, MAX_GUARD_TERMS, started, function(negate: integer): nil
@@ -333,15 +334,15 @@ local function assertion(c: Cursor, key: tokens.Token, actions: {Action}, builde
         return tests, message
     end
     local prefix: {Expression} = {}
-    local paths = guardpaths.new()
+    local paths = guardedges.new()
     local start: integer = 1
     for _, stop in ipairs(groups) do
         for i = start, stop do
             if i > 1 then
                 prefix[i - 1] = tests[i]
             end
-            paths.yes[i] = i == stop and guardpaths.YES or i + 1
-            paths.no[i] = stop == lastOr and guardpaths.NO or stop + 1
+            paths.yes[i] = i == stop and guardedges.YES or i + 1
+            paths.no[i] = stop == lastOr and guardedges.NO or stop + 1
         end
         start = stop + 1
     end

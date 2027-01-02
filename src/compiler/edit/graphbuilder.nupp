@@ -8,7 +8,7 @@ import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.infix
-import compiler.edit.guardpaths
+import compiler.edit.guardedges
 import compiler.edit.statements
 import compiler.edit.rows
 import compiler.edit.source
@@ -129,9 +129,9 @@ export function guard(
     local pending: {[integer]: integer} = {}
 
     local function route(i: integer, edge: integer, destination: integer): nil
-        if destination == guardpaths.YES then
+        if destination == guardedges.YES then
             b.edges[edge], success = success, edge
-        elseif destination == guardpaths.NO then
+        elseif destination == guardedges.NO then
             b.edges[edge], failure = failure, edge
         else
             assert(destination > i and destination <= #tail + 1)
