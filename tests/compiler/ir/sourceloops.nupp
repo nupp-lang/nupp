@@ -364,15 +364,23 @@ local function edits(target: native.Target): nil
     local direct = assert(workspace.refresh(w, f))
     assert(table.concat(direct.selected) == "weights.weight" and #direct.changed == 1)
     -- Even with a cached caller a changed calling convention must be rejected.
-    for _, bad in ipairs({
-        "export function weight(i: i64): i64 return i + 1 end",
-        "export function weight(i: i64, y: i64): i64 return y end"
-    }) do
-        f.weights = bad
-        assert.raises(function()
-            workspace.refresh(w, f)
-        end)
-        assert(w.current == direct)
+    f.weights = "export function weight(i: i64, y: i64): i64 return y end"
+    assert.raises(function()
+        workspace.refresh(w, f)
+    end)
+    assert(w.current == direct)
+    -- A helper that can now fail is a call its cached callers may make:
+    -- both are compiled again, to what a clean compile gives.
+    f.weights = "export function weight(i: i64): i64 return i + 1 end"
+    local other = workspace.open("loops", target, 4)
+    assert(workspace.refresh(other, files()))
+    local failing = assert(workspace.refresh(other, f))
+    assert(table.concat(failing.selected, " ") == "weights.weight loops.total loops.frequent")
+    assert(assert(failing.effects["weights.weight"]) & session.FAILS ~= 0)
+    local fresh = assert(workspace.refresh(workspace.open("loops", target, 1), f))
+    assert(#failing.entries == #fresh.entries)
+    for i, entry in ipairs(failing.entries) do
+        assert(entry.code == fresh.entries[i].code)
     end
     f.weights = helper
     f.loops = assert(f.loops):gsub("i == k", "i <= k")
