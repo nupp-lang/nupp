@@ -5,7 +5,7 @@
 -- syntax error, and loadfile and dofile over a file.
 import nupp.runtime.luaload
 import nupp.core.catalogloadhelper
-import tests.helpers.byname
+import nupp.internal.loading
 
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[
@@ -185,7 +185,7 @@ end
 
 -- A require of a module the program does not carry, and keeps no chunk
 -- for, compiles the module's source under the checkout on the core.
-local requireValue: function(string): any = byname.load
+local requireValue: function(string): any = loading.program
 local limits: any = requireValue("nupp.gpu.limits")
 if limits.PORTABLE_WORKGROUP_THREADS == 256 and requireValue("nupp.gpu.limits") == limits then
     score = score + 8388608

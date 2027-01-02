@@ -396,7 +396,10 @@ function M.aShaderFunctionHoldsAStructAndWritesALane(): nil
         shader,
         "  @location(2) position_: vec3<f32>,\n  @builtin(vertex_index) index_: u32,\n  @location(3) tone_: f32,\n"
     )
-    has(shader, "  @builtin(position) clip_: vec4<f32>,\n  @location(4) tone_: f32,\n  @location(5) shade_: vec3<f32>,\n")
+    has(
+        shader,
+        "  @builtin(position) clip_: vec4<f32>,\n  @location(4) tone_: f32,\n  @location(5) shade_: vec3<f32>,\n"
+    )
     has(shader, " = v3[3];\n")
     -- Scale by 2, then move by (1, 2, 3), column-major.
     local turn: {number} = {2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 1, 2, 3, 1}
@@ -826,7 +829,7 @@ function M.aKernelRefusesWhatAShaderCannotDo(): nil
     refused(body("out[i] = 1.5"), "a number is not u32", "1.5")
     refused(body("out[i] = n << s"), "expected u32, got i32; convert it with u32(...)", "s\n")
     refused(body("out[i] = -s"), "unary - is for f32 here", "-s")
-    refused(body("out[i] = math.u32.saturate(math.sinh(r))"), "function sinh is outside the GPU subset", "math.sinh")
+    refused(body("out[i] = math.u32.saturate(math.erf(r))"), "function erf is outside the GPU subset", "math.erf")
     refused(body("out[i] = twice(n)"), "a kernel calls only conversions and math functions", "twice")
     refused(
         body("while n ~= 0 and s ~= 0 do\nend"),
@@ -1187,6 +1190,7 @@ function M.everyNamedMathFunctionLowers(): nil
         "tan",
         "exp",
         "log",
+        "atan",
         "atan2",
         "pow",
         "step",
@@ -1216,7 +1220,7 @@ function M.everyNamedMathFunctionLowers(): nil
         } = {
             math.sin(phase) + math.cos(phase) * math.tan(phase * 0.25),
             math.exp(phase * 0.5) - math.log(far + 1),
-            (math.atan(bounced[2], bounced[1]) + far ^ power) / math.sqrt(far + 1),
+            (math.atan(bounced[2], bounced[1]) + far ^ power - math.atan(-(far ^ 2))) / math.sqrt(far + 1),
             (phase < 0.5 and 0 or 1) + t * t * (3 - 2 * t)
         }
         for j = 1, 4 do
@@ -1228,10 +1232,21 @@ function M.everyNamedMathFunctionLowers(): nil
     end
     refused(
         "local struct In\n    @position at: f32x4\n    x: f32\nend\n@fragment\n"
-        .. "export function f(input: In): f32x4\n    return f32x4(math.sinh(input.x))\nend\n",
-        "function sinh is outside the GPU subset",
-        "math.sinh"
+        .. "export function f(input: In): f32x4\n    return f32x4(math.erf(input.x))\nend\n",
+        "function erf is outside the GPU subset",
+        "math.erf"
     )
+    -- The language has no `math.atan2` or `math.pow`.
+    for name, instead in pairs({atan2 = "math.atan(y, x)", pow = "x ^ y"}) do
+        refused(
+            "local struct In\n    @position at: f32x4\n    x: f32\nend\n@fragment\n"
+            .. "export function f(input: In): f32x4\n    return f32x4(math."
+            .. name
+            .. "(input.x, input.x))\nend\n",
+            "math." .. name .. " is not in the language: write " .. instead,
+            name .. "("
+        )
+    end
 end
 
 return M

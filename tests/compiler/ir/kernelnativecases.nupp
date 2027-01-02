@@ -4,6 +4,10 @@ import assert
 import compiler.edit.allocation
 import compiler.edit.control
 import compiler.edit.graphinputs
+import compiler.edit.ir
+import compiler.edit.kernelentries
+import compiler.edit.source
+import compiler.edit.sourcegraph
 import compiler.edit.encoding
 import compiler.edit.evaluator
 import compiler.edit.floatbits
@@ -137,12 +141,12 @@ end
 
 -- Runs the native graph and the lane evaluator and compares every
 -- word of every span, so a stray write is seen too.
-local function agrees(text: string, data: evaluate.Data): integer
-    local k, g = graph(text)
-    local cells, addresses = layout(k, data)
-    evaluator.remember(cells)
-    local value, site = evaluator.evaluate(g, 0, 0, noLeaf)
-    assert(value == 0 and site == 0, ("%s stopped at %d"):format(k.name, site))
+local function matches(
+    k: lane.Lane,
+    data: evaluate.Data,
+    cells: {[integer]: integer},
+    addresses: {[integer]: integer}
+): integer
     local twin = copy(data)
     assert(evaluate.run(k, twin) == nil)
     local compared: integer = 0
@@ -163,6 +167,16 @@ local function agrees(text: string, data: evaluate.Data): integer
     end
 
     return compared
+end
+
+local function agrees(text: string, data: evaluate.Data): integer
+    local k, g = graph(text)
+    local cells, addresses = layout(k, data)
+    evaluator.remember(cells)
+    local value, site = evaluator.evaluate(g, 0, 0, noLeaf)
+    assert(value == 0 and site == 0, ("%s stopped at %d"):format(k.name, site))
+
+    return matches(k, data, cells, addresses)
 end
 
 local function filled(count: integer, rule: function(integer): integer): {integer}
@@ -658,7 +672,7 @@ export function entryChecks(): nil
     -- What has no native form yet says which part it is.
     for _, case in ipairs({
         {calls("sin(x)", "cos(y)", "tan(z)", "exp(x)"), "math.sin has no native form in a kernel yet"},
-        {calls("x", "log(y)", "atan2(y, z)", "pow(x, z)"), "math.log has no native form in a kernel yet"}
+        {calls("x", "log(y)", "atan(y, z)", "x ^ z"), "math.log has no native form in a kernel yet"}
     }) do
         local none, problem = kernelnative.lower(kernelsource.parseAll(case[1])[1].lane)
         assert(none == nil)
@@ -698,26 +712,149 @@ export function boundInASession(): nil
         local message = session.failure(revision, "brighten", refusal - origin + 1)
         assert(message:find("assertion failed in brighten", 1, true), message)
     end
-    -- Ordinary code cannot call a kernel yet, and a function that can
-    -- suspend never will: the arguments ride in slots a suspended task fills.
-    local ok, problem = pcall(
-        session.compile,
-        gpusourcecases.BRIGHTEN .. "\nexport function run(x: i64, y: i64): i64\n    return brighten(x, y)\nend\n",
-        "arm64",
-        store.new(),
-        nil,
-        true,
-        1
-    )
-    assert(not ok)
-    assert(
-        tostring(problem):find("a call to the @gpu function brighten is not supported yet", 1, true),
-        tostring(problem)
-    )
     -- A module of kernels alone.
     local alone = session.compile(gpusourcecases.ROOTS, "arm64", store.new(), nil, true, 1)
     assert.eq(#alone.entries, 1)
     assert.eq(alone.entries[1].name, "roots")
+end
+
+const CALLER = [[
+
+export function run(exclusive out: Span<u32>, pixels: Span<u32>, amount: u32, carried: i64): i64
+    local before = carried * 3
+    brighten(out, pixels, amount)
+    return before + carried
+end
+]]
+
+-- An ordinary function that takes typed spans calls a kernel by name.
+-- Its own arguments and the kernel's ride in the same frame words, so
+-- it reads all of its own before it writes the kernel's.
+export function calledFromOrdinaryCode(): nil
+    local text = gpusourcecases.BRIGHTEN .. CALLER
+    local unit = source.parseModule(text)
+    local declarations = kernelentries.bind(text, unit, source.parse(text))
+    assert.eq(#declarations, 2)
+    local k = unit.kernels[1].lane
+    local child = sourcegraph.lower(declarations[1])
+    local leaves: ir.Signatures = {brighten = 2}
+    local g = sourcegraph.lower(declarations[2], leaves, nil, nil, nil, {brighten = k})
+    control.verify(child, {})
+    control.verify(g, leaves)
+    child.slot, g.slot = 1, 2
+
+    local function call(data: evaluate.Data, carried: integer): (integer, integer, integer)
+        local cells, addresses = layout(k, data)
+        put(cells, BLOCK + 5 * 8, 8, carried)
+        evaluator.remember(cells)
+        local value, site = evaluator.evaluate(g, 0, 0, noLeaf, nil, {brighten = child})
+        if site ~= 0 then
+            -- A refused call leaves every span as it was.
+            for position, list in pairs(data.integers) do
+                for i, n in ipairs(list) do
+                    assert.eq(get(cells, assert(addresses[position]) + (i - 1) * 4, 4), n)
+                end
+            end
+            return value, site, 0
+        end
+
+        return value, site, matches(k, data, cells, addresses)
+    end
+
+    local count: integer = 270
+    local pixels = filled(count, function(i: integer): integer
+        return i * 2654435761 & 0xffffffff
+    end)
+    local out = filled(count, function(_: integer): integer
+        return 7
+    end)
+    for _, amount in ipairs({0, 2, 4294967295}) do
+        for _, carried in ipairs({0, -5, 1 << 40}) do
+            local value, site, compared = call(
+                {integers = {table.clone(out), pixels}, floats = {}, scalars = {[3] = amount}, reals = {}},
+                carried
+            )
+            assert.eq(site, 0)
+            assert.eq(value, carried * 4)
+            assert.eq(compared, 2 * count)
+        end
+    end
+    -- The kernel's entry check stops the call, and the caller hands the
+    -- refusal on with the distance to the kernel's slot.
+    local _, site = call({integers = {{9, 9, 9, 9}, {1, 2, 3, 4, 5}}, floats = {}, scalars = {[3] = 1}, reals = {}}, 3)
+    assert.eq(site >> 32, 1)
+    assert(site & 0xffffffff > 0)
+
+    -- What the source may not write.
+    local refused = {
+        {
+            "export function run(out: Span<u32>, pixels: Span<u32>, amount: u32): nil\n    brighten(out, pixels, amount)\nend\n",
+            "brighten writes out, so out must be an exclusive parameter"
+        },
+        {
+            "export function run(exclusive out: Span<u32>, amount: u32): nil\n    brighten(out, out, amount)\nend\n",
+            "brighten writes out and cannot also read it"
+        },
+        {
+            "export function run(exclusive out: Span<u32>, pixels: Span<i32>, amount: u32): nil\n    brighten(out, pixels, amount)\nend\n",
+            "pixels of brighten is not a span of i32"
+        },
+        {
+            "export function run(exclusive out: Span<u32>, pixels: Span<u32>, amount: i32): nil\n    brighten(out, pixels, amount)\nend\n",
+            "expected u32, got i32"
+        },
+        {
+            "export function run(exclusive out: Span<u32>, pixels: Span<u32>): nil\n    brighten(out, pixels)\nend\n",
+            "brighten takes 3 arguments"
+        },
+        {
+            "export function run(exclusive out: Span<u32>, pixels: Span<u32>, amount: u32): nil\n    brighten(out, amount, amount)\nend\n",
+            "pixels of brighten takes a span parameter of this function"
+        },
+        {
+            "export function run(exclusive out: Span<u32>, pixels: Span<u32>, amount: u32): i64\n    local n = brighten(out, pixels, amount)\n    return n\nend\n",
+            "an @gpu function gives no value"
+        },
+        {
+            "export function run(exclusive out: Span<u32>, pixels: Span<u32>) yields () resumes (): i64\n    return 1\nend\n",
+            "a function that takes a typed span must be synchronous"
+        },
+        {
+            "export function run(exclusive amount: u32, pixels: Span<u32>): i64\n    return 1\nend\n",
+            "only a span parameter is exclusive"
+        },
+        {
+            "export function run(flags: Span<boolean>): i64\n    return 1\nend\n",
+            "expected a span of i32, u32 or f32 beside another typed span"
+        },
+        {
+            "export function run(x: i64, y: i64): i64\n    brighten(x)\n    return y\nend\n",
+            "only a function that takes typed spans can call the @gpu function brighten"
+        }
+    }
+    for _, case in ipairs(refused) do
+        local ok, problem = pcall(
+            session.compile,
+            gpusourcecases.BRIGHTEN .. "\n" .. case[1],
+            "arm64",
+            store.new(),
+            nil,
+            true,
+            1
+        )
+        assert(not ok, case[2])
+        assert(tostring(problem):find(case[2], 1, true), tostring(problem))
+    end
+
+    -- The whole module compiles for both targets, the kernel first.
+    local function compiles(target: native.Target): nil
+        local revision = session.compile(text, target, store.new(), nil, true, 1)
+        assert.eq(#revision.entries, 2)
+        assert.eq(revision.entries[2].name, "run")
+    end
+
+    compiles("arm64")
+    compiles("x86_64")
 end
 
 -- The argument words are the saved-value slots after the pair and array

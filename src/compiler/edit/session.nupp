@@ -1,6 +1,7 @@
 -- The caller key tracks signatures, frame requirements, logical failure distances
 -- and any constructor contract used to initialize local storage.
 import compiler.edit.kernelentries
+import compiler.gpu.lane
 import compiler.edit.transfers
 import compiler.edit.localrecords
 import compiler.edit.batchselect
@@ -74,7 +75,7 @@ local type Index = {
     closed: boolean?,
     byName: {[string]: integer},
     -- The `@gpu` functions compiled as native loops.
-    kernels: {[string]: boolean},
+    kernels: {[string]: lane.Lane},
     known: ir.Signatures,
     slots: native.Slots,
     addresses: {integer},
@@ -507,7 +508,7 @@ local function prepare(
     end
     local start = os.monotonic()
     local leaves = callees(d, index)
-    local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
+    local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
     local lowered = os.monotonic()
     revision.lowerMs += lowered - start
     local original = g
@@ -569,7 +570,8 @@ local function selectionJob(
     local job: selection.Job
     if d.structured then
         local leaves = callees(d, index)
-        local graph = prepared or sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
+        local graph = prepared
+            or sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
         local distances: native.Slots = {}
         -- Send only relevant callee proofs to a worker. The graph by
         -- itself cannot establish what a different declaration returns.
@@ -694,7 +696,7 @@ local function checkOmitted(
     local start = os.monotonic()
     if d.structured then
         local leaves = callees(d, index)
-        local graph = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs)
+        local graph = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
         control.verify(graph, leaves)
     else
         ir.verify(ir.check(d.source, d, index.known), index.known)
@@ -820,17 +822,13 @@ local function compileBodies(
             end
         end
         calltargets.visit(d, function(callee: string): nil
-            if index.kernels[callee] then
-                -- Its arguments ride in the saved-value slots of the
-                -- task frame, which a suspended task fills.
-                if d.suspended then
-                    tokens.reject(
-                        d.source,
-                        d.first,
-                        "a function that can suspend cannot call the @gpu function " .. callee
-                    )
-                end
-                tokens.reject(d.source, d.first, "a call to the @gpu function " .. callee .. " is not supported yet")
+            if index.kernels[callee] and not (d.frameParameters and d.structured) then
+                -- The arguments ride in the saved-value slots of the task
+                -- frame, which a suspended task fills, and only a function
+                -- that takes typed spans has spans to pass.
+                local why = d.suspended and "a function that can suspend cannot call the @gpu function "
+                    or "only a function that takes typed spans can call the @gpu function "
+                tokens.reject(d.source, d.first, why .. callee)
             end
         end)
         for _, action in ipairs(d.actions) do
@@ -862,7 +860,7 @@ local function compileBodies(
         end
         local flags, growth = calleffects.summary(d, effects, index)
         if d.kernel then
-            index.kernels[d.name] = true
+            index.kernels[d.name] = assert(d.kernel).lane
             -- Its entry checks are not statements a summary can see.
             flags |= FAILS | FRAMED
         end
