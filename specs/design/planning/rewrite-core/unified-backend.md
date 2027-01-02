@@ -3747,6 +3747,49 @@ publisher routines took 22.97 ms, up from 12.18 ms with the original
 fixed byte strings. Six paired runs alternated which writer ran first.
 The publisher remains outside the editor and linker dependency graph.
 
+### Cached branch and call rows
+
+The [reader](../../../../src/compiler/edit/transferrows.nupp) borrows
+the original payload. It checks every row before the linker publishes
+the template. An instruction must fit, occupy an unused zero-filled
+slot and match the architecture of the previous rows. ARM64 also
+requires four-byte alignment. A short header, a truncated name or a
+bad runtime symbol makes the cache lookup miss.
+
+[Fresh and restored fragments](../../../../src/compiler/edit/transfers.nupp)
+use one name column and two integer words per patch. The first word
+holds the instruction offset above the three flag bits for a call,
+ARM64 and a runtime symbol. The second holds the exclusive end of
+the name relative to the start of the patch stream. Its final value
+gives the encoded size of the stream in constant time. The disk
+format still uses three little-endian fields followed by a name.
+
+The [tests](../../../../tests/compiler/ir/slotcases.nupp) construct
+the bytes independently of the writer. Every prefix of a two-row
+template is checked against both the seed and the IR evaluator.
+The reader can leave partial rows in private scratch space on failure.
+Only a complete payload with valid names can reach relocation.
+
+On the MBP, adding and sizing 64 calls 80 times took 1.12 ms before
+and 1.02 ms after the change. Restoring and sizing those templates
+took 56.88 ms before and 35.98 ms after. These are medians of nine
+alternating pairs on the seed. Both versions produced the same 3,076
+bytes. The comparison includes reading four field bytes together on
+the seed. The captured version checks all four span accesses and the
+bounds pass proves each one safe.
+
+| Native reader and two field functions | ARM64 | x64 under Rosetta |
+| --- | ---: | ---: |
+| Code bytes | 1,596 | 1,976 |
+| Fresh workspace, ms | 23.30 | 22.41 |
+| Edit one function, ms | 18.05 | 17.43 |
+| Scan 5,000 two-row templates, ms | 4.23 | 9.64 |
+
+The signed executable timings include launch and give the median
+of five warm runs. The compile and edit times are single observations.
+The native probe checks the structural reader. Resolving names,
+opening the mapped file and checking its digest still use the seed.
+
 ### Editor and linker coverage
 
 With the BDD engine on `836bc5129`, the

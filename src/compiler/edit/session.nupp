@@ -353,7 +353,7 @@ local function accept(r: Revision, cache: store.Cache, index: integer, result: s
     r.optimizeMs += result.optimizeMs
     r.encodeMs += result.encodeMs
     local fixups = result.fragment.fixups
-    if fixups and #fixups.items == 0 then
+    if fixups and #fixups.names == 0 then
         fixups = nil
     end
     store.remember(cache, entry.key, entry.code, fixups)
@@ -1140,7 +1140,7 @@ local function compileBodies(
         end
         local list = fixups[i]
         if list then
-            relocations += #list.items
+            relocations += #list.names
             entry.code = native.relocate(target, entry.code, list, i, index.byName, addresses)
         end
         if not old or old.name ~= entry.name or old.code ~= entry.code then

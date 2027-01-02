@@ -737,7 +737,9 @@ now unpacks that pair and appends the bytes to a
   publish complete instructions. The next executable uses their bytes
   to transfer control to the displacement encoder. The [x64 layout
   pass](unified-backend.md#choosing-short-x64-branches) settles local
-  branch widths before emission. The seed still links both images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
+  branch widths before emission. The [cached transfer reader](unified-backend.md#cached-branch-and-call-rows)
+  validates branch slots and name ranges on both targets. The seed
+  still binds the names and links both images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
   reuse a borrowed input or transfer a new array. Keep the distinction
   when adding internal callers that retain a possibly borrowed result.
   [Byte publication](unified-backend.md#publishing-immutable-bytes)
