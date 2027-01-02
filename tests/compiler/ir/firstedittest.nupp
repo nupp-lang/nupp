@@ -160,6 +160,7 @@ import compiler.edit.link
 import compiler.edit.selection
 import compiler.edit.session
 import compiler.edit.source
+import compiler.edit.sourcegraph
 import compiler.edit.store
 import compiler.edit.task
 import compiler.edit.workspace
@@ -290,10 +291,18 @@ end
 
 function M.rejectsUnsupportedTextAndBadGraphs(): nil
     for _, fragment in ipairs({"missing", "12 / 3", "9223372036854775808", "-9223372036854775809", "false"}) do
+        local text = "local function f(x: i64): i64\n  return " .. fragment .. "\nend"
         local reason = assert.raises(function()
-            checked("local function f(x: i64): i64\n  return " .. fragment .. "\nend")
+            -- `12 / 3` parses as a structured body, which the graph refuses.
+            for _, d in ipairs(source.parse(text)) do
+                if d.structured then
+                    sourcegraph.lower(d, {})
+                else
+                    ir.verify(ir.check(text, d, {}), {})
+                end
+            end
         end)
-        assert(tostring(reason):match("^2:%d+:"))
+        assert(tostring(reason):match("^2:%d+:"), fragment)
     end
     local b = assert(checked(PROGRAM).sign)
     b.edges[1] = 0
