@@ -721,4 +721,44 @@ return old:inside() + old:colon() + old:listed()
     )
 end
 
+-- A tree is checked again when its module is, and the check of a default leaves a
+-- mark on the syntax. Read by the second check, the mark published the function the
+-- block lists without a receiver as a member of every value: `nupp check` rejected
+-- `serde.json.Writer.of` after an export was added to a module it reads.
+function M.aTreeCheckedTwiceListsItsDefaultsTheSameWay(): nil
+    local result: any = parser.parse(
+        [[
+local interface Sized
+    size: function(self): integer
+end
+
+local record Box is Sized
+    count: integer
+end
+
+function Box.size(self): integer
+    return self.count
+end
+
+local interface Made is Sized
+    of: function(): Made
+end
+
+@default
+function Made.of(): Made
+    return Box(count = 1)
+end
+
+return Made.of():size()
+]],
+        "test.nupp"
+    )
+    assert.eq(#result.errors, 0, "syntax")
+    for round = 1, 2 do
+        for _, diagnostic in ipairs(check.check(result, "test.nupp", env)) do
+            assert(diagnostic.severity ~= "error", ("check %d: %s"):format(round, tostring(diagnostic.message)))
+        end
+    end
+end
+
 return M
