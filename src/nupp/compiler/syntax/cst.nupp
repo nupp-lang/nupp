@@ -738,9 +738,6 @@ export record Chunk is Hints
     --- `init.nupp`, it also hides every module beneath that namespace.
     documentationInternal: boolean?
 
-    --- Set on a `.lua` file, whose `return` never makes it a declared module.
-    plainLua: boolean?
-
     --- The end-of-file token, which carries the trailing trivia.
     eof: lexer.Token?
 end
@@ -3426,7 +3423,7 @@ export function declaredModule(root: Chunk?, pathName: string?): string?, Module
         end
     end
     if pathName and root then
-        local returns = pathName ~= "<anonymous>" and not root.plainLua and moduleReturn(root) ~= nil
+        local returns = pathName ~= "<anonymous>" and moduleReturn(root) ~= nil
         if returns or exports(root) then
             return pathName, nil
         end

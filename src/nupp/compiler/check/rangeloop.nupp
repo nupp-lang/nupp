@@ -19,7 +19,7 @@ local function header(c: state.Checker, stat: any): any
     local call = stat.exprs and #stat.exprs == 1 and stat.exprs[1] or nil
     local callee = call and call.kind == "call" and call.obj or nil
     local token = callee and callee.kind == "name" and callee.token or nil
-    if not token or token.text ~= "range" or c.plainLua() or c.lookupEntry("range") then
+    if not token or token.text ~= "range" or c.lookupEntry("range") then
         return nil
     end
 

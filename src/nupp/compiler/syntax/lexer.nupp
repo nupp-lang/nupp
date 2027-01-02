@@ -254,17 +254,10 @@ for word in (
     KEYWORDS[word] = true
 end
 
--- Words a `.nupp` file reserves on top of Lua's. A `.lua` file keeps them as names, so
--- plain Lua that uses one as a variable or a field still reads as it always did.
+-- Words reserved on top of Lua's.
 export const RESERVED: {[string]: boolean} = {}
 for word in ("cdef continue export global interface sealed struct switch"):gmatch("%S+") do
     RESERVED[word] = true
-end
-
---- Whether `filename` is held to Nupp's rules rather than plain Lua's. Only a `.lua`
---- file is plain Lua: a `.nupp` file, and source with no file name, follow Nupp's.
-export function nuppRules(filename: string?): boolean
-    return filename == nil or filename:sub(-4) ~= ".lua"
 end
 
 -- Longest-match operator table, grouped by length.
@@ -564,7 +557,6 @@ export function lex(source: string, filename: string?): {Token}, {LexError}
     if retired then
         errors[1] = retired
     end
-    local typedRules = nuppRules(filename)
     local trivia = arena(source)
     local packed = tokenarena.new(source, trivia)
     local appendToken, lineStarts = packed.append, packed.starts
@@ -888,7 +880,7 @@ export function lex(source: string, filename: string?): {Token}, {LexError}
                 pos = pos + 1
             until not isNameChar(byte(source, pos))
             text = sub(source, start, pos - 1)
-            kind = (KEYWORDS[text] or typedRules and RESERVED[text]) and text or "name"
+            kind = (KEYWORDS[text] or RESERVED[text]) and text or "name"
         elseif isDigit(ch) or (ch == 46 and isDigit(byte(source, pos + 1))) then
             local endpos, ok = scanNumber()
             pos = endpos

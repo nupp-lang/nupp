@@ -150,7 +150,6 @@ export function parse(source: string, filename: string?): ParseResult
     -- A `.nupp` file reserves more words, refuses the customary operators and call
     -- sugar, and needs a call's `(` on its callee's line. A `.lua` file keeps Lua's
     -- grammar.
-    local nuppRules = lexer.nuppRules(filename)
     local i: integer = 1
     -- Depth counter for the ternary second arm: while > 0, a ":" method-call suffix is
     -- not consumed (grammar note [CS-2]). Reset inside any parenthesized/bracketed
@@ -306,7 +305,7 @@ export function parse(source: string, filename: string?): ParseResult
     --- classic spelling as its fix. The token still means what its kind says, so the
     --- tree is the one the classic spelling would have built.
     local function refuseCustomary(tok: Token)
-        local classic = nuppRules and lexer.CUSTOMARY[tok.text]
+        local classic = lexer.CUSTOMARY[tok.text]
         if not classic then
             return
         end
@@ -1544,9 +1543,6 @@ export function parse(source: string, filename: string?): ParseResult
     --- Refuses call sugar, `f{...}` or `f"..."`, in a `.nupp` file, with the
     --- parenthesized call as its fix. The node is still the call it spells.
     local function refuseCallSugar(argument: cst.Child?)
-        if not nuppRules then
-            return
-        end
         local first, last = cst.firstToken(argument), cst.lastToken(argument)
         if not first or not last then
             return
@@ -1572,7 +1568,7 @@ export function parse(source: string, filename: string?): ParseResult
         local kind = cur().kind
         -- A `(` that starts a line begins something new rather than calling what the
         -- line before it ended with, which is the reading Lua leaves ambiguous.
-        if kind == "(" and nuppRules and tokens[i - 1] and tokens[i - 1].line ~= cur().line then
+        if kind == "(" and tokens[i - 1] and tokens[i - 1].line ~= cur().line then
             return nil
         end
         if kind == "(" then
@@ -1808,17 +1804,15 @@ export function parse(source: string, filename: string?): ParseResult
             add(n, expectGenericClose("to close method type arguments")).generic = true
         end
         if cur().kind == "?." then
-            if nuppRules then
-                -- A typed receiver says whether the method exists, so the call
-                -- needs no runtime test for it.
-                errAt(
-                    cur(),
-                    "a method call does not test for the method",
-                    "NUPP1005",
-                    "call it as obj:m(...), or test the receiver with obj?.:m(...)",
-                    {{title = "remove '?.'", edits = {{offset = cur().offset, length = 2, newText = ""}}}}
-                )
-            end
+            -- A typed receiver says whether the method exists, so the call
+            -- needs no runtime test for it.
+            errAt(
+                cur(),
+                "a method call does not test for the method",
+                "NUPP1005",
+                "call it as obj:m(...), or test the receiver with obj?.:m(...)",
+                {{title = "remove '?.'", edits = {{offset = cur().offset, length = 2, newText = ""}}}}
+            )
             n.safeMethod = add(n, advance())
         end
         local args = parseCallargs()
@@ -2047,7 +2041,7 @@ export function parse(source: string, filename: string?): ParseResult
             n.fields[#n.fields + 1] = add(n, f)
             if cur().kind == "," or cur().kind == ";" then
                 local separator = add(n, advance())
-                if separator.kind == ";" and nuppRules then
+                if separator.kind == ";" then
                     errAt(separator, "table fields are separated by ','", "NUPP1005", "write ',' rather than ';'", {
                         {
                             title = "use ','",
@@ -2118,7 +2112,7 @@ export function parse(source: string, filename: string?): ParseResult
             local nameTok = cur()
             p.name = add(p, expectName("in short function"))
             n.params[1] = add(n, p)
-            if nuppRules and nameTok.kind == "name" then
+            if nameTok.kind == "name" then
                 errAt(
                     nameTok,
                     "short function parameters are written between pipes",
@@ -2593,7 +2587,7 @@ export function parse(source: string, filename: string?): ParseResult
     --- `negated` is the comparison's unparenthesized left operand and `last` its final
     --- token, so both readings can be offered as fixes.
     local function refuseNegatedComparison(negated: Node, operator: string, last: Token?)
-        if not nuppRules or negated.kind ~= "unop" then
+        if negated.kind ~= "unop" then
             return
         end
         local negation = negated as cst.Unop
@@ -3517,7 +3511,7 @@ export function parse(source: string, filename: string?): ParseResult
         local colon = cur().kind == ":" and advance() or nil
         local method = colon and expectName("after ':'") or nil
         local body = parseFuncbody() as cst.Funcbody
-        local declaration = nuppRules and not method and blockTypes[outsidemembers.ownerPath(path)] or nil
+        local declaration = not method and blockTypes[outsidemembers.ownerPath(path)] or nil
         if declaration ~= nil and declaration.kind == "cdefStruct" then
             body.explicitReceiver = outsidemembers.bareSelf(body) or nil
         elseif declaration ~= nil and outsidemembers.belongs(declaration, path[#path], body, annotations) then
@@ -3572,12 +3566,7 @@ export function parse(source: string, filename: string?): ParseResult
         local annotations = statementAnnotations or {}
         statementAnnotations = nil
 
-        if nuppRules
-            and kind == "name"
-            and cur().text == "module"
-            and tokens[i + 1]
-            and tokens[i + 1].kind == "name"
-        then
+        if kind == "name" and cur().text == "module" and tokens[i + 1] and tokens[i + 1].kind == "name" then
             local n = cst.ModuleStmt(kind = "moduleStmt", names = {})
             n.keyword = add(n, advance())
             n.keyword.contextualOp = true
@@ -3608,7 +3597,7 @@ export function parse(source: string, filename: string?): ParseResult
             return n
         end
 
-        if nuppRules and isWord(cur(), "export") and tokens[i + 1] and tokens[i + 1].kind == "=" then
+        if isWord(cur(), "export") and tokens[i + 1] and tokens[i + 1].kind == "=" then
             local n = cst.ExportStmt(kind = "exportStmt")
             n.keyword = add(n, advance())
             n.keyword.contextualOp = true
@@ -3635,17 +3624,11 @@ export function parse(source: string, filename: string?): ParseResult
             return n
         end
 
-        if nuppRules
-            and kind == "name"
-            and cur().text == "import"
-            and tokens[i + 1]
-            and tokens[i + 1].kind == "name"
-        then
+        if kind == "name" and cur().text == "import" and tokens[i + 1] and tokens[i + 1].kind == "name" then
             return parseImport()
         end
 
-        if nuppRules
-            and isWord(cur(), "export")
+        if isWord(cur(), "export")
             and tokens[i + 1]
             and tokens[i + 1].kind == "name"
             and tokens[i + 2]
@@ -4000,8 +3983,7 @@ export function parse(source: string, filename: string?): ParseResult
                 local reads = valueNames[name.text] or 0
                 local fn = cur()
                 n.exprs = parseExplist(n)
-                if nuppRules
-                    and fn.kind == "function"
+                if fn.kind == "function"
                     and #n.names == 1
                     and #n.exprs == 1
                     and n.exprs[1].kind == "funcExpr"
@@ -4062,9 +4044,9 @@ export function parse(source: string, filename: string?): ParseResult
 
         if kind == "name" and cur().text == "yield" and valueBlockDepth > 0 then
             local value = tokens[i + 1]
-            local contextual = value and value.line == cur().line and value.kind ~= "("
-                -- Only plain Lua still reads `yield {...}` and `yield "..."` as calls.
-                and (nuppRules or value.kind ~= "{" and value.kind ~= "string")
+            local contextual = value
+                and value.line == cur().line
+                and value.kind ~= "("
                 and (
                     EXPR_START[value.kind]
                     or UNOPS[value.kind]
@@ -4108,7 +4090,7 @@ export function parse(source: string, filename: string?): ParseResult
         if compoundOp() then
             local n = cst.CompoundAssign(kind = "compoundAssign")
             n.target = add(n, e)
-            if nuppRules and cur().kind == "~=" then
+            if cur().kind == "~=" then
                 -- `~=` is inequality and nothing else in a .nupp file.
                 local target = sourceText(e)
                 errAt(
@@ -4212,7 +4194,6 @@ export function parse(source: string, filename: string?): ParseResult
 
     local function parseChunk(): cst.Chunk
         local root = cst.Chunk(blocks = {}, kind = "chunk")
-        root.plainLua = not nuppRules or nil
         while cur().kind == "@"
             and tokens[i + 1]
             and tokens[i + 1].kind == "not"

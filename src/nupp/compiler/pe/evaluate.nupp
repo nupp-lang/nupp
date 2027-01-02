@@ -2211,12 +2211,7 @@ local function noteWord(ev: any, node: any, op: string, value: any, safe: boolea
         return
     end
     local sum = op == "+" or op == "-" or op == "*"
-    if ev.luaIntegers then
-        -- Only a divisor of minus one takes a quotient past the largest integer.
-        if sum or op == "//" and not safe then
-            ev.words[value] = true
-        end
-    elseif sum and ev.types[value] == nil and typeKind(node.inferredType) == "uint64" then
+    if sum and ev.types[value] == nil and typeKind(node.inferredType) == "uint64" then
         ev.words[value] = true
     end
 end
@@ -2307,9 +2302,6 @@ local function guestUnary(ev: any, e: any): any
     local node = checkedNode(ev, e, "unop")
 
     local value = guest.lower(ev, "unary", node, {[node.operand] = lift(ev, e, a)}, nil)
-    if ev.luaIntegers and e.op == "-" and type(value) == "number" then
-        ev.words[value] = true
-    end
 
     return guestTyped(ev, value, node.inferredType)
 end
@@ -4917,10 +4909,6 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.types, ev.prepared, ev.hoisted, ev.unvalued, ev.classes = {}, {}, {}, {}, {}
     ev.constructions, ev.words, ev.cleaners, ev.unproved = {}, {}, {}, {}
-    -- Integer arithmetic written in a Lua file wraps, as it does in Lua. A module is
-    -- one file, and what is inlined here is the module's own. A Lua file loaded as a
-    -- module is checked under its path with `.nupp` after it.
-    ev.luaIntegers = tostring(owner.scope.path):gsub("%.nupp$", ""):match("%.lua$") ~= nil
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     ev.noted = variablerows.requested() and variablerows.log() or nil
     local b = builder.new(g, {
