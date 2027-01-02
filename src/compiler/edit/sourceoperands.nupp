@@ -413,6 +413,82 @@ local function convert(ctx: Context, origin: integer, s: Scope, kind: integer, x
     return ranged(ctx, origin, s, copy, kind, at)
 end
 
+-- The low 32 bits of a word as an i32 or a u32.
+local function wrapped(ctx: Context, origin: integer, s: Scope, kind: integer, v: integer, at: integer): integer
+    local low = low32(ctx, origin, s, v, at)
+
+    return kind == widths.U32 and mark(ctx, low, kind) or signExtend(ctx, origin, s, low, at)
+end
+
+-- A word clamped to the range of an i32 or a u32, with no branch. The
+-- word shifted down by the type's bits says which side it is past: all
+-- ones in `over` when it is above the greatest, in `under` when it is
+-- below the least.
+local function clamped(ctx: Context, origin: integer, s: Scope, kind: integer, v: integer, at: integer): integer
+    local function number(n: integer): integer
+        return constant(ctx, origin, s, n, at)
+    end
+
+    local function word(op: string, x: integer, y: integer): integer
+        return apply(ctx, assert(bitwise.classify(op)), x, y, op, at)
+    end
+
+    local signed = kind == widths.I32
+    local top = word("~>>", v, number(signed and 31 or 32))
+    local over = word("~>>", word("w-", number(0), top), number(63))
+    local under = word("~>>", signed and word("w+", top, number(1)) or top, number(63))
+    local kept = word("&", v, word("~", word("|", over, under), number(-1)))
+    local result = word("|", kept, word("&", over, number(widths.limit(kind) - 1)))
+    if signed then
+        result = word("|", result, word("&", under, number(widths.low(kind))))
+    end
+
+    return mark(ctx, result, kind)
+end
+
+-- The forms an i32 or a u32 has by name. `wrap` keeps the low bits of
+-- an integer and `saturate` clamps an integer or an f32 to the range,
+-- a NaN to 0. `wrapadd`, `wrapsub` and `wrapmul` keep the low bits of
+-- the sum, the difference and the product of two values of the type.
+-- None of them can fail.
+local function named(
+    ctx: Context,
+    origin: integer,
+    s: Scope,
+    form: string,
+    x: integer,
+    y: integer?,
+    at: integer
+): integer
+    local target: string = form:sub(6, 8)
+    local name: string = form:sub(10)
+    local kind = assert(widths.named(target))
+    local float = ctx.untyped[x] == nil and kindOf(ctx, x) == widths.F32
+    if name == "saturate" then
+        return clamped(ctx, origin, s, kind, float and apply(ctx, bitwise.FTOI, x, x, "i64", at) or x, at)
+    elseif name == "wrap" then
+        if float then
+            tokens.reject(
+                ctx.text,
+                at,
+                form .. " takes an integer, and this is an f32: use math." .. target .. ".saturate"
+            )
+        end
+        return wrapped(ctx, origin, s, kind, x, at)
+    end
+    local second = assert(y)
+    for _, v in ipairs({x, second}) do
+        if ctx.untyped[v] == nil and kindOf(ctx, v) ~= kind then
+            local got = widths.name(kindOf(ctx, v))
+            tokens.reject(ctx.text, at, ("%s takes two %s, and one of these is an %s"):format(form, target, got))
+        end
+    end
+    local left, right = coerce(ctx, origin, s, x, kind, at), coerce(ctx, origin, s, second, kind, at)
+    local op = name == "wrapadd" and "w+" or name == "wrapsub" and "w-" or "w*"
+
+    return wrapped(ctx, origin, s, kind, apply(ctx, assert(bitwise.classify(op)), left, right, op, at), at)
+end
+
 local function negate(ctx: Context, origin: integer, s: Scope, x: integer, at: integer): integer
     local kind = ctx.untyped[x] == nil and kindOf(ctx, x) or widths.I64
     if kind == widths.U32 then
@@ -634,12 +710,17 @@ export function subtree(ctx: Context, origin: integer, s: Scope, terms: tokens.R
         local x = subtree(ctx, origin, s, terms, id - 1)
         if op == infix.NEGATE then
             return negate(ctx, origin, s, x, at)
+        elseif op:sub(1, 5) == "math." then
+            return named(ctx, origin, s, op, x, nil, at)
         end
         return convert(ctx, origin, s, widths.named(op) or widths.I64, x, at)
     end
-    local kind = assert(arithmetic.classify(op) or bitwise.classify(op))
     local x = subtree(ctx, origin, s, terms, nodes.first[id - 1] - 1)
     local y = subtree(ctx, origin, s, terms, id - 1)
+    if op:sub(1, 5) == "math." then
+        return named(ctx, origin, s, op, x, y, at)
+    end
+    local kind = assert(arithmetic.classify(op) or bitwise.classify(op))
 
     local right = bitwise.shifts(kind) and not ctx.counts[y] and tokens.term(terms, id - 1) or nil
 

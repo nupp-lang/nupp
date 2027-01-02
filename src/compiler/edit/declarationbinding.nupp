@@ -175,6 +175,10 @@ export function bind(
         if locals[root] or parameters[t.text] or digitspan.decimal(t.text, 0) >= 0 then
             return t.text
         end
+        -- A literal with a fraction is an f32 and names nothing.
+        if t.text:match("^%-?%d+%.%d") then
+            return t.text
+        end
         local head = nametext.head(t.text)
         if aggregates and aggregates[head] then
             tokens.reject(d.source, t.at, "expected a declared struct field, got " .. t.text)

@@ -1,0 +1,120 @@
+-- The edges of i32, u32 and f32 as machine code: every case the width,
+-- division and float tests check on the graph, run on both targets.
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.task
+import compiler.edit.workspace
+import tests.compiler.ir.divisioncases
+import tests.compiler.ir.edgerecord
+import tests.compiler.ir.floatcases
+import tests.compiler.ir.widthcases
+
+const GROUP = 8
+const RECORD = 40
+
+local function cases(): {edgerecord.Case}
+    edgerecord.start()
+    widthcases.signed()
+    widthcases.unsigned()
+    widthcases.shifts()
+    widthcases.arithmeticShifts()
+    widthcases.wrapping()
+    widthcases.bits()
+    widthcases.conversions()
+    widthcases.unfailingConversions()
+    divisioncases.typed()
+    divisioncases.traps()
+    floatcases.arithmetic()
+    floatcases.comparisons()
+    floatcases.conversions()
+    floatcases.saturating()
+
+    return edgerecord.taken()
+end
+
+local function word(bytes: string, at: integer): integer
+    local n: integer = 0
+    for i = 7, 0, -1 do
+        n = n << 8 | bytes:byte(at + i)
+    end
+
+    return n
+end
+
+-- IEEE 754 leaves the sign and the payload of a NaN an operation makes
+-- to the machine: 0 / 0 has the sign bit clear on arm64 and set on x86_64.
+local function nan(bits: integer): boolean
+    return bits & 0x7f800000 == 0x7f800000 and bits & 0x007fffff ~= 0
+end
+
+export function run(target: native.Target, list: {edgerecord.Case}): nil
+    -- One function a distinct text, named by its place.
+    local names: {[string]: string} = {}
+    local parts: {string} = {}
+    local floats: {[string]: boolean} = {}
+    for _, item in ipairs(list) do
+        if names[item.text] == nil then
+            local name = "f" .. tostring(#parts + 1)
+            names[item.text] = name
+            floats[item.text] = item.text:find("%): f32 ") ~= nil
+            assert(item.text:sub(1, 18) == "export function f(", item.text)
+            parts[#parts + 1] = "export function " .. name .. item.text:sub(18)
+        end
+    end
+    local work = workspace.open("edges", target, 1)
+    local revision = assert(workspace.refresh(work, {edges = table.concat(parts, "\n")}))
+    local path = ".nupp/edgecases_" .. target
+    local values: integer, traps: integer, signs: integer = 0, 0, 0
+    local first: integer = 1
+    while first <= #list do
+        local probes: {macho.Probe} = {}
+        local last = math.min(first + GROUP - 1, #list)
+        for i = first, last do
+            local item = list[i]
+            probes[
+                #probes + 1
+            ] = {name = "edges." .. assert(names[item.text]), x = item.x, y = item.y, mode = "finish", report = true}
+        end
+        local image = link.update(path, revision, probes, nil)
+        link.verify(image)
+        assert(os.execute(image.path .. " > " .. image.path .. ".out") == 0, image.path)
+        local out = link.read(image.path .. ".out")
+        assert(#out == RECORD * #probes, ("%d bytes for %d probes"):format(#out, #probes))
+        for i = first, last do
+            local item = list[i]
+            local at = (i - first) * RECORD + 1
+            local value, status, site = word(out, at), word(out, at + 8), word(out, at + 32)
+            local shift = #assert(names[item.text]) - 1
+            local ok: boolean
+            if item.site == 0 then
+                ok = status == task.DONE
+                    and (value == item.expected or floats[item.text] == true and nan(value) and nan(item.expected))
+                if value ~= item.expected then
+                    signs += 1
+                end
+                values += 1
+            else
+                ok = (status == task.OVERFLOW or status == task.ASSERTION) and site == item.site + shift
+                traps += 1
+            end
+            assert(
+                ok,
+                (
+                    "%s: %s with %d, %d gave %d, status %d, site %d; expected %d at %d"
+                ):format(target, item.text, item.x, item.y, value, status, site, item.expected, item.site)
+            )
+        end
+        first = last + 1
+    end
+    workspace.close(work)
+    print(
+        (
+            "%s: %d functions, %d values and %d traps agree with the graph; %d of the values are a NaN of other bits"
+        ):format(target, #parts, values, traps, signs)
+    )
+end
+
+local list = cases()
+run("arm64", list)
+run("x86_64", list)

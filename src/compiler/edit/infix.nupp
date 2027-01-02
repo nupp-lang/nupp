@@ -25,10 +25,47 @@ local function append(c: tokens.Cursor, first: integer, at: integer, word: integ
     return postorder.append(nodes, at, children, word)
 end
 
+-- How many values each named form of an i32 or a u32 takes: the
+-- conversions that keep the low bits or clamp to the range, and the
+-- arithmetic that keeps the low bits.
+const NAMED: {[string]: integer} = {wrap = 1, saturate = 1, wrapadd = 2, wrapsub = 2, wrapmul = 2}
+
+-- How many values the form a prefix names takes.
+local function taken(prefix: string): integer
+    return NAMED[prefix:match("^math%.[iu]32%.(%a+)$") or ""] or 1
+end
+
+-- `math.i32.wrap(` and the like, written without a space, as one word.
+local function named(c: tokens.Cursor): string?
+    local look = tokens.lookahead(c)
+    local at = look.at
+    tokens.skip(look)
+    if not tokens.take(look, ".") or (look.text ~= "i32" and look.text ~= "u32") then
+        return nil
+    end
+    local word = "math." .. look.text
+    tokens.skip(look)
+    if not tokens.take(look, ".") or NAMED[look.text] == nil then
+        return nil
+    end
+    local name = look.text
+    word = word .. "." .. name
+    local last = look.at
+    tokens.skip(look)
+    if look.text ~= "(" or last + #name ~= at + #word then
+        return nil
+    end
+
+    return word
+end
+
 -- A negative literal belongs to the operand grammar, and so does the
 -- widening of one indexed byte, i64(bytes[i]).
 local function unary(c: tokens.Cursor): string?
     local word = c.text
+    if word == "math" then
+        return named(c)
+    end
     if word ~= "-" and word ~= "i64" and widths.named(word) == nil then
         return nil
     end
@@ -162,14 +199,25 @@ local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth
         -- a negation, which binds tighter than any binary operator.
         local at = c.at
         tokens.skip(c)
+        local values = prefix == NEGATE and 1 or taken(prefix)
         if prefix == NEGATE then
             descend(c, first, UNARY, depth + 1)
         else
+            if prefix:sub(1, 5) == "math." then
+                -- The word is five tokens: two names follow, each after its dot.
+                for _ = 1, 4 do
+                    tokens.skip(c)
+                end
+            end
             tokens.expect(c, "(")
             descend(c, first, 1, depth + 1)
+            if values == 2 then
+                tokens.expect(c, ",")
+                descend(c, first, 1, depth + 1)
+            end
             tokens.expect(c, ")")
         end
-        append(c, first, at, prefix == NEGATE and tokens.NEGATE_WORD or #prefix, 1)
+        append(c, first, at, prefix == NEGATE and tokens.NEGATE_WORD or #prefix, values)
         value = {text = "@" .. prefix, at = at}
         op, precedence = operator(c)
     elseif tokens.take(c, "(") then
@@ -248,7 +296,9 @@ end
 
 local function split(value: tokens.Token): Expression
     local parts = value.infix
-    if parts and parts.last - parts.first == 2 and postorder.arity(parts.syntax.nodes.shapes[parts.last]) == 2 then
+    if parts and parts.last - parts.first == 2 and postorder.arity(parts.syntax.nodes.shapes[parts.last]) == 2
+        -- A named form of two values is not an operator between them.
+        and tokens.readTerm(parts, parts.last):sub(1, 5) ~= "math." then
         local op, at = tokens.readTerm(parts, parts.last)
         local left = tokens.term(parts, parts.first)
         local right = tokens.term(parts, parts.first + 1)

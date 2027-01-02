@@ -9,9 +9,12 @@ import compiler.edit.floatbits
 import compiler.edit.locationcheck
 import compiler.edit.machine
 import compiler.edit.native
+import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.sourcegraph
+import compiler.edit.store
 import tests.compiler.ir.boundscheck
+import tests.compiler.ir.edgerecord
 
 local function noLeaf(name: string, _: integer): integer
     error("unexpected call to " .. name)
@@ -53,6 +56,7 @@ local function check(text: string, x: integer, y: integer, expected: integer, ma
             ("%s with %d, %d gave %d at %d, expected %d at %d"):format(d.text, x, y, value, failure, expected, site)
         )
     end
+    edgerecord.note(d.text, x, y, expected, site)
 end
 
 local function binary(kind: string, expr: string): string
@@ -228,6 +232,72 @@ export function conversions(): nil
     -- The result is an integer of its type from there on.
     check("export function f(x: f32, y: f32): i64 return i64(i32(x)) + i64(u32(y)) end", bits(-2.5), bits(7.9), 5)
     check("export function f(x: f32, y: f32): f32 return f32(i32(x * y)) end", bits(2.5), bits(3.0), bits(7.0))
+end
+
+-- `saturate` of an f32 cuts toward zero and clamps to the type: a NaN
+-- gives 0 and an infinity the end on its side. It cannot fail.
+export function saturating(): nil
+    local toI32 = "export function f(x: f32, y: f32): i32 return math.i32.saturate(x) end"
+    local toU32 = "export function f(x: f32, y: f32): u32 return math.u32.saturate(x) end"
+    for _, pair in ipairs({
+        {0.0, 0},
+        {-0.0, 0},
+        {1.75, 1},
+        {-1.75, -1},
+        {2147483520.0, 2147483520},
+        {-2147483648.0, -2147483648},
+        {2147483648.0, 2147483647},
+        {-2147483904.0, -2147483648},
+        {3.0e38, 2147483647},
+        {-3.0e38, -2147483648},
+        {1 / 0, 2147483647},
+        {-1 / 0, -2147483648},
+        {NAN, 0}
+    }) do
+        check(toI32, bits(pair[1]), 0, assert(math.tointeger(pair[2])))
+    end
+    for _, pair in ipairs({
+        {0.0, 0},
+        {0.999, 0},
+        {-0.75, 0},
+        {-1.0, 0},
+        {3000000000.0, 3000000000},
+        {4294967040.0, 4294967040},
+        {4294967296.0, 4294967295},
+        {3.0e38, 4294967295},
+        {-3.0e38, 0},
+        {1 / 0, 4294967295},
+        {-1 / 0, 0},
+        {NAN, 0}
+    }) do
+        check(toU32, bits(pair[1]), 0, assert(math.tointeger(pair[2])))
+    end
+    check(
+        "export function f(x: f32, y: f32): i32 return math.i32.saturate(x * y) end",
+        bits(3.0e30),
+        bits(3.0e30),
+        2147483647
+    )
+    encodes(select(2, lower(toI32)))
+    encodes(select(2, lower(toU32)))
+    refused(
+        "export function f(x: f32, y: f32): i32 return math.i32.wrap(x) end",
+        "math.i32.wrap takes an integer, and this is an f32"
+    )
+end
+
+-- A module takes a literal with a fraction wherever an expression does.
+export function literalsInAModule(): nil
+    local text = [[export function scale(x: f32, y: f32): f32
+    local half: f32 = 0.5
+    return (x * 2 + 0.5) / (y - 1.5) + half * -0.25
+end]]
+    for _, target in ipairs({"arm64", "x86_64"}) do
+        local name: native.Target = target == "arm64" and "arm64" or "x86_64"
+        local revision = session.compile(text, name, store.new(), nil, true, 1)
+        assert.eq(#revision.entries, 1)
+        assert(#revision.entries[1].code > 0)
+    end
 end
 
 export function refusals(): nil
