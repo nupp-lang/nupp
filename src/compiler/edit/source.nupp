@@ -99,6 +99,9 @@ export type Declaration = {
     span: boolean?,
     structured: boolean?,
     noraise: boolean?,
+    -- The comparisons of the `@requires` lines, when they are the whole
+    -- precondition. The entry tests them as the leading assertions.
+    requires: {infix.Expression}?,
     -- The comparisons of the `@ensures` lines, owed at each return, and
     -- where the first line is.
     ensures: {infix.Expression}?,
@@ -737,6 +740,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local booleanGuards = boolMask ~= 0 and not booleanResult
         local body: {tokens.Statement} = {}
         local ensures: {infix.Expression}? = nil
+        local requires: {infix.Expression}? = nil
         if #ensuresAt > 0 and seen.result then
             reject(text, ensuresAt[1], "a parameter named result hides the result in @ensures")
         end
@@ -795,9 +799,23 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             if not textInput and not textResult then
                 if contractAt then
                     local resume = c.ordinal
+                    local whole = true
                     for n, from in ipairs(requiresFrom) do
                         tokens.position(c, from)
+                        local before = #actions
                         statements.requirement(c, requiresAt[n], actions, builder)
+                        -- An `or` lowers to a branch. A caller is told
+                        -- nothing about such a precondition.
+                        whole = whole and #actions == before + 1
+                        if whole then
+                            requires = requires or {}
+                            for _, test in ipairs(actions[#actions].args) do
+                                requires[#requires + 1] = test
+                            end
+                        end
+                    end
+                    if not whole then
+                        requires = nil
                     end
                     for n, from in ipairs(ensuresFrom) do
                         -- Each return owes these comparisons. An `or` would
@@ -1026,8 +1044,9 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             body = body,
             text = text:sub(first, last),
             source = text,
-            structured = structured or noraise or ensures ~= nil,
+            structured = structured or noraise or ensures ~= nil or #requiresAt > 0,
             noraise = noraise,
+            requires = requires,
             ensures = ensures,
             ensuresAt = ensures and ensuresAt[1] or nil,
             actions = actions,
