@@ -291,6 +291,15 @@ export function structLiteral(c: Cursor): {tokens.StructItem}
     return items
 end
 
+-- A boolean? is returned as 1 or 0 under a present tag.
+local function flagLiteral(c: Cursor): tokens.Token
+    if c.text ~= "true" and c.text ~= "false" then
+        reject(c.source, c.at, "a function that returns boolean? returns true, false or nil for now")
+    end
+
+    return predicates.literal(c)
+end
+
 export function returnValues(
     c: Cursor,
     booleanResult: boolean?,
@@ -308,6 +317,9 @@ export function returnValues(
     if c.text == "nil" then
         local absent = advance(c)
         first = {op = "", left = absent, right = absent}
+    elseif c.flagResult then
+        local value = flagLiteral(c)
+        first = {op = "", left = value, right = value}
     else
         first = expression(c)
     end
@@ -698,6 +710,11 @@ tree = function(
     if not branch and c.text == "nil" then
         local absent = tokens.advance(c)
         body[id] = {left = absent, op = "return", right = absent, arguments = {}}
+        return id
+    end
+    if not branch and c.flagResult then
+        local value = flagLiteral(c)
+        body[id] = {left = value, op = "return", right = value, arguments = {}}
         return id
     end
     if not branch and depth == 1 and parameter then

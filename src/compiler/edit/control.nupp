@@ -38,6 +38,8 @@ export const FAILING_UNARY: integer = -73
 export const OPTIONAL_INPUT: integer = -72
 -- A function with a boolean? parameter: 1 or 0, then the same tag.
 export const OPTIONAL_FLAG: integer = -74
+-- A function that returns boolean?. No call reads one yet.
+export const OPTIONAL_FLAG_RESULT: integer = -75
 export const BYTE_CALL: integer = -3
 export const SCAN: integer = -4
 export const SCAN_PAIR: integer = -5
