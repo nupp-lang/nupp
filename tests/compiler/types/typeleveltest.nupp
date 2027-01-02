@@ -2734,8 +2734,8 @@ end
 function M.integerReducersAreSelectedByTheirElementType(): nil
     clean(
         [[
-local array = table.Array
 import simd
+local array = table.Array
 local sum: simd.WrappingSum<int32> = simd.reducer.wrappingsum<int32>(array.int32, 0)
 local product: simd.Reducer<uint64> = simd.reducer.wrappingproduct(array.uint64, 1ULL)
 local bits: simd.AndBits<uint32> = simd.reducer.andbits(array.uint32, math.u32.wrap(7))
@@ -2746,8 +2746,8 @@ return sum, product, bits, least, position
     )
     assert.eq(
         codes([[
-local array = table.Array
 import simd
+local array = table.Array
 return simd.reducer.wrappingsum<uint32>(array.int32, 0)
 ]])
             :match("NUPP%d+"),
@@ -2755,8 +2755,8 @@ return simd.reducer.wrappingsum<uint32>(array.int32, 0)
     )
     assert.eq(
         codes([[
-local array = table.Array
 import simd
+local array = table.Array
 return simd.reducer.xorbits(array.float, 0)
 ]]):match("NUPP%d+"),
         "NUPP2116"

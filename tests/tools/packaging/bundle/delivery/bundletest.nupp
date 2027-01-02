@@ -963,13 +963,13 @@ import nupp.runtime.scheduler
 import nupp.snapshot
 import nupp.vm.clock
 
+import nupp.vm
 @nosuspend
 local function sink(_: string?, _: number?, _: number?, _: string?): nil
 end
 
 -- The runtime's functions reach the program's now, before `nupp.vm` loads.
 scheduler.reportWorker(sink)
-import nupp.vm
 
 local function player(): integer
     local held: any, compile: any = sink, load
@@ -1026,8 +1026,8 @@ import nupp.vm
 import nupp.snapshot
 import nupp.vm.clock
 
-local function openAsset(path: string): (integer, string)
-    import nupp.vm.files
+import nupp.vm.files local function openAsset(path: string): (integer, string)
+
     local file = assert(files.open(path, "r"))
 
     local first = assert(files.fileRead(file, 4))
@@ -1042,7 +1042,7 @@ local function reader(path: string): string
         n = n + ((i % 5) as integer)
     end
     assert(n == 32000)
-    import nupp.vm.files
+
     local rest = assert(files.fileRead(file, 4))
     files.fileClose(file)
 

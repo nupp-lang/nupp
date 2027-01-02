@@ -1136,14 +1136,14 @@ function M.nestedTypesKeepTheirIdentityAcrossACircularRequire(): nil
             [
                 "src/first.nupp"
             ] = [[
-export record Holder
+import second export record Holder
     record Kind
         tag: string
     end
 end
 
 export function callOut(kind: Holder.Kind): string
-    import second
+
     return second.take(kind) .. second.takeAgain(kind)
 end
 ]],

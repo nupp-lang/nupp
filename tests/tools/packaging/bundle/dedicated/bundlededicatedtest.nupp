@@ -78,10 +78,10 @@ end
         ] = [[
 import nupp.internal.servicejobs
 import nupp.runtime.provider.channels
+import nupp.vm.clock
 import nupp.workers.native local provider = require("nupp.runtime.workersprovider").provider as any
 
 local time = require("coroutine")
-import nupp.vm.clock
 
 -- The public API preserves both endpoint owners and the child's scope loan.
 for _ = 1, 3 do

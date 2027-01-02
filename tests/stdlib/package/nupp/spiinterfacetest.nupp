@@ -261,11 +261,11 @@ return provider
             "main.nupp"
         ] = [[
 import assembled
+import contract
+import provider
 const ready: boolean = assembled.ready
 const label: string = assembled.label
 const call: @nosuspend function(): string = assembled.call
-import contract
-import provider
 const selected: contract.Provider = provider
 const token: contract.Token = selected.make()
 const marked: {text: string} = selected.mark({text = token.text})

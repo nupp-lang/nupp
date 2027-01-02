@@ -335,12 +335,12 @@ function M.anImportNothingReadLeavesAFinishedCycleAlone(): nil
     worker.openDocument(
         "first.nupp",
         [[
-export record Box
+import second export record Box
     value: integer
 end
 
 export function first(box: Box): integer
-    import second
+
 
     return second.second(box)
 end
@@ -2258,8 +2258,8 @@ end
         [
             "physical.nupp"
         ] = [[
-export function count(value: {any}): integer
-    import service
+import service export function count(value: {any}): integer
+
     return #service.keep({}, value)
 end
 ]],

@@ -23,8 +23,11 @@ local function compiled(): any
         corechunk.compileProgram(REQUEST, "snapshotrequest.nupp", "@snapshotrequest.nupp", "nupp.runtime.snapshotrequest")
     )
     local value, problem = load(bytes, "@snapshotrequest.nupp", "b")
+    if value == nil then
+        error(problem, 0)
+    end
 
-    return assert(value, problem)
+    return value
 end
 
 local request: any = compiled()
