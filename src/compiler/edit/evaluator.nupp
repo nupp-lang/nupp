@@ -412,7 +412,21 @@ local function interpret(
                 local text = storage.pack(input)
                 local result: string
                 if k == flow.TEXT_JOIN then
-                    result = table.concat(assert(g.textJoin), text)
+                    local runs, mask = assert(g.textJoin), g.joinMask
+                    if mask == nil then
+                        result = table.concat(runs, text)
+                    else
+                        local other = assert(arguments)[2]
+                        validateBytes(other)
+                        local second = storage.pack(other)
+                        assert(utf8scan.invalidOffset(second) == #second, "invalid UTF-8 input")
+                        local pieces = {runs[1]}
+                        for j = 2, #runs do
+                            pieces[#pieces + 1] = mask & (1 << (j - 2)) ~= 0 and second or text
+                            pieces[#pieces + 1] = runs[j]
+                        end
+                        result = table.concat(pieces)
+                    end
                 elseif g.fileRead then
                     local loaded = seedfile.provider.read(text)
                     if loaded == nil then
@@ -549,8 +563,11 @@ local function interpret(
                     assert(op.x >= 0 and child.arrayResult == "bytes" and not child.byteSpan)
                     assert(not child.optionalResult and not child.pairResult)
                     size, last = stagedInputs(g, values, i, child.body.arity)
+                elseif k == flow.TEXT_PAIR_PRODUCER then
+                    assert(g.textReader and child.textSlice and child.joinMask ~= nil and not child.optionalResult)
+                    size, last = 0, #arrays[op.y]
                 elseif k == flow.TEXT_RANGE then
-                    assert(g.textReader and child.textSlice and not child.optionalResult)
+                    assert(g.textReader and child.textSlice and child.joinMask == nil and not child.optionalResult)
                     size, last = values[op.x + 1], values[op.y + 1]
                 elseif span then
                     assert(child.byteSpan and g.byteSpan and not child.optionalResult)
@@ -585,7 +602,7 @@ local function interpret(
                         assert(params[2] == 2)
                         data = {arrays[op.x], arrays[op.y]}
                     end
-                elseif k == flow.SPAN_WORD_PRODUCER then
+                elseif k == flow.SPAN_WORD_PRODUCER or k == flow.TEXT_PAIR_PRODUCER then
                     data = {arrays[op.x], arrays[op.y]}
                 elseif span then
                     data = {arrays[k == flow.TEXT_RANGE and 1 or op.x]}
@@ -1001,13 +1018,19 @@ export function evaluateSlice(
     first: integer,
     last: integer,
     graphs: {[string]: Graph}?,
-    leaf: (function(string, integer): integer)?
+    leaf: (function(string, integer): integer)?,
+    second: string?
 ): (string?, integer)
+    assert((g.joinMask ~= nil) == (second ~= nil), "wrong string arity")
     assert(g.textSlice and g.byteSpan and g.arrayResult == "bytes" and not g.pairResult)
     assert(utf8scan.invalidOffset(input) == #input, "invalid UTF-8 input")
-    local data: {integer} = {}
-    for i = 1, #input do
-        data[i] = assert(input:byte(i))
+    local data: {{integer}} = {}
+    for _, span in ipairs(second and {input, second} or {input}) do
+        local bytes: {integer} = {}
+        for i = 1, #span do
+            bytes[i] = assert(span:byte(i))
+        end
+        data[#data + 1] = bytes
     end
     local arity = g.body.arity
     local published: {{integer}} = {}
@@ -1016,10 +1039,10 @@ export function evaluateSlice(
         0,
         0,
         leaf or unexpectedLeaf,
-        {data},
+        data,
         graphs,
         arity >= 3 and first or nil,
-        arity == 4 and last or nil,
+        second and #second or arity == 4 and last or nil,
         nil,
         published
     )

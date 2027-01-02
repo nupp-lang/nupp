@@ -109,6 +109,7 @@ export const TEXT_TEST: integer = -130
 export const TEXT_GUARD: integer = -131
 export const TEXT_READER: integer = -54
 export const TEXT_UNARY: integer = -55
+export const TEXT_JOIN_PAIR: integer = -134
 export const SPAN_WRITE: integer = -56
 export const TEXT_RANGE: integer = -57
 export const SPAN_WORD_BYTES: integer = -60
@@ -771,6 +772,18 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     use(1)
                     use(op.x)
                     use(op.y)
+                elseif k == flow.TEXT_PAIR_PRODUCER then
+                    assert(g.textReader and g.byteSpan)
+                    for _, input in ipairs({op.x, op.y}) do
+                        assert(input >= 1 and input < owner and textOwners[input])
+                        if input ~= 1 then
+                            assert(immutable[input] and pushed[input])
+                        end
+                    end
+                    if op.x == 1 or op.y == 1 then
+                        assert(paramsByOwner[1] == 1)
+                        use(1)
+                    end
                 elseif flow.spanProducer(k) then
                     assert(g.byteSpan and op.x >= 1 and op.x < owner)
                     if op.x == 1 then
@@ -820,6 +833,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                         assert(textOwners[op.x] and op.y == -1)
                         textOwners[owner] = true
                         signature = TEXT_UNARY
+                    elseif k == flow.TEXT_PAIR_PRODUCER then
+                        textOwners[owner] = true
+                        signature = TEXT_JOIN_PAIR
                     else
                         signature = op.y == -1 and WHOLE_SPAN_BYTES or SPAN_BYTES
                     end
@@ -1039,6 +1055,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(g.textJoin and allocated == 1 and op.x == -1 and op.y == 1 and v == -1)
                 assert(b.numbers[cursor] == 1 and b.names[cursor] == ".." and flow.site(b, cursor) > 0)
                 use(1)
+                if g.joinMask ~= nil then
+                    use(2)
+                    use(3)
+                end
                 calls = true
             elseif k == flow.SPAN_PROVIDER then
                 assert((g.digest or g.fileRead) and allocated == 1 and op.x == -1 and op.y == 1 and v == -1)

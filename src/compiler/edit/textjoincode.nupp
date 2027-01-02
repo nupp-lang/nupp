@@ -1,4 +1,4 @@
--- Join repeated borrows of one UTF-8 span, with literal bytes between them.
+-- Join repeated borrows of UTF-8 spans, with literal bytes between them.
 -- Publish the result only after the last possible failure.
 import compiler.edit.arrayabi
 import compiler.edit.arraycode
@@ -58,14 +58,24 @@ export function encode(
     base: integer,
     pieces: {string},
     site: integer,
-    fixups: transfers.List?
+    fixups: transfers.List?,
+    secondMask: integer?
 ): native.Fragment
     local arm = target == "arm64"
     local parts: {string}, labels: {[integer]: integer}, patches: {native.Patch} = {}, {}, {}
     local result = frame.ARRAY_RESULT
+    -- The allocation size register later carries the completion status.
     local status = arm and 1 or 6
     local report = arm and 10 or 8
     local count = #pieces - 1
+    -- Bit i - 1 selects the second span after piece i.
+    local mask = secondMask or 0
+    local second: integer = 0
+    for i = 1, count do
+        second += (mask >> (i - 1)) & 1
+    end
+    local pair = second > 0
+    local move = arm and registerbytes.armMove or registerbytes.x64Move
     local pool: {string} = {}
     local size: integer = 0
     for _, run in ipairs(pieces) do
@@ -120,23 +130,43 @@ export function encode(
         put(byte(0x4c, 0x8d, 0x15) .. word(-#literal - 7))
     end
 
-    -- Save the frame, span and literal address across realloc. An extra
-    -- push on x64 aligns the stack before the call.
+    -- Keep both original spans intact across realloc, including when
+    -- they alias. The extra pair preserves the call's stack alignment.
     if arm then
-        put(words({0xa9bd7bfd, 0x910003fd, 0xa90107e0, 0xa90223e2}))
+        put(words({pair and 0xa9bc7bfd or 0xa9bd7bfd, 0x910003fd, 0xa90107e0, 0xa90223e2}))
+        if pair then
+            put(word(0xa90313e3)) -- stp x3, x4, [sp, #48]
+        end
     else
+        if pair then
+            put(byte(0x41, 0x51, 0x51)) -- push r9, push rcx
+        end
         put(byte(0x52, 0x41, 0x52, 0x57, 0x56, 0x50))
     end
-    if count > 1 then
+
+    -- Scale each used length once, checking both products and their sum.
+    local function scale(times: integer, other: boolean): nil
+        if times <= 1 then
+            return
+        end
         if arm then
-            put(native.load(target, 9, count))
-            -- smulh x4, x1, x9 / mul x1, x1, x9 / cmp x4, x1, asr #63
-            put(words({0x9b497c24, 0x9b097c21, 0xeb81fc9f}))
+            put(native.load(target, 9, times))
+            -- The high half must equal the sign extension of the low half.
+            -- smulh x10, len, x9 / mul len, len, x9 / cmp x10, len, asr #63
+            put(other and words({0x9b497c8a, 0x9b097c84, 0xeb84fd5f}) or words({0x9b497c2a, 0x9b097c21, 0xeb81fd5f}))
         else
-            -- imul rsi, rsi, count
-            put(byte(0x48, 0x6b, 0xf6, count))
+            put(other and byte(0x4d, 0x6b, 0xc9, times) or byte(0x48, 0x6b, 0xf6, times))
         end
         branch(OVERFLOW, arm and "ne" or "overflow")
+    end
+
+    scale(count - second, false)
+    scale(second, true)
+    if second == count then
+        put(move(arm and 4 or 9, status))
+    elseif pair then
+        put(arm and word(0xab040021) or byte(0x4c, 0x01, 0xce))
+        branch(OVERFLOW, "overflow")
     end
     if size > 0 then
         if arm then
@@ -158,14 +188,15 @@ export function encode(
     put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
     branch(ALLOCATION, "eq")
 
-    local move = arm and registerbytes.armMove or registerbytes.x64Move
-    local input, length = arm and 5 or 8, arm and 6 or 9
+    local input: integer, length: integer = 8, 9
     local source, left = arm and 3 or 6, arm and 4 or 1
     local literals = arm and 8 or 10
     local dest: integer = 7
     put(move(0, dest))
-    put(stack(arm, 2, input, true))
-    put(stack(arm, arm and 3 or 1, length, true))
+    if not arm and second < count then
+        put(stack(false, 2, input, true))
+        put(stack(false, 1, length, true))
+    end
     if #literal > 0 then
         put(stack(arm, arm and 5 or 3, literals, true))
     end
@@ -184,7 +215,15 @@ export function encode(
             put(move(source, literals))
         end
         if i <= count then
-            put(move(input, source) .. move(length, left))
+            local other = (mask & (1 << (i - 1))) ~= 0
+            if arm then
+                -- ldp x3, x4, [sp, #48] or [sp, #16]
+                put(word(other and 0xa94313e3 or 0xa94113e3))
+            elseif other then
+                put(stack(false, 5, source, true) .. stack(false, 6, left, true))
+            else
+                put(move(input, source) .. move(length, left))
+            end
             copy()
         end
     end
@@ -221,7 +260,12 @@ export function encode(
     put(frameWord(arm, false, 2, report, 4))
     put(frameWord(arm, false, 2, 0, 3))
     put(frameWord(arm, false, 2, status, 0))
-    put(arm and words({0xa8c37bfd, 0xd65f03c0}) or byte(0x48, 0x83, 0xc4, 40, 0xc3))
+    put(
+        arm and words({
+            pair and 0xa8c47bfd or 0xa8c37bfd,
+            0xd65f03c0
+        }) or byte(0x48, 0x83, 0xc4, pair and 56 or 40, 0xc3)
+    )
 
     return {
         code = native.resolve(target, parts, labels, patches, base, {}, fixups),

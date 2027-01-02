@@ -53,3 +53,16 @@ end
 export function oldName(inner: string): string
     return "old(" .. inner .. ")"
 end
+
+-- Keep diagnostic construction separate from lookup and fallback.
+export function unknownName(kind: string, text: string): string
+    return "unknown " .. kind .. " " .. text
+end
+
+export function removedName(name: string): string
+    return name .. " does not exist in Nupp"
+end
+
+export function removedHint(name: string, hint: string): string
+    return name .. " does not exist in Nupp: " .. hint
+end

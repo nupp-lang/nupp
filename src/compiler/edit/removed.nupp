@@ -12,12 +12,12 @@ export function unknown(kind: string, text: string): string
         hint = removedhints.lookup(head)
     end
     if hint == nil then
-        return "unknown " .. kind .. " " .. text
+        return nametext.unknownName(kind, text)
     elseif hint == "" then
-        return head .. " does not exist in Nupp"
+        return nametext.removedName(head)
     end
 
-    return head .. " does not exist in Nupp: " .. hint
+    return nametext.removedHint(head, hint)
 end
 
 -- Operators that always mean numbers or strings. A type cannot give

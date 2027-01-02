@@ -81,6 +81,9 @@ export function classify(d: source.Declaration): (integer, boolean)
         assert(d.byteSpan and not d.arrayResult and #d.parameters <= 3)
         return d.boolResult and control.TEXT_GUARD or control.TEXT_READER, true
     end
+    if d.joinMask ~= nil then
+        return control.TEXT_JOIN_PAIR, true
+    end
     if d.textSlice then
         if not d.optionalResult and #d.parameters == 3 then
             return control.TEXT_RANGE, true

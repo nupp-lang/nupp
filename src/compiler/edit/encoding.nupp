@@ -586,9 +586,14 @@ local function byteArray(f: machine.Function, owner: integer): boolean
 end
 
 local function textArguments(arm: boolean, p: allocation.Plan, ins: machine.Instruction, step: allocation.Step): string
-    local other = assert(ins.secondOwner)
+    local framed = ins.kind == flow.TEXT_PAIR_PRODUCER
+    local first = framed and assert(ins.secondOwner) or ins.owner
+    local other = framed and assert(ins.thirdOwner) or assert(ins.secondOwner)
     local size = arm and 1 or 6
-    local otherSize = arm and 3 or 1
+    -- A checked producer keeps x2/rdx for the task frame. A leaf test
+    -- can use that register for the second pointer.
+    local otherData = framed and (arm and 3 or 1) or 2
+    local otherSize = framed and (arm and 4 or 9) or (arm and 3 or 1)
     local code = ""
     if ins.y >= 0 then
         -- Copy the original length before either pointer or descriptor load
@@ -597,7 +602,7 @@ local function textArguments(arm: boolean, p: allocation.Plan, ins: machine.Inst
         if other == 1 then
             code ..= moveRegister(arm, length, otherSize)
         end
-        if ins.owner == 1 then
+        if first == 1 then
             code ..= moveRegister(arm, length, size)
         end
     end
@@ -611,7 +616,7 @@ local function textArguments(arm: boolean, p: allocation.Plan, ins: machine.Inst
         return arraycode.ownedView(arm, slot, data, count)
     end
 
-    return code .. pair(ins.owner, arm and 0 or 7, size) .. pair(other, 2, otherSize)
+    return code .. pair(first, arm and 0 or 7, size) .. pair(other, otherData, otherSize)
 end
 
 local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instruction, step: allocation.Step): string
@@ -907,7 +912,14 @@ export function encode(
     local fixups = transfers.new(arm, template)
     if f.graph.textJoin then
         assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.TEXT_JOIN)
-        return textjoincode.encode(f.target, base, f.graph.textJoin, flow.site(f.graph.body, 2), fixups)
+        return textjoincode.encode(
+            f.target,
+            base,
+            f.graph.textJoin,
+            flow.site(f.graph.body, 2),
+            fixups,
+            f.graph.joinMask
+        )
     end
     if f.graph.textField then
         assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.TEXT_RECORD)
@@ -1245,7 +1257,7 @@ export function encode(
                         put(moveRegister(false, 7, 9))
                     end
                 end
-                if ins.kind == flow.TEXT_TEST then
+                if ins.kind == flow.TEXT_TEST or ins.kind == flow.TEXT_PAIR_PRODUCER then
                     put(textArguments(arm, p, ins, step))
                 elseif ins.kind == flow.SLICE_WRITE then
                     sliceArguments(ins, step)

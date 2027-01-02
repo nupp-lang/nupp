@@ -134,6 +134,11 @@ export function operands(
     local name = not first.left.index and not first.left.widenByte and statements.arrayName(first)
     local inputOwner = name and names[name] or nil
     if a.stringResult then
+        if #a.args == 2 and ctx.textReader and (not leaves or actual == control.TEXT_JOIN_PAIR) then
+            local left = textOwner(ctx, names, first)
+            local right = textOwner(ctx, names, a.args[2])
+            return {kind = flow.TEXT_PAIR_PRODUCER, x = left, y = right, bytes = true}
+        end
         if #a.args == 3 and ctx.textReader and inputOwner == 1 and (not leaves or actual == control.TEXT_RANGE) then
             local firstIndex = evaluate(a.args[2])
             local lastIndex = evaluate(a.args[3])

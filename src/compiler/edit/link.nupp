@@ -244,6 +244,13 @@ local function scalarKey(p: macho.Probe, entry: session.Entry): string
             and (not p.countFrees or p.ys ~= nil or p.arrayResult ~= nil or entry.growth),
             "wrong byte span arguments for " .. p.name
         )
+        if entry.joinPair then
+            local other = assert(p.secondText, "missing second text argument for " .. p.name)
+            assert(p.z == nil and p.w == nil and not p.ys, "wrong join arguments for " .. p.name)
+            assert(utf8scan.invalidOffset(span) == #span, "invalid UTF-8 argument for " .. p.name)
+            assert(utf8scan.invalidOffset(other) == #other, "invalid second UTF-8 argument for " .. p.name)
+            return "text join" .. packedfields.word(#span) .. span .. packedfields.word(#other) .. other
+        end
         local trailing = ""
         if p.ys then
             -- The destination replaces the third physical word. Its contents
@@ -530,7 +537,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         local mask = ((p.wordMap or p.xs or p.byteSpan) and 1 or 0) | ((p.ys or (p.alias and not p.recordX)) and 2 or 0)
         local entry = r.entries[assert(byName[p.name], "unknown entry point")]
         assert(
-            (p.secondText ~= nil) == (entry.textInput == true and entry.arity == 2),
+            (p.secondText ~= nil) == (entry.joinPair == true or entry.textInput == true and entry.arity == 2),
             "wrong second text argument for " .. p.name
         )
         assert(p.textSlice == nil or type(p.textSlice) == "boolean", "expected a boolean text slice flag")
@@ -546,6 +553,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
                 "invalid dynamic text entry for " .. p.name
             )
         end
+        assert(not entry.joinPair or entry.textSlice and entry.arity == 2, "invalid text join entry for " .. p.name)
         assert(not p.reportBytes or entry.digest, "expected digest entry for " .. p.name)
         if entry.digest then
             assert(

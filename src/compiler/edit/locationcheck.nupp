@@ -188,6 +188,17 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
         assert(at > 1 and g.body.operations[at - 1].kind == flow.LIST and g.body.numbers[at - 1] == owner)
     end
     local allocated: integer = 0
+
+    local function textInput(owner: integer): nil
+        assert(owner >= 1 and owner <= allocated and p.arrays[owner] ~= nil)
+        if owner == 1 then
+            assert(g.textReader and params[1] == 1 and g.body.types[2] == ir.I64)
+        else
+            assert(growing[owner] and not params[owner] and not results[owner])
+            assert(g.byteArrays and g.byteArrays[owner] and g.immutable and g.immutable[owner] and not records[owner])
+        end
+    end
+
     assert(p.bytes < 4096 and p.bytes == ((words + 1) // 2) * 16)
     if p.homes then
         for v, color in pairs(assert(p.homes)) do
@@ -557,8 +568,14 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     assert((ins.x == -1) == (layout ~= nil and layout.child == 0))
                     assert(assert(g.recordInputs)[ins.name] == records[owner])
                 end
-                if ins.kind == flow.WORD_PRODUCER or ins.kind == flow.SPAN_WORD_PRODUCER then
+                if ins.kind == flow.WORD_PRODUCER
+                    or ins.kind == flow.SPAN_WORD_PRODUCER
+                    or ins.kind == flow.TEXT_PAIR_PRODUCER
+                then
                     assert(ins.thirdOwner == op.y)
+                    if ins.kind == flow.TEXT_PAIR_PRODUCER then
+                        assert(i == 1 and at > sourceBlock.first and at < last)
+                    end
                 elseif flow.spanProducer(ins.kind) or ins.kind == flow.WORD_UPDATE or ins.kind == flow.MANAGED_CALL then
                     assert(ins.x == op.y)
                 end
@@ -699,15 +716,8 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         assert(g.byteSpan and g.body.numbers[call] == 0 and not ins.checked)
                         assert(other == op.y and ins.x == -1 and s.left == 0)
                         assert(ins.arity == nil and ins.thirdOwner == nil and staged == 0)
-                        for _, owner in ipairs({ins.owner, other}) do
-                            assert(owner >= 1 and owner <= allocated and p.arrays[owner] ~= nil)
-                            if owner == 1 then
-                                assert(g.textReader and params[1] == 1 and g.body.types[2] == ir.I64)
-                            else
-                                assert(growing[owner] and not params[owner] and not results[owner])
-                                assert(packed[owner] and g.immutable and g.immutable[owner] and not records[owner])
-                            end
-                        end
+                        textInput(ins.owner)
+                        textInput(other)
                         local original = ins.owner == 1 or other == 1
                         assert(ins.y == (original and 1 or -1) and (s.right ~= 0) == original)
                     else
@@ -744,6 +754,17 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         assert(ins.owner > 1 and ins.owner <= allocated and not params[ins.owner])
                         assert(assert(g.byteArrays)[ins.owner] and not records[ins.owner])
                     end
+                elseif ins.kind == flow.TEXT_PAIR_PRODUCER then
+                    local first, second = assert(ins.secondOwner), assert(ins.thirdOwner)
+                    local packed, immutable = assert(g.byteArrays), assert(g.immutable)
+                    assert(g.textReader and g.byteSpan and not g.waits and not ins.checked)
+                    assert(ins.immediate == nil and ins.arity == nil and ins.x == -1 and s.left == 0)
+                    assert(packed[ins.owner] and immutable[ins.owner] and not records[ins.owner])
+                    assert(first < ins.owner and second < ins.owner)
+                    textInput(first)
+                    textInput(second)
+                    local original = first == 1 or second == 1
+                    assert(ins.y == (original and 1 or -1) and (s.right ~= 0) == original)
                 elseif flow.spanProducer(ins.kind) then
                     local input = assert(ins.secondOwner)
                     assert(g.byteSpan and not g.waits and input >= 1 and input < ins.owner)

@@ -63,6 +63,7 @@ export const SPAN_PROVIDER: integer = opcodes.SPAN_PROVIDER
 export const POP: integer = opcodes.POP
 export const SPAN_PRODUCER: integer = opcodes.SPAN_PRODUCER
 export const TEXT_PRODUCER: integer = opcodes.TEXT_PRODUCER
+export const TEXT_PAIR_PRODUCER: integer = opcodes.TEXT_PAIR_PRODUCER
 export const SPAN_WRITE: integer = opcodes.SPAN_WRITE
 export const SLICE_WRITE: integer = opcodes.SLICE_WRITE
 export const TEXT_RANGE: integer = opcodes.TEXT_RANGE
