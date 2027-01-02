@@ -478,7 +478,7 @@ end
 ]]
 
 const CONSUMER = [[
-local producer = require("producer")
+import producer
 export function build(): producer.Cell
     local made = producer.make()
     producer.look(made)
@@ -627,7 +627,7 @@ export function count(): integer
 end
 ]]
     const consumer = [[
-local producer = require("producer")
+import producer
 export function build(next: producer.Node): producer.Node
     return producer.Node(1, next)
 end

@@ -57,9 +57,9 @@ end
 --- borrowed byte view, and `tostring` is the one explicit copy into a Lua state.
 export record SharedBytes
 
-    @private _handle: any
-    @private _first: integer
-    @private _length: integer
+    _handle: any
+    _first: integer
+    _length: integer
 
     --- How many bytes the region holds.
     len: @nosuspend function(SharedBytes): integer

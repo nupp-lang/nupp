@@ -1050,7 +1050,7 @@ end
     end
     local consumer = parser.parse(
         [[
-local producer = require("producer")
+import producer
 local function use(
     label: producer.Label<number>,
     count: producer.Count<number>,
@@ -1125,7 +1125,7 @@ end
     worker.openDocument(
         consumerPath,
         [[
-local producer = require("producer")
+import producer
 local type Cell = {n: integer}
 export function relay(value: Cell): (Cell, Cell)
     return producer.pair(value)

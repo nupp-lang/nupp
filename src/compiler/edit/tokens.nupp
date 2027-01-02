@@ -109,6 +109,8 @@ export type StructItem = {
     value: Token
 }
 export type Statement = {
+    -- Where `@tail` stands before this return.
+    tail: integer?,
     structItems: {StructItem}?,
     second: Token?,
     left: Token,

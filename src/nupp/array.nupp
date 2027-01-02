@@ -29,8 +29,8 @@ end
 -- Element witnesses name a representation without loading its allocator.
 -- Species queries remain ordinary values even on hosts without native storage.
 export record Scalar<T>
-    @private _elementType: T?
-    @private @readonly physical: string
+    _elementType: T?
+    @readonly _physical: string
 end
 
 --- A witness for an element the checker admits only in storage positions.
@@ -40,19 +40,19 @@ end
 --- width is meaningful, and the compiler this library is first built with
 --- knows no other.
 local function narrow<T>(kind: string, _shape: Span<T>): Scalar<T>
-    return Scalar(_elementType = nil as T, physical = kind)
+    return Scalar(_elementType = nil as T, _physical = kind)
 end
 
 export const uint8 = narrow("uint8", (nil as any) as Span<uint8>)
 export const int8 = narrow("int8", (nil as any) as Span<int8>)
 export const uint16 = narrow("uint16", (nil as any) as Span<uint16>)
 export const int16 = narrow("int16", (nil as any) as Span<int16>)
-export const uint32 = Scalar(_elementType = nil as uint32, physical = "uint32")
-export const int32 = Scalar(_elementType = nil as int32, physical = "int32")
-export const uint64 = Scalar(_elementType = nil as uint64, physical = "uint64")
-export const int64 = Scalar(_elementType = nil as int64, physical = "int64")
-export const float = Scalar(_elementType = nil as float32, physical = "float")
-export const number = Scalar(_elementType = nil as float64, physical = "number")
+export const uint32 = Scalar(_elementType = nil as uint32, _physical = "uint32")
+export const int32 = Scalar(_elementType = nil as int32, _physical = "int32")
+export const uint64 = Scalar(_elementType = nil as uint64, _physical = "uint64")
+export const int64 = Scalar(_elementType = nil as int64, _physical = "int64")
+export const float = Scalar(_elementType = nil as float32, _physical = "float")
+export const number = Scalar(_elementType = nil as float64, _physical = "number")
 
 -- A sealed marker lets one terminal consume every element/layout instantiation.
 export sealed interface ArrayToken
@@ -61,16 +61,16 @@ end
 export function destroyarray<T is ArrayToken>(takes array: T): nil
     @nosuspend do
         local state = (@unsafe own.release(array)) as any
-        if state.closed then
+        if state._closed then
             return
         end
-        state.closed = true
-        local allocation = state.allocation
-        state.pointer = nil
-        state.columns = nil
-        state.allocation = nil
+        state._closed = true
+        local allocation = state._allocation
+        state._pointer = nil
+        state._columns = nil
+        state._allocation = nil
         if allocation ~= nil then
-            local dispose: @nosuspend function(borrows allocation: any): nil = state.dispose as any
+            local dispose: @nosuspend function(borrows allocation: any): nil = state._dispose as any
             dispose(allocation)
         end
     end
@@ -86,20 +86,20 @@ export sealed interface Array<T, const Layout: string = "packed"> is ArrayToken
 end
 
 local record ArrayImpl<T, const Kind: string> is Array<T, Kind>
-    @private pointer: T[?]
-    @private @readonly element: any
-    @private @readonly descriptor: internal.layout.Layout?
-    @private columns: {any}
-    @private allocation: any
-    @private @readonly dispose: any
-    @private closed: boolean
+    _pointer: T[?]
+    @readonly _element: any
+    @readonly _descriptor: internal.layout.Layout?
+    _columns: {any}
+    _allocation: any
+    @readonly _dispose: any
+    _closed: boolean
     @readonly count: integer
     @readonly storagekind: Kind
     @readonly fingerprint: string
 end
 
 function ArrayImpl.read(borrows self): Span<T, Kind> borrows (self)
-    if self.closed then
+    if self._closed then
         error("nupp: array is closed", 2)
     end
     if self.storagekind == "columnar" then
@@ -112,9 +112,9 @@ function ArrayImpl.read(borrows self): Span<T, Kind> borrows (self)
         ): Span<T, "columnar"> borrows (anchor) = views().__columnRead as any
         return create(
             self,
-            self.element,
-            self.descriptor as internal.layout.Layout,
-            self.columns,
+            self._element,
+            self._descriptor as internal.layout.Layout,
+            self._columns,
             self.count
         ) as Span<T, Kind>
     end
@@ -124,11 +124,11 @@ function ArrayImpl.read(borrows self): Span<T, Kind> borrows (self)
         count: integer
     ): Span<T> borrows (anchor) = views().__arrayRead as any
 
-    return create(self, self.pointer, self.count) as Span<T, Kind>
+    return create(self, self._pointer, self.count) as Span<T, Kind>
 end
 
 function ArrayImpl.write(exclusive self): Writable<T, Kind> borrows (self)
-    if self.closed then
+    if self._closed then
         error("nupp: array is closed", 2)
     end
     if self.storagekind == "columnar" then
@@ -141,9 +141,9 @@ function ArrayImpl.write(exclusive self): Writable<T, Kind> borrows (self)
         ): Writable<T, "columnar"> borrows (anchor) = views().__columnWrite as any
         return create(
             self,
-            self.element,
-            self.descriptor as internal.layout.Layout,
-            self.columns,
+            self._element,
+            self._descriptor as internal.layout.Layout,
+            self._columns,
             self.count
         ) as WriteSpan<T, Kind>
     end
@@ -153,20 +153,20 @@ function ArrayImpl.write(exclusive self): Writable<T, Kind> borrows (self)
         count: integer
     ): Writable<T> borrows (anchor) = views().__arrayWrite as any
 
-    return create(self, self.pointer, self.count) as WriteSpan<T, Kind>
+    return create(self, self._pointer, self.count) as WriteSpan<T, Kind>
 end
 
 export function newarray<T>(takes witness: T, count: integer): Array<T>
     local raw = @unsafe own.release(witness)
     local element = runtime.storage.descriptor(raw)
     return ArrayImpl(
-        pointer = runtime.storage.allocateArray(element, count) as T[?],
-        element = nil,
-        descriptor = nil,
-        columns = {},
-        allocation = nil,
-        dispose = nil,
-        closed = false,
+        _pointer = runtime.storage.allocateArray(element, count) as T[?],
+        _element = nil,
+        _descriptor = nil,
+        _columns = {},
+        _allocation = nil,
+        _dispose = nil,
+        _closed = false,
         count = count,
         storagekind = "packed",
         fingerprint = ""
@@ -175,13 +175,13 @@ end
 
 export function scalar<T>(borrows witness: Scalar<T>, count: integer): Array<T>
     return ArrayImpl(
-        pointer = runtime.storage.allocateArray(runtime.storage.scalar(witness.physical), count) as T[?],
-        element = nil,
-        descriptor = nil,
-        columns = {},
-        allocation = nil,
-        dispose = nil,
-        closed = false,
+        _pointer = runtime.storage.allocateArray(runtime.storage.scalar(witness._physical), count) as T[?],
+        _element = nil,
+        _descriptor = nil,
+        _columns = {},
+        _allocation = nil,
+        _dispose = nil,
+        _closed = false,
         count = count,
         storagekind = "packed",
         fingerprint = ""
@@ -205,13 +205,13 @@ local function packedArray<T>(
     dispose: any
 ): ArrayImpl<T, "packed">
     return ArrayImpl(
-        pointer = pointer as T[?],
-        element = element,
-        descriptor = nil,
-        columns = {},
-        allocation = allocation,
-        dispose = dispose,
-        closed = false,
+        _pointer = pointer as T[?],
+        _element = element,
+        _descriptor = nil,
+        _columns = {},
+        _allocation = allocation,
+        _dispose = dispose,
+        _closed = false,
         count = count,
         storagekind = "packed",
         fingerprint = ""
@@ -233,7 +233,7 @@ local function allocPacked<T>(
         local block = allocator:allocate(extent, alignment)
         local pointer = provider.packedPointer(element, allocatorstorage.pointer(block, extent, alignment))
         local array = packedArray(element, count, pointer, nil, allocatorstorage.dispose)
-        array.allocation = @unsafe own.release(block)
+        array._allocation = @unsafe own.release(block)
         return array as Array<T>
     end
     local data = provider.packed(element, count)
@@ -264,13 +264,13 @@ local function columnarArray<T>(
     dispose: any
 ): ArrayImpl<T, "columnar">
     return ArrayImpl(
-        pointer = (nil as any) as T[?],
-        element = element,
-        descriptor = descriptor,
-        columns = columns,
-        allocation = allocation,
-        dispose = dispose,
-        closed = false,
+        _pointer = (nil as any) as T[?],
+        _element = element,
+        _descriptor = descriptor,
+        _columns = columns,
+        _allocation = allocation,
+        _dispose = dispose,
+        _closed = false,
         count = count,
         storagekind = "columnar",
         fingerprint = descriptor.fingerprint
@@ -291,7 +291,7 @@ export function _allocateColumns<T>(
         local pointer = allocatorstorage.pointer(block, instance.bytesize, descriptor.alignment)
         local columns = provider.columnPointers(element, instance, pointer) as {any}
         local array = columnarArray(element, count, descriptor, columns, nil, allocatorstorage.dispose)
-        array.allocation = @unsafe own.release(block)
+        array._allocation = @unsafe own.release(block)
         return array as Array<T, "columnar">
     end
     local data = provider.columns(element, count, descriptor)

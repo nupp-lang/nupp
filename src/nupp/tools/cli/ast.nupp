@@ -17,8 +17,13 @@ import nupp.compiler.fs
 import nupp.compiler.syntax.parser
 import io.cli
 import nupp.compiler.syntax.cst
+import nupp.compiler.diagnostics
+import nupp.internal.loading
+const _LOADS_NUPP_TOOLS_CLI_ERROR = "@requires-dynamically nupp.tools.cli.error"
 
-local usageError = require("nupp.tools.cli.error").forCommand("ast")
+local usageError = (
+    loading.image("nupp.tools.cli.error") as {forCommand: function(name: string): function(string?): integer}
+).forCommand("ast")
 local cliModule = cli
 
 local REPORT_SCHEMA = {
@@ -114,7 +119,7 @@ local function run(options: any): integer
     -- failed parse; the parse errors travel with it as ordinary diagnostics.
     local failed = false
     for _, err in ipairs(result.errors) do
-        if require("nupp.compiler.diagnostics").severityOf(err) == "error" then
+        if diagnostics.severityOf(err) == "error" then
             failed = true
         end
     end

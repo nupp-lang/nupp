@@ -306,6 +306,55 @@ local function float(arm: boolean, k: integer, left: integer, right: integer, ds
     return load .. byte(0xf3, 0x0f, op, 0xc1) .. out
 end
 
+-- Wrapping arithmetic and raw memory. rdi is scratch on x86_64, so an
+-- operand may be in any register the allocator uses.
+local function memory(arm: boolean, k: integer, left: integer, right: integer, dst: integer): string
+    if arm then
+        if k >= bitwise.POKE32 then
+            -- STR or STRB of the low bytes, then the value as the result.
+            local store = k == bitwise.POKE32 and 0xb9000000 or 0x39000000
+            return word(store | (left << 5) | right) .. word(0xaa0003e0 | (right << 16) | dst)
+        end
+        local op = k == bitwise.WADD and 0x8b000000
+            or k == bitwise.WSUB and 0xcb000000
+            or k == bitwise.WMUL and 0x9b007c00
+            or k == bitwise.PEEK64 and 0xf8607800
+            or k == bitwise.PEEK32 and 0xb8607800
+            or 0x38606800
+        return word(op | (right << 16) | (left << 5) | dst)
+    end
+
+    -- An operation on two registers, 64 bits wide.
+    local function wide(reg: integer, rm: integer, opcode: integer): string
+        local prefix = byte(0x48 | (reg >= 8 and 4 or 0) | (rm >= 8 and 1 or 0))
+        local escape = opcode == 0xaf and byte(0x0f) or ""
+        return prefix .. escape .. byte(opcode, 0xc0 | (reg & 7) << 3 | rm & 7)
+    end
+
+    local extended = 0x40 | (dst >= 8 and 4 or 0)
+    local cell = (dst & 7) << 3 | 7
+    if k <= bitwise.WMUL then
+        local sum = k == bitwise.WADD and wide(7, right, 0x03)
+            or k == bitwise.WSUB and wide(7, right, 0x2b)
+            or wide(7, right, 0xaf)
+        return wide(7, left, 0x8b) .. sum .. wide(dst, 7, 0x8b)
+    elseif k <= bitwise.PEEK8 then
+        local shift = k == bitwise.PEEK64 and byte(0x48, 0xc1, 0xe7, 3)
+            or k == bitwise.PEEK32 and byte(0x48, 0xc1, 0xe7, 2)
+            or ""
+        local address = wide(7, right, 0x8b) .. shift .. wide(7, left, 0x03)
+        if k == bitwise.PEEK64 then
+            return address .. byte(extended | 8, 0x8b, cell)
+        elseif k == bitwise.PEEK32 then
+            return address .. byte(extended, 0x8b, cell)
+        end
+        return address .. byte(extended, 0x0f, 0xb6, cell)
+    end
+    local source = byte(0x40 | (right >= 8 and 4 or 0), k == bitwise.POKE32 and 0x89 or 0x88, (right & 7) << 3 | 7)
+
+    return wide(7, left, 0x8b) .. source .. wide(dst, right, 0x8b)
+end
+
 local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
     local left = register(arm, step.left)
     local dst = register(arm, step.dst)
@@ -341,6 +390,8 @@ local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocati
         return divide(arm, k == bitwise.MOD, left, right, dst)
     elseif bitwise.floats(k) then
         return float(arm, k, left, right, dst)
+    elseif bitwise.raw(k) then
+        return memory(arm, k, left, right, dst)
     end
     if arm then
         local op = k == bitwise.BAND and 0x8a000000 or k == bitwise.BOR and 0xaa000000 or 0xca000000
@@ -532,6 +583,8 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 size += arm and 28 or 46
             elseif bitwise.floats(ins.kind) then
                 size += 8
+            elseif bitwise.raw(ins.kind) then
+                size += 16
             elseif ins.kind >= bitwise.BAND and ins.kind <= bitwise.BXOR then
                 size += arm and 4 or 3
             elseif ins.kind == arithmetic.MUL then

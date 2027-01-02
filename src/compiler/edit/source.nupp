@@ -973,6 +973,13 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         if structured or noraise or ensures or #actions > 0 then
             for _, s in ipairs(body) do
                 if s.op == "call" then
+                    if s.tail then
+                        reject(
+                            text,
+                            s.tail,
+                            "@tail cannot be a jump here: this function keeps a frame for its statements or its contract"
+                        )
+                    end
                     reject(text, s.left.at, "expected a scalar return after local statements")
                 end
             end

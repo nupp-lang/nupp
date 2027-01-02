@@ -142,10 +142,8 @@ function M.modulesShareAVersion(): nil
         sums = "export function total<T is number>(items: {T}, start: T): T\n"
         .. "    local sum = start\n    for _, item in ipairs(items) do\n        sum = sum + item\n    end\n"
         .. "    return sum\nend\n",
-        left = "const sums = require(\"sums\")\nexport function run(): integer\n"
-        .. "    return sums.total({1, 2}, 0)\nend\n",
-        app = "const {total} = require(\"sums\")\nconst left = require(\"left\")\n"
-        .. "print(left.run(), total({3, 4}, 0))\n",
+        left = "import sums\nexport function run(): integer\n" .. "    return sums.total({1, 2}, 0)\nend\n",
+        app = "const {total} = require(\"sums\")\nimport left\n" .. "print(left.run(), total({3, 4}, 0))\n",
     })
     local found, count = versionsOf(code)
     assert.eq(count, 1, "two modules ask for one version")
@@ -155,8 +153,8 @@ end
 function M.aGenericExportedAgainKeepsItsVersion(): nil
     local code = derived({"sums", "facade", "app"}, {
         sums = "export function double<T is number>(value: T): number\n    return value + value\nend\n",
-        facade = "const sums = require(\"sums\")\nexport const twice = sums.double\n",
-        app = "const facade = require(\"facade\")\nconst sums = require(\"sums\")\n"
+        facade = "import sums\nexport const twice = sums.double\n",
+        app = "import facade\nimport sums\n"
         .. "for index = 1, 2 do\n    print(facade.twice(index), sums.double(index))\nend\n",
     })
     local found, count = versionsOf(code)
@@ -381,7 +379,7 @@ export function climb<T is number>(value: T, by: T, times: integer): T
 end
 ]]
 const REPLACED = [[
-const sums = require("sums")
+import sums
 const open: any = sums
 local seen: {string} = {}
 local function climbs(times: integer): string

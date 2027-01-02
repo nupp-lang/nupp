@@ -88,7 +88,7 @@ what it annotates, where it reads as a header:
 record Cell
     @readonly
     value: string
-    @private
+    @writeonly
     cache: {string}
 end
 
@@ -106,7 +106,7 @@ end
 @derive(nupp.Inspect)
 record Cell
     @readonly value: string
-    @private cache: {string}
+    @writeonly cache: {string}
 end
 
 @comptime
@@ -122,7 +122,7 @@ end
 
 A comment between an annotation and its target keeps the two on separate lines.
 Several argument-free annotations join the line together, so `@readonly
-@private count: integer` is one line; under one that takes arguments, only the
+@weak count: integer` is one line; under one that takes arguments, only the
 argument-free run nearest the target joins it.
 
 ### Method chains

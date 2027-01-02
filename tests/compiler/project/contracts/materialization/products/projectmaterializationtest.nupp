@@ -158,22 +158,22 @@ return models
         [
             "src/parentmodels.nupp"
         ] = [[
-local children = require("childmodels")
+import childmodels
 local models = {}
 record models.Parent
-    child: children.Child
+    child: childmodels.Child
 end
 return models
 ]],
         [
             "src/main.nupp"
         ] = [[
-local children = require("childmodels")
+import childmodels
 collectgarbage("collect")
 collectgarbage("collect")
 local parents = require("parentmodels")
 local info = types.reflect.runtime(parents.Parent)
-return types.reflect.runtimetype(info, info.fields[1].type as integer) == children.Child
+return types.reflect.runtimetype(info, info.fields[1].type as integer) == childmodels.Child
 ]],
     })
     testAssert.eq(project.build(dir, {}), 0)

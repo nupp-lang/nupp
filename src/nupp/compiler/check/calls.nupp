@@ -13,6 +13,7 @@ import nupp.compiler.syntax.lexer
 import nupp.compiler.types.relations
 import nupp.compiler.check.protocolmethods
 import nupp.compiler.check.protocolrewrite
+import nupp.compiler.check.privatenames
 import nupp.compiler.types.generics
 import nupp.compiler.syntax.cst
 import nupp.compiler.check.state
@@ -23,8 +24,7 @@ import nupp.compiler
 import nupp.compiler.builtinextensions
 import nupp.compiler.types.indexedviews
 import nupp.compiler.syntax.syntaxfields
-
-local members = require("nupp.compiler.types.members")
+import nupp.compiler.types.members
 
 local isA = relations.isA
 local rawType = compiler.types.unwrapOwnership
@@ -122,15 +122,15 @@ local function callableMembers(t: Type): {compiler.types.Func}?
     if t.tag ~= "intersection" then
         return nil
     end
-    local members: {compiler.types.Func} = {}
+    local overloads: {compiler.types.Func} = {}
     for _, member in ipairs(t.members) do
         if member.tag ~= "func" then
             return nil
         end
-        members[#members + 1] = member
+        overloads[#overloads + 1] = member
     end
 
-    return members
+    return overloads
 end
 
 --- Whether `node` names a place whose evaluation has no call or computed-key
@@ -287,16 +287,16 @@ local function widenedLiteral(t: compiler.types.Type): compiler.types.Type?
     if t.tag == "literal" then
         return t.base or compiler.types.string
     elseif t.tag == "union" then
-        local members, changed = {}, false
+        local overloads, changed = {}, false
         for j, member in ipairs(t.members) do
             if member.tag == "literal" then
-                members[j], changed = member.base or compiler.types.string, true
+                overloads[j], changed = member.base or compiler.types.string, true
             else
-                members[j] = member
+                overloads[j] = member
             end
         end
         if changed then
-            return compiler.types.union(members)
+            return compiler.types.union(overloads)
         end
     end
 
@@ -1847,15 +1847,17 @@ export function install(c: state.Checker): Ops
             local order = calleeT.fieldOrder or {}
             local declaration = (calleeT.origin or calleeT) as compiler.types.Nominal
             local privateFields = declaration.privateFields or {}
-            local outsidePrivate = declaration.moduleName ~= c.result.moduleName
+            local outsidePrivate = privatenames.outside(c, declaration)
             local sealedConstruction = outsidePrivate and next(privateFields) ~= nil
             if sealedConstruction then
                 c.diag(
                     "NUPP2209",
                     node,
-                    ("record %s has fields private to module %q"):format(calleeT.name, declaration.moduleName or "?"),
+                    (
+                        "record %s has fields private to the folder of module %q"
+                    ):format(calleeT.name, declaration.moduleName or "?"),
                     nil,
-                    {help = "use a public constructor declared by that module"}
+                    {help = "use a public constructor declared in that folder"}
                 )
             end
             -- The owners this construction is rooted in: every borrow or rooted value
@@ -2403,18 +2405,18 @@ export function install(c: state.Checker): Ops
         -- result is whatever any member may answer.
         local unionMembers: {compiler.types.Func}? = nil
         if calleeT.tag == "union" then
-            local members: {compiler.types.Func} = {}
+            local overloads: {compiler.types.Func} = {}
             local allFunctions = true
             for _, member in ipairs(calleeT.members) do
                 local raw = rawType(member)
                 if raw.tag == "func" then
-                    members[#members + 1] = raw
+                    overloads[#overloads + 1] = raw
                 else
                     allFunctions = false
                 end
             end
             if allFunctions then
-                unionMembers = members
+                unionMembers = overloads
             end
         end
         local plainArguments = true

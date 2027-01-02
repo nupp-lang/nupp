@@ -316,7 +316,7 @@ local function projectUsingShared(): any
         writeInto(
             dir,
             "use" .. index .. ".nupp",
-            "local shared = require(\"shared\")\n\n" .. "local n: integer = shared.value()\n\nreturn n\n"
+            "import shared\n\n" .. "local n: integer = shared.value()\n\nreturn n\n"
         )
     end
 
@@ -1074,7 +1074,7 @@ function M.republishesDependentDiagnostics(): nil
     local consumerUri = fileUri(projectDir .. "/consumer.nupp")
     local consumer = table.concat(
         {
-            "local model = require(\"model\")",
+            "import model",
             "local function read(item: model.Shared): number",
             "   local value: number = item.value",
             "   return value",
@@ -1198,7 +1198,7 @@ function M.theLaunchRootAndTheClientFolderAreOneFolder(): nil
     local dir = real:read("*l")
     real:close()
     writeInto(dir, "nupp.lua", "return {include = {\".\"}}\n")
-    writeInto(dir, "a.nupp", "local b = require(\"b\")\nreturn b + 1\n")
+    writeInto(dir, "a.nupp", "import b\nreturn b + 1\n")
     writeInto(dir, "b.nupp", "return 1\n")
     local uri = fileUri(dir .. "/a.nupp")
     local input = {}
@@ -1208,14 +1208,7 @@ function M.theLaunchRootAndTheClientFolderAreOneFolder(): nil
         {
             jsonrpc = "2.0",
             method = "textDocument/didOpen",
-            params = {
-                textDocument = {
-                    uri = uri,
-                    languageId = "nupp",
-                    version = 1,
-                    text = "local b = require(\"b\")\nreturn b + 1\n"
-                }
-            }
+            params = {textDocument = {uri = uri, languageId = "nupp", version = 1, text = "import b\nreturn b + 1\n"}}
         },
         {jsonrpc = "2.0", id = 2, method = "shutdown"},
         {jsonrpc = "2.0", method = "exit"},
@@ -1314,7 +1307,7 @@ function M.crossFileDiagnosticsPublishRelatedInformation(): nil
             "\n"
         )
     )
-    local source = "local model = require(\"model\")\nreturn model.legacy()\n"
+    local source = "import model\nreturn model.legacy()\n"
     writeInto(projectDir, "use.nupp", source)
     local uri = fileUri(projectDir .. "/use.nupp")
     local out = runSession(
@@ -2262,7 +2255,7 @@ function M.qualifiedMembersNavigateAcrossFiles(): nil
     local usePath = projectDir .. "/use.nupp"
     local uri = fileUri(usePath)
     -- column 34 sits on `Point` in the annotation
-    local source = "local shapes = require(\"shapes\")\n" .. "local p: shapes.Point = shapes.Point(x = 1)\n"
+    local source = "import shapes\n" .. "local p: shapes.Point = shapes.Point(x = 1)\n"
     local out = runSession(
         {
             {jsonrpc = "2.0", id = 1, method = "initialize", params = {}},
@@ -2512,9 +2505,9 @@ function M.renamesAcrossFilesTheEditorHasNotOpened(): nil
     end
 
     writeFile("model.nupp", declaration)
-    local opened = "local model = require(\"model\")\nlocal a: model.Point\n"
+    local opened = "import model\nlocal a: model.Point\n"
     writeFile("opened.nupp", opened)
-    writeFile("closed.nupp", "local model = require(\"model\")\nlocal b: model.Point\n")
+    writeFile("closed.nupp", "import model\nlocal b: model.Point\n")
     -- A file that never spells the name is skipped without being checked, so it
     -- must also stay out of the result.
     writeFile("unrelated.nupp", "local c: number = 1\n")
@@ -2665,8 +2658,8 @@ function M.completionAfterAModuleDotOffersOnlyItsMembers(): nil
             "\n"
         ) .. "\n"
     )
-    local opened = "local util = require(\"util\")\n\nlocal y = util.double(1)\n"
-    local typing = "local util = require(\"util\")\n\nlocal y = util.\n"
+    local opened = "import util\n\nlocal y = util.double(1)\n"
+    local typing = "import util\n\nlocal y = util.\n"
     local uri = fileUri(projectDir .. "/use.nupp")
     local out = runSession(
         {
@@ -2863,11 +2856,7 @@ function M.completionOffersCdefMembersAndRequirePaths(): nil
     local projectDir = makeDir()
     writeInto(projectDir, "lib/math.nupp", "return {}\n")
     local source = table.concat(
-        {
-            "cdef function magnitude(value: int32): int32",
-            "local value = ffi.C.magnitude(1)",
-            "local math = require(\"lib.math\")",
-        },
+        {"cdef function magnitude(value: int32): int32", "local value = ffi.C.magnitude(1)", "import lib.math",},
         "\n"
     ) .. "\n"
     local cTyping = source:gsub("ffi%.C%.magnitude%(1%)", "ffi.C.")
@@ -3060,7 +3049,7 @@ local UTIL = table.concat(
 -- project, the same way they do for a typed declaration: a use in a file nobody
 -- opened is a use the rename has to reach.
 function M.plainModuleMembersNavigateAndRenameAcrossTheProject(): nil
-    local use = "local util = require(\"util\")\n\nlocal y = util.double(3)\n"
+    local use = "import util\n\nlocal y = util.double(3)\n"
     local useUri: any = nil
     local out = withFiles(
         {
@@ -3233,7 +3222,7 @@ function M.initializeAdoptsTheClientsWorkspaceFolders(): nil
         "local shared = {}\n\nrecord shared.Token\n   id: uint32\nend\n\n" .. "return shared\n"
     )
 
-    local use = "local shared = require(\"shared\")\n\nlocal t: shared.Token?\nreturn t\n"
+    local use = "import shared\n\nlocal t: shared.Token?\nreturn t\n"
     writeInto(rootDir, "use.nupp", use)
     local uri = fileUri(rootDir .. "/use.nupp")
     local out = runSession(
@@ -3289,7 +3278,7 @@ function M.workspaceFolderChangesAreAppliedToTheOpenSession(): nil
         "shared.nupp",
         "local shared = {}\n\nrecord shared.Token\n   id: uint32\nend\n\n" .. "return shared\n"
     )
-    local use = "local shared = require(\"shared\")\n\nlocal t: shared.Token?\nreturn t\n"
+    local use = "import shared\n\nlocal t: shared.Token?\nreturn t\n"
     writeInto(rootDir, "use.nupp", use)
     local uri = fileUri(rootDir .. "/use.nupp")
 
@@ -3502,7 +3491,7 @@ function M.watchedFileCreationJoinsTheProject(): nil
             -- Written while the server is already running, so nothing but the
             -- notification can put it in the project.
             function()
-                writeInto(rootDir, "late.nupp", "local model = require(\"model\")\nlocal b: model.Point\n")
+                writeInto(rootDir, "late.nupp", "import model\nlocal b: model.Point\n")
             end,
             {
                 jsonrpc = "2.0",
@@ -3535,7 +3524,7 @@ function M.watchedFileChangeRechecksOpenDependents(): nil
     end
 
     writeModel("Point")
-    local use = "local model = require(\"model\")\n\nlocal p: model.Point?\nreturn p\n"
+    local use = "import model\n\nlocal p: model.Point?\nreturn p\n"
     writeInto(rootDir, "use.nupp", use)
     local uri = fileUri(rootDir .. "/use.nupp")
 
@@ -3578,7 +3567,7 @@ function M.watchedFileDeletionLeavesTheProject(): nil
         "model.nupp",
         "local model = {}\n\nrecord model.Point\n   x: number\nend\n\n" .. "return model\n"
     )
-    local use = "local model = require(\"model\")\n\nlocal p: model.Point?\nreturn p\n"
+    local use = "import model\n\nlocal p: model.Point?\nreturn p\n"
     writeInto(rootDir, "use.nupp", use)
     local uri = fileUri(rootDir .. "/use.nupp")
 
@@ -5335,7 +5324,7 @@ function M.artifactDiscoveryNamesGpuKernel(): nil
         projectDir,
         "kernel.nupp",
         [[
-local i32 = require("math.i32")
+import math.i32
 @gpu
 local function double(value: int32): int32
     return i32.rotateleft(value, 1)

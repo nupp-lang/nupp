@@ -439,7 +439,7 @@ function TaskImpl.await(self): ...any
 end
 
 local function submitImpl(self: workers.Scope, dedicated: boolean, fn: any, ...: any): any
-    if self._closed then
+    if self.closed then
         error("nupp: cannot spawn into a closed worker scope", 2)
     end
     local moduleName, member = callableAddress(fn)
@@ -459,7 +459,7 @@ local function submitImpl(self: workers.Scope, dedicated: boolean, fn: any, ...:
             if not live then
                 error("nupp: invalid or moved channel endpoint", 2)
             end
-            if owner ~= (self._channelOwner or self) then
+            if owner ~= (self.channelOwner or self) then
                 error("nupp: channel endpoint belongs to another scope", 2)
             end
             if seen[value] then
@@ -488,7 +488,7 @@ local function submitImpl(self: workers.Scope, dedicated: boolean, fn: any, ...:
         {
             _id = id,
             _state = "queued",
-            _times = self._inspectTimes and inspection.begin(true) or nil,
+            _times = self.inspectTimes and inspection.begin(true) or nil,
             _values = {},
             _count = 0,
             _error = nil,
@@ -500,7 +500,7 @@ local function submitImpl(self: workers.Scope, dedicated: boolean, fn: any, ...:
             _awaiting = false,
             _answer = nil,
             _resume = nil,
-            _observer = self._observer,
+            _observer = self.observer,
             _scope = nil,
             _listed = false,
             _before = nil,
@@ -520,20 +520,20 @@ local function submitImpl(self: workers.Scope, dedicated: boolean, fn: any, ...:
     for _, transfer in ipairs(transfers) do
         attached[
             #attached + 1
-        ] = {argument = transfer.argument, handle = channels.claim(transfer.value, self._channelOwner or self)}
+        ] = {argument = transfer.argument, handle = channels.claim(transfer.value, self.channelOwner or self)}
     end
     submit({
         task = id,
         module = moduleName,
         member = member,
         payload = payload,
-        deadline = self._deadline,
+        deadline = self.deadline,
         dedicated = dedicated,
         endpoints = attached,
     })
     enlist(self, task)
-    if self._observer ~= nil and self._observer.created ~= nil then
-        self._observer.created(self._observer, task)
+    if self.observer ~= nil and self.observer.created ~= nil then
+        self.observer.created(self.observer, task)
     end
 
     return task
@@ -615,10 +615,10 @@ local function settleAll(children: {any}, wait: function(any): nil): any?
 end
 
 local function closeScope(borrows self: workers.Scope): nil
-    if self._closed then
+    if self.closed then
         return
     end
-    self._closed = true
+    self.closed = true
     local firstFailure = settleAll(listed(self), awaitSettlement)
     channels.closeScope(self)
     if firstFailure ~= nil then
@@ -636,7 +636,7 @@ end
 -- only worker tasks hold them, without observing it. Answers false where nothing is
 -- unsettled.
 local function settleOldestScope(self: workers.Scope): boolean
-    local task = self._first
+    local task = self.first
     while task ~= nil and task:isdone() do
         task = task._after
     end
@@ -650,7 +650,7 @@ local function settleOldestScope(self: workers.Scope): boolean
 end
 
 local function inspectScope(self: workers.Scope, snapshot: inspection.ScopeSnapshot, parent: integer): nil
-    local task = self._first
+    local task = self.first
     while task ~= nil do
         if not task:isdone() then
             const view = describe(task as TaskImpl, snapshot.captured)
@@ -670,18 +670,18 @@ local function openScope(deadline: number?, observer: any): workers.Scope
         {
             spawn = spawnSurface,
             worker = dedicatedSurface,
-            _submit = submitImpl,
+            submit = submitImpl,
             close = closeScope,
-            _cancelAll = cancelAllScope,
-            _settleOldest = settleOldestScope,
-            _inspect = inspectScope,
-            _dedicated = {},
-            _first = nil,
-            _last = nil,
-            _registered = 0,
-            _closed = false,
-            _deadline = deadline,
-            _observer = observer,
+            cancelAll = cancelAllScope,
+            settleOldest = settleOldestScope,
+            inspect = inspectScope,
+            dedicated = {},
+            first = nil,
+            last = nil,
+            registered = 0,
+            closed = false,
+            deadline = deadline,
+            observer = observer,
         },
         ScopeMT
     ) as workers.Scope
@@ -699,7 +699,7 @@ end
 
 -- How many tasks a scope still lists, for the task scope's lifecycle hook.
 rawset(workers, "__registered", function(scope: any): integer
-    return scope._registered as integer
+    return scope.registered as integer
 end)
 
 ----------------------------------------------------------------------------

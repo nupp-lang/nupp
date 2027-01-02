@@ -28,14 +28,18 @@ import nupp.compiler.builtinextensions
 import nupp.compiler
 import nupp.compiler.comptime.materialize.providers
 import nupp.compiler.comptime.materialize.ir
+import nupp.compiler.check.state
+import nupp.compiler.check.mutation
+import nupp.compiler.check.index
+import nupp.compiler.check.callexpr
 
 -- Named by its whole path: the folder's own module is not loaded for it.
-const checkState = require("nupp.compiler.check.state")
-const checkMutation = require("nupp.compiler.check.mutation")
-const checkIndex = require("nupp.compiler.check.index")
-const checkCallexpr = require("nupp.compiler.check.callexpr")
+const checkState = state
+const checkMutation = mutation
+const checkIndex = index
+const checkCallexpr = callexpr
 
-local callexpr = checkCallexpr as {install: function(checkState.Checker): checkState.ExprHandlers}
+local callexprValue = checkCallexpr as {install: function(checkState.Checker): checkState.ExprHandlers}
 local comptime = compiler.comptime as {
     evaluate: function(any, any, any, any, any, any?, any?): (string?, any, any, any)
 }
@@ -218,9 +222,9 @@ export function install(c: checkState.Checker): nil
         local watch = checkState.CaptureWatch(depth = (c.scope.depth or 0) + 1, captured = false, entries = entries)
         c.captureWatches[#c.captureWatches + 1] = watch
         local inferred = infer()
-        for index = #c.captureWatches, 1, -1 do
-            if c.captureWatches[index] == watch then
-                table.remove(c.captureWatches, index)
+        for indexValue = #c.captureWatches, 1, -1 do
+            if c.captureWatches[indexValue] == watch then
+                table.remove(c.captureWatches, indexValue)
                 break
             end
         end
@@ -506,7 +510,7 @@ export function install(c: checkState.Checker): nil
     -- table. What is left in this file is the syntax whose type is the syntax itself:
     -- the literals, a name, and the forms built directly out of other expressions.
     local handlers = {}
-    for _, installed in ipairs({operators.install(c), checkIndex.install(c), callexpr.install(c),}) do
+    for _, installed in ipairs({operators.install(c), checkIndex.install(c), callexprValue.install(c),}) do
         for kind, handle in pairs(installed) do
             handlers[kind] = handle
         end
@@ -695,12 +699,12 @@ export function install(c: checkState.Checker): nil
 
     blockCompletesSwitch = function(block: Node?): boolean
         local stats = block and syntaxfields.Block.is(c.view, block) and syntaxfields.Block.stats(c.view, block) or {}
-        for index, stat in ipairs(stats) do
+        for indexValue, stat in ipairs(stats) do
             if statCompletesSwitch(stat) then
-                if index < #stats then
+                if indexValue < #stats then
                     c.diag(
                         "NUPP2141",
-                        stats[index + 1],
+                        stats[indexValue + 1],
                         "statements after a completing expression-block path are unreachable"
                     )
                 end
@@ -803,8 +807,8 @@ export function install(c: checkState.Checker): nil
             return
         end
         local head: {Type} = {failure}
-        for index = 2, #pack.head do
-            head[index] = pack.head[index]
+        for indexValue = 2, #pack.head do
+            head[indexValue] = pack.head[indexValue]
         end
         local forwarded = types.pack(head)
         dynamic.orExitReturnPack = forwarded
@@ -814,9 +818,9 @@ export function install(c: checkState.Checker): nil
             observed[#observed + 1] = forwarded
         end
         if node.orExitProtected then
-            for index, value in ipairs(forwarded.head) do
+            for indexValue, value in ipairs(forwarded.head) do
                 local kind = c.ownershipKind(value)
-                local expected = annotated and types.packAt(annotated, index) or nil
+                local expected = annotated and types.packAt(annotated, indexValue) or nil
                 if kind == "borrowed" then
                     c.diag("NUPP2608", at, "a borrowed failure needs an explicit return with its source contract")
                 elseif kind == "affine" or kind == "pinned" then
@@ -846,11 +850,11 @@ export function install(c: checkState.Checker): nil
             end
             return
         end
-        for index, expected in ipairs(annotated.head) do
-            local got = types.packAt(forwarded, index) or types.nil_
+        for indexValue, expected in ipairs(annotated.head) do
+            local got = types.packAt(forwarded, indexValue) or types.nil_
             local ok, why, reported = c.fixedWidth.fits(got, expected, at)
             if not ok and not reported then
-                c.diag("NUPP2002", at, ("forwarded result %d: %s"):format(index, why), nil, {
+                c.diag("NUPP2002", at, ("forwarded result %d: %s"):format(indexValue, why), nil, {
                     help = got == types.unknown
                     and "`unknown` fits nowhere until it is narrowed; declare this result `unknown` too, "
                     .. "or narrow it in an explicit conditional before returning"
@@ -869,14 +873,14 @@ export function install(c: checkState.Checker): nil
         elseif syntaxview.read(c.view, annotated, "tail")
             and syntaxview.kind(c.view, syntaxview.read(c.view, annotated, "tail")) == "homogeneous"
         then
-            for index = #annotated.head + 1, #forwarded.head do
+            for indexValue = #annotated.head + 1, #forwarded.head do
                 local ok, why, reported = c.fixedWidth.fits(
-                    forwarded.head[index],
+                    forwarded.head[indexValue],
                     syntaxview.read(c.view, syntaxview.read(c.view, annotated, "tail"), "type"),
                     at
                 )
                 if not ok and not reported then
-                    c.diag("NUPP2002", at, ("forwarded result %d: %s"):format(index, why))
+                    c.diag("NUPP2002", at, ("forwarded result %d: %s"):format(indexValue, why))
                 end
             end
         end
@@ -1108,9 +1112,9 @@ export function install(c: checkState.Checker): nil
         end
         c.auditOwnershipJoin(yielded.moved, yielded.join, node)
         c.own.capabilityFacts(node).roots = #yielded.roots > 0 and yielded.roots or nil
-        for index, expression in ipairs(yielded.expressions) do
+        for indexValue, expression in ipairs(yielded.expressions) do
             retainInputDependencies(node, expression)
-            if index == 1 then
+            if indexValue == 1 then
                 c.fixedWidth.copy(node, expression)
             else
                 c.fixedWidth.intersect(node, node, expression)
@@ -1357,11 +1361,11 @@ export function install(c: checkState.Checker): nil
             local detail = ""
             if missing and #missing > 0 then
                 local names = {}
-                for index, member in ipairs(missing) do
+                for indexValue, member in ipairs(missing) do
                     if member == types.nil_ then
-                        names[index] = "nil"
+                        names[indexValue] = "nil"
                     else
-                        names[index] = tostring((member as types.Literal).constant)
+                        names[indexValue] = tostring((member as types.Literal).constant)
                     end
                 end
                 table.sort(names)
@@ -1385,8 +1389,8 @@ export function install(c: checkState.Checker): nil
         end
         if expressionResultsOnly then
             local copied = false
-            for index, value in ipairs(resultExpressions) do
-                if resultExpressionTypes[index] ~= types.never then
+            for indexValue, value in ipairs(resultExpressions) do
+                if resultExpressionTypes[indexValue] ~= types.never then
                     if copied then
                         c.fixedWidth.intersect(node, node, value)
                     else
@@ -1532,9 +1536,9 @@ export function install(c: checkState.Checker): nil
                 retainInputDependencies(node, c.ownershipState(entry))
             end
             if entry then
-                local state = c.ownershipState(entry)
-                if state.moved then
-                    local related = state.movedAt and c.related(state.movedAt, "owner was moved here") or nil
+                local stateValue = c.ownershipState(entry)
+                if stateValue.moved then
+                    local related = stateValue.movedAt and c.related(stateValue.movedAt, "owner was moved here") or nil
                     c.diag("NUPP2601", node, ("owner %q was moved and cannot be used"):format(nameText), nil, {
                         related = related and {related} or nil,
                         help = "use the owner before this transfer, or borrow it " .. "instead of moving it"
@@ -1543,9 +1547,9 @@ export function install(c: checkState.Checker): nil
                 elseif c.ownershipKind(entry.t) == "borrowed" and rawType(entry.t).tag == "func" then
                     -- Handing the function on lets the receiver call it, so naming it
                     -- is a use as much as calling it here is.
-                    c.own.refuseMovedCapture(state, node)
+                    c.own.refuseMovedCapture(stateValue, node)
                 end
-                if not state.moved
+                if not stateValue.moved
                     and c.ownershipKind(entry.t)
                     and (entry.functionDepth or 0) < c.functionDepth
                     and not (c.ownershipKind(entry.t) == "borrowed" and c.scopedCaptureDepth > 0)
@@ -1553,7 +1557,12 @@ export function install(c: checkState.Checker): nil
                     local context = c.closureCaptureStack[#c.closureCaptureStack]
                     local capture = context and context.allowed[nameText] or nil
                     if context and not capture and not context.body.captureBorrows then
-                        capture = {name = nameText, token = nameTok, root = c.borrowRoot(state), outer = state,}
+                        capture = {
+                            name = nameText,
+                            token = nameTok,
+                            root = c.borrowRoot(stateValue),
+                            outer = stateValue,
+                        }
                         context.allowed[nameText] = capture
                         context.body.borrowCaptures[#context.body.borrowCaptures + 1] = capture
                         -- Each function between it and the owner reads the owner too.
@@ -1993,8 +2002,8 @@ export function install(c: checkState.Checker): nil
                         retPack = types.packUnion(observed)
                     end
                     rets = retPack.head
-                    for index, result in ipairs(rets) do
-                        syntaxview.read(c.view, node, "expr").fixedWidthResultIndex = index
+                    for indexValue, result in ipairs(rets) do
+                        syntaxview.read(c.view, node, "expr").fixedWidthResultIndex = indexValue
                         if fixedwidth.isTracked(result)
                             and not c.fixedWidth.established(syntaxview.read(c.view, node, "expr"), result)
                         then
@@ -2092,8 +2101,8 @@ export function install(c: checkState.Checker): nil
                     or {}
                 local taskScoped = #roots > 0
                 for _, root in ipairs(roots) do
-                    local state = c.ownershipState(root)
-                    local rootType = state and rawType(state.t) or nil
+                    local stateValue = c.ownershipState(root)
+                    local rootType = stateValue and rawType(stateValue.t) or nil
                     local origin = rootType
                         and rootType.tag == "nominal"
                         and ((rootType.origin or rootType) as types.Nominal)
@@ -2303,8 +2312,8 @@ export function install(c: checkState.Checker): nil
             or nil
         local summaries = c.facts.summaries()
         local syntactic, calleeKnown = checkMutation.callEffects(c.view, summaries, node)
-        local mutation: any = definition or entry and (entry.definition or entry) or {}
-        local checked = entry and entry.mutationSummaryKnown or mutation.mutationSummaryKnown or false
+        local mutationValue: any = definition or entry and (entry.definition or entry) or {}
+        local checked = entry and entry.mutationSummaryKnown or mutationValue.mutationSummaryKnown or false
         local key = not isMethod and checkMutation.keyOf(c.view, callee) or nil
         -- A declaration from elsewhere: a builtin, or a function another file
         -- checked. A field holding a function value is not that; whatever was
@@ -2359,12 +2368,12 @@ export function install(c: checkState.Checker): nil
         local throughInterface = receiverT ~= nil and receiverT.tag == "nominal" and receiverT.declKind == "interface"
         if isMethod and throughInterface then
             add(syntaxview.read(c.view, dynamic, "obj"))
-        elseif isMethod and mutation.mutatesSelf then
-            add(syntaxview.read(c.view, dynamic, "obj"), mutation.mutatesSelfPaths)
+        elseif isMethod and mutationValue.mutatesSelf then
+            add(syntaxview.read(c.view, dynamic, "obj"), mutationValue.mutatesSelfPaths)
         end
         local args = syntaxview.read(c.view, dynamic, "args")
-        local mutatesParams = entry and entry.mutatesParams or mutation.mutatesParams
-        local mutatesParamPaths = entry and entry.mutatesParamPaths or mutation.mutatesParamPaths
+        local mutatesParams = entry and entry.mutatesParams or mutationValue.mutatesParams
+        local mutatesParamPaths = entry and entry.mutatesParamPaths or mutationValue.mutatesParamPaths
         local signature = dynamic.signatureType
         local paramNames = signature and signature.tag == "func" and signature.paramNames or nil
         local declaredWrites = key and DECLARED_WRITES[key] or nil
@@ -2376,31 +2385,31 @@ export function install(c: checkState.Checker): nil
                 if not syntaxview.isToken(argument) then
                     position = position + 1
                     local value = argument
-                    local index: integer = position
+                    local indexValue: integer = position
                     if syntaxfields.NamedArg.is(c.view, argument) then
                         value = syntaxfields.NamedArg.value(c.view, argument)
-                        index = 0
+                        indexValue = 0
                         local wanted = syntaxfields.NamedArg.name(c.view, argument)
                             and syntaxfields.NamedArg.name(c.view, argument).text
                             or nil
                         local names = paramNames or syntactic and syntactic.paramNames or {}
                         for j, paramName in ipairs(names) do
                             if paramName == wanted then
-                                index = j
+                                indexValue = j
                                 break
                             end
                         end
                     elseif syntaxfields.PluckArg.is(c.view, argument) then
                         value = syntaxfields.PluckArg.value(c.view, argument)
                     end
-                    local written = mutatesParams and mutatesParams[index]
+                    local written = mutatesParams and mutatesParams[indexValue]
                     for _, at in ipairs(declaredWrites or {}) do
-                        if at == index then
+                        if at == indexValue then
                             written = true
                         end
                     end
                     if written or unknown and CONSERVATIVE_UNKNOWN then
-                        add(value, mutatesParamPaths and mutatesParamPaths[index] or nil)
+                        add(value, mutatesParamPaths and mutatesParamPaths[indexValue] or nil)
                     end
                 end
             end
@@ -2421,16 +2430,16 @@ export function install(c: checkState.Checker): nil
                     c.callMutatedNames[writtenKey] = true
                 end
             end,
-            function(root, index)
+            function(root, indexValue)
                 c.callMayMutate = true
                 local sets = c.callMutationSets or {}
                 c.callMutationSets = sets
                 for _, set in ipairs(sets) do
-                    if set.root == root and set.index == index then
+                    if set.root == root and set.index == indexValue then
                         return
                     end
                 end
-                sets[#sets + 1] = checkMutation.WriteSet(root = root, index = index)
+                sets[#sets + 1] = checkMutation.WriteSet(root = root, index = indexValue)
             end
         )
         if suspends or (unknown or syntactic and syntactic.unknown) and CONSERVATIVE_UNKNOWN then
@@ -2452,7 +2461,7 @@ export function install(c: checkState.Checker): nil
                 sc = sc.parent
             end
         end
-        local mutatesCapturedEntries = entry and entry.mutatesCapturedEntries or mutation.mutatesCapturedEntries
+        local mutatesCapturedEntries = entry and entry.mutatesCapturedEntries or mutationValue.mutatesCapturedEntries
         if mutatesCapturedEntries then
             c.callMayMutate = true
             c.callMutatedEntries = c.callMutatedEntries or {}
@@ -2460,7 +2469,7 @@ export function install(c: checkState.Checker): nil
                 c.callMutatedEntries[mutated] = true
             end
         end
-        local mutatesCapturedPaths = entry and entry.mutatesCapturedPaths or mutation.mutatesCapturedPaths
+        local mutatesCapturedPaths = entry and entry.mutatesCapturedPaths or mutationValue.mutatesCapturedPaths
         if mutatesCapturedPaths then
             local function visibleName(wanted)
                 local scope = c.scope
@@ -2556,17 +2565,17 @@ export function install(c: checkState.Checker): nil
         -- and without a pack of their own the reader would take whichever call ran last
         -- while the arguments were inferred, which is one of this call's own arguments.
         node.valuePack = not (node as any).widthResult and node.valuePack or types.pack({first})
-        for index, result in ipairs(node.valuePack.head or {}) do
-            for _, root in ipairs(c.own.capabilityFacts(node, index, false).roots or {}) do
-                retainInputs(node, c.own.inputDependenciesOf(root), index)
+        for indexValue, result in ipairs(node.valuePack.head or {}) do
+            for _, root in ipairs(c.own.capabilityFacts(node, indexValue, false).roots or {}) do
+                retainInputs(node, c.own.inputDependenciesOf(root), indexValue)
             end
             if fixedwidth.isTracked(result) and not node.fixedWidthUntrustedResult then
                 node.fixedWidthResultEstablished = node.fixedWidthResultEstablished or {}
-                node.fixedWidthResultEstablished[index] = {[types.unwrapOwnership(result).tag] = true}
+                node.fixedWidthResultEstablished[indexValue] = {[types.unwrapOwnership(result).tag] = true}
             end
             if fixedwidth.requiresTrust(result) and not node.fixedWidthUntrustedResult then
                 node.fixedWidthResultTrusted = node.fixedWidthResultTrusted or {}
-                node.fixedWidthResultTrusted[index] = true
+                node.fixedWidthResultTrusted[indexValue] = true
             end
         end
 

@@ -25,6 +25,7 @@ import tests.compiler.ir.slicecases
 import tests.compiler.ir.lexemes
 import tests.compiler.ir.arenacases
 import tests.compiler.ir.spanwords
+import tests.compiler.ir.tailcases
 import tests.compiler.ir.textkeys
 import tests.compiler.ir.commandcases
 import tests.compiler.ir.locationcases
@@ -91,6 +92,7 @@ import tests.compiler.ir.bitops
 import tests.compiler.ir.infixcases
 import tests.compiler.ir.divisioncases
 import tests.compiler.ir.floatcases
+import tests.compiler.ir.kernelnativecases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
@@ -1325,6 +1327,7 @@ M.zeroBasedIteration = iteration.adoption
 M.rangeLoops = iteration.ranges
 M.numericLoops = iteration.numeric
 M.removedNames = bancases.programs
+M.tailMarks = tailcases.marks
 M.removedNamesInSource = bancases.sources
 M.sourceLoopValues = sourceloops.values
 M.sourceLoopMultiply = sourceloops.multiply
@@ -1422,6 +1425,11 @@ M.ensuresCases = ensurescases.run
 M.resultFacts = resultfacts.run
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
+M.kernelMapsAndGathers = kernelnativecases.mapsAndGathers
+M.kernelIntegerBodies = kernelnativecases.integerBodies
+M.kernelBooleanSpans = kernelnativecases.booleanSpans
+M.kernelEntryChecks = kernelnativecases.entryChecks
+M.kernelEncoded = kernelnativecases.encoded
 M.floatPatterns = floatcases.patterns
 M.floatArithmetic = floatcases.arithmetic
 M.floatComparisons = floatcases.comparisons

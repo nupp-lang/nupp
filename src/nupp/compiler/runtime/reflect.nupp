@@ -6,6 +6,7 @@ import nupp.compiler.runtime.extensions
 import nupp.compiler.runtime.typewitness
 import nupp.runtime.reflectionshape
 import nupp.internal.metatable
+import nupp.internal.loading
 
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = "@requires-dynamically nothing"
@@ -284,13 +285,13 @@ export function install(namespace: any): any
             local direct = targets[wanted]
             if direct ~= nil then
                 if direct[1] == nil and direct.module then
-                    require(direct.module)
+                    loading.program(direct.module)
                 end
                 return direct[1]
             end
             for _, cell in pairs(targets) do
                 if cell[1] == nil and cell.module then
-                    require(cell.module)
+                    loading.program(cell.module)
                 end
                 if cell[1] ~= nil then
                     local answer = search(cell[1])

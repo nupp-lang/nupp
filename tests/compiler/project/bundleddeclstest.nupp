@@ -143,7 +143,7 @@ function M.theForeignContractCannotSupplyAMissingHostLibrary(): nil
 end
 
 function M.ffiImportsExposeOnlyTheRemainingHostOperations(): nil
-    local imports = "local ffi = require(\"ffi\")\nlocal alias = ffi\n"
+    local imports = "import ffi\nlocal alias = ffi\n"
     for _, name in ipairs({"typeinfo", "offsetof", "metatype", "errno"}) do
         local reads = "print(ffi." .. name .. ")\nprint(alias." .. name .. ")"
         assert.eq(diagsUnderPrelude(imports .. reads), "NUPP2004:3 NUPP2004:4", name)
@@ -697,7 +697,7 @@ end
 function M.finalNamespaceHomesKeepCheckedTypesOutsideTheCheckout(): nil
     local env = envMod.new("/private/tmp/nupp-bundled-layout-consumer", {config = {include = {"src"}}, cache = false})
     local source = [[
-local bytes = require("bytes")
+import bytes
 local client: io.net.tls.TlsClientOptions = {hostname = "example.com"}
 local server: io.net.tls.TlsServerOptions = {certificate = "certificate", privatekey = "key"}
 local function ready(borrows session: io.net.tls.TlsSession): boolean
@@ -961,15 +961,12 @@ function M.stringBufferKeepsItsMembersUnderStrict(): nil
     -- The one that actually failed, checked through a program rather than through
     -- the module type, because the symptom was at the use site.
     local env = strictEnv()
-    local result = parser.parse(
-        [[
-const sb = require("bytes")
-const b = sb.Buffer.create()
+    local result = parser.parse([[
+import bytes
+const b = bytes.Buffer.create()
 b:put("x")
 return b:tostring()
-]],
-        "test"
-    )
+]], "test")
     assert.eq(#result.errors, 0, "syntax errors")
     for _, d in ipairs(check.check(result, "test", env, {strict = true}) or {}) do
         if d.severity == "error" then

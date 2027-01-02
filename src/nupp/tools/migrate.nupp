@@ -6,6 +6,7 @@ import nupp.compiler.syntax.parser
 import nupp.compiler.syntax.cst
 import nupp.compiler.check
 import nupp.compiler.syntax.lexer
+import nupp.compiler.project.env
 
 local diagnosticMod = diagnostic
 
@@ -62,8 +63,8 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
     if #parsed.errors > 0 then
         return nil, parsed.errors[1].message, parsed.errors[1]
     end
-    local env = given or require("nupp.compiler.project.env").new(".", {cache = false})
-    check.check(parsed, path, env as {[string]: any}, {legacySerializationMigration = true})
+    local envValue = given or env.new(".", {cache = false})
+    check.check(parsed, path, envValue as {[string]: any}, {legacySerializationMigration = true})
     local edits: {Edit} = {}
     local problem: any = nil
     local used: {[string]: boolean} = {}
@@ -543,13 +544,13 @@ end
 --- @return why there is none, as a line
 --- @return the same reason as a diagnostic, with its code and, for a parse error,
 ---   its position
-export function plan(source: string, path: string, dialect: string?, env: table?): (Plan?, string?, any)
+export function plan(source: string, path: string, dialect: string?, envValue: table?): (Plan?, string?, any)
     if path:match("%.nupp$") then
         if dialect ~= nil and dialect ~= "auto" and dialect ~= "serde" then
             local message = "a Nupp source migration requires the serde dialect"
             return nil, message, diagnosticMod.about(path, "NUPP0003", message)
         end
-        return serdePlan(source, path, env)
+        return serdePlan(source, path, envValue)
     end
     local message = "unsupported migration source extension in " .. path
 

@@ -1496,16 +1496,16 @@ end
 --- (nupp.runtime.snapshotchain puts them together). It has every store mark what it
 --- changes until it stops, and an instance has one at a time.
 export record Recorder
-    @private _thread: thread
-    @private _recording: checkpointencoder.Recording
-    @private _record: any
+    _thread: thread
+    _recording: checkpointencoder.Recording
+    _record: any
 
     -- What the last capture found bound, by object.
-    @private _bindings: {[any]: string}
-    @private _described: {[thread]: any}
+    _bindings: {[any]: string}
+    _described: {[thread]: any}
 
     -- Whether the next capture has to stand alone.
-    @private _alone: boolean
+    _alone: boolean
 end
 
 --- Starts recording the stopped `value`, until `stop`.

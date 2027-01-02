@@ -6,16 +6,16 @@ const STRIDE = 5
 local record TableArena
     @readonly source: string
     count: integer
-    @private words: {integer}
+    _words: {integer}
 end
 
 function TableArena.append(self, kind: integer, offset: integer, length: integer, line: integer, col: integer): integer
     local at = self.count * STRIDE
-    self.words[at + 1] = kind
-    self.words[at + 2] = offset
-    self.words[at + 3] = length
-    self.words[at + 4] = line
-    self.words[at + 5] = col
+    self._words[at + 1] = kind
+    self._words[at + 2] = offset
+    self._words[at + 3] = length
+    self._words[at + 4] = line
+    self._words[at + 5] = col
     self.count = self.count + 1
 
     return self.count
@@ -27,9 +27,9 @@ function TableArena.record(self, index: integer): (integer, integer, integer, in
     end
     local at = (index - 1) * STRIDE
 
-    return self.words[at + 1], self.words[at + 2], self.words[at + 3], self.words[at + 4], self.words[at + 5]
+    return self._words[at + 1], self._words[at + 2], self._words[at + 3], self._words[at + 4], self._words[at + 5]
 end
 
 export function new(source: string): Arena
-    return TableArena(source = source, count = 0, words = {}) as Arena
+    return TableArena(source = source, count = 0, _words = {}) as Arena
 end

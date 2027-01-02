@@ -70,9 +70,9 @@ function Counter.count(self, ...: integer): integer
 end
 ]],
             [[
-local counter = require("conformance.provider")
+import conformance.provider
 export function total(n: integer): integer
-    return counter.Counter(value = n):count(1, 2)
+    return provider.Counter(value = n):count(1, 2)
 end
 ]]
         )

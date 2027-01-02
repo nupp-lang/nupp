@@ -2,7 +2,7 @@
 -- another tab. Every keystroke breaks the dependent and the last one fixes it —
 -- but only if the dependent is rechecked against each state rather than against
 -- the one the server first read.
-local USE = table.concat({"local model = require(\"model\")", "", "local t: model.Token",}, "\n") .. "\n"
+local USE = table.concat({"import model", "", "local t: model.Token",}, "\n") .. "\n"
 
 local function model(typeName: string): string
     return table.concat(

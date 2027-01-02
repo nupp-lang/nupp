@@ -1361,7 +1361,6 @@ details.nuppdoc-admonition>.nuppdoc-admonition-body {
 .nuppdoc-annotation[data-annotation="noalloc"] { --nuppdoc-badge-color: hsl(65 60% 39%) }
 .nuppdoc-annotation[data-annotation="noraise"] { --nuppdoc-badge-color: hsl(85 55% 38%) }
 .nuppdoc-annotation[data-annotation="writeonly"] { --nuppdoc-badge-color: hsl(120 50% 38%) }
-.nuppdoc-annotation[data-annotation="private"] { --nuppdoc-badge-color: hsl(145 50% 36%) }
 .nuppdoc-annotation[data-annotation="unsafe"] { --nuppdoc-badge-color: hsl(3 72% 46%) }
 .nuppdoc-annotation[data-annotation="annotation"] { --nuppdoc-badge-color: hsl(163 58% 36%) }
 .nuppdoc-annotation[data-annotation="annotationvalue"] { --nuppdoc-badge-color: hsl(178 64% 35%) }

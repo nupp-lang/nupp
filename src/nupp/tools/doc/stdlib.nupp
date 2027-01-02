@@ -215,7 +215,6 @@ local LUA_NAMES = {
     ["utf8.codes"] = true,
     ["utf8.len"] = true,
     ["utf8.offset"] = true,
-    ["warn"] = true,
     ["xpcall"] = true,
 }
 
@@ -585,7 +584,7 @@ export function page(settings: Settings?): Page?
     for _, library in ipairs(modules) do
         markLua(library.items)
     end
-    local symbols: {[string]: string} = {warn = "warn"}
+    local symbols: {[string]: string} = {}
     for _, item in ipairs(types) do
         symbols[item.name] = item.path
     end

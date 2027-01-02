@@ -94,6 +94,7 @@ import nupp.suspension
 import nupp.suspension.cancellation
 import nupp.workers.inspection
 import nupp.workers.progress
+import nupp.runtime
 
 local source1 = tasks
 
@@ -101,7 +102,7 @@ local constructors = coroutineconstructors
 local suspensionContract = contracts
 local workerContract = require("nupp.workers.contracts")
 local channelTypes = channeltypes
-local clockContract = require("nupp.runtime.contracts")
+local clockContract = runtime.contracts
 local selectedTime = timeprovider.provider
 
 local function missingClock(...: any): never

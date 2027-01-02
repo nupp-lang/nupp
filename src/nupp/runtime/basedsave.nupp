@@ -85,7 +85,7 @@ end
 --- @field id says which base it is: the same for the same graph
 export record Base
     @readonly id: string
-    @private graph: Graph
+    _graph: Graph
 end
 
 local function fail(message: string): never
@@ -254,7 +254,7 @@ end
 --- The base that graph `graph` is.
 --- @raises string when `graph` is not one the codec wrote
 export function baseOf(graph: string): Base
-    return Base(id = sha256.sha256(graph):sub(1, ID_DIGITS), graph = readGraph(graph))
+    return Base(id = sha256.sha256(graph):sub(1, ID_DIGITS), _graph = readGraph(graph))
 end
 
 -- `item` of `graph` with its record's shape as `shape`, and each object it
@@ -476,7 +476,7 @@ end
 
 -- The changed objects of `now`: a graph of them, and what precedes it.
 local function changes(now: Graph, base: Base): (string, string)
-    local matches = match(now, base.graph)
+    local matches = match(now, base._graph)
     -- The changed objects an unchanged one names.
     local standsIn: {[integer]: boolean} = {}
     for index, item in ipairs(now.items) do
@@ -637,7 +637,7 @@ end
 -- The whole graph, and which of its objects each object kept is.
 local function restored(read: Read, base: Base): (string, {integer})
     local kept = readGraph(compactsave.decode(read.kept, true))
-    local before = base.graph
+    local before = base._graph
     local schemas: {string} = {}
     -- Each record type's number in the whole graph, by its number in either.
     local keptShapes: {integer} = {}

@@ -24,7 +24,7 @@ for _, prefix in ipairs({
     "local geom =",
     "local geom = require(",
     "local geom = require(\"ge",
-    "local geom = require(\"geom\")",
+    "import geom",
 }) do
     states[#states + 1] = prefix .. "\n" .. BODY
 end

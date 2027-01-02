@@ -886,7 +886,7 @@ cancelscope = function(scope: any, reason: any, deliberate: boolean): nil
         cancelrecord(children[index], scope.cancellation)
     end
     if scope.workerScope ~= nil then
-        scope.workerScope:_cancelAll(scope.cancellation.reason)
+        scope.workerScope:cancelAll(scope.cancellation.reason)
     end
     if scope.bodyWaiter ~= nil then
         taskqueue.wake(scope.bodyWaiter, nil)
@@ -1122,9 +1122,9 @@ local function workerScopeOf(scope: any): any
             end
         }
         scope.workerScope = workersProvider().openscope(scope.deadline, observer)
-        scope.workerScope._channelOwner = scope
-        scope.workerScope._inspectTimes = scope.inspectTimes
-        scope.workerScope._observationms = scope.observationms
+        scope.workerScope.channelOwner = scope
+        scope.workerScope.inspectTimes = scope.inspectTimes
+        scope.workerScope.observationms = scope.observationms
     end
 
     return scope.workerScope
@@ -1207,7 +1207,7 @@ local function startWorker(scope: any, dedicated: boolean, fn: any, ...: any): a
     checkScope(scope)
     local workers = workerScopeOf(scope)
     local lender = admitWorker(scope)
-    local task = workers:_submit(dedicated, fn, ...)
+    local task = workers:submit(dedicated, fn, ...)
     if lender ~= nil then
         lendSlot(scope, lender)
     end

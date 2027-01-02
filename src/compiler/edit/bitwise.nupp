@@ -23,6 +23,20 @@ export const FLT: integer = 22
 export const FLE: integer = 23
 export const FEQ: integer = 24
 export const ITOF: integer = 25
+-- 64-bit arithmetic that wraps, for a value whose range is already known.
+export const WADD: integer = 26
+export const WSUB: integer = 27
+export const WMUL: integer = 28
+-- Raw memory, for a body lowered from a kernel whose reads are proved
+-- and whose spans are checked on entry. No source text names these.
+-- A PEEK reads the element y of the 8, 4 or 1 byte cells at address x
+-- and clears the rest of the word. A POKE writes the low 4 or 1 bytes
+-- of y at address x, and its result is y.
+export const PEEK64: integer = 29
+export const PEEK32: integer = 30
+export const PEEK8: integer = 31
+export const POKE32: integer = 32
+export const POKE8: integer = 33
 
 export const operators: {[string]: integer} = {
     ["&"] = BAND,
@@ -41,11 +55,23 @@ export const operators: {[string]: integer} = {
     ["f<"] = FLT,
     ["f<="] = FLE,
     ["f=="] = FEQ,
-    ["f32"] = ITOF
+    ["f32"] = ITOF,
+    ["w+"] = WADD,
+    ["w-"] = WSUB,
+    ["w*"] = WMUL,
+    ["peek64"] = PEEK64,
+    ["peek32"] = PEEK32,
+    ["peek8"] = PEEK8,
+    ["poke32"] = POKE32,
+    ["poke8"] = POKE8
 }
 
 export function contains(kind: integer): boolean
-    return kind >= BAND and kind <= ITOF
+    return kind >= BAND and kind <= POKE8
+end
+
+export function raw(kind: integer): boolean
+    return kind >= WADD and kind <= POKE8
 end
 
 export function shifts(kind: integer): boolean

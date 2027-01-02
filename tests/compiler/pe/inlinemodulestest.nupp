@@ -39,7 +39,7 @@ end
 ]]
 
 local MAIN = [[
-local shapes = require("inlining.shapes")
+import inlining.shapes
 const {clamp} = require("inlining.shapes")
 export function through(value: integer): integer
     return shapes.clamp(value, 0, 10) + clamp(value, 1, 5)
@@ -200,7 +200,7 @@ function M.anExportedBodyReadsNothingPrivate(): ...any
 end
 
 function M.anImportedInlineFunctionIsOnlyCalled(): ...any
-    local head = "local shapes = require(\"inlining.shapes\")\n"
+    local head = "import inlining.shapes\n"
 
     local function uses(text: any): ...any
         return refused({"inlining.shapes", SHAPES}, {"inlining.uses", head .. text})

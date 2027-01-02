@@ -410,22 +410,47 @@ export type Task<F> = TaskType(F, TaskSnapshot)
 
 --- A family of parallel child tasks, owned by the task scope whose `work` opened it.
 export record Scope
-    _scheduler: any
-    _dedicated: {any}
-    _channelOwner: any?
-    _first: any
-    _last: any
-    _registered: integer
-    _closed: boolean
-    _deadline: number?
-    _observer: any
-    _inspectTimes: boolean?
-    _observationms: integer?
-    _inspect: (function(Scope, ScopeSnapshot, integer): nil)?
+    --- @internal
+    scheduler: any
+
+    --- @internal
+    dedicated: {any}
+
+    --- @internal
+    channelOwner: any?
+
+    --- @internal
+    first: any
+
+    --- @internal
+    last: any
+
+    --- @internal
+    registered: integer
+
+    --- @internal
+    closed: boolean
+
+    --- @internal
+    deadline: number?
+
+    --- @internal
+    observer: any
+
+    --- @internal
+    inspectTimes: boolean?
+
+    --- @internal
+    observationms: integer?
+
+    --- @internal
+    inspect: (function(Scope, ScopeSnapshot, integer): nil)?
 
     -- Structured-task integration already guards the whole admission/handoff.
     -- Private provider callers keep using the guarded spawn and worker methods.
-    _submit: (function(Scope, boolean, any, ...: any): any)?
+
+    --- @internal
+    submit: (function(Scope, boolean, any, ...: any): any)?
 
     --- Starts a sendable function with copied arguments.
     spawn: function<F is Worker>(borrows self: Scope, F, ...: unpackof Submitted(F)): Task<F>
@@ -438,11 +463,13 @@ export record Scope
     --- one it blocks.
     close: function(borrows self: Scope): nil
 
-    _cancelAll: function(Scope, string?): nil
+    --- @internal
+    cancelAll: function(Scope, string?): nil
 
     --- Waits for the oldest child not yet settled, without observing it, and
     --- returns whether there was one.
-    _settleOldest: function(Scope): boolean
+    --- @internal
+    settleOldest: function(Scope): boolean
 end
 
 --- Complete worker implementation protocol, including structured-task integration.

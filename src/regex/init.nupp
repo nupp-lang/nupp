@@ -137,9 +137,9 @@ export record Match
     stop: integer
 
     text: string
-    @private _regex: Regex
-    @private _subject: string
-    @private _slots: {integer}?
+    _regex: Regex
+    _subject: string
+    _slots: {integer}?
 end
 
 --- The text a group matched, by number or name, or nil when the group
@@ -299,33 +299,33 @@ export record Regex
 
     --- The parsed pattern, until the first search lowers it. A program may
     --- compile many patterns it never searches with.
-    @private _ast: Ast?
+    _ast: Ast?
 
-    @private _program: Program?
-    @private _scratch: Scratch
+    _program: Program?
+    _scratch: Scratch
 
     --- Where a match could start, when that can be found faster than by
     --- running the program.
-    @private _prefilter: Prefilter?
+    _prefilter: Prefilter?
 
     --- When the pattern is only a few strings, them, in the order it
     --- prefers them, so a search needs nothing else.
-    @private _exact: Prefilter?
+    _exact: Prefilter?
 
     --- The DFAs that find a match's end and then its start, built on the
     --- first search that needs them.
-    @private _forward: Dfa?
+    _forward: Dfa?
 
-    @private _backward: Dfa?
+    _backward: Dfa?
 
     --- How many searches the DFAs have given up on; past a few, every
     --- search runs the Pike VM.
-    @private _gaveup: integer = 0
+    _gaveup: integer = 0
 
-    @private _backtracker: Backtracker?
+    _backtracker: Backtracker?
 
-    @private _worklimit: integer?
-    @private _cancelled: (function(): boolean)?
+    _worklimit: integer?
+    _cancelled: (function(): boolean)?
 end
 
 function Regex._account(self): work.Account?

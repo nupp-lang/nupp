@@ -18,7 +18,7 @@ local SHAPES = table.concat(
     "\n"
 ) .. "\n"
 
-local HEAD = "local shapes = require(\"shapes\")\n\n"
+local HEAD = "import shapes\n\n"
 
 local states = {}
 for _, tail in ipairs({

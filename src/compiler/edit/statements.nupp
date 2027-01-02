@@ -803,9 +803,14 @@ export function sequence(
             and not c.pairResult
             and not c.forwardWords
             and #actions == 0
+        local tailed = infix.tailMark(c)
+        if tailed and depth > 0 then
+            reject(c.source, c.at, "@tail cannot be a jump here: only the last return of a function can be one")
+        end
         if depth == 0
             and (
                 kind == "return"
+                or tailed
                 or (c.nilResult or c.forwardBytes or c.forwardWords) and kind == "end"
                 or decision and startsDecision(c)
             )

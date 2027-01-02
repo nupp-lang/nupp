@@ -48,8 +48,8 @@ end
 local record SystemBlock is allocatorcontract.Block
     @readonly size: integer
     @readonly alignment: integer
-    @private _owner: any
-    @private _pointer: uint8[?]?
+    _owner: any
+    _pointer: uint8[?]?
 end
 
 function SystemBlock.read(borrows self): span.Span<uint8> borrows (self)
@@ -87,7 +87,7 @@ end
 export const system: Allocator = System()
 
 local function acquirePage(page: Page): nil
-    local block = page._block
+    local block = page.block
     local write = block.write as function(exclusive owner: any): span.Writable<uint8> borrows (owner)
     local writable = write(block)
     @unsafe do
@@ -98,26 +98,26 @@ local function acquirePage(page: Page): nil
         if count ~= page.capacity then
             error("nupp: arena backing returned the wrong writable extent", 2)
         end
-        page._writer = own.release(writable)
-        page._pointer = pointer
+        page.writer = own.release(writable)
+        page.pointer = pointer
     end
 end
 
 local function pagePointer(page: Page, offset: integer): any
-    if page._pointer == nil then
-        if page._opening then
+    if page.pointer == nil then
+        if page.opening then
             error("nupp: arena backing view is already being opened", 2)
         end
-        page._opening = true
+        page.opening = true
         local ok, reason = pcall(acquirePage, page)
-        page._opening = false
+        page.opening = false
         if not ok then
             error(reason, 0)
         end
     end
 
     @unsafe do
-        local pointer = borrowFrom(page._pointer as uint8*, page)
+        local pointer = borrowFrom(page.pointer as uint8*, page)
         return (pointer + offset) as any
     end
 end
@@ -125,9 +125,9 @@ end
 local record ArenaBlock is allocatorcontract.Block
     @readonly size: integer
     @readonly alignment: integer
-    @private _state: ArenaState
-    @private _page: Page?
-    @private @readonly _offset: integer
+    _state: ArenaState
+    _page: Page?
+    @readonly _offset: integer
 end
 
 function ArenaBlock.read(borrows self): span.Span<uint8> borrows (self)
@@ -171,10 +171,10 @@ local function pageFor(state: ArenaState, count: integer, alignment: integer): (
 end
 
 export record Arena is allocatorcontract.Allocator
-    @private @readonly _state: ArenaState
-    @private @readonly _backing: Allocator
-    @private @readonly _pageSize: integer
-    @private @readonly _finalizer: any
+    @readonly _state: ArenaState
+    @readonly _backing: Allocator
+    @readonly _pageSize: integer
+    @readonly _finalizer: any
 end
 
 function Arena.allocate(self, count: integer, alignment: integer): Block
@@ -197,13 +197,13 @@ function Arena.allocate(self, count: integer, alignment: integer): Block
                 capacity = capacity,
                 alignment = backing.alignment,
                 used = 0,
-                _block = false,
-                _writer = nil,
-                _pointer = nil,
-                _opening = false
+                block = false,
+                writer = nil,
+                pointer = nil,
+                opening = false
             )
             state.pages[#state.pages + 1] = page
-            page._block = @unsafe own.release(backing)
+            page.block = @unsafe own.release(backing)
         end
         page.used = offset + count
         state.leased = state.leased + 1
@@ -222,8 +222,8 @@ function Arena.reset(self): nil
             error("nupp: byte arena still has live blocks", 2)
         end
         for _, page in ipairs(state.pages) do
-            if page._pointer ~= nil then
-                fill(page._pointer, page.used, 0)
+            if page.pointer ~= nil then
+                fill(page.pointer, page.used, 0)
             end
             page.used = 0
         end
@@ -256,8 +256,8 @@ export function arena(pageSize: integer?, allocator: Allocator?): Arena
 end
 
 local record RequestLimit is allocatorcontract.Allocator
-    @private @readonly _backing: Allocator
-    @private @readonly _maximum: integer
+    @readonly _backing: Allocator
+    @readonly _maximum: integer
 end
 
 function RequestLimit.allocate(self, count: integer, alignment: integer): Block
