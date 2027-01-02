@@ -293,7 +293,11 @@ function M.aKernelBecomesWhatTheRuntimeBinds(): nil
     assert.eq(brighten.uniforms[1].kind, "uint32")
     assert.eq(brighten.uniforms[1].word, 1)
     assert.eq(brighten.threads, 256)
-    assert.eq(brighten.least, 0)
+    -- Both spans have the length of `out`, and neither has a least.
+    assert.eq(#brighten.classes, 2)
+    assert.eq(brighten.classes[1], brighten.classes[2])
+    assert.eq(brighten.least[1], 0)
+    assert.eq(brighten.least[2], 0)
 
     local shade = assert(kernelvalue.specify(kernelsource.parseAll(gpusourcecases.SHADE)[1]))
     assert.eq(shade.readonly[1], 2)
@@ -337,12 +341,16 @@ end
     assert.eq(several.uniforms[2].kind, "int32")
     assert.eq(several.uniforms[2].word, 2)
 
-    -- A bound kernel's buffers have one length, so a span of another is refused.
-    for _, text in ipairs({gpusourcecases.ROOTS, gpusourcecases.MIX}) do
-        local value, problem = kernelvalue.specify(kernelsource.parseAll(text)[1])
-        assert(value == nil)
-        assert(assert(problem):find("may have another length than out", 1, true), problem)
-    end
+    -- A span with a length of its own is in a class of its own.
+    local roots = assert(kernelvalue.specify(kernelsource.parseAll(gpusourcecases.ROOTS)[1]))
+    assert.eq(roots.classes[1], 1)
+    assert.eq(roots.classes[2], 2)
+    assert.eq(roots.countSource, 1)
+    local mix = assert(kernelvalue.specify(kernelsource.parseAll(gpusourcecases.MIX)[1]))
+    assert.eq(mix.classes[1], mix.classes[2])
+    assert.eq(mix.classes[3], 3)
+    assert.eq(mix.readonly[1], 2)
+    assert.eq(mix.readonly[2], 3)
 end
 
 return M
