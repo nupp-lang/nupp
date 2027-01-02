@@ -147,9 +147,85 @@ local function optionalResults(): nil
     end
 end
 
+const GROW = [[export function grow(n: i64, by: i64): i64
+    local t = n
+    if by > 0 then
+        t = n + by
+    end
+    return t
+end]]
+
+const COUNT = [[export function count(xs: Array<i64>, i: i64): i64
+    return #xs
+end]]
+
+const ADD = [[export function add(xs: Array<i64>, v: i64): i64
+    xs:push(v)
+    return v
+end]]
+
+-- `old(x)` is the value of a parameter, or of an array parameter's length,
+-- when the function was entered.
+local function oldValues(): nil
+    local found, _, graph, facts = assertions("@ensures(result >= old(n))\n" .. GROW)
+    assert(found == 1)
+    boundscheck.check(graph, facts)
+    local shrink = GROW:gsub("t = n %+ by", "t = n - by")
+    assert(shrink ~= GROW)
+    local _, _, less, lessFacts = assertions("@ensures(result >= old(n))\n" .. shrink)
+    for _, g in ipairs({graph, bounds.reduce(graph, facts)}) do
+        local value, site = evaluator.evaluate(g, 5, 3, unreachable)
+        assert(value == 8 and site == 0)
+        value, site = evaluator.evaluate(g, 5, -3, unreachable)
+        assert(value == 5 and site == 0)
+    end
+    for _, g in ipairs({less, bounds.reduce(less, lessFacts)}) do
+        local value, site = evaluator.evaluate(g, 5, -3, unreachable)
+        assert(value == 5 and site == 0)
+        local _, failed = evaluator.evaluate(g, 5, 3, unreachable)
+        assert(failed ~= 0)
+    end
+
+    -- A length at entry, and after a push one more than it.
+    found, _, graph, facts = assertions("@ensures(result == old(#xs))\n" .. COUNT)
+    assert(found == 1)
+    boundscheck.check(graph, facts)
+    local value, site = evaluator.evaluate(graph, 0, 0, unreachable, {{42, 7}})
+    assert(value == 2 and site == 0)
+    found, _, graph = assertions("@ensures(#xs == old(#xs) + 1)\n@ensures(result == old(v))\n" .. ADD)
+    assert(found == 2)
+    value, site = evaluator.evaluate(graph, 0, 9, unreachable, {{42, 7}})
+    assert(value == 9 and site == 0)
+    found, _, graph = assertions("@ensures(#xs == old(#xs))\n" .. ADD)
+    assert(found == 1)
+    local _, failed = evaluator.evaluate(graph, 0, 9, unreachable, {{42, 7}})
+    assert(failed ~= 0)
+
+    -- Two uses of one `old` are one value, and without `old` nothing changes.
+    found = assertions("@ensures(result >= old(n))\n@ensures(result >= old(n) + 0)\n" .. GROW)
+    assert(found == 2)
+
+    local why = "old takes a parameter or the length of an array parameter for now"
+    refused("@ensures(result >= old(result))\n" .. GROW, why)
+    refused("@ensures(result >= old(n + 1))\n" .. GROW, why)
+    refused("@ensures(result >= old(t))\n" .. GROW, why)
+    refused("@ensures(result >= old(#n))\n" .. GROW, why)
+    refused("@ensures(result >= old(xs))\n" .. COUNT, why)
+    refused("@ensures(result >= old(7))\n" .. GROW, why)
+    refused("@requires(n >= old(n))\n" .. GROW, "")
+
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local target = name as native.Target
+        assert(session.compile("@ensures(result >= old(n))\n" .. GROW, target, store.new(), nil, true, 1))
+        assert(session.compile("@ensures(result == old(#xs))\n" .. COUNT, target, store.new(), nil, true, 1))
+        assert(session.compile("@ensures(#xs == old(#xs) + 1)\n" .. ADD, target, store.new(), nil, true, 1))
+    end
+end
+
 export function run(): nil
     floatComparisons()
     optionalResults()
+    oldValues()
     -- Each of the two returns owes the comparison, and each proves it.
     local found, proved = assertions("@ensures(result >= 0)\n" .. CLAMP)
     assert(found == 2 and proved == 2)
