@@ -326,7 +326,7 @@ local function readInside(pr: Proof, block: integer, i: integer, op: lane.Operat
     pr.budget = PROOF_STEPS
     if below(pr, knownIn(pr, block), op.x, lane.class(pr.k, position)) then
         return nil
-    elseif op.x == 0 then
+    elseif op.x == 0 and pr.k.stage == lane.COMPUTE then
         return "a span read at the element index has the output's length: put it in the output's length class"
     end
 
@@ -512,8 +512,8 @@ local function operation(k: lane.Lane, i: integer, op: lane.Operation, primary: 
     elseif kind == lane.LOAD or kind == lane.STORE or kind == lane.LENGTH then
         local position = math.tointeger(k.numbers[i] or 0) or 0
         local p = k.parameters[position]
-        if k.stage ~= lane.COMPUTE then
-            return "a shader function has no spans yet"
+        if k.stage ~= lane.COMPUTE and kind == lane.STORE then
+            return "a shader function only reads its spans"
         end
         if p == nil or not p.span then
             return "an element access needs a span parameter"
@@ -738,15 +738,17 @@ export function verify(k: lane.Lane): (string?, integer?)
             or lane.lanes(p.type) > 0
             or p.type == lane.BOOL
             or p.type == lane.F32X4X4 and not p.span
-        if p.type == lane.STRUCT and p.span and k.stage == lane.COMPUTE then
+        if p.type == lane.STRUCT and p.span and k.stage ~= lane.FUNCTION then
             local problem = structure(p)
             if problem then
                 return problem, nil
             end
             known = true
         end
-        if k.stage ~= lane.COMPUTE then
-            known = not p.span and (known or p.type == lane.F32X4X4 or p.type == lane.TEXTURE or p.type == lane.SAMPLER)
+        if k.stage ~= lane.COMPUTE and p.span and p.writable then
+            return "span " .. p.name .. " is written: a shader function only reads its spans", nil
+        elseif k.stage ~= lane.COMPUTE and not p.span then
+            known = known or p.type == lane.F32X4X4 or p.type == lane.TEXTURE or p.type == lane.SAMPLER
         end
         if not known then
             return "parameter " .. p.name .. " has a type this stage cannot bind", nil

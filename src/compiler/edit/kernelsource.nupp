@@ -1706,8 +1706,12 @@ end
 -- each become a parameter of the lane, a texture, a sampler, or a value.
 local function bound(st: State, shapes: Shapes): nil
     local c, k = st.c, st.k
+    if c.text == "exclusive" then
+        reject(c.source, c.at, "a shader function only reads its spans")
+    end
     local name = tokens.name(c)
-    if st.records[name.text] ~= nil or st.opaque[name.text] ~= nil or st.fixed[name.text] ~= nil then
+    local taken = st.records[name.text] ~= nil or st.opaque[name.text] ~= nil or st.fixed[name.text] ~= nil
+    if taken or st.spans[name.text] ~= nil then
         reject(c.source, name.at, "expected distinct parameters")
     end
     expect(c, ":")
@@ -1730,8 +1734,21 @@ local function bound(st: State, shapes: Shapes): nil
         k.parameters[#k.parameters + 1] = {name = name.text, type = t, span = false, writable = false}
         st.opaque[name.text] = #k.parameters
         tokens.skip(c)
-    elseif c.text == "Span" then
-        reject(c.source, c.at, "a shader function has no spans yet")
+    elseif take(c, "Span") then
+        -- A span a shader function reads: it writes none.
+        expect(c, "<")
+        local position = #k.parameters + 1
+        local element = shapes[c.text]
+        if element ~= nil then
+            k.parameters[
+                position
+            ] = {name = name.text, type = lane.STRUCT, span = true, writable = false, shape = c.text, fields = element}
+            tokens.skip(c)
+        else
+            k.parameters[position] = {name = name.text, type = readType(st), span = true, writable = false}
+        end
+        expect(c, ">")
+        st.spans[name.text], st.classes[position] = position, position
     else
         local t = readType(st)
         k.parameters[#k.parameters + 1] = {name = name.text, type = t, span = false, writable = false}

@@ -748,8 +748,8 @@ function M.theVerifierRefusesAStageItCannotPrint(): nil
     assert.eq((lanecheck.verify(short)), "a shader function returns one value for each output")
 
     local spanned = gpulanes.paint()
-    spanned.parameters[1] = build.span("tint", lane.F32X4, false)
-    assert.eq((lanecheck.verify(spanned)), "parameter tint has a type this stage cannot bind")
+    spanned.parameters[1] = build.span("tint", lane.F32X4, true)
+    assert.eq((lanecheck.verify(spanned)), "span tint is written: a shader function only reads its spans")
 
     local unknown = gpulanes.along()
     unknown.names[2] = "tan"
