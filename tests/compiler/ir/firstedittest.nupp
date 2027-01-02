@@ -66,6 +66,7 @@ import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
 import tests.compiler.ir.arrayproducers
 import tests.compiler.ir.wordclients
+import tests.compiler.ir.wordvalues
 import tests.compiler.ir.branchlayoutcases
 import tests.compiler.ir.bucketcalls
 import tests.compiler.ir.wordmapcases
@@ -1402,6 +1403,7 @@ M.optionalMapLookup = optionalcases.mapLookup
 M.optionalDecisions = optionalcases.decisions
 M.optionalDependencies = optionalcases.dependencies
 M.optionalArrayResults = optionalarrays.results
+M.wordValueCalls = wordvalues.calls
 M.optionalCalls = optionalcalls.guarded
 M.optionalArms = optionalcalls.arms
 M.stringResults = stringabi.results

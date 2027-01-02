@@ -67,6 +67,7 @@ export const TEXT_RANGE: integer = opcodes.TEXT_RANGE
 export const TEXT_RECORD: integer = opcodes.TEXT_RECORD
 export const TEXT_RECORD_CALL: integer = opcodes.TEXT_RECORD_CALL
 export const SPAN_WORD_PRODUCER: integer = opcodes.SPAN_WORD_PRODUCER
+export const WORD_VALUE: integer = opcodes.WORD_VALUE
 
 -- Eight bytes per element, keeping the byte count within signed i64.
 export const MAX_LENGTH: integer = 0xfffffffffffffff
