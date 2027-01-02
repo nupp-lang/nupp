@@ -177,6 +177,8 @@ export type Cursor = {
     forwardBytes: boolean?,
     forwardWords: boolean?,
     localMaps: boolean?,
+    -- Each local Array<i64?> by name: the hidden array of its cells.
+    optionalCells: {[string]: string}?,
     -- Set when a declaration names i32 or u32, converts or negates.
     typedScalars: boolean?,
     byteSpan: string?,
