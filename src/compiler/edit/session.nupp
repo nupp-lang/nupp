@@ -84,6 +84,10 @@ local type Index = {
     structures: {[string]: {string}},
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
+    -- The range each callee's `@requires` lines demand of its arguments.
+    demands: bounds.Demands,
+    -- The callees that can fail in their `@requires` tests and nowhere else.
+    entryOnly: {[string]: boolean},
     -- Callees whose write boundary keeps the length of every array.
     keptLengths: {[string]: boolean},
     -- The range each callee's `@ensures` lines state for its result.
@@ -295,6 +299,14 @@ local function identity(
         if index.resultRanges[name] then
             parts[#parts + 1] = "ensures-range-v1:" .. resultrange.key(index.resultRanges[name])
         end
+        -- And on a call proving the whole of the callee's precondition.
+        if index.demands[name] then
+            parts[
+                #parts + 1
+            ] = "requires-range-v1:" .. resultrange.keys(
+                index.demands[name]
+            ) .. (index.entryOnly[name] and ":entry-only" or "")
+        end
     end
 
     calltargets.visit(d, dependency)
@@ -320,6 +332,25 @@ local function accept(r: Revision, cache: store.Cache, index: integer, result: s
     store.remember(cache, entry.key, entry.code, fixups)
 
     return fixups
+end
+
+-- The ranges a call has to prove to meet the whole of `d`'s precondition.
+-- Only a function of i64 scalars has them.
+local function demanded(d: source.Declaration): {bounds.Range}?
+    if #d.parameters == 0
+        or #d.parameters > 4
+        or d.arrayMask
+        or d.suspended
+        or d.scalarMask
+        or d.parameterTypes
+        or d.boolMask
+        or d.textInput
+        or d.byteSpan
+    then
+        return nil
+    end
+
+    return resultrange.demands(d.requires, d.parameters)
 end
 
 local function needsProofs(d: source.Declaration): boolean
@@ -401,10 +432,10 @@ local function prepare(
     if optimize then
         localrecords.mark(g, index.localConstructors)
     end
-    local facts = bounds.analyze(g, capacity.WORK, index.keptLengths, index.resultRanges)
-    local failedAt = bounds.failure(g, facts, safeCalls)
+    local facts = bounds.analyze(g, capacity.WORK, index.keptLengths, index.resultRanges, index.demands)
+    local failedAt = bounds.failure(g, facts, safeCalls, index.entryOnly)
     if failedAt and d.noraise then
-        local why = bounds.unproved(g, facts, failedAt, index.keptLengths, index.resultRanges)
+        local why = bounds.unproved(g, facts, failedAt, index.keptLengths, index.resultRanges, index.demands)
         tokens.reject(
             d.source,
             g.body.positions[failedAt],
@@ -415,6 +446,9 @@ local function prepare(
         facts = facts,
         fails = failedAt ~= nil,
         keeps = not d.suspended and bounds.keeps(g, index.keptLengths),
+        entryOnly = failedAt ~= nil
+        and demanded(d) ~= nil
+        and bounds.failsAtEntryOnly(g, facts, #assert(d.requires), safeCalls, index.entryOnly),
         directRecord = localrecords.constructor(g) or nil
     }
     if key then
@@ -496,6 +530,8 @@ local function newIndex(): Index
         structures = {},
         aggregates = {},
         safeCalls = {},
+        demands = {},
+        entryOnly = {},
         keptLengths = {},
         resultRanges = {},
         digestCount = 0,
@@ -720,8 +756,15 @@ local function compileBodies(
             -- Callers outside this batch read the range.
             return nil
         end
+        local demand = demanded(d)
+        if reuse and resultrange.keys(index.demands[d.name]) ~= resultrange.keys(demand) then
+            return nil
+        end
         if not reuse then
             masks[d.name] = callabi.parameterMask(d)
+            if demand then
+                index.demands[d.name] = demand
+            end
             if ensured then
                 index.resultRanges[d.name] = ensured
             end
@@ -765,6 +808,7 @@ local function compileBodies(
         end
         local directRecord: boolean? = nil
         local keepsLengths = false
+        local entryOnly = false
         local prepared: graphinputs.Graph? = nil
         local verified: control.Facts? = nil
         local old = previous and previous.entries[i]
@@ -772,6 +816,7 @@ local function compileBodies(
             local graph, checked, facts = prepare(revision, d, index, cache, key, code ~= nil, share, index.safeCalls)
             prepared, directRecord, verified = graph, checked.directRecord, facts
             keepsLengths = checked.keeps == true and flags & SUSPENDS == 0
+            entryOnly = checked.entryOnly == true
             if previous and revision.proofs == previous.proofs then
                 revision.proofs = table.clone(previous.proofs)
             end
@@ -788,10 +833,14 @@ local function compileBodies(
                 or effects[d.name] ~= flags
                 or index.localConstructors[d.name] ~= directRecord
                 or (index.keptLengths[d.name] == true) ~= keepsLengths
+                or (index.entryOnly[d.name] == true) ~= entryOnly
             then
                 return nil
             end
         else
+            if entryOnly then
+                index.entryOnly[d.name] = true
+            end
             rememberContract(index, effects, d, signature, trackFailure, flags, directRecord, keepsLengths)
             if d.digest then
                 index.digestCount += 1
