@@ -237,6 +237,10 @@ export function measure(x: i64): i64
     local xs: Array<i64> = {x}
     local n = sizes.size(xs)
     return n
+end
+export function packed(bytes: Array<u8>): i64
+    local n = sizes.size(bytes)
+    return n
 end]],
         app = [[import mid
 export function count(x: i64): i64 return mid.COUNT end
@@ -252,7 +256,7 @@ export function run(x: i64): i64 return mid.direct(x) end]]
     for i, d in ipairs(mid.declarations) do
         assert((nextMid.declarations[i] == d) == (i > 2))
     end
-    assert(nextMid.requests["sizes.size"])
+    assert(nextMid.requests["sizes.size<i64>"] and nextMid.requests["sizes.size<u8>"])
     assert(nextApp.declarations[1] ~= app.declarations[1])
     assert(nextApp.declarations[2] == app.declarations[2])
     assert(mid.declarations[1].body[1].left.text == "1")
