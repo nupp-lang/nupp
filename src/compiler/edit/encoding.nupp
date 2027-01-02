@@ -283,6 +283,79 @@ local function truncate(left: integer, dst: integer): string
     return limit .. value .. converted .. most .. below .. unordered
 end
 
+-- The x86_64 form of DTOI, which is `truncate` on an f64: the limit is
+-- 2^63 as an f64, moved through rdi.
+local function truncateDouble(left: integer, dst: integer): string
+    local high = dst >= 8
+    local chosen = byte(high and 0x4c or 0x48, 0x0f)
+    local field = 0xc7 | (dst & 7) << 3
+    local limit = byte(0x48, 0xbf, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe0, 0x43, 0x66, 0x48, 0x0f, 0x6e, 0xcf)
+    local value = byte(0x66, left >= 8 and 0x49 or 0x48, 0x0f, 0x6e, 0xc0 | left & 7)
+    local converted = byte(0x66, 0x0f, 0x2e, 0xc1, 0xf2, 0x48, 0x0f, 0x2c, 0xf8)
+    local most = byte(high and 0x49 or 0x48, 0xb8 | dst & 7, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f)
+    local below = chosen .. byte(0x42, field)
+    local unordered = byte(0xbf, 0x00, 0x00, 0x00, 0x00) .. chosen .. byte(0x4a, field)
+
+    return limit .. value .. converted .. most .. below .. unordered
+end
+
+-- f64 operations on the bits in two words, with the same scratch
+-- registers as the f32 forms below.
+local function double(arm: boolean, k: integer, left: integer, right: integer, dst: integer): string
+    if arm then
+        local out = word(0x9e660000 | dst)
+        local value = word(0x9e670000 | (left << 5))
+        if k == bitwise.FTOD then
+            return word(0x1e270000 | (left << 5)) .. word(0x1e22c000) .. out
+        elseif k == bitwise.DTOF then
+            return value .. word(0x1e624000) .. word(0x1e260000 | dst)
+        elseif k == bitwise.DTOI then
+            return value .. word(0x9e780000 | dst)
+        elseif k == bitwise.ITOD then
+            return word(0x9e620000 | (left << 5)) .. out
+        end
+        local load = value .. word(0x9e670001 | (right << 5))
+        if k == bitwise.DLT then
+            return load .. word(0x1e612000) .. word(0x1a9f57e0 | dst)
+        end
+        local op = k == bitwise.DADD and 0x1e612800
+            or k == bitwise.DSUB and 0x1e613800
+            or k == bitwise.DMUL and 0x1e610800
+            or 0x1e611800
+
+        return load .. word(op) .. out
+    end
+
+    -- A move of all 64 bits between a register and xmm0 or xmm1.
+    local function wide(reg: integer, opcode: integer, field: integer): string
+        return byte(0x66, reg >= 8 and 0x49 or 0x48, 0x0f, opcode, 0xc0 | field << 3 | reg & 7)
+    end
+
+    local out = wide(dst, 0x7e, 0)
+    if k == bitwise.FTOD then
+        local narrow = byte(0x66) .. (left >= 8 and byte(0x41) or "") .. byte(0x0f, 0x6e, 0xc0 | left & 7)
+
+        return narrow .. byte(0xf3, 0x0f, 0x5a, 0xc0) .. out
+    elseif k == bitwise.DTOF then
+        local narrow = byte(0x66) .. (dst >= 8 and byte(0x41) or "") .. byte(0x0f, 0x7e, 0xc0 | dst & 7)
+
+        return wide(left, 0x6e, 0) .. byte(0xf2, 0x0f, 0x5a, 0xc0) .. narrow
+    elseif k == bitwise.DTOI then
+        return truncateDouble(left, dst)
+    elseif k == bitwise.ITOD then
+        return byte(0xf2, left >= 8 and 0x49 or 0x48, 0x0f, 0x2a, 0xc0 | left & 7) .. out
+    end
+    local load = wide(left, 0x6e, 0) .. wide(right, 0x6e, 1)
+    if k == bitwise.DLT then
+        local one = (dst >= 8 and byte(0x41) or "") .. byte(0x83, 0xe0 | dst & 7, 1)
+
+        return load .. byte(0xf2, 0x0f, 0xc2, 0xc1, 1) .. out .. one
+    end
+    local op = k == bitwise.DADD and 0x58 or k == bitwise.DSUB and 0x5c or k == bitwise.DMUL and 0x59 or 0x5e
+
+    return load .. byte(0xf2, 0x0f, op, 0xc1) .. out
+end
+
 -- f32 operations on the bits in two words. v0 and v1, or xmm0 and xmm1,
 -- are scratch: no value lives in a float register between instructions.
 -- Writing the 32-bit result clears the upper half of the destination.
@@ -438,6 +511,8 @@ local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocati
     local right = register(arm, step.right)
     if bitwise.divides(k) then
         return divide(arm, k == bitwise.MOD, left, right, dst)
+    elseif k >= bitwise.DADD and k <= bitwise.ITOD then
+        return double(arm, k, left, right, dst)
     elseif bitwise.floats(k) then
         return float(arm, k, left, right, dst)
     elseif bitwise.raw(k) then

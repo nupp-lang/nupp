@@ -1,0 +1,279 @@
+-- The f32 functions with no machine form: each routine's native graph
+-- against the one definition the lane evaluator uses, that definition
+-- against the host's own functions, and kernels and shader functions
+-- that call the routines.
+import assert
+import compiler.edit.allocation
+import compiler.edit.control
+import compiler.edit.encoding
+import compiler.edit.evaluator
+import compiler.edit.floatbits
+import compiler.edit.graphinputs
+import compiler.edit.kernelnative
+import compiler.edit.kernelroutines
+import compiler.edit.kernelsource
+import compiler.edit.locationcheck
+import compiler.edit.machine
+import compiler.edit.native
+import compiler.gpu.evaluate
+import compiler.gpu.mathf
+import tests.compiler.ir.gpusourcecases
+import tests.compiler.ir.kernelnativecases
+import tests.compiler.ir.kernelstagecases
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local graphs: {[string]: graphinputs.Graph} = {}
+
+local function routine(name: string): graphinputs.Graph
+    local g = graphs[name]
+    if g == nil then
+        g = kernelroutines.graph(name)
+        -- A routine calls nothing.
+        control.verify(g, {})
+        graphs[name] = g
+    end
+
+    return g
+end
+
+-- Answers a kernel's call of a routine by running the routine's graph.
+export function leaf(name: string, word: integer): integer
+    local value, site = evaluator.evaluate(routine(name), word, 0, noLeaf)
+    assert(site == 0)
+
+    return value
+end
+
+local function unordered(word: integer): boolean
+    return word & 0x7f800000 == 0x7f800000 and word & 0x7fffff ~= 0
+end
+
+-- How many f32 values lie between two that are not NaNs.
+local function steps(a: integer, b: integer): integer
+    local function place(word: integer): integer
+        local size = word & 0x7fffffff
+
+        return word & 0x80000000 ~= 0 and -size or size
+    end
+
+    local apart = place(a) - place(b)
+
+    return apart < 0 and -apart or apart
+end
+
+-- Zeros, ones, the ends of the normal and the whole range, infinities,
+-- a NaN, and the first angle too large to find a quarter for.
+const SPECIAL: {
+    integer
+} = {
+    0,
+    0x80000000,
+    0x7f800000,
+    0xff800000,
+    0x7fc00000,
+    0x3f800000,
+    0xbf800000,
+    1,
+    0x80000001,
+    0x7f7fffff,
+    0xff7fffff,
+    0x00800000,
+    0x40000000,
+    0xc0000000,
+    0x40400000,
+    0xc0400000,
+    0x3f000000,
+    0x4d800000,
+    0x4d7fffff,
+    0x41200000
+}
+
+local seed: integer = 12345
+
+local function random(): integer
+    seed = seed * 6364136223846793005 + 1442695040888963407
+
+    return seed >> 33 & 0xffffffff
+end
+
+-- An f32 with a random sign and fraction and an exponent from `least`
+-- for `span` steps, where 127 is the exponent of one.
+local function sample(least: integer, span: integer): integer
+    return random() & 0x807fffff | least + random() % span << 23
+end
+
+-- Holds one answer of a routine to the definition, to the bit, and the
+-- definition to the host's function, within one f32 where the host has
+-- an answer the definition aims at.
+local function held(name: string, word: integer, defined: number, host: number, far: boolean): nil
+    local got = leaf(name, word)
+    local want = floatbits.encode(defined)
+    assert(
+        got == want or unordered(got) and unordered(want),
+        ("%s of %x: the graph gives %x, the definition %x"):format(name, word, got, want)
+    )
+    local real = floatbits.encode(host)
+    if far then
+        assert(unordered(want), name .. " of an angle too large has an answer")
+    elseif unordered(real) or unordered(want) then
+        assert(
+            unordered(real) and unordered(want),
+            ("%s of %x: %x, and the host gives %x"):format(name, word, want, real)
+        )
+    else
+        assert(steps(want, real) <= 1, ("%s of %x: %x, and the host gives %x"):format(name, word, want, real))
+    end
+end
+
+local type Unary = {
+    name: string,
+    defined: function(number): number,
+    host: function(number): number,
+    -- Whether the function is of an angle.
+    turns: boolean
+}
+
+export function routinesMatchTheirDefinitions(): nil
+    local unary: {Unary} = {
+        {name = "sin", defined = mathf.sin, host = math.sin, turns = true},
+        {name = "cos", defined = mathf.cos, host = math.cos, turns = true},
+        {name = "tan", defined = mathf.tan, host = math.tan, turns = true},
+        {name = "exp", defined = mathf.exp, host = math.exp, turns = false},
+        {name = "log", defined = mathf.log, host = math.log, turns = false},
+        {
+            name = "atan",
+            defined = mathf.atan,
+            host = function(x: number): number
+                return math.atan(x)
+            end,
+            turns = false
+        }
+    }
+    for _, f in ipairs(unary) do
+        local name = assert(kernelroutines.named(f.name))
+
+        local function try(word: integer): nil
+            local x = floatbits.decode(word)
+            local far = f.turns and x == x and math.abs(x) >= mathf.FAR
+            held(name, word, f.defined(x), f.host(x), far)
+        end
+
+        for _, word in ipairs(SPECIAL) do
+            try(word)
+        end
+        for _ = 1, 200 do
+            try(sample(100, 50))
+        end
+    end
+
+    local function pair(name: string, first: integer, second: integer, defined: number, host: number): nil
+        held(assert(kernelroutines.named(name)), first | second << 32, defined, host, false)
+    end
+
+    local function both(first: integer, second: integer): nil
+        local a, b = floatbits.decode(first), floatbits.decode(second)
+        pair("atan2", first, second, mathf.atan2(a, b), math.atan(a, b))
+        pair("pow", first, second, mathf.pow(a, b), a ^ b)
+    end
+
+    for _, first in ipairs(SPECIAL) do
+        for _, second in ipairs(SPECIAL) do
+            both(first, second)
+        end
+    end
+    for _ = 1, 200 do
+        both(sample(118, 16), sample(120, 12))
+    end
+    assert(kernelroutines.named("sqrt") == nil)
+end
+
+local function values(count: integer, least: integer, span: integer): {number}
+    local list: {number} = {}
+    for i = 1, count do
+        local word = i <= #SPECIAL and SPECIAL[i] or sample(least, span)
+        list[i] = floatbits.decode(word)
+    end
+
+    return list
+end
+
+local function zeros(count: integer): {number}
+    local list: {number} = {}
+    for i = 1, count do
+        list[i] = 0.0
+    end
+
+    return list
+end
+
+-- A kernel reaches each routine with one call for each lane, and
+-- without the routines it is refused as before.
+export function kernelsCallRoutines(): nil
+    local count: integer = 48
+    for _, text in ipairs({
+        kernelnativecases.calls("sin(x)", "cos(y)", "tan(z)", "exp(x)"),
+        kernelnativecases.calls("log(x)", "atan(y)", "atan(y, z)", "x ^ z"),
+        kernelnativecases.calls("sin(x) ^ cos(y)", "exp(log(z))", "atan(tan(x), y)", "sqrt(x) + exp(y)")
+    }) do
+        local data: evaluate.Data = {
+            integers = {},
+            floats = {zeros(count * 4), values(count, 120, 12), values(count, 118, 14), values(count, 122, 8)},
+            scalars = {},
+            reals = {}
+        }
+        assert.eq(kernelnativecases.agrees(text, data, leaf), count * 4)
+        local k = kernelsource.parseAll(text)[1].lane
+        local none, why = kernelnative.lower(k)
+        assert(none == nil and why ~= nil)
+    end
+    local k = kernelsource.parseAll(kernelnativecases.calls("sin(x)", "x ^ y", "sin(z)", "sqrt(x)"))[1].lane
+    assert.eq(table.concat(kernelroutines.needed(k), " "), "$f32.pow $f32.sin")
+end
+
+-- A shader function calls them too: every one is in `WAVES`.
+export function stagesCallRoutines(): nil
+    local k = kernelsource.parseAll(gpusourcecases.WAVES)[1].lane
+    local none = kernelnative.shader(k)
+    assert(none == nil)
+    local g = kernelstagecases.graph(k, true)
+    assert.eq(
+        table.concat(kernelroutines.needed(k), " "),
+        "$f32.atan $f32.atan2 $f32.cos $f32.exp $f32.log $f32.pow $f32.sin $f32.tan"
+    )
+    for i = 0, 15 do
+        local from: {number} = {i / 4 - 1.5, (i * 7 % 5) / 2 - 1, i % 3 - 0.75}
+        local toward: {number} = {(i * 3 % 7) / 3 - 1, 0.5 - i / 9, 1.25 - i % 4}
+        local inputs: {{number}} = {{0, 0, 0, 1}, from, toward, {i * 0.4 - 2.5}}
+        local data: evaluate.Data = {integers = {}, floats = {}, scalars = {}, reals = {[1] = i % 5 * 0.75 - 1}}
+        assert.eq(kernelstagecases.agrees(k, g, inputs, data, leaf), 4)
+    end
+end
+
+-- Both targets select, place and encode each routine, and a kernel
+-- that calls them.
+export function encoded(): nil
+    local list: {graphinputs.Graph} = {}
+    local signatures = kernelroutines.signatures()
+    local slots: native.Slots = {}
+    for name in pairs(signatures) do
+        list[#list + 1] = routine(name)
+        slots[name] = 0
+    end
+    assert.eq(#list, 8)
+    local text = kernelnativecases.calls("sin(x)", "atan(y, z)", "x ^ z", "exp(log(y))")
+    local caller = assert(kernelnative.lower(kernelsource.parseAll(text)[1].lane, nil, nil, true))
+    list[#list + 1] = caller
+    for _, g in ipairs(list) do
+        for _, name in ipairs({"arm64", "x86_64"}) do
+            local target: native.Target = name == "arm64" and "arm64" or "x86_64"
+            local f = machine.select(g, target, control.verify(g, g == caller and signatures or {}))
+            for _, plan in ipairs({allocation.allocate(f), allocation.allocate(f, 4)}) do
+                locationcheck.check(f, plan)
+                assert(#encoding.encode(f, plan, 4096, slots).code > 0, name)
+            end
+        end
+    end
+end

@@ -4,6 +4,7 @@ import compiler.edit.arrayabi
 import compiler.edit.bitwise
 import compiler.edit.control
 import compiler.edit.graphinputs
+import compiler.edit.doublebits
 import compiler.edit.floatbits
 import compiler.edit.flow
 import compiler.edit.ir
@@ -322,6 +323,15 @@ local function interpret(
                     case "poke8" -> poke(a, 1, c)
                     case "i64" -> truncated(floatbits.decode(a))
                     case "sqrt" -> floatbits.encode(math.sqrt(floatbits.decode(a)))
+                    case "d+" -> doublebits.encode(doublebits.decode(a) + doublebits.decode(c))
+                    case "d-" -> doublebits.encode(doublebits.decode(a) - doublebits.decode(c))
+                    case "d*" -> doublebits.encode(doublebits.decode(a) * doublebits.decode(c))
+                    case "d/" -> doublebits.encode(doublebits.decode(a) / doublebits.decode(c))
+                    case "d<" -> doublebits.decode(a) < doublebits.decode(c) and 1 or 0
+                    case "f64" -> doublebits.encode(floatbits.decode(a))
+                    case "d32" -> floatbits.encode(doublebits.decode(a))
+                    case "d64" -> truncated(doublebits.decode(a))
+                    case "i2d" -> doublebits.encode(a + 0.0)
                     case "frame@" -> peek(FRAME + c, 8)
                     case "frame=" -> poke(FRAME + a, 8, c)
                     else -> error("invalid bit operation")

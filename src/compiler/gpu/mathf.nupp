@@ -1,0 +1,302 @@
+-- The functions of an f32 that have no machine form: sine, cosine,
+-- tangent, the exponential, the natural logarithm, the arc tangents
+-- and a power. Each is written here once, as f64 arithmetic on the f32
+-- argument widened, and its caller rounds the answer to an f32 once.
+-- That makes an answer the same on every machine, and within one step
+-- of the f32 nearest the true value.
+--
+-- The native routines (`compiler.edit.kernelroutines`) do the same
+-- operations in the same order, so the two agree to the bit. A change
+-- here is a change there.
+import compiler.edit.doublebits
+
+-- The polynomials of the sine and the cosine on a quarter turn either
+-- side of zero.
+export const S1: number = -0.16666666641626524
+export const S2: number = 0.008333329385889463
+export const S3: number = -0.00019839334836096632
+export const S4: number = 2.718311493989822e-06
+export const C0: number = -0.499999997251031
+export const C1: number = 0.04166662332373906
+export const C2: number = -0.001388676377460993
+export const C3: number = 2.439044879627741e-05
+-- Two over pi, and half of pi in two parts: the first has 25 bits, so
+-- its product with a whole number below 2^28 is exact.
+export const QUARTERS: number = 0.6366197723675814
+export const TURN_HIGH: number = 1.5707963109016418
+export const TURN_LOW: number = 1.5893254773528196e-08
+-- An angle of this size or more has no accurate quarter, and gives a NaN.
+export const FAR: number = 268435456.0
+export const LN2: number = 0.6931471805599453
+export const PER_LN2: number = 1.4426950408889634
+export const ROOT2: number = 1.4142135623730951
+-- The tangent of an eighth of a half turn.
+export const EIGHTH: number = 0.41421356237309515
+export const PI: number = 3.141592653589793
+export const HALF_PI: number = 1.5707963267948966
+export const QUARTER_PI: number = 0.7853981633974483
+-- Past this the exponential of an f64 is zero or infinite as an f32.
+export const STEEP: number = 800.0
+-- From here on every f64 is whole.
+export const WHOLE: number = 9007199254740992.0
+-- 1 / n! from n = 0.
+export const EXP: {
+    number
+} = {
+    1.0,
+    1.0,
+    0.5,
+    0.16666666666666666,
+    0.041666666666666664,
+    0.008333333333333333,
+    0.001388888888888889,
+    0.0001984126984126984,
+    2.48015873015873e-05,
+    2.7557319223985893e-06,
+    2.755731922398589e-07
+}
+-- 2 / (2n + 1) from n = 0.
+export const LOG: {
+    number
+} = {
+    2.0,
+    0.6666666666666666,
+    0.4,
+    0.2857142857142857,
+    0.2222222222222222,
+    0.18181818181818182,
+    0.15384615384615385,
+    0.13333333333333333
+}
+-- 1 / (2n + 1) from n = 0, with alternating signs.
+export const ATAN: {
+    number
+} = {
+    1.0,
+    -0.3333333333333333,
+    0.2,
+    -0.14285714285714285,
+    0.1111111111111111,
+    -0.09090909090909091,
+    0.07692307692307693,
+    -0.06666666666666667,
+    0.058823529411764705,
+    -0.05263157894736842,
+    0.047619047619047616,
+    -0.043478260869565216,
+    0.04,
+    -0.037037037037037035
+}
+
+const NAN: number = 0.0 / 0.0
+
+-- The whole number nearest zero, as the graph's `d64` gives it.
+local function truncated(x: number): integer
+    if x ~= x then
+        return 0
+    elseif x >= 9223372036854775808.0 then
+        return math.maxinteger
+    elseif x < -9223372036854775808.0 then
+        return math.mininteger
+    end
+
+    return assert(math.tointeger(x >= 0 and math.floor(x) or -math.floor(-x)))
+end
+
+local function negative(x: number): boolean
+    return x < 0 or x == 0 and 1 / x < 0
+end
+
+local function size(x: number): number
+    return negative(x) and -x or x
+end
+
+-- The polynomial with these coefficients, lowest first, at z.
+local function series(coefficients: {number}, z: number): number
+    local p = coefficients[#coefficients]
+    for i = #coefficients - 1, 1, -1 do
+        p = p * z + coefficients[i]
+    end
+
+    return p
+end
+
+local function sineNear(r: number): number
+    local z = r * r
+    local w = z * z
+    local high = S3 + z * S4
+    local cube = z * r
+
+    return (r + cube * (S1 + z * S2)) + cube * w * high
+end
+
+local function cosineNear(r: number): number
+    local z = r * r
+    local w = z * z
+    local high = C2 + z * C3
+
+    return ((1.0 + z * C0) + w * C1) + (w * z) * high
+end
+
+-- The quarter turn nearest x, and what is left of x past it.
+local function quarter(x: number): (integer, number)
+    local n = truncated(x * QUARTERS + (x < 0.0 and -0.5 or 0.5))
+    local count = n + 0.0
+
+    return n, (x - count * TURN_HIGH) - count * TURN_LOW
+end
+
+-- The sine of x moved on by `shift` quarter turns.
+local function wave(x: number, shift: integer): number
+    local n, r = quarter(x)
+    local q = n + shift
+    local value = q & 1 ~= 0 and cosineNear(r) or sineNear(r)
+    if q & 2 ~= 0 then
+        value = -value
+    end
+
+    return size(x) < FAR and value or NAN
+end
+
+-- A zero keeps its sign through the sine and the tangent.
+export function sin(x: number): number
+    return x == 0.0 and x or wave(x, 0)
+end
+
+export function cos(x: number): number
+    return wave(x, 1)
+end
+
+export function tan(x: number): number
+    local n, r = quarter(x)
+    local s, c = sineNear(r), cosineNear(r)
+    local value = n & 1 ~= 0 and -c / s or s / c
+    if x == 0.0 then
+        return x
+    end
+
+    return size(x) < FAR and value or NAN
+end
+
+-- Two to the k, for a k that a normal f64 holds.
+local function power(k: integer): number
+    return doublebits.decode(k + 1023 << 52)
+end
+
+export function exp(x: number): number
+    local held = x
+    if held < -STEEP then
+        held = -STEEP
+    end
+    if STEEP < held then
+        held = STEEP
+    end
+    local k = truncated(held * PER_LN2 + (held < 0.0 and -0.5 or 0.5))
+    local r = held - (k + 0.0) * LN2
+    -- In two steps, since two to the k may be past what an f64 holds.
+    local first = k ~>> 1
+
+    return series(EXP, r) * power(first) * power(k - first)
+end
+
+-- The logarithm of an f64 that is not below the least normal one,
+-- which a widened f32 never is.
+export function log(x: number): number
+    local bits = doublebits.encode(x)
+    local exponent = (bits >> 52 & 0x7ff) - 1023
+    local m = doublebits.decode(bits & 0xfffffffffffff | 1023 << 52)
+    if ROOT2 < m then
+        m = m * 0.5
+        exponent += 1
+    end
+    local f = m - 1.0
+    local s = f / (2.0 + f)
+    local value = (exponent + 0.0) * LN2 + s * series(LOG, s * s)
+    if bits >> 52 & 0x7ff == 0x7ff then
+        value = x
+    end
+    if bits < 0 then
+        value = NAN
+    end
+    if bits << 1 == 0 then
+        value = -math.huge
+    end
+
+    return value
+end
+
+-- The arc tangent of a t from 0 to 1.
+local function arc(t: number): number
+    local u = t
+    local base = 0.0
+    if EIGHTH < t then
+        u = (t - 1.0) / (t + 1.0)
+        base = QUARTER_PI
+    end
+
+    return base + u * series(ATAN, u * u)
+end
+
+export function atan(x: number): number
+    local a = size(x)
+    local value = arc(a)
+    if 1.0 < a then
+        value = HALF_PI - arc(1.0 / a)
+    end
+
+    return negative(x) and -value or value
+end
+
+-- The angle of the point (x, y).
+export function atan2(y: number, x: number): number
+    local a, b = size(y), size(x)
+    local steep = b < a
+    local q = steep and b / a or a / b
+    if a == 0.0 and b == 0.0 then
+        q = 0.0
+    end
+    if a == math.huge and b == math.huge then
+        q = 1.0
+    end
+    local value = arc(q)
+    if steep then
+        value = HALF_PI - value
+    end
+    if negative(x) then
+        value = PI - value
+    end
+
+    return negative(y) and -value or value
+end
+
+-- x to the y as the exponential of y logarithms of x. A negative x has
+-- an answer only for a whole y, with the sign a whole power gives it.
+-- An infinite y reads only the size of x. One to any
+-- power is one, and any x to the zero is one.
+export function pow(x: number, y: number): number
+    local a = size(x)
+    local endless = size(y) == math.huge
+    local value = exp(y * log(a))
+    if negative(x) then
+        local n = truncated(y)
+        local count = n + 0.0
+        -- A y this large is whole and even, and so is an infinite one here.
+        local large = not (size(y) < WHOLE)
+        local whole = not (count < y) and not (y < count) and not large
+        if whole then
+            if n & 1 ~= 0 then
+                value = -value
+            end
+        elseif a ~= 0.0 and a ~= math.huge and not large then
+            value = NAN
+        end
+    end
+    if a == 1.0 and (endless or not negative(x)) then
+        value = 1.0
+    end
+    if doublebits.encode(y) << 1 == 0 then
+        value = 1.0
+    end
+
+    return value
+end
