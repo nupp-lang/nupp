@@ -31,6 +31,9 @@ end
 -- arithmetic that keeps the low bits.
 const NAMED: {[string]: integer} = {wrap = 1, saturate = 1, wrapadd = 2, wrapsub = 2, wrapmul = 2}
 
+-- The vectors of f32, by how many lanes each has.
+export const VECTORS: {[string]: integer} = {f32x2 = 2, f32x3 = 3, f32x4 = 4}
+
 -- How many values the form a prefix names takes.
 local function taken(prefix: string): integer
     return NAMED[prefix:match("^math%.[iu]32%.(%a+)$") or ""] or 1
@@ -66,6 +69,10 @@ local function unary(c: tokens.Cursor): string?
     local word = c.text
     if word == "math" then
         return named(c)
+    elseif VECTORS[word] then
+        local look = tokens.lookahead(c)
+        tokens.skip(look)
+        return look.text == "(" and word or nil
     end
     if word ~= "-" and word ~= "i64" and widths.named(word) == nil then
         return nil
@@ -201,8 +208,22 @@ local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth
         local at = c.at
         tokens.skip(c)
         local values = prefix == NEGATE and 1 or taken(prefix)
+        local lanes = VECTORS[prefix]
         if prefix == NEGATE then
             descend(c, first, UNARY, depth + 1)
+        elseif lanes then
+            -- A vector from its lanes: each lane after the first joins
+            -- the ones before it at its comma, so no node has more than
+            -- two children.
+            tokens.expect(c, "(")
+            descend(c, first, 1, depth + 1)
+            for _ = 2, lanes do
+                local comma = c.at
+                tokens.expect(c, ",")
+                descend(c, first, 1, depth + 1)
+                append(c, first, comma, 1, 2)
+            end
+            tokens.expect(c, ")")
         else
             if prefix:sub(1, 5) == "math." then
                 -- The word is five tokens: two names follow, each after its dot.
