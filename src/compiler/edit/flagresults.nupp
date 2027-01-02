@@ -1,0 +1,38 @@
+-- A predicate can return a loop-carried word without branching on it.
+-- Trace every incoming edge back to a normalized literal. The ordinary
+-- graph checks establish reachability, dominance and parameter arity.
+import compiler.edit.graphinputs
+
+export function verify(g: graphinputs.Graph, pending: {integer}, literals: {[integer]: integer}): {[integer]: boolean}
+    local inputs: {[integer]: {integer}} = {}
+    for edge, args in ipairs(g.arguments) do
+        local params = g.parameters[g.body.edges[edge] + 1]
+        for j, arg in ipairs(args) do
+            local target = params[j]
+            local sources = inputs[target]
+            if not sources then
+                sources = {}
+                inputs[target] = sources
+            end
+            sources[#sources + 1] = arg
+        end
+    end
+
+    -- Visit a loop parameter once but check all inputs, including
+    -- back edges discovered after the return.
+    local seen: {[integer]: boolean} = {}
+    local i: integer = 1
+    while i <= #pending do
+        local id = pending[i]
+        if not seen[id] and literals[id] ~= 0 and literals[id] ~= 1 then
+            seen[id] = true
+            local sources = assert(inputs[id], "expected a boolean result")
+            for _, arg in ipairs(sources) do
+                pending[#pending + 1] = arg
+            end
+        end
+        i += 1
+    end
+
+    return seen
+end

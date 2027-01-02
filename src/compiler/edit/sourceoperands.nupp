@@ -167,6 +167,9 @@ local function typedScalar(ctx: Context, origin: integer, s: Scope, t: tokens.To
     if s.presences[t.text] ~= nil then
         tokens.reject(ctx.text, t.at, "decoder result may only be tested for nil")
     end
+    if s.flags and s.flags[t.text] then
+        tokens.reject(ctx.text, t.at, "cannot use a boolean local as an integer")
+    end
     if ctx.booleans[t.text] ~= nil then
         tokens.reject(ctx.text, t.at, "a boolean parameter is only valid as a guard")
     end
@@ -833,11 +836,11 @@ export function condition(
         if absent then
             flag = s.presences[test.left.text]
         else
-            flag = readBoolean(ctx, test.left)
+            flag = s.flags and s.flags[test.left.text] and s.values[test.left.text] or readBoolean(ctx, test.left)
         end
         if flag == nil then
             local message = absent and "expected a decoder result for a nil test"
-                or "expected a boolean parameter or field"
+                or "expected a boolean guard, got " .. test.left.text
             tokens.reject(ctx.text, test.left.at, message)
         end
         v = emit(ctx, ir.COMPARE, flag, expected, "eq", position)

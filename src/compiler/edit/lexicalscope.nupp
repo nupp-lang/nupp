@@ -5,6 +5,7 @@ import compiler.edit.tokens
 
 export type Scope = {
     order: {string},
+    flags: {[string]: boolean}?,
     values: {[string]: integer},
     arrays: {[string]: integer},
     presences: {[string]: integer},
@@ -19,6 +20,7 @@ export function fork(scope: Scope, valuesOnly: boolean?): Scope
     return {
         order = valuesOnly and scope.order or table.clone(scope.order),
         values = table.clone(scope.values),
+        flags = scope.flags and table.clone(scope.flags) or nil,
         arrays = valuesOnly and scope.arrays or table.clone(scope.arrays),
         presences = valuesOnly and scope.presences or table.clone(scope.presences),
         structs = valuesOnly and scope.structs or table.clone(scope.structs)

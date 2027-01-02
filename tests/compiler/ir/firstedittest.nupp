@@ -75,6 +75,7 @@ import tests.compiler.ir.wordmapcases
 import tests.compiler.ir.maplocals
 import tests.compiler.ir.mapinputs
 import tests.compiler.ir.mapiteration
+import tests.compiler.ir.mappredicates
 import tests.compiler.ir.wordpredicates
 import tests.compiler.ir.wordguards
 import tests.compiler.ir.setsharing
@@ -1555,6 +1556,7 @@ M.orderedWordMaps = wordmapcases.adoption
 M.localMaps = maplocals.adoption
 M.borrowedMaps = mapinputs.adoption
 M.mapIteration = mapiteration.adoption
+M.mapPredicates = mappredicates.adoption
 M.wordPredicates = wordpredicates.adoption
 M.wordGuards = wordguards.adoption
 M.setSharing = setsharing.adoption

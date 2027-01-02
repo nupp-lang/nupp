@@ -815,6 +815,163 @@ local function importedAt(): nil
     workspace.close(again)
 end
 
+const GET = [[
+local function get(xs: Array<i64>, i: i64): i64
+    return xs[i]
+end
+]]
+
+local function firstOf(graph: graphinputs.Graph, kind: integer): integer
+    for i, op in ipairs(graph.body.operations) do
+        if op.kind == kind then
+            return i
+        end
+    end
+    error("missing operation")
+end
+
+-- A function that is not exported and states nothing has its entry facts
+-- read from its body: the bounds check it opens with is what a caller may
+-- prove, and a proved call reaches a copy without that check.
+local function inferred(): nil
+    local total = TOTAL:gsub("at%(xs, i%)", "get(xs, i)")
+    local pick = PICK:gsub("at%(xs, i%)", "get(xs, i)")
+    local twice = TWICE:gsub("at%(xs, i%)", "get(xs, i)")
+    local shifted = "local function shifted(xs: Array<i64>, i: i64): i64\n    return xs[i + 1]\nend"
+    local parsed = source.parse(GET .. total .. "\n" .. pick .. "\n" .. twice .. "\n" .. shifted)
+    local leaves: ir.Signatures = {get = control.WORD_VALUE}
+    local graphs: Graphs = {}
+    for n, d in ipairs(parsed) do
+        local graph = sourcegraph.lower(d, n > 1 and leaves or {})
+        control.verify(graph, n > 1 and leaves or {})
+        graphs[d.name] = graph
+    end
+
+    -- The check is read as a demand on the index alone.
+    local get = assert(graphs.get)
+    local need, at = bounds.entryChecks(get)
+    assert(need and #need == 2 and #at == 1 and at[1] == firstOf(get, flow.BOUNDS))
+    assert(need[2].lo == 0 and need[2].hi == math.maxinteger and need[2].below == 1)
+    assert(need[1].lo == math.mininteger and need[1].hi == math.maxinteger and need[1].below == nil)
+    -- A check of anything but a parameter is not one every caller can prove.
+    local none, nowhere = bounds.entryChecks(assert(graphs.shifted))
+    assert(none == nil and #nowhere == 0)
+    assert(bounds.entryChecks(assert(graphs.pick)) == nil)
+
+    -- The function fails in that check and nowhere else, and the copy
+    -- that proved calls reach has no check left.
+    local getFacts = bounds.analyze(get, 8192)
+    assert(bounds.failure(get, getFacts) == at[1] and size(getFacts.removed) == 0)
+    assert(bounds.failsAtEntryOnly(get, getFacts, 0))
+    assert(size(getFacts.removed) == 0)
+    boundscheck.check(get, getFacts)
+    local copyFacts = bounds.analyze(get, 8192)
+    assert(bounds.assume(get, copyFacts, 0) and size(copyFacts.removed) == 1)
+    assert(bounds.failure(get, copyFacts) == nil)
+    boundscheck.check(get, copyFacts)
+    -- The checker takes that only of a check that opens the body.
+    local late = assert(graphs.shifted)
+    local lateFacts = bounds.analyze(late, 8192)
+    assert(not bounds.assume(late, lateFacts, 0) and size(lateFacts.removed) == 0)
+    local bound = firstOf(late, flow.BOUNDS)
+    local op = late.body.operations[bound]
+    lateFacts.removed[
+        bound
+    ] = {
+        op = bound,
+        index = op.x,
+        owner = late.body.numbers[bound],
+        lower = 0,
+        upper = math.maxinteger,
+        length = op.y,
+        minimumLength = 0,
+        relational = true
+    }
+    lateFacts.assumed, lateFacts.entryAssumed = 0, {[bound] = true}
+    assert.raises(function()
+        boundscheck.check(late, lateFacts)
+    end)
+
+    -- The loop guard proves the call, and the checker agrees from the
+    -- callee's graph alone.
+    local demands: bounds.Demands = {get = need}
+    local kept: {[string]: boolean} = {get = true}
+    local loop = assert(graphs.total)
+    local loopFacts = bounds.analyze(loop, 8192, kept, nil, demands)
+    local call = wordCall(loop)
+    assert(size(loopFacts.met) == 1 and assert(loopFacts.met)[call])
+    boundscheck.check(loop, loopFacts, nil, graphs)
+    assert.raises(function()
+        boundscheck.check(loop, loopFacts)
+    end)
+    -- An unknown index proves nothing, and a forged mark is refused.
+    local unknown = assert(graphs.pick)
+    local unknownFacts = bounds.analyze(unknown, 8192, kept, nil, demands)
+    assert(size(unknownFacts.met) == 0)
+    boundscheck.check(unknown, unknownFacts, nil, graphs)
+    unknownFacts.met = {[wordCall(unknown)] = true}
+    assert.raises(function()
+        boundscheck.check(unknown, unknownFacts, nil, graphs)
+    end)
+    -- After the call returns, the read that follows needs no check.
+    local again = assert(graphs.twice)
+    local againFacts = bounds.analyze(again, 8192, kept, nil, demands)
+    assert(size(againFacts.removed) == 1)
+    boundscheck.check(again, againFacts, nil, graphs)
+
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local revision = session.compile(
+            GET .. "@noraise\n" .. total .. "\n" .. pick,
+            name as any,
+            store.new(),
+            nil,
+            true,
+            1
+        )
+        assert(#revision.entries == 4)
+        assert(#entry(revision, "get@proved").code < #entry(revision, "get").code)
+        assert(assert(revision.effects["get@proved"]) & session.FAILS == 0)
+        assert(assert(revision.effects.get) & session.FAILS ~= 0)
+        assert(assert(revision.effects.total) & session.FAILS == 0)
+        assert(assert(revision.effects.pick) & session.FAILS ~= 0)
+        assert(size(assert(revision.proofs.total).met) == 1 and size(assert(revision.proofs.pick).met) == 0)
+    end
+    refused(
+        GET .. "@noraise\n" .. pick,
+        "possible failure in @noraise function pick: the call does not prove the bounds check that opens get: argument 2 has no known bound"
+    )
+    -- An exported function has only what its contract states, and this one
+    -- states nothing. Nor is anything read past the first statement.
+    refused("export " .. GET:sub(7) .. "@noraise\n" .. total, "possible failure in @noraise function total")
+    local moved = GET:gsub("return xs%[i%]", "local j = i + 1\n    return xs[j - 1]")
+    assert(moved ~= GET)
+    refused(moved .. "@noraise\n" .. total, "possible failure in @noraise function total")
+
+    -- Through edits: a body that keeps the check keeps the caller's proof.
+    local work = workspace.open(ROOT, "arm64", 1)
+    local text = GET .. "@noraise\n" .. total .. "\n" .. pick
+    local first = assert(workspace.refresh(work, {[ROOT] = text}))
+    local copy = ROOT .. ".get@proved"
+    assert(#first.entries == 4 and #entry(first, copy).code < #entry(first, ROOT .. ".get").code)
+    local longer = text:gsub("return xs%[i%]", "local x = xs[i]\n    return x", 1)
+    assert(longer ~= text)
+    local second = assert(workspace.edit(work, ROOT, longer))
+    assert(#second.entries == 4 and assert(second.effects[ROOT .. ".total"]) & session.FAILS == 0)
+    assert(second.proofs[ROOT .. ".total"] == first.proofs[ROOT .. ".total"])
+    assert(entry(second, copy).code ~= "" and #entry(second, copy).code < #entry(second, ROOT .. ".get").code)
+    -- Exported, it states nothing, and the caller is rejected.
+    local exported = text:gsub("local function get", "export function get", 1)
+    assert(exported ~= text)
+    local ok, message = pcall(function()
+        workspace.edit(work, ROOT, exported)
+    end)
+    assert(
+        not ok and tostring(message):find("possible failure in @noraise function", 1, true) ~= nil,
+        tostring(message)
+    )
+    workspace.close(work)
+end
+
 export function run(): nil
     ranges()
     checked()
@@ -825,5 +982,6 @@ export function run(): nil
     optionals()
     unary()
     importedAt()
+    inferred()
     edited()
 end

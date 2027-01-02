@@ -115,6 +115,9 @@ export function classify(d: source.Declaration): (integer, boolean)
     -- A map borrows a descriptor but does not accept a raw word array.
     if d.wordMapMask then
         assert(d.wordMapMask == 1 and d.arrayMask == 1 and (#d.parameters == 1 or #d.parameters == 2))
+        if d.boolResult then
+            return #d.parameters == 1 and control.MAP_PREDICATE or control.MAP_KEY_PREDICATE, true
+        end
         return #d.parameters == 1 and control.WORD_MAP or control.WORD_MAP_KEY, true
     end
     if d.optionalInput then

@@ -45,21 +45,28 @@ export function position(rows: Columns, ordinal: integer, distance: integer): in
 end
 
 -- Match a rescanned token end to an old end in the unchanged tail.
--- Advance monotonically past boundaries swallowed by a longer token.
+-- Probe the candidate first. When a new token or comment swallowed
+-- old boundaries, search the remaining ends, excluding the EOF row.
 -- A negative candidate needs more input. EOF alone proves no reuse.
 export function converge(rows: Columns, candidate: integer, at: integer, delta: integer): integer
     assert(candidate >= 1 and at >= 0)
+    local limit = #rows.kinds
+    local left = candidate
+    local right = limit
     local count = candidate
-    while count < #rows.kinds do
-        local stop = stopAt(rows, count)
-        local shifted = stop + delta
+    while left < right do
+        local shifted = rows.stops[count] + delta
         if at == shifted then
             return count
+        elseif at < shifted then
+            right = count
+        else
+            left = count + 1
         end
-        if at < shifted then
-            return 0 - count
-        end
-        count += 1
+        count = left + ((right - left) >> 1)
+    end
+    if left < limit then
+        return 0 - left
     end
 
     return 0
