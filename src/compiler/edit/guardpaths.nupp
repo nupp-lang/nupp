@@ -1,37 +1,7 @@
--- A positive destination names a later test. Negative destinations are
--- the two exits of a group, patched by its enclosing operator or arm.
+-- Parse guards in source order, preserving the short-circuit exits.
+import compiler.edit.guardedges
 import compiler.edit.operatorclass
 import compiler.edit.tokens
-
-export const YES: integer = -1
-export const NO: integer = -2
-export type Paths = {
-    yes: {integer},
-    no: {integer}
-}
-
-export function new(): Paths
-    return {yes = {}, no = {}}
-end
-
-export function append(paths: Paths): nil
-    local i = #paths.yes + 1
-    paths.yes[i], paths.no[i] = YES, NO
-end
-
-local function destination(edge: integer, yes: integer, no: integer): integer
-    if edge > 0 then
-        return edge
-    end
-    return edge == YES and yes or no
-end
-
-export function connect(paths: Paths, first: integer, last: integer, yes: integer, no: integer): nil
-    for i = first, last do
-        paths.yes[i] = destination(paths.yes[i], yes, no)
-        paths.no[i] = destination(paths.no[i], yes, no)
-    end
-end
 
 export function negations(c: tokens.Cursor): integer
     local count: integer = 0
@@ -73,7 +43,7 @@ end
 
 local type Input = {
     cursor: tokens.Cursor,
-    edges: Paths,
+    edges: guardedges.Columns,
     limit: integer,
     read: function(integer): nil,
     structured: (function(): boolean)?
@@ -102,12 +72,16 @@ local function expression(input: Input, minimum: integer, depth: integer, starte
             tokens.expect(c, ")")
         elseif not structured or not structured() then
             input.read(negate)
-            append(paths)
+            guardedges.append(paths)
         end
         if negate & 1 ~= 0 then
-            connect(paths, first, #paths.yes, NO, YES)
+            guardedges.connect(paths, first, #paths.yes, guardedges.NO, guardedges.YES)
         end
     end
+    -- An and resolves all true exits so far. Another and only needs
+    -- its newest operand. False exits stay open until an or, even
+    -- across a run of ands. Track the two starts independently.
+    local firstYes, firstNo = first, first
     while true do
         tokens.rejectTernary(c)
         local op = c.text
@@ -118,9 +92,11 @@ local function expression(input: Input, minimum: integer, depth: integer, starte
         tokens.skip(c)
         local last = #paths.yes
         if op == "and" then
-            connect(paths, first, last, last + 1, NO)
+            guardedges.connect(paths, firstYes, last, last + 1, guardedges.NO)
+            firstYes = last + 1
         else
-            connect(paths, first, last, YES, last + 1)
+            guardedges.connect(paths, firstNo, last, guardedges.YES, last + 1)
+            firstNo = last + 1
         end
         expression(input, precedence + 1, depth + 1, false)
     end
@@ -130,7 +106,7 @@ end
 -- If a join follows, start with that test already in the first row.
 export function parse(
     c: tokens.Cursor,
-    paths: Paths,
+    paths: guardedges.Columns,
     limit: integer,
     started: boolean,
     read: function(integer): nil,

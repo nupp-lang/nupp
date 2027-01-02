@@ -1,5 +1,6 @@
 -- Adopted precedence, lowest first. All supported binary operators associate left.
 import compiler.edit.operatorclass
+import compiler.edit.guardedges
 import compiler.edit.guardpaths
 import compiler.edit.statementrows
 import compiler.edit.nameguards
@@ -94,7 +95,7 @@ local function choice(c: tokens.Cursor, first: integer, depth: integer, read: De
     end
     local at = c.at
     tokens.skip(c)
-    local paths = guardpaths.new()
+    local paths = guardedges.new()
     guardpaths.parse(c, paths, 32, false, function(negate: integer): nil
         local start = c.at
         if c.text == "true" or c.text == "false" then
