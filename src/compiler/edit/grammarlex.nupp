@@ -24,7 +24,7 @@ export function scan(text: string, at: integer): (integer, integer, integer)
         return tokenrows.EOF, #text, #text
     end
     local first = pos - 1
-    if lead >= 65 and lead <= 90 or lead >= 97 and lead <= 122 or lead == 95 then
+    if lead >= 65 and lead <= 90 or lead == 95 or lead >= 97 and lead <= 122 then
         local stop = text:find("[^0-9A-Z_a-z]", pos + 1)
         return tokenrows.WORD, first, stop and stop - 1 or #text
     end

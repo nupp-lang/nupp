@@ -154,36 +154,71 @@ local stop = assert(importText:find("-- Keep the first token", 1, true))
 publish("importrows", importText:sub(1, start - 1) .. imports() .. "\n\n" .. importText:sub(stop))
 publish("operatorclass", operators())
 
--- The host scanner can skip a whole character run with string.find.
--- Keep the native bootstrap's scalar reader for comments, literals,
--- malformed hexadecimal tails and EOF diagnostics.
-local function charset(root: string): string
+-- Project each byte class once. The host scans runs with string.find,
+-- while the native reader has only byte loads and integer comparisons.
+local type Range = {
+    first: integer,
+    last: integer
+}
+
+local function ranges(root: string): {Range}
     local graph = automaton.build(rules, {root = root, symbols = {}, literals = {}})
     local edges = graph[1].edges
-    local pieces: {string} = {}
-    local b: integer = 1
-    while b <= 255 do
+    local result: {Range} = {}
+    assert(not graph[1].accept)
+    for b = 0, 255 do
         local id = edges[b]
         if id then
-            local first = b
-            while edges[b] do
-                assert(graph[assert(edges[b])].accept)
-                b += 1
+            local state = graph[id]
+            assert(state.accept and next(state.edges) == nil, "expected a single byte for " .. root)
+            -- These ASCII ranges also have to be safe in a pattern class.
+            assert(string.char(b):match("^[%w_]$"), "unsafe byte in scanner class " .. root)
+            local prev = result[#result]
+            if prev and prev.last + 1 == b then
+                prev.last = b
+            else
+                result[#result + 1] = {first = b, last = b}
             end
-            local last = b - 1
-            assert(first >= 48 and last <= 122)
-            pieces[#pieces + 1] = string.char(first) .. (first == last and "" or "-" .. string.char(last))
-        else
-            b += 1
         end
+    end
+    assert(#result > 0)
+
+    return result
+end
+
+local function charset(group: {Range}): string
+    local pieces: {string} = {}
+    for i, r in ipairs(group) do
+        pieces[i] = string.char(r.first) .. (r.first == r.last and "" or "-" .. string.char(r.last))
     end
 
     return table.concat(pieces)
 end
 
-local function scanner(): string
-    local names, digits = charset("name-char"), charset("digit")
-    local pairsList: {string} = {}
+local function test(group: {Range}, name: string): string
+    local pieces: {string} = {}
+    for i, r in ipairs(group) do
+        if r.first == r.last then
+            pieces[i] = name .. " == " .. r.first
+        else
+            pieces[i] = name .. " >= " .. r.first .. " and " .. name .. " <= " .. r.last
+        end
+    end
+
+    return table.concat(pieces, " or ")
+end
+
+local names, digits = ranges("name-char"), ranges("digit")
+local heads: {Range} = {}
+for _, r in ipairs(names) do
+    if r.first ~= digits[1].first or r.last ~= digits[1].last then
+        heads[#heads + 1] = r
+    end
+end
+assert(#digits == 1 and #heads == #names - 1, "digits must be one distinct range in name-char")
+
+local function compounds(): {integer}
+    local ids: {integer} = {}
     local ops: {string} = {}
     for _, name in ipairs({"shift-tail", "relop", "compound-op"}) do
         literals(assert(rules[name]), ops)
@@ -192,17 +227,124 @@ local function scanner(): string
         -- Keep the two-token representation of // and ~>>. Only += and
         -- -= from compound-op are implemented by the native reader.
         if #op == 2 and (op == "+=" or op == "-=" or op:find("^[<>=~]")) then
-            local id = assert(op:byte(1)) * 256 + assert(op:byte(2))
-            pairsList[#pairsList + 1] = "    [" .. id .. "] = true"
+            ids[#ids + 1] = assert(op:byte(1)) * 256 + assert(op:byte(2))
         end
     end
 
-    return header .. "import compiler.edit.tokenrows\n\nconst COMPOUND = {\n" .. table.concat(
-        pairsList,
-        ",\n"
-    )
-        .. [[
+    return ids
+end
 
+local pairsList = compounds()
+
+-- Keep the classifier a scalar leaf. Falling through one range proves
+-- the lower bound of the next gap, so each boundary needs one test.
+local function classifier(): string
+    local lines: {string} = {}
+
+    local function branch(condition: string, value: integer): nil
+        local keyword = #lines == 0 and "if" or "elseif"
+        lines[#lines + 1] = "    " .. keyword .. " byte " .. condition .. " then\n        return " .. value
+    end
+
+    for _, r in ipairs(names) do
+        local kind = r.first == digits[1].first and 2 or 1
+        if r.first == r.last then
+            branch("== " .. r.first, kind)
+        else
+            branch("< " .. r.first, 0)
+            branch("<= " .. r.last, kind)
+        end
+    end
+
+    return table.concat(lines, "\n")
+end
+
+local function scalar(): string
+    local tests: {string} = {}
+    for i, id in ipairs(pairsList) do
+        tests[i] = "pair == " .. id
+    end
+
+    local template = [[-- A name byte starts an identifier. Digits only continue one.
+export function wordClass(byte: integer): integer
+%s
+    end
+
+    return 0
+end
+
+-- Keep malformed hexadecimal tails together for integer diagnostics.
+export function tokenEnd(text: string, at: integer): integer
+    assert(at >= 0)
+    local size = #text
+    if at >= size then
+        return at
+    end
+    local byte = assert(text:byte(at + 1))
+    local nextAt = at + 1
+    local kind = wordClass(byte)
+    if kind == 0 then
+        if nextAt < size then
+            local second = assert(text:byte(nextAt + 1))
+            local pair = (byte << 8) | second
+            if %s
+            then
+                return nextAt + 1
+            end
+        end
+        return nextAt
+    elseif kind == 2 then
+        if byte == 48 and nextAt < size and (assert(text:byte(nextAt + 1)) | 32) == 120 then
+            nextAt += 1
+        else
+            while nextAt < size do
+                local part = assert(text:byte(nextAt + 1))
+                if %s then
+                    nextAt += 1
+                else
+                    return nextAt
+                end
+            end
+            return nextAt
+        end
+    end
+    while nextAt < size do
+        local part = assert(text:byte(nextAt + 1))
+        if %s then
+            nextAt += 1
+        else
+            return nextAt
+        end
+    end
+
+    return nextAt
+end
+]]
+
+    return header .. string.format(
+        template,
+        classifier(),
+        table.concat(tests, "\n                or "),
+        test(digits, "part"),
+        test(names, "part")
+    )
+end
+
+local lexeme = read("src/compiler/edit/lexeme.nupp")
+local first = assert(lexeme:find(header, 1, true))
+local last = assert(lexeme:find("-- For a quote", 1, true))
+publish("lexeme", lexeme:sub(1, first - 1) .. scalar() .. "\n" .. lexeme:sub(last))
+
+local function scanner(): string
+    local entries: {string} = {}
+    for i, id in ipairs(pairsList) do
+        entries[i] = "    [" .. id .. "] = true"
+    end
+
+    local template = [[import compiler.edit.tokenrows
+
+const COMPOUND = {
+%s
 }
 
 -- Zero delegates a special token to the diagnostic and literal reader.
@@ -217,25 +359,30 @@ export function scan(text: string, at: integer): (integer, integer, integer)
         return tokenrows.EOF, #text, #text
     end
     local first = pos - 1
-    if lead >= 65 and lead <= 90 or lead >= 97 and lead <= 122 or lead == 95 then
-        local stop = text:find("[^]]
-        .. names
-        .. [[]", pos + 1)
+    if %s then
+        local stop = text:find("[^%s]", pos + 1)
         return tokenrows.WORD, first, stop and stop - 1 or #text
     end
     local nextByte = text:byte(pos + 1) or 0
     if lead == 34 or lead == 45 and nextByte == 45 or lead == 48 and (nextByte | 32) == 120 then
         return 0, first, first
-    elseif lead >= 48 and lead <= 57 then
-        local stop = text:find("[^]]
-        .. digits
-        .. [[]", pos + 1)
+    elseif %s then
+        local stop = text:find("[^%s]", pos + 1)
         return tokenrows.NUMBER, first, stop and stop - 1 or #text
     end
 
     return tokenrows.PUNCTUATION, first, COMPOUND[lead * 256 + nextByte] and pos + 1 or pos
 end
 ]]
+
+    return header .. string.format(
+        template,
+        table.concat(entries, ",\n"),
+        test(heads, "lead"),
+        charset(names),
+        test(digits, "lead"),
+        charset(digits)
+    )
 end
 
 publish("grammarlex", scanner())
