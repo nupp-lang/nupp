@@ -207,6 +207,28 @@ local function lanewise(name: string, x: number, y: number, z: number): number
         return maximum(x, y)
     elseif name == "clamp" then
         return minimum(maximum(x, y), z)
+    elseif name == "inversesqrt" then
+        return math.f32.narrow(1.0 / math.sqrt(x))
+    elseif name == "sin" then
+        return math.f32.narrow(math.sin(x))
+    elseif name == "cos" then
+        return math.f32.narrow(math.cos(x))
+    elseif name == "tan" then
+        return math.f32.narrow(math.tan(x))
+    elseif name == "exp" then
+        return math.f32.narrow(math.exp(x))
+    elseif name == "log" then
+        return math.f32.narrow(math.log(x))
+    elseif name == "atan2" then
+        return math.f32.narrow(math.atan(x, y))
+    elseif name == "pow" then
+        return math.f32.narrow(x ^ y)
+    elseif name == "step" then
+        return y < x and 0.0 or 1.0
+    elseif name == "smoothstep" then
+        local t = minimum(maximum(math.f32.narrow(math.f32.narrow(z - x) / math.f32.narrow(y - x)), 0.0), 1.0)
+
+        return math.f32.narrow(math.f32.narrow(t * t) * math.f32.narrow(3.0 - math.f32.narrow(2.0 * t)))
     end
     assert(name == "mix")
     local rest = math.f32.narrow(1.0 - z)
@@ -227,6 +249,22 @@ local function call(name: string, arguments: {{number}}): {number}
         local result: {number} = {}
         for j, n in ipairs(x) do
             result[j] = math.f32.narrow(n / size)
+        end
+
+        return result
+    elseif name == "distance" then
+        local apart: {number} = {}
+        for j, n in ipairs(x) do
+            apart[j] = math.f32.narrow(n - y[j])
+        end
+
+        return {math.f32.narrow(math.sqrt(dot(apart, apart)))}
+    elseif name == "reflect" then
+        -- x - 2 * dot(y, x) * y
+        local twice = math.f32.narrow(2.0 * dot(y, x))
+        local result: {number} = {}
+        for j, n in ipairs(x) do
+            result[j] = math.f32.narrow(n - math.f32.narrow(twice * y[j]))
         end
 
         return result
@@ -360,6 +398,16 @@ local function body(k: lane.Lane, values: Values, data: Data): integer
                 floats[
                     to
                 ] = sample(assert(data.floats[position]), assert(data.scalars[position]), assert(floats[op.x + 1]))
+            elseif kind == lane.TEXEL then
+                local position = assert(math.tointeger(k.numbers[i]))
+                local texels, width = assert(data.floats[position]), assert(data.scalars[position])
+                local column = math.min(ints[op.x + 1], width - 1)
+                local row = math.min(ints[op.y + 1], #texels // 4 // width - 1)
+                local result: {number} = {}
+                for j = 1, 4 do
+                    result[j] = math.f32.narrow(texels[(row * width + column) * 4 + j])
+                end
+                floats[to] = result
             elseif lane.binary(kind) and lane.float(t) then
                 local x, y = assert(floats[op.x + 1]), assert(floats[op.y + 1])
                 local result: {number} = {}

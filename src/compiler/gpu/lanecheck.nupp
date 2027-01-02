@@ -35,14 +35,26 @@ local ARITY: {
     ceil = 1,
     fract = 1,
     sqrt = 1,
+    inversesqrt = 1,
+    sin = 1,
+    cos = 1,
+    tan = 1,
+    exp = 1,
+    log = 1,
     length = 1,
     normalize = 1,
     min = 2,
     max = 2,
+    atan2 = 2,
+    pow = 2,
+    step = 2,
     dot = 2,
     cross = 2,
+    distance = 2,
+    reflect = 2,
     clamp = 3,
-    mix = 3
+    mix = 3,
+    smoothstep = 3
 }
 
 local function loopDepth(k: lane.Lane, block: integer): integer
@@ -482,10 +494,11 @@ local function operation(k: lane.Lane, i: integer, op: lane.Operation, primary: 
             end
         end
         local whole = name == "dot" or name == "length" or name == "normalize" or name == "cross"
+        whole = whole or name == "distance" or name == "reflect"
         if whole and lane.lanes(t) == 0 or name == "cross" and t ~= lane.F32X3 then
             return name .. " takes vectors" .. (name == "cross" and " of three lanes" or "")
         end
-        if typeOf(op.result) ~= ((name == "dot" or name == "length") and lane.F32 or t) then
+        if typeOf(op.result) ~= ((name == "dot" or name == "length" or name == "distance") and lane.F32 or t) then
             return name .. " gives a value of another type"
         end
     elseif kind == lane.SAMPLE then
@@ -496,6 +509,14 @@ local function operation(k: lane.Lane, i: integer, op: lane.Operation, primary: 
         end
         if typeOf(op.x) ~= lane.F32X2 or typeOf(op.result) ~= lane.F32X4 then
             return "a sample reads an f32x4 at an f32x2"
+        end
+    elseif kind == lane.TEXEL then
+        local texture = k.parameters[math.tointeger(k.numbers[i] or 0) or 0]
+        if texture == nil or texture.type ~= lane.TEXTURE then
+            return "a load needs a texture parameter"
+        end
+        if typeOf(op.x) ~= lane.U32 or typeOf(op.y) ~= lane.U32 or typeOf(op.result) ~= lane.F32X4 then
+            return "a load reads an f32x4 at two u32 coordinates"
         end
     elseif kind == lane.EXTRACT and typeOf(op.x) == lane.F32X4X4 then
         if typeOf(op.result) ~= lane.F32X4 or op.y < 0 or op.y >= 4 then
