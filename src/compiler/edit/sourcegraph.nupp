@@ -513,6 +513,10 @@ export function lower(
             call(s, assert(a.callee), sourceoperands.evaluate(operandContext, at, s, a.args[1]))
         elseif kind == "bind" or kind == "alias" then
             local e, callee = a.args[1], a.callee
+            if a.narrowed and s.values[e.left.text] == nil then
+                -- The tested value is a boolean?: nothing to name.
+                return
+            end
             local alias = e.op == "" and not callee and s.arrays[e.left.text] or nil
             local extra = a.unpack
             if extra then
@@ -567,6 +571,7 @@ export function lower(
                     local argument = sourceoperands.evaluate(operandContext, at, s, e)
                     first = call(s, assert(callee), argument, flow.PAIR_CALL)
                 end
+                local flagged = callee ~= nil and leaves ~= nil and leaves[callee.text] == control.OPTIONAL_FLAG_RESULT
                 local miss = a.optionalCall and a.scanMiss
                 if miss then
                     -- A framed callee leaves the tag in the frame, where a
@@ -584,14 +589,25 @@ export function lower(
                     finishWith(s, miss.first, miss.second)
                     b.edges[present] = #b.blocks
                     open({})
-                    s.order[#s.order + 1], s.values[key] = key, first
+                    -- A boolean? is not an integer, so it gets no name.
+                    if not flagged then
+                        s.order[#s.order + 1], s.values[key] = key, first
+                    end
                     return
                 end
                 if a.optionalCall then
                     -- The block that tests the tag is the next statement.
                     local flag = emit(flow.PRESENCE, -1, -1, "", extra.at, ir.I64)
+                    if flagged then
+                        -- Keep the value for the truth test only.
+                        key = "$flag" .. key
+                    end
                     s.order[#s.order + 1], s.values[key] = key, first
                     s.order[#s.order + 1], s.values[extra.text] = extra.text, flag
+                    local truth = a.truth
+                    if truth then
+                        s.order[#s.order + 1], s.values[truth.text] = truth.text, flagged and first or flag
+                    end
                     return
                 end
                 local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)

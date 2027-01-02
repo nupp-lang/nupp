@@ -947,6 +947,16 @@ local function inferred(): nil
     assert(moved ~= GET)
     refused(moved .. "@noraise\n" .. total, "possible failure in @noraise function total")
 
+    -- A function of this shape that cannot fail is called freely under
+    -- `@noraise`, exported or not, and one that can overflow is not.
+    for _, prefix in ipairs({"local", "export"}) do
+        local quiet = prefix .. GET:sub(6):gsub("return xs%[i%]", "return i ~ #xs")
+        local revision = session.compile(quiet .. "@noraise\n" .. total, "arm64", store.new(), nil, true, 1)
+        assert(#revision.entries == 2 and assert(revision.effects.total) & session.FAILS == 0)
+        local loud = prefix .. GET:sub(6):gsub("return xs%[i%]", "return i + #xs")
+        refused(loud .. "@noraise\n" .. total, "possible failure in @noraise function total")
+    end
+
     -- Through edits: a body that keeps the check keeps the caller's proof.
     local work = workspace.open(ROOT, "arm64", 1)
     local text = GET .. "@noraise\n" .. total .. "\n" .. pick
@@ -959,6 +969,14 @@ local function inferred(): nil
     assert(#second.entries == 4 and assert(second.effects[ROOT .. ".total"]) & session.FAILS == 0)
     assert(second.proofs[ROOT .. ".total"] == first.proofs[ROOT .. ".total"])
     assert(entry(second, copy).code ~= "" and #entry(second, copy).code < #entry(second, ROOT .. ".get").code)
+    -- A body with no check has no copy and cannot fail, so the caller
+    -- still compiles; with the check back, so is the copy.
+    local constant = text:gsub("return xs%[i%]", "return i", 1)
+    local third = assert(workspace.edit(work, ROOT, constant))
+    assert(#third.entries == 3 and assert(third.effects[ROOT .. ".get"]) & session.FAILS == 0)
+    assert(assert(third.effects[ROOT .. ".total"]) & session.FAILS == 0)
+    local back = assert(workspace.edit(work, ROOT, text))
+    assert(#back.entries == 4 and entry(back, copy).code == entry(first, copy).code)
     -- Exported, it states nothing, and the caller is rejected.
     local exported = text:gsub("local function get", "export function get", 1)
     assert(exported ~= text)
