@@ -184,7 +184,7 @@ graph TD
 ## Tasks
 
 - [ ] `lua-compat-language` Language rules in the new compiler (**PHASE**)
-  - [ ] `lua-compat-refused-names` Refuse the names that are left out (R5)
+  - [x] `lua-compat-refused-names` Refuse the names that are left out (R5)
     - Door: one-way: refuses source that packages outside this repository can hold.
     - Every name in the design's list of refused names, with `goto`, labels,
       `_G`, `_ENV`, `setfenv`, `getfenv`, `math.type`, `table.pack`,
