@@ -123,6 +123,10 @@ export function bind(
             return t.text
         end
         local length = t.text:sub(1, 1) == "#" and t.text:sub(2) or nil
+        -- The hidden array of an Array<i64?> has no source name.
+        if length and length:sub(1, 1) == "$" and locals[length] == "array" then
+            return t.text
+        end
         if length and nameguards.qualified(length) then
             local prefix = nametext.head(length)
             local literal = names.strings[length]
