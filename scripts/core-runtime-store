@@ -29,7 +29,7 @@ sha256() {
 # runtime requires no module of (tests/tools/packaging/coreruntimestoretest.nupp). The
 # builder brings those already compiled. A script reads the one compiler file named.
 sources() {
-    sh "$ROOT/scripts/shared-cache" digest "$ROOT" src vm native notices scripts nupp.lua package.nupp \
+    sh "$ROOT/scripts/shared-cache" digest "$ROOT" src vm native notices scripts package.nupp \
         ':(exclude)src/nupp/compiler' ':(exclude)src/nupp/core' ':(exclude)src/nupp/tools' ':(exclude)src/nupp/cli' &&
         sh "$ROOT/scripts/shared-cache" digest "$ROOT" src/nupp/compiler/project/builtins.nupp
 }

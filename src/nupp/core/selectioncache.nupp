@@ -35,15 +35,7 @@ const FORMAT = "guest-selection/6"
 const KIND = "programs"
 -- The trees the guest project (tests/core/units/package.nupp) resolves
 -- modules from, relative to the checkout root.
-const INPUTS = {
-    "src",
-    "native",
-    "nupp.lua",
-    "package.nupp",
-    "tests/core",
-    "tests/fixtures/nativeheap",
-    "scripts/toolchain.pins"
-}
+const INPUTS = {"src", "native", "package.nupp", "tests/core", "tests/fixtures/nativeheap", "scripts/toolchain.pins"}
 -- The variables that name a library the guest project binds, or where the
 -- pinned ones are built: a selection holds the path each resolved to.
 const LIBRARIES = {
