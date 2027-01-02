@@ -310,7 +310,7 @@ end
 -- though the program has other units.
 function M.aSavedUnitWhoseSourceIsNotCompiledIsRefused(): nil
     local unit: any = assert(compiler.compile<integer>("6 * 7", "answer"))
-    unit.key = "another program's"
+    unit._key = "another program's"
     local copy: any = snapshot.load(snapshot.save({unit = unit})).unit
     local ok, raised = pcall(function(): nil
         copy:run({})
