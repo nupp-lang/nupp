@@ -4,6 +4,7 @@ a suite. A module loaded as the suite runs never has the host call linked, so a 
 makes it here.
 ]]
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local reader: any = loader("nupp.runtime.provider.snapshotwrites")
@@ -14,7 +15,6 @@ const TAKE = 2
 
 const REQUEST = [[
 import nupp.runtime.hostcalls
-import tests.helpers.chunks
 return function(op, text) return hostcalls.snapshotwrites(op, text) end
 ]]
 
