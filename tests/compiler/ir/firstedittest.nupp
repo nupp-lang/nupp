@@ -107,6 +107,7 @@ import tests.compiler.ir.assertreasons
 import tests.compiler.ir.requirescases
 import tests.compiler.ir.ensurescases
 import tests.compiler.ir.resultfacts
+import tests.compiler.ir.callobligations
 import tests.compiler.ir.moduleedits
 import tests.compiler.ir.iteration
 import tests.compiler.ir.bancases
@@ -1425,6 +1426,7 @@ M.assertReasons = assertreasons.run
 M.requiresCases = requirescases.run
 M.ensuresCases = ensurescases.run
 M.resultFacts = resultfacts.run
+M.callObligations = callobligations.run
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
 M.kernelMapsAndGathers = kernelnativecases.mapsAndGathers

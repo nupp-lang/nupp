@@ -29,6 +29,8 @@ export type Facts = {
     entries: {State},
     removed: {[integer]: refinement.Proof},
     safe: {[integer]: boolean},
+    -- The calls whose callee's precondition the argument proves.
+    met: {[integer]: boolean}?,
     exhausted: boolean,
     work: integer
 }
@@ -272,7 +274,7 @@ local function reaches(b: rows.Body, op: rows.Operation): boolean
         or k == flow.SET_TEST
 end
 
---- The range a callee's `@ensures` lines state for its result.
+--- A range a callee's contract states: for its result, or for its argument.
 export type Range = {
     lo: integer,
     hi: integer
@@ -318,7 +320,8 @@ local function step(
     i: integer,
     facts: Facts?,
     kept: {[string]: boolean}?,
-    results: {[string]: Range}?
+    results: {[string]: Range}?,
+    demands: {[string]: Range}?
 ): nil
     local b = g.body
     local op = b.operations[i]
@@ -388,6 +391,17 @@ local function step(
                     resize(s, id, 0, maxLength(g, id))
                 end
             end
+        end
+        local need = demands and k == ir.CALL and demands[b.names[i]]
+        if need then
+            local low, high = s.lo[x] or MIN, s.hi[x] or MAX
+            if facts and low >= need.lo and high <= need.hi then
+                local met = facts.met or {}
+                met[i] = true
+                facts.met = met
+            end
+            -- The callee returns only when its precondition held.
+            s.lo[x], s.hi[x] = math.max(low, need.lo), math.min(high, need.hi)
         end
         -- The callee tests or proves its postcondition at every return.
         local range = results and k == ir.CALL and results[b.names[i]]
@@ -478,7 +492,8 @@ local function solve(
     entry: State,
     budget: workbudget.Budget,
     kept: {[string]: boolean}?,
-    results: {[string]: Range}?
+    results: {[string]: Range}?,
+    demands: {[string]: Range}?
 ): Facts?
     local entries: {State} = {entry}
     -- Keep source-order sweeps so a backedge is revisited next pass.
@@ -497,7 +512,7 @@ local function solve(
                     if not cons.charge(budget) then
                         return nil
                     end
-                    step(g, s, i, nil, kept, results)
+                    step(g, s, i, nil, kept, results, demands)
                 end
                 local k = b.operations[last].kind
                 for n = 1, k == ir.BRANCH and 2 or (k == control.JUMP and 1 or 0) do
@@ -524,7 +539,7 @@ local function solve(
             if not cons.charge(budget) then
                 return nil
             end
-            step(g, s, i, facts, kept, results)
+            step(g, s, i, facts, kept, results, demands)
         end
     end
 
@@ -533,12 +548,14 @@ end
 
 -- Signature facts can seed entry here once the type system provides them.
 -- `kept` names the callees whose write boundary keeps every length, and
--- `results` gives the range a callee's contract states for its result.
+-- `results` gives the range a callee's contract states for its result, and
+-- `demands` the range its precondition states for its one argument.
 export function analyze(
     g: control.Graph,
     limit: integer,
     kept: {[string]: boolean}?,
-    results: {[string]: Range}?
+    results: {[string]: Range}?,
+    demands: {[string]: Range}?
 ): Facts
     -- Resuming a child can replace a jump argument with its result.
     -- Keep all guards until the resume schema contributes those facts.
@@ -547,7 +564,7 @@ export function analyze(
     end
     local units = math.min(capacity.WORK, math.max(0, limit))
     local budget: workbudget.Budget = budgetfactory.new(units)
-    local facts = solve(g, state(), budget, kept, results)
+    local facts = solve(g, state(), budget, kept, results, demands)
     if not facts then
         return {entries = {}, removed = {}, safe = {}, work = units, exhausted = true}
     end
@@ -594,7 +611,8 @@ export function unproved(
     facts: Facts,
     at: integer,
     kept: {[string]: boolean}?,
-    results: {[string]: Range}?
+    results: {[string]: Range}?,
+    demands: {[string]: Range}?
 ): string?
     local b = g.body
     local op = b.operations[at]
@@ -621,7 +639,7 @@ export function unproved(
             end
             local s = copy(entry, g)
             for i = block.first + 1, at - 1 do
-                step(g, s, i, nil, kept, results)
+                step(g, s, i, nil, kept, results, demands)
             end
 
             return "the assertion's `" .. symbol .. "` is not proved: " .. known(
