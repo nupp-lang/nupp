@@ -209,6 +209,20 @@ local function iteration(
     actions[loop.counter] = counter
 
     local key, value = loop.key, loop.value
+    if source.optional and value then
+        -- An optional value comes with its tag, and the key by itself.
+        local read = actions[value]
+        local copy = helper("optionalValue", read.key, assert(read.unpack), at, {cells, expression(counter.key)})
+        copy.truth = read.truth
+        actions[value] = copy
+        if key then
+            actions[key] = helper("optionalEntry", actions[key].key, hidden("tag", i, at), at, {
+                cells,
+                expression(counter.key)
+            })
+        end
+        return
+    end
     local item = key or value
     if item then
         local left = key and actions[key].key or hidden("key", i, at)
@@ -301,13 +315,6 @@ export function lower(
             end
             if loop.value then
                 check(text, maps, actions[loop.value].key)
-            end
-            if source.optional and loop.value then
-                tokens.reject(
-                    text,
-                    actions[loop.value].key.at,
-                    "a loop over a Map<i64, i64?> names only the key for now: for key in " .. input.text
-                )
             end
             iteration(actions, i, loop, storage(source, input.at), source)
         elseif a.mapHelper then

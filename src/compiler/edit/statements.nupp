@@ -1152,6 +1152,21 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
         local path = input.text
         local left = tokenvalue.new(counter.text, at)
         bind(element, {text = path, at = input.at, internal = true, bracket = at, index = {path = path, left = left}})
+        if c.optionalMaps and c.optionalMaps[path] and not builtin then
+            -- The value is an i64?: the runtime gives it with its tag.
+            local read = actions[#actions]
+            read.unpack = {text = "$tag" .. #actions, at = element.at, internal = true}
+            if not optionalBlock(c, read, #actions) then
+                reject(
+                    c.source,
+                    element.at,
+                    element.text
+                    .. " is an i64?: test it in the next statement with if "
+                    .. element.text
+                    .. " ~= nil then"
+                )
+            end
+        end
         if collection then
             collection.value = #actions
         end

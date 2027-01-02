@@ -995,6 +995,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                         or name == "compiler.edit.wordmap.optionalClear"
                         or name == "compiler.edit.wordmap.optionalRemove"
                         or name == "compiler.edit.wordmap.optionalEntry"
+                        or name == "compiler.edit.wordmap.optionalValue"
                         or name == "compiler.edit.wordmap.optionalBounds"
                     assert(
                         mapCalls[v] == owner
