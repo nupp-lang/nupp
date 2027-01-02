@@ -15,16 +15,7 @@ export const MOD: integer = 17
 
 export const operators: {
     [string]: integer
-} = {
-    ["&"] = BAND,
-    ["|"] = BOR,
-    ["~"] = BXOR,
-    ["<<"] = SHL,
-    [">>"] = SHR,
-    ["~>>"] = SAR,
-    ["//"] = DIV,
-    ["%"] = MOD
-}
+} = {["&"] = BAND, ["|"] = BOR, ["~"] = BXOR, ["<<"] = SHL, [">>"] = SHR, ["~>>"] = SAR, ["//"] = DIV, ["%"] = MOD}
 
 export function contains(kind: integer): boolean
     return kind >= BAND and kind <= MOD
