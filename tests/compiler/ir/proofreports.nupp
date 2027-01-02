@@ -2,7 +2,9 @@
 -- with a precondition, as proved, enforced or unsatisfied, and an
 -- exhausted work budget apart from a failed proof.
 import compiler.edit.bounds
+import assert
 import compiler.edit.control
+import compiler.edit.flow
 import compiler.edit.graphinputs
 import compiler.edit.ir
 import compiler.edit.proofreport
@@ -153,4 +155,29 @@ export function run(): nil
     assert(find(assert(by.total), "call").state == proofreport.PROVED)
     assert(find(assert(by.pick), "call").state == proofreport.ENFORCED)
     assert(find(assert(by.at), "requires").state == proofreport.ENFORCED)
+
+    -- The same revision's evidence replays: the four functions' facts hold
+    -- on graphs lowered again. A forged fact is refused, whether it claims
+    -- a call's precondition or a bounds check.
+    assert(session.replay(revision, declarations) == 4)
+    local pickFound = assert(revision.proofs.pick)
+    local honest = pickFound.met
+    local callAt: integer = 0
+    for i, op in ipairs(pick.body.operations) do
+        if op.kind == flow.WORD_VALUE then
+            callAt = i
+        end
+    end
+    assert(callAt > 0)
+    pickFound.met = {[callAt] = true}
+    assert.raises(function()
+        session.replay(revision, declarations)
+    end)
+    pickFound.met = honest
+    assert(session.replay(revision, declarations) == 4)
+    local loop = assert(revision.proofs.total)
+    local met = loop.met
+    loop.met = nil
+    assert(session.replay(revision, declarations) == 4)
+    loop.met = met
 end

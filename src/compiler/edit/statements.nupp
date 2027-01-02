@@ -104,6 +104,8 @@ export type Action = {
     mapHelper: boolean?,
     -- A call to the runtime of Array<i64?>. Its array is not a map.
     cellHelper: boolean?,
+    -- The positions of the arguments that are an Array<i64?>.
+    cellArguments: integer?,
     -- Neither result of the call is read.
     discard: boolean?,
     mapHit: string?,
@@ -406,6 +408,18 @@ local function callArguments(c: Cursor, action: Action, id: integer): nil
     elseif action.kind == "bind" and not action.unpack and span and span == c.byteSpan then
         action.byteView = true
     end
+    local cells = c.optionalCells
+    if cells then
+        -- An Array<i64?> is passed as its hidden array. The callee's
+        -- signature decides later whether it takes one.
+        for j, passed in ipairs(action.args) do
+            local from = passed.op == "" and not passed.left.index and cells[passed.left.text]
+            if from then
+                action.args[j] = word(from, passed.left.at)
+                action.cellArguments = (action.cellArguments or 0) | (1 << (j - 1))
+            end
+        end
+    end
     expect(c, ")")
     if action.kind == "bind"
         and not action.unpack
@@ -611,16 +625,6 @@ local function initializer(c: Cursor): Expression
     return expression(c)
 end
 
-local function optionalArray(c: Cursor): boolean
-    local look = tokens.lookahead(c)
-    if not (take(look, "Array") and take(look, "<") and take(look, "i64") and take(look, "?") and take(look, ">")) then
-        return false
-    end
-    tokens.accept(c, look)
-
-    return true
-end
-
 local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}, builder: Builder): Action
     local binding = take(c, "local")
     local scalar = false
@@ -676,7 +680,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             local immutable = stringResult or take(c, "bytes")
             if immutable then
                 byteArray = true
-            elseif optionalArray(c) then
+            elseif tokens.optionalArrayType(c) then
                 expect(c, "=")
                 expect(c, "{")
                 local cells: tokens.Token = {text = "$cells" .. (#actions + 1), at = key.at, internal = true}

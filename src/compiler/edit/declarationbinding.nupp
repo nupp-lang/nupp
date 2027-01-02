@@ -126,7 +126,7 @@ export function bind(
         end
         local length = t.text:sub(1, 1) == "#" and t.text:sub(2) or nil
         -- The hidden array of an Array<i64?> has no source name.
-        if length and length:sub(1, 1) == "$" and locals[length] == "array" then
+        if length and length:sub(1, 1) == "$" and array(length) then
             return t.text
         end
         if length and nameguards.qualified(length) then
