@@ -53,17 +53,24 @@ local function pack(uniforms: {any}, count: integer, arguments: any): {uint32}
 end
 
 local record GeneratedBinding is own.Closeable
-    _binding: api.Binding
+    -- Absent when the output is empty: there is nothing to dispatch.
+    _binding: api.Binding?
     _uniforms: {any}
     _scalarWords: integer
 end
 
 function GeneratedBinding.close(takes self): nil
-    self._binding:close()
+    local binding = self._binding
+    if binding ~= nil then
+        binding:close()
+    end
 end
 
 function GeneratedBinding.dispatch(borrows self, ...: any): nil
-    self._binding:dispatchwords(pack(self._uniforms, self._scalarWords, table.pack(...)))
+    local binding = self._binding
+    if binding ~= nil then
+        binding:dispatchwords(pack(self._uniforms, self._scalarWords, table.pack(...)))
+    end
 end
 
 local record GeneratedKernel is own.Closeable
@@ -105,19 +112,21 @@ function GeneratedKernel.bind(borrows self, ...: any): affine(GeneratedBinding) 
         end
     end
     local counted = classes and classes[self._countSource]
-    local binding = GeneratedBinding(
-        _binding = bindKernel(self._kernel, buffers[self._countSource].count),
-        _uniforms = self._uniforms,
-        _scalarWords = self._scalarWords
-    )
+    local count: integer = buffers[self._countSource].count
+    if count == 0 then
+        -- An empty output passed the checks above like any other. It
+        -- runs no element, so no device binding is made for it.
+        return GeneratedBinding(_binding = nil, _uniforms = self._uniforms, _scalarWords = self._scalarWords)
+    end
+    local bound = bindKernel(self._kernel, count)
     for slot, position in ipairs(self._readonly) do
-        binding._binding:setread(slot - 1, buffers[position], classes == nil or classes[position] == counted)
+        bound:setread(slot - 1, buffers[position], classes == nil or classes[position] == counted)
     end
     for slot, position in ipairs(self._writable) do
-        binding._binding:setwrite(slot - 1, buffers[position], classes == nil or classes[position] == counted)
+        bound:setwrite(slot - 1, buffers[position], classes == nil or classes[position] == counted)
     end
 
-    return binding
+    return GeneratedBinding(_binding = bound, _uniforms = self._uniforms, _scalarWords = self._scalarWords)
 end
 
 --- The implementation of the checker's generated GPU spec, kernel and binding types.
