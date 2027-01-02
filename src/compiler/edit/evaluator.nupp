@@ -13,6 +13,7 @@ import compiler.edit.seedfile
 import compiler.edit.utf8scan
 
 local type Graph = graphinputs.Graph
+local type TextTest = function(string, string, string): integer
 local type Fields = {[integer]: {integer}}
 const BORROW_SITE = control.BORROW_SITE
 const JUMP = control.JUMP
@@ -128,7 +129,8 @@ local function interpret(
     children: {[integer]: {[integer]: {integer}}}?,
     published: {{integer}}?,
     fifth: integer?,
-    recordArrays: {[integer]: {[integer]: {integer}}}?
+    recordArrays: {[integer]: {[integer]: {integer}}}?,
+    textTest: TextTest?
 ): (integer, integer, boolean, integer)
     assert(not g.waits, "suspension requires a resumable evaluator")
     local b, values = g.body, {x, y}
@@ -358,6 +360,11 @@ local function interpret(
                     return 0, flow.site(b, i), false, 0
                 end
                 values[v] = result
+            elseif k == flow.TEXT_TEST then
+                local test = assert(textTest, "missing text predicate")
+                local flag = test(b.names[i], storage.pack(arrays[op.x]), storage.pack(arrays[op.y]))
+                assert(flag == 0 or flag == 1)
+                values[v] = flag
             elseif k == flow.WORD_TEST or k == flow.SET_TEST or k == flow.FORWARD_UPDATE or k == flow.FORWARD_WORDS then
                 local child = assert(assert(helpers)[b.names[i]])
                 local params = assert(child.arrayParams)
@@ -919,10 +926,11 @@ export function evaluate(
     w: integer?,
     children: {[integer]: {[integer]: {integer}}}?,
     fifth: integer?,
-    recordArrays: {[integer]: {[integer]: {integer}}}?
+    recordArrays: {[integer]: {[integer]: {integer}}}?,
+    textTest: TextTest?
 ): (integer, integer)
     assert(not g.arrayResult and not g.optionalResult and not g.pairResult)
-    local value, site = interpret(g, x, y, leaf, arguments, helpers, z, w, children, nil, fifth, recordArrays)
+    local value, site = interpret(g, x, y, leaf, arguments, helpers, z, w, children, nil, fifth, recordArrays, textTest)
     return value, site
 end
 

@@ -11,6 +11,7 @@ import compiler.edit.nametext
 import compiler.edit.locations
 import compiler.edit.keywords
 import compiler.edit.removed
+import compiler.edit.removednames
 import compiler.edit.signaturetypes
 import compiler.edit.tokenrows
 import compiler.edit.literals
@@ -507,14 +508,14 @@ end
 -- Reject a removed name at the cursor, whether bare or `module.name`.
 local function removedName(c: Cursor, kind: string): nil
     local text = c.text
-    if not removed.name(text) then
+    if not removednames.contains(text) then
         local look = lookahead(c)
         skip(look)
         if not take(look, ".") then
             return
         end
         text = text .. "." .. look.text
-        if not removed.name(text) then
+        if not removednames.contains(text) then
             return
         end
     end

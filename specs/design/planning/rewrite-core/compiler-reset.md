@@ -649,6 +649,9 @@ now unpacks that pair and appends the bytes to a
   [nil tests on lookup calls](unified-backend.md#testing-a-lookup-result-for-nil)
   to share one lookup across full names and module names. The caller
   can also test an optional integer returned from a string lookup.
+  The [name classifier](unified-backend.md#borrowing-a-computed-string-in-a-predicate)
+  now passes a full name and its computed prefix to that predicate.
+  Formatting the diagnostic still requires string concatenation.
   Synchronous helpers can grow a caller's packed byte array. The
   escape decoder consumes paired optional codes and offsets from
   both hex and Unicode readers.

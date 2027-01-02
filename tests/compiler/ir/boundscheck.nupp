@@ -971,6 +971,8 @@ export function check(g: graphinputs.Graph, facts: bounds.Facts, signatures: ir.
         elseif op.kind == flow.DECODE then
             leaves[b.names[at]] = g.byteArrays and g.byteArrays[op.y] and control.DECODE
                 or control.WORD_DESTINATION_PAIR
+        elseif op.kind == flow.TEXT_TEST then
+            leaves[b.names[at]] = control.TEXT_TEST
         elseif op.kind == flow.WORD_TEST then
             leaves[b.names[at]] = control.WORD_TEST
         elseif op.kind == flow.SET_TEST then

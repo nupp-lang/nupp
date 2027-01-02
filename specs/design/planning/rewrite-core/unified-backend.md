@@ -1789,6 +1789,38 @@ only the lookup. Undo reuses both functions without checking or
 selecting either one. The signed executable returned the expected
 answers before the edit, after it and after undo on both targets.
 
+### Borrowing a computed string in a predicate
+
+The [name classifier](../../../../src/compiler/edit/removednames.nupp)
+takes a full name and computes its first segment. It can pass both
+strings to the same predicate that tests the diagnostic dictionary.
+
+```nupp
+export function contains(text: string): boolean
+    local head: string = nametext.head(text)
+    return removedhints.contains(text, head)
+end
+```
+
+A direct return and a call in an `if` guard use the same branch.
+The predicate must be a total decision over two strings. Its
+`TEXT_TEST` operation names two owners and produces one boolean.
+The verifier checks that both arguments came from the validated input
+or a string producer. Passing an arbitrary byte buffer would skip UTF-8
+validation.
+
+The caller keeps the original pointer in its frame. The allocator
+keeps its length live through the call that builds the prefix. The
+encoder loads the pointer and length of each local from its descriptor.
+Two arguments can refer to the same owner. The call borrows them and
+leaves cleanup to the caller.
+
+The predicate returns a boolean in `x0` or `rax`. The caller restores
+the task frame after the call. Only producing the prefix can fail.
+The signed probes counted one release for a nonempty prefix and none
+for an empty prefix. The classifier occupies 228 bytes on ARM64 and
+233 bytes on x64, excluding its dependencies.
+
 ### Borrowed records and wider scalar arguments
 
 A flat record of one to 24 `i64` fields arrives as a pointer to the

@@ -36,6 +36,23 @@ export function adoption(): nil
     local baseline = assert(workspace.refresh(work, files))
     local graphs, leaves = mapgraphs.resolve(ROOT, files, baseline)
     assert(leaves[NONE] == control.MAP_PREDICATE and leaves[SINGLE] == control.MAP_KEY_PREDICATE)
+    -- The call index dispatches on this word before checking argument
+    -- masks. A map must not enter the optional or string calling path.
+    local seen: {[integer]: boolean} = {}
+    for _, signature in ipairs({
+        assert(leaves[NONE]),
+        assert(leaves[SINGLE]),
+        control.OPTIONAL_FLAG,
+        control.OPTIONAL_FLAG_RESULT,
+        control.OPTIONAL_FLAG_WIDE,
+        control.TEXT_TEST,
+        control.TEXT_GUARD,
+        ir.STRING_LOOKUP,
+        ir.INTEGER_LOOKUP
+    }) do
+        assert(not seen[signature], "overlapping call signature " .. tostring(signature))
+        seen[signature] = true
+    end
     local cells: {integer} = {}
 
     local function check(name: string, key: integer, expected: boolean): nil
