@@ -840,7 +840,9 @@ export function condition(
         end
         if flag == nil then
             local message = absent and "expected a decoder result for a nil test"
-                or "expected a boolean guard, got " .. test.left.text
+                or "expected a boolean guard, got "
+                .. test.left.text
+                .. ": only a boolean or an optional is a condition"
             tokens.reject(ctx.text, test.left.at, message)
         end
         v = emit(ctx, ir.COMPARE, flag, expected, "eq", position)
