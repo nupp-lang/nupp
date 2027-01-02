@@ -9,6 +9,7 @@
 -- operation that traps in the language fails here,
 -- which is how a test finds a lane that claims a proof it does not have.
 import compiler.gpu.lane
+import compiler.gpu.mathf
 import compiler.gpu.lanecheck
 
 -- What a kernel is bound to, each by parameter position. Element i of an
@@ -211,21 +212,21 @@ local function lanewise(name: string, x: number, y: number, z: number): number
     elseif name == "inversesqrt" then
         return math.f32.narrow(1.0 / math.f32.narrow(math.sqrt(x)))
     elseif name == "sin" then
-        return math.f32.narrow(math.sin(x))
+        return math.f32.narrow(mathf.sin(x))
     elseif name == "cos" then
-        return math.f32.narrow(math.cos(x))
+        return math.f32.narrow(mathf.cos(x))
     elseif name == "tan" then
-        return math.f32.narrow(math.tan(x))
+        return math.f32.narrow(mathf.tan(x))
     elseif name == "exp" then
-        return math.f32.narrow(math.exp(x))
+        return math.f32.narrow(mathf.exp(x))
     elseif name == "log" then
-        return math.f32.narrow(math.log(x))
+        return math.f32.narrow(mathf.log(x))
     elseif name == "atan" then
-        return math.f32.narrow(math.atan(x))
+        return math.f32.narrow(mathf.atan(x))
     elseif name == "atan2" then
-        return math.f32.narrow(math.atan(x, y))
+        return math.f32.narrow(mathf.atan2(x, y))
     elseif name == "pow" then
-        return math.f32.narrow(x ^ y)
+        return math.f32.narrow(mathf.pow(x, y))
     elseif name == "step" then
         return y < x and 0.0 or 1.0
     elseif name == "smoothstep" then
