@@ -700,6 +700,22 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         args[1] = {left = key, right = infix.parse(c), op = op.text:sub(1, 1), operatorAt = op.at}
     else
         expect(c, "=")
+        if key.index and c.text == "nil" then
+            -- In Lua this removes a key. Here a collection of V holds
+            -- no nil, and removing is a call.
+            local open = key.text:find("[", 1, true) or #key.text + 1
+            local root, index = key.text:sub(1, open - 1), key.text:sub(open + 1, -2)
+            reject(
+                c.source,
+                c.at,
+                key.text
+                .. " = nil does not remove an element in Nupp: use table.remove("
+                .. root
+                .. ", "
+                .. index
+                .. ")"
+            )
+        end
         local booleans = c.booleans
         if not key.index and key.text:find(".", 1, true) and booleans and booleans[c.text] then
             local flag = advance(c)
