@@ -24,9 +24,11 @@ export type Specification = {
     writable: {integer},
     -- The argument of `bind` whose length is the dispatch count.
     countSource: integer,
-    -- The fewest elements the kernel's reads were proved for. A caller
-    -- refuses a dispatch over fewer.
-    least: integer,
+    -- For each argument of `bind`, an argument whose length it has, and
+    -- the fewest elements it may have. The kernel's reads were proved
+    -- for buffers that keep both, and `bind` refuses any that do not.
+    classes: {integer},
+    least: {integer},
     uniformBytes: integer,
     threads: integer,
     uniforms: {Uniform}
@@ -66,21 +68,15 @@ export function specify(kernel: kernelsource.Kernel): (Specification?, string?)
         if not lane.scalar(p) then
             spans += 1
             places[position] = spans
-            -- The runtime binds every buffer at the dispatch count.
-            if lane.class(k, position) ~= lane.class(k, output) then
-                return nil, "span " .. p.name .. " may have another length than " .. k.parameters[
-                    output
-                ].name
-                    .. ", and a bound kernel takes buffers of one length: tie them with assert(#"
-                    .. p.name
-                    .. " == #"
-                    .. k.parameters[
-                        output
-                    ].name .. ")"
-            end
         end
     end
-    local least = lane.fewest(k, lane.class(k, output))
+    local classes: {integer} = {}
+    local least: {integer} = {}
+    for position, place in pairs(places) do
+        local root = lane.class(k, position)
+        classes[place] = assert(places[root])
+        least[place] = lane.fewest(k, root)
+    end
     local module = wgsl.emit(k)
     local readonly: {integer} = {}
     local writable: {integer} = {}
@@ -116,6 +112,7 @@ export function specify(kernel: kernelsource.Kernel): (Specification?, string?)
         readonly = readonly,
         writable = writable,
         countSource = assert(places[output]),
+        classes = classes,
         least = least,
         uniformBytes = module.uniformWords * 4,
         threads = wgsl.WORKGROUP_THREADS,
