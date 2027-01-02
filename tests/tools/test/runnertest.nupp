@@ -1202,9 +1202,9 @@ function M.aNuppSuiteLoadsCarriedAndCheckedProjectModules(): nil
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
     write(dir .. "/nupp.lua", "return {include = {\"src\"}}\n")
     write(
-        dir .. "/src/createvalue.lua",
+        dir .. "/src/createvalue.nupp",
         [[
-return function()
+return function(): nil
     local source = assert(io.open("src/typedvalue.nupp", "wb"))
     source:write("export const value: integer = missingRuntimeProjectValue\n")
     source:close()
@@ -2307,11 +2307,11 @@ function M.runtimeRequirementsHoldBackWhatTheEngineCannotRun(): nil
     )
     write(
         dir .. "/tests/groups.nupp",
-        "return {}, {scopes = {vmonlytest = 'unit', coreonlytest = 'unit', mixedtest = 'unit'}, runtimes = {"
-        .. "vmonlytest = {runtime = 'vm', reason = 'vm reason'}, "
-        .. "coreonlytest = {runtime = 'core', reason = 'core reason'}, "
-        .. "['mixedtest/vmcase'] = {runtime = 'vm', reason = 'vm case'}, "
-        .. "['mixedtest/corecase'] = {runtime = 'core', reason = 'core case'}}}\n"
+        "return {}, {scopes = {vmonlytest = \"unit\", coreonlytest = \"unit\", mixedtest = \"unit\"}, runtimes = {"
+        .. "vmonlytest = {runtime = \"vm\", reason = \"vm reason\"}, "
+        .. "coreonlytest = {runtime = \"core\", reason = \"core reason\"}, "
+        .. "[\"mixedtest/vmcase\"] = {runtime = \"vm\", reason = \"vm case\"}, "
+        .. "[\"mixedtest/corecase\"] = {runtime = \"core\", reason = \"core case\"}}}\n"
     )
     local json = loader("testjson")
     local report = json.decode(runJson(dir, "--jobs=1 --fresh --json"))
@@ -2333,8 +2333,8 @@ function M.runtimeRequirementsHoldBackWhatTheEngineCannotRun(): nil
     assert.eq(byId[other .. "onlytest/<load>"].status, "failed")
     write(
         dir .. "/tests/groups.nupp",
-        "return {}, {scopes = {vmonlytest = 'unit', coreonlytest = 'unit', mixedtest = 'unit'}, runtimes = {"
-        .. "gonetest = {runtime = 'vm', reason = 'stale'}}}\n"
+        "return {}, {scopes = {vmonlytest = \"unit\", coreonlytest = \"unit\", mixedtest = \"unit\"}, runtimes = {"
+        .. "gonetest = {runtime = \"vm\", reason = \"stale\"}}}\n"
     )
     assert.matches(run(dir, "--list-suites"), "gonetest, which names no suite")
     loader("tests.helpers.scratchdir").remove(dir)

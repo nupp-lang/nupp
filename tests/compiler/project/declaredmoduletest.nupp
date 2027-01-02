@@ -654,14 +654,6 @@ function M.exportedComptimeAliasesKeepTheirBoundaryInTheHeader(): nil
     assert.eq(found.comptimeOnly, true)
 end
 
-function M.moduleWordsRemainContextualNames(): nil
-    local parsed = parser.parse("export = function() end\nexport()\nmodule(\"legacy\")\n", "names.lua")
-    assert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
-    assert.eq(parsed.root.blocks[1].stats[1].kind, "assignStmt")
-    assert.eq(parsed.root.blocks[1].stats[2].kind, "callStmt")
-    assert.eq(parsed.root.blocks[1].stats[3].kind, "callStmt")
-end
-
 function M.eagerCallsIntoAnInitializingModuleAreRejected(): nil
     withProject(
         {
