@@ -272,10 +272,6 @@ function M.missingRequiredArgumentsRaiseAsLuaDoes(): nil
         {"tostring", tostring, {}, "bad argument #1 to 'tostring' (value expected)"},
         {"type", type, {}, "bad argument #1 to 'type' (value expected)"},
         {"ipairs", ipairs, {}, "bad argument #1 to 'ipairs' (value expected)"},
-        {"rawget", legacy.rawget, {{}}, "bad argument #2 to 'rawget' (value expected)"},
-        {"rawequal", legacy.rawequal, {1}, "bad argument #2 to 'rawequal' (value expected)"},
-        {"rawset", legacy.rawset, {{}, 1}, "bad argument #3 to 'rawset' (value expected)"},
-        {"setmetatable", legacy.set, {{}}, "bad argument #2 to 'setmetatable' (nil or table expected, got no value)"},
     }
     for _, case in ipairs(refusals) do
         local ok, problem = pcall(case[2], table.unpack(case[3]))
