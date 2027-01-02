@@ -195,9 +195,8 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/main.nupp"
         ] = [[
-const tasks = require("coroutine")
 local answer = 0
-do local scope = tasks.scope() ;
+do local scope = coroutine.scope() ;
     answer = scope:spawn(function(): integer return 42 end):await()
 end
 print(answer)
@@ -1671,15 +1670,11 @@ return 1
 ]],
         -- And the workers surface carries both halves.
         ["workerstyped.nupp"] = [[
-local tasks = require("coroutine")
-local wrong: integer = tasks.scope
+local wrong: integer = coroutine.scope
 return wrong
 ]],
-        [
-            "workersowned.nupp"
-        ] = [[
-local tasks = require("coroutine")
-do local scope = tasks.scope() ;
+        ["workersowned.nupp"] = [[
+do local scope = coroutine.scope() ;
     print(scope ~= nil)
 end
 return true
@@ -1772,13 +1767,15 @@ return {
         [
             "src/app/main.nupp"
         ] = [[
+import app.other
+
 export record Plan
     text: string
 end
 
 export function plan(text: string): (Plan?, string?)
     if text == "" then
-        return require("app.other").plan("empty")
+        return other.plan("empty")
     end
 
     return Plan(text = text), nil
