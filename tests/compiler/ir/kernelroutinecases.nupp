@@ -94,9 +94,13 @@ const SPECIAL: {
 local seed: integer = 12345
 
 local function random(): integer
-    seed = seed * 6364136223846793005 + 1442695040888963407
+    -- Two steps of a generator that stays under 31 bits, so no product
+    -- passes a word.
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    local high = seed >> 8 & 0xffff
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
 
-    return seed >> 33 & 0xffffffff
+    return high << 16 | seed >> 8 & 0xffff
 end
 
 -- An f32 with a random sign and fraction and an exponent from `least`
