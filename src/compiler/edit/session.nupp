@@ -89,6 +89,8 @@ local type Index = {
     structures: {[string]: {string}},
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
+    -- The functions that can fail.
+    failing: {[string]: boolean},
     -- The range each callee's `@requires` lines demand of its arguments.
     demands: bounds.Demands,
     -- The callees that can fail in their `@requires` tests and nowhere else.
@@ -415,10 +417,15 @@ local function retarget(g: graphinputs.Graph, facts: bounds.Facts, index: Index)
         local name = b.names[i]
         local copy = name .. PROVED
         local k = b.operations[i].kind
-        if (k == flow.SCALAR_CALL or k == flow.WORD_VALUE) and index.known[copy] then
+        local moves = k == flow.SCALAR_CALL or k == flow.WORD_VALUE or k == ir.CALL
+        if moves and index.known[copy] then
             if k == flow.SCALAR_CALL then
                 local masks = assert(g.callMasks)
                 masks[copy] = assert(masks[name])
+            elseif k == ir.CALL and index.failing[copy] then
+                local failing: {[string]: boolean} = g.failing or {}
+                failing[copy] = true
+                g.failing = failing
             end
             b.names[i] = copy
             moved = true
@@ -466,6 +473,10 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
             local binary = action.byteCall and signature == 2
             leaves[callee.text] = binary and mask == callabi.FIRST_BYTE_ARRAY and control.BYTE_CALL
                 or binary and mask == 1 and control.WORD_VALUE
+                or signature == 1
+                and not action.byteCall
+                and index.failing[callee.text] == true
+                and control.FAILING_UNARY
                 or action.byteCall
                 and action.optionalCall
                 and signature == control.OPTIONAL_ARRAYS
@@ -474,7 +485,13 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                 or signature
             -- A proved call goes to the copy without the entry tests.
             if known[callee.text .. PROVED] then
-                leaves[callee.text .. PROVED] = assert(leaves[callee.text])
+                -- The copy of a one-argument function fails only if it can
+                -- fail after its entry tests.
+                local copy = assert(leaves[callee.text])
+                if copy == control.FAILING_UNARY and not index.failing[callee.text .. PROVED] then
+                    copy = 1
+                end
+                leaves[callee.text .. PROVED] = copy
             end
         end
     end
@@ -625,6 +642,7 @@ local function newIndex(): Index
         structures = {},
         aggregates = {},
         safeCalls = {},
+        failing = {},
         demands = {},
         entryOnly = {},
         keptLengths = {},
@@ -673,6 +691,9 @@ local function rememberContract(
         index.keptLengths[d.name] = true
     end
     effects[d.name] = flags
+    if flags & FAILS ~= 0 then
+        index.failing[d.name] = true
+    end
     if trackFailure or signature >= 2 and assert(index.masks[d.name]) & 255 == 0 then
         index.safeCalls[d.name] = flags & FAILS == 0
     end

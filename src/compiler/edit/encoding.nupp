@@ -662,7 +662,8 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                     size += arm and 4 or 5
                 end
             elseif ins.kind == ir.CALL then
-                size += arm and 8 or 10
+                -- With the status test and branch when the callee can fail.
+                size += ins.checked and (arm and 20 or 22) or (arm and 8 or 10)
             elseif ins.kind == flow.SECOND or ins.kind == flow.PRESENCE or ins.kind == flow.UNPACK then
                 size += 4
             elseif ins.kind == ir.RETURN then
@@ -1095,7 +1096,7 @@ export function encode(
                 end
                 patch(0, "", false, ins.name)
                 put(stack(arm, p.words, 2, true))
-                if ins.kind ~= ir.CALL then
+                if ins.kind ~= ir.CALL or ins.checked then
                     local distance = distancesByName and assert(distancesByName[ins.name])
                         or slotDistance(base, assert(slots[ins.name]))
                     assert(distance > 0 and distance <= 0x7fffffff)

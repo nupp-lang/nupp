@@ -867,7 +867,8 @@ export function failure(
             or k == flow.SPAN_PROVIDER
             or k == flow.ASSERT and not facts.safe[i]
             or (
-                k == flow.BORROW
+                k == ir.CALL and g.failing ~= nil and g.failing[g.body.names[i]] == true
+                or k == flow.BORROW
                 or k == flow.PAIR_CALL
                 or k == flow.WORD_PAIR_CALL
                 or k == flow.SCALAR_CALL
@@ -1002,6 +1003,7 @@ export function reduce(g: graphinputs.Graph, facts: Facts): graphinputs.Graph
         byteMask = g.byteMask,
         boolMask = g.boolMask,
         callMasks = g.callMasks,
+        failing = g.failing,
         boolResult = g.boolResult,
         recordLinks = g.recordLinks,
         wordMapMask = g.wordMapMask,
