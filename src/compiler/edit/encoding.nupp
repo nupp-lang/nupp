@@ -262,6 +262,49 @@ local function divide(arm: boolean, remainder: boolean, left: integer, right: in
     ) .. finish .. byte(0x58, 0x5a) .. moveRegister(false, 7, dst)
 end
 
+-- f32 operations on the bits in two words. v0 and v1, or xmm0 and xmm1,
+-- are scratch: no value lives in a float register between instructions.
+-- Writing the 32-bit result clears the upper half of the destination.
+local function float(arm: boolean, k: integer, left: integer, right: integer, dst: integer): string
+    if arm then
+        local out = word(0x1e260000 | dst)
+        if k == bitwise.ITOF then
+            return word(0x9e220000 | (left << 5)) .. out
+        end
+        local load = word(0x1e270000 | (left << 5)) .. word(0x1e270001 | (right << 5))
+        if k >= bitwise.FLT then
+            -- FCMP leaves an unordered pair failing all three conditions.
+            local set = k == bitwise.FLT and 0x1a9f57e0 or k == bitwise.FLE and 0x1a9f87e0 or 0x1a9f17e0
+            return load .. word(0x1e212000) .. word(set | dst)
+        end
+        local op = k == bitwise.FADD and 0x1e212800
+            or k == bitwise.FSUB and 0x1e213800
+            or k == bitwise.FMUL and 0x1e210800
+            or 0x1e211800
+        return load .. word(op) .. out
+    end
+
+    local function wide(reg: integer, opcode: integer, field: integer): string
+        local tail = byte(0x0f, opcode, 0xc0 | field << 3 | reg & 7)
+        return byte(0x66) .. (reg >= 8 and byte(0x41) or "") .. tail
+    end
+
+    local out = wide(dst, 0x7e, 0)
+    if k == bitwise.ITOF then
+        return byte(0xf3, left >= 8 and 0x49 or 0x48, 0x0f, 0x2a, 0xc0 | left & 7) .. out
+    end
+    local load = wide(left, 0x6e, 0) .. wide(right, 0x6e, 1)
+    if k >= bitwise.FLT then
+        -- CMPSS gives all ones or none. An unordered pair gives none.
+        local relation = k == bitwise.FLT and 1 or k == bitwise.FLE and 2 or 0
+        local one = (dst >= 8 and byte(0x41) or "") .. byte(0x83, 0xe0 | dst & 7, 1)
+        return load .. byte(0xf3, 0x0f, 0xc2, 0xc1, relation) .. out .. one
+    end
+    local op = k == bitwise.FADD and 0x58 or k == bitwise.FSUB and 0x5c or k == bitwise.FMUL and 0x59 or 0x5e
+
+    return load .. byte(0xf3, 0x0f, op, 0xc1) .. out
+end
+
 local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
     local left = register(arm, step.left)
     local dst = register(arm, step.dst)
@@ -294,6 +337,8 @@ local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocati
     local right = register(arm, step.right)
     if bitwise.divides(k) then
         return divide(arm, k == bitwise.MOD, left, right, dst)
+    elseif bitwise.floats(k) then
+        return float(arm, k, left, right, dst)
     end
     if arm then
         local op = k == bitwise.BAND and 0x8a000000 or k == bitwise.BOR and 0xaa000000 or 0xca000000
@@ -483,6 +528,8 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 size += arm and 4 or 3
             elseif bitwise.divides(ins.kind) then
                 size += arm and 28 or 46
+            elseif bitwise.floats(ins.kind) then
+                size += 8
             elseif ins.kind >= bitwise.BAND and ins.kind <= bitwise.BXOR then
                 size += arm and 4 or 3
             elseif ins.kind == arithmetic.MUL then

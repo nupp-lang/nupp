@@ -250,15 +250,16 @@ export function lower(
                 tokens.reject(d.source, at, "cannot call a local value")
             end
             for _, test in ipairs(a.args) do
-                local left, right = sourceoperands.compare(
+                local left, right, op = sourceoperands.compare(
                     operandContext,
                     at,
                     s,
                     test.left,
                     test.right,
-                    test.operatorAt or at
+                    test.operatorAt or at,
+                    test.op
                 )
-                local name, x, y, flip = ir.comparison(test.op, left, right)
+                local name, x, y, flip = ir.comparison(op, left, right)
                 local predicate = flip and (name == "lt" and "ge" or "ne") or name
                 emit(flow.ASSERT, x, y, predicate, at, -1)
             end

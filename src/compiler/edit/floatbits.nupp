@@ -1,0 +1,60 @@
+-- An f32 as the 32 bits that hold it, and back. A value of type f32
+-- rides in a word as these bits, so the graph evaluator computes on
+-- them the way the machine's float registers do.
+
+local function scaled(x: number, by: integer): number
+    local result = x
+    for _ = 1, by do
+        result = result * 2
+    end
+    for _ = 1, -by do
+        result = result / 2
+    end
+
+    return result
+end
+
+-- The bits of the f32 nearest `value`.
+export function encode(value: number): integer
+    local x = math.f32.narrow(value)
+    if x ~= x then
+        return 0x7fc00000
+    end
+    local sign: integer = 0
+    if x < 0 or x == 0 and 1 / x < 0 then
+        sign, x = 0x80000000, -x
+    end
+    if x == 0 then
+        return sign
+    elseif x == math.huge then
+        return sign | 0x7f800000
+    end
+    local exponent: integer = 0
+    while x >= 2 do
+        x, exponent = x / 2, exponent + 1
+    end
+    while x < 1 do
+        x, exponent = x * 2, exponent - 1
+    end
+    if exponent < -126 then
+        -- Below the least normal value the fraction has no leading one.
+        return sign | assert(math.tointeger(scaled(x, exponent + 149)))
+    end
+
+    return sign | (exponent + 127) << 23 | assert(math.tointeger((x - 1) * 8388608))
+end
+
+export function decode(bits: integer): number
+    local exponent = bits >> 23 & 0xff
+    local fraction = bits & 0x7fffff
+    local x: number
+    if exponent == 0xff then
+        x = fraction == 0 and math.huge or 0.0 / 0.0
+    elseif exponent == 0 then
+        x = scaled(fraction + 0.0, -149)
+    else
+        x = scaled(1 + fraction / 8388608, exponent - 127)
+    end
+
+    return bits & 0x80000000 ~= 0 and -x or x
+end

@@ -465,8 +465,21 @@ local function scalarOperand(c: Cursor): Token
     local negative = take(c, "-")
     if c.arena.rows.kinds[c.ordinal] == tokenrows.NUMBER then
         local digits = c.text
+        local numberAt = c.at
         skip(c)
         local value = (negative and "-" or "") .. digits
+        if c.text == "." and c.at == numberAt + #digits then
+            -- Digits, a point and digits with nothing between are one f32.
+            local look = lookahead(c)
+            skip(look)
+            if look.arena.rows.kinds[look.ordinal] == tokenrows.NUMBER and look.at == c.at + 1 then
+                value ..= "." .. look.text
+                skip(look)
+                accept(c, look)
+                c.typedScalars = true
+                return {text = value, at = at}
+            end
+        end
         if digitspan.hexPrefix(digits, 0) >= 0 then
             local n = literals.integer(value)
             if n == nil then
