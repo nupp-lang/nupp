@@ -891,6 +891,14 @@ return use
         docs = "docs/learn/language/modules.md#imports",
     },
     {
+        code = "NUPP2184",
+        summary = "A module reads package",
+        rule = "A file that is one of its project's modules names each module it uses in an `import`. "
+        .. "The table of loaded modules, `package`, is the loader's own, and is not read there.",
+        related = {"NUPP2182", "NUPP2183"},
+        docs = "docs/learn/language/modules.md#imports",
+    },
+    {
         code = "NUPP2168",
         summary = "A declaration gets a second public name",
         rule = "Every exported function, type and constant has one public name, so one search finds all its uses. An `export const` or `export type` that only names another module's declaration gives it a second one, and so does `export a.b.{x}` when `a.b` is public already. Publish an internal module's declaration with `export a.internal.b.{x}`, or delete the extra export. A function with its own body, a type alias that fixes an argument and a copied number, string or boolean are declarations of their own. It is an error in edition 2 and a warning in edition 1.",

@@ -3,6 +3,7 @@
 -- repository's own suite.
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -701,7 +702,7 @@ end
 -- one that has exited without publishing is reclaimed at once rather than after
 -- ten minutes.
 function M.fixtureWaitsFollowTheProducerNotTheClock(): nil
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         return assert.suite.skip("the holders here are POSIX background processes")
     end
     local dir = os.tmpname()
@@ -2020,7 +2021,7 @@ end
 -- for days, and one holding a worker's output would have kept the runner
 -- waiting for a report forever.
 function M.aProcessACaseLeavesRunningEndsWithItsWorker(): nil
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         return assert.suite.skip("process groups are POSIX")
     end
     local dir = runnerProject("lingertest", LINGERING .. [[
@@ -2049,7 +2050,7 @@ end
 -- leaving its workers with nobody to report to -- they end, and what their cases
 -- started ends with them.
 function M.workersEndWhenTheirRunnerIsKilled(): nil
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         return assert.suite.skip("process groups are POSIX")
     end
     local dir = runnerProject(
@@ -2112,7 +2113,7 @@ end
 -- started it directly, or the command it was told to watch, which may have a
 -- shell of its own between the two.
 function M.aRunnerEndsWhatItStartedWhenItsCommandIsKilled(): nil
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         return assert.suite.skip("process groups are POSIX")
     end
     for _, shape in ipairs({"parent", "named"}) do

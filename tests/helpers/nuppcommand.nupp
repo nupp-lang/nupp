@@ -16,6 +16,7 @@ Named in pieces: this builds a command line and starts nothing, and the
 process start lint reads a spelled-out name as a start.
 ]]
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local process: any = loader("nupp.compiler." .. "process")
@@ -27,7 +28,7 @@ local function quote(text: any): ...any
     return "'" .. text:gsub("'", "'\\''") .. "'"
 end
 
-local argv: any = package.config:sub(1, 1) == "\\" and {path} or process.isolatedArguments({path})
+local argv: any = registry.library.config:sub(1, 1) == "\\" and {path} or process.isolatedArguments({path})
 local parts: any = {}
 for index, argument in ipairs(argv) do
     parts[index] = quote(argument)

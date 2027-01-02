@@ -9,6 +9,7 @@
 -- is read from the scripts that build it.
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -310,13 +311,13 @@ function M.theBridgeLinksNoBuiltinLibrary(): nil
 end
 
 function M.theBridgeRefusesToStageABuiltinsLibrary(): nil
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         return assert.suite.skip("the refusal is read by sh from POSIX paths")
     end
     local directory = scratch()
-    local registry = directory .. "/builtins.nupp"
+    local registryFile = directory .. "/builtins.nupp"
     write(
-        registry,
+        registryFile,
         table.concat(
             {
                 "-- A seeded registry for the bridge's refusal.",
@@ -333,7 +334,7 @@ function M.theBridgeRefusesToStageABuiltinsLibrary(): nil
     )
     local check = "sh " .. quote(
         ROOT .. "/scripts/core-bridge-builtins"
-    ) .. " " .. quote(directory .. "/stage") .. " " .. quote(registry) .. " 2>&1"
+    ) .. " " .. quote(directory .. "/stage") .. " " .. quote(registryFile) .. " 2>&1"
     assert(fs.mkdir(directory .. "/stage/lib"))
     assert(fs.mkdir(directory .. "/stage/notices"))
     write(directory .. "/stage/lib/libuv.dylib", "")

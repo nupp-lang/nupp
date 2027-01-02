@@ -6,12 +6,14 @@
 
 -- A wait status's exit code: os.execute answers the raw status under the
 -- VM, and true or nil, the reason and the code under Lua.
+import nupp.internal.loading
+
 const EXIT_SHIFT = 8
 const SIGNAL_MASK = 0x7f
 const FAILED = 1
 
 -- Windows starts a command with a shell that has no `pwd`.
-const WINDOWS = package.config:sub(1, 1) == "\\"
+const WINDOWS = loading.library().config:sub(1, 1) == "\\"
 
 local function quote(value: string): string
     return "'" .. value:gsub("'", "'\\''") .. "'"

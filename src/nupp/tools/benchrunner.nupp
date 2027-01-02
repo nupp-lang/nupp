@@ -413,7 +413,7 @@ local CASES_CACHE = "build/bench-cases.json"
 local CASES_DIR = "build/bench-cases"
 
 --- The null device, for the streams of a wave's children and watchdogs.
-local NOWHERE = package.config:sub(1, 1) == "\\" and "NUL" or "/dev/null"
+local NOWHERE = loading.library().config:sub(1, 1) == "\\" and "NUL" or "/dev/null"
 
 --- How many listing children run at once.
 ---
@@ -422,7 +422,7 @@ local NOWHERE = package.config:sub(1, 1) == "\\" and "NUL" or "/dev/null"
 --- measured -- the measurement runs are still one process at a time -- so a listing
 --- may use the machine.
 local function listingWidth(count: integer): integer
-    if package.config:sub(1, 1) == "\\" then
+    if loading.library().config:sub(1, 1) == "\\" then
         -- No `wait`, so no wave. A slower answer, never a different one.
         return 1
     end

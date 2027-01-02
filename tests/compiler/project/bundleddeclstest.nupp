@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
@@ -377,8 +378,8 @@ end
 function M.registeredOperationsCarryCheckedModules(): nil
     local env = envMod.new("/private/tmp/nupp-call-binding-consumer", {cache = false, typeRoots = {}})
     local resources = carriedSources()
-    local registry = loader("nupp.compiler.vm.corelibrary").callmodules()
-    for name in pairs(registry) do
+    local callRegistry = loader("nupp.compiler.vm.corelibrary").callmodules()
+    for name in pairs(callRegistry) do
         local path = "/" .. name:gsub("%.", "/") .. ".nupp"
         assert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
         assert.eq(env.bundledImplementation(name), path, name)
@@ -1287,7 +1288,7 @@ end
 function M.movedPrivateBundledSourcesKeepFileAndTreePrivacyDistinct(): nil
     local bundled = loader("nupp.compiler.bundled")
     local originalSource = bundled.source
-    local originalEnv = package.loaded["nupp.compiler.project.env"]
+    local originalEnv = registry.library.loaded["nupp.compiler.project.env"]
     -- This fixture tests each child marker independently of the shipped root.
     local overrides = {
         ["/nupp/init.nupp"] = "const nupp = {}\nreturn nupp\n",
@@ -1303,7 +1304,7 @@ function M.movedPrivateBundledSourcesKeepFileAndTreePrivacyDistinct(): nil
         end
         return originalSource(path)
     end
-    package.loaded["nupp.compiler.project.env"] = nil
+    registry.library.loaded["nupp.compiler.project.env"] = nil
     local ok, problem = pcall(function()
         local fresh = loader("nupp.compiler.project.env")
         local env = fresh.new("/private/tmp/nupp-bundled-privacy-consumer", {
@@ -1324,7 +1325,7 @@ function M.movedPrivateBundledSourcesKeepFileAndTreePrivacyDistinct(): nil
         assert.eq(env.bundledImplementation("nupp.tasks"), "/nupp/tasks/init.nupp")
         assert(env.moduleAccess(env, "application", "nupp.tasks.child"))
     end)
-    package.loaded["nupp.compiler.project.env"] = originalEnv
+    registry.library.loaded["nupp.compiler.project.env"] = originalEnv
     bundled.source = originalSource
     assert(ok, problem)
 end
@@ -1338,11 +1339,11 @@ function M.aBuildCacheUnderTheLibraryIsNotCarried(): nil
     local root = os.tmpname()
     os.remove(root)
     local original = bundled.sourceDirectory
-    local originalEmbedded = package.preload["nupp.embedded"]
+    local originalEmbedded = registry.library.preload["nupp.embedded"]
     local ok, problem = pcall(function()
         assert(fs.writeFile(root .. "/src/kept/init.nupp", "return 1\n"))
         assert(fs.writeFile(root .. "/src/.nupp/build/cache/type-functions.buf", "cache"))
-        package.preload["nupp.embedded"] = nil
+        registry.library.preload["nupp.embedded"] = nil
         bundled.sourceDirectory = function()
             return root .. "/src"
         end
@@ -1355,7 +1356,7 @@ function M.aBuildCacheUnderTheLibraryIsNotCarried(): nil
         assert(listed, found)
         assert.eq(table.concat(found, "\n"), "/kept/init.nupp")
     end)
-    legacy.rawset(package.preload, "nupp.embedded", originalEmbedded)
+    legacy.rawset(registry.library.preload, "nupp.embedded", originalEmbedded)
     bundled.sourceDirectory = original
     os.remove(root, true)
     assert(ok, problem)

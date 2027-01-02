@@ -6,9 +6,10 @@ directory and canonicalization, over the VM's `nupp.vm.files` primitives.
 Lexical path operations stay in [](nupp.io.path.pathtext).
 ]]
 import nupp.vm.files
+import nupp.internal.loading
 
 export function sep(): string
-    return package.config:sub(1, 1)
+    return loading.library().config:sub(1, 1)
 end
 
 export function cwd(): (string?, string?)

@@ -24,6 +24,7 @@
 -- registered and must be byte-identical, which is the strongest statement that an
 -- unreached builtin costs nothing.
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local json: any = loader("testjson")
@@ -71,7 +72,7 @@ end
 
 --- The host's platform: darwin, linux or windows.
 export function platform(): ...any
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         return "windows"
     end
     local name = (capture("uname -s 2>/dev/null")):lower()

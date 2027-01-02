@@ -6,6 +6,7 @@
 -- one, so a command added without a section fails here rather than going
 -- undocumented.
 import tests.helpers.byname
+import tests.helpers.registry
 local loader: any = byname.load
 
 local cli: any = loader("nupp.tools.cli")
@@ -160,7 +161,7 @@ local ILLUSTRATIVE = {
 
 -- On Windows the harness starts `bin/nupp` through bash, and a task's own `nupp`
 -- is resolved by cmd.exe instead, which that harness does not provide.
-if package.config:sub(1, 1) == "\\" then
+if registry.library.config:sub(1, 1) == "\\" then
     REPLAYED["nupp task greet"] = nil
     ILLUSTRATIVE["nupp task greet"] = "starts `nupp` by name, which the Windows harness does not provide"
 end

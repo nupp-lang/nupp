@@ -15,6 +15,7 @@ import compiler.filepath
 import nupp.compiler.hostpid
 import io.internal
 import nupp.runtime.standardos.{FileKind}
+import nupp.internal.loading
 
 -- A compiler command never changes its own working directory. Remember the one its
 -- relative paths are rooted in instead of crossing the native-provider boundary once
@@ -42,7 +43,7 @@ end
 --- named c on the current drive, so there it is the drive's `C:/`. Any other
 --- path, and every path elsewhere, is unchanged.
 export function fromShell(path: string): string
-    if package.config:sub(1, 1) ~= "\\" then
+    if loading.library().config:sub(1, 1) ~= "\\" then
         return path
     end
     local drive, rest = path:match("^/(%a)/(.*)$")

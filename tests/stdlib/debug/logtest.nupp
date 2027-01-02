@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -440,9 +441,9 @@ end
 
 function M.theDefaultSinkCanBeRestored(): nil
     local streams: any = io
-    local previousLog, previousError = package.loaded["debug.log"], streams.stderr
+    local previousLog, previousError = registry.library.loaded["debug.log"], streams.stderr
     local previousWarn = legacy.rawget(_G, "warn")
-    package.loaded["debug.log"] = nil
+    registry.library.loaded["debug.log"] = nil
     local ok, problem = pcall(function()
         local log = runtime()
         local written: any = {}
@@ -465,7 +466,7 @@ function M.theDefaultSinkCanBeRestored(): nil
         assert.eq(written[1], "warn sample:7: first\n")
         assert.eq(written[2], "warn sample: restored\n")
     end)
-    streams.stderr, package.loaded["debug.log"] = previousError, previousLog
+    streams.stderr, registry.library.loaded["debug.log"] = previousError, previousLog
     -- Reloading debug.log also replaces the global warning function.
     legacy.rawset(_G, "warn", previousWarn)
     assert(ok, problem)

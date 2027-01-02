@@ -120,7 +120,7 @@ end
 
 -- Lets Lua files the suites load find built modules and the test directory's own.
 local function extendPath(root: string, build: string): nil
-    local library: any = package
+    local library: any = loading.library()
     library.path = ("%s/?.lua;%s/?.lua;%s"):format(build, root, library.path)
 end
 

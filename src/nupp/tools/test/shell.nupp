@@ -9,6 +9,8 @@ the tests, and native paths still reach the Windows programs they start.
 ]]
 
 --- A command's output, as `io.popen` answers one.
+import nupp.internal.loading
+
 export type Pipe = any
 
 --- The process operations a shell is built over. A suite can replace the
@@ -33,7 +35,7 @@ export type Shell = {
 export const NATIVE_MARKER = "__NUPP_WINDOWS_COMMAND__"
 
 --- Whether this host is Windows.
-export const windows: boolean = package.config:sub(1, 1) == "\\"
+export const windows: boolean = loading.library().config:sub(1, 1) == "\\"
 
 --- `value` as one word of a POSIX shell command.
 export function quote(value: any): string

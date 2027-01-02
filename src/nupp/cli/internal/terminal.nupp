@@ -1,5 +1,6 @@
 @!internal
 import nupp.cli.internal.terminalhost
+import nupp.internal.loading
 
 --- How terminal styling is selected.
 export type ColorMode = "auto" | "always" | "never"
@@ -98,7 +99,7 @@ for name, color in pairs(SEVERITY_COLOR) do
     COLORED.severity[name] = styler(CODES[color])
 end
 
-local windows = package.config:sub(1, 1) == "\\"
+local windows = loading.library().config:sub(1, 1) == "\\"
 
 local function requested(name: string): boolean
     local value = os.getenv(name)
