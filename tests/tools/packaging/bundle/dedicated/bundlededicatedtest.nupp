@@ -76,11 +76,11 @@ end
             "src/nupp/internal/serviceapp.nupp"
         ] = [[
 import nupp.internal.servicejobs
+import nupp.vm.clock
 local channels = require("nupp.runtime.provider.channels") as any
 local provider = require("nupp.runtime.workersprovider").provider as any
 local native = require("nupp.workers.native") as any
 local time = require("coroutine")
-import nupp.vm.clock
 
 -- The public API preserves both endpoint owners and the child's scope loan.
 for _ = 1, 3 do
@@ -307,8 +307,8 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/checkpointjobs.nupp"
         ] = [[
-local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
 import nupp.vm.clock
+local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
 
 export function waiter(
     takes inbound: Receiver<integer>,

@@ -252,7 +252,7 @@ end
 
 local SPAN_SOURCE = [[
 local array = table.Array
-import bytes.span
+local span = require("bytes.span")
 local function fill(exclusive values: span.WriteSpan<float32>): nil
     for i = 1, #values do values[i] = 3.0 end
 end
