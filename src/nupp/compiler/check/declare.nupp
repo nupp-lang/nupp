@@ -33,6 +33,7 @@ import nupp.compiler.types
 import nupp.compiler.syntax.syntaxfields
 import nupp.compiler.constructors
 import nupp.compiler.check.state.{Checker, Definition, Scope}
+import nupp.internal.loading
 
 -- Named by its whole path: the folder's own module is not loaded for it.
 
@@ -127,7 +128,7 @@ local function defaultValue(view: syntaxview.View, node: any): any, boolean
     elseif kind == "number" then
         local token = syntaxfields.NumberLit.token(view, node)
         local text = (token and token.text or "0"):gsub("_", "")
-        local chunk = loadstring("return " .. text)
+        local chunk = loading.chunk("return " .. text)
         if chunk then
             local ok, value = pcall(chunk)
             if ok and type(value) == "number" then

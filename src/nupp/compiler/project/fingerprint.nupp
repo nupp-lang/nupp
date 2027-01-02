@@ -21,6 +21,7 @@ import nupp.compiler.project
 import nupp.compiler.bundledlist
 import nupp.compiler
 import nupp.compiler.project.carried
+import nupp.internal.loading
 
 local join = filepath.join
 local dirname = filepath.dirname
@@ -528,7 +529,7 @@ local function requiredBy(text: string, path: string): {string}, boolean, {strin
                 -- On its own line: `chunk and pcall(chunk)` is one value, the way any
                 -- call inside a larger expression is, so the string would arrive as
                 -- nil.
-                local chunk = loadstring("return " .. literal.text)
+                local chunk = loading.chunk("return " .. literal.text)
                 if not chunk then
                     unknown = unknown or not (reflective or #declared > 0)
                 else

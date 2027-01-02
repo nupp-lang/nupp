@@ -26,6 +26,7 @@ import nupp.compiler
 import nupp.tools.build.modules
 import nupp.compiler.project.env
 import nupp.compiler.targetlayout
+import nupp.internal.loading
 
 local SessionMethods = {}
 SessionMethods.__index = SessionMethods
@@ -667,7 +668,7 @@ local function stringLiteral(text)
     if type(text) ~= "string" then
         return nil
     end
-    local literal = loadstring("return " .. text)
+    local literal = loading.chunk("return " .. text)
     if not literal then
         return nil
     end

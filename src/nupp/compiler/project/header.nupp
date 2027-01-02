@@ -17,6 +17,7 @@ answer is the parser and this file.
 import nupp.compiler.syntax.cst
 import nupp.compiler.syntax.lexer
 import nupp.compiler.syntax.parser
+import nupp.internal.loading
 
 --- An exported declaration, as a file's header records it.
 export type Declaration = {
@@ -103,7 +104,7 @@ local function annotationString(expr): string?
         return nil
     end
     local text = expr.token.text
-    local chunk = loadstring("return " .. text)
+    local chunk = loading.chunk("return " .. text)
     if chunk then
         local ok, value = pcall(chunk)
         if ok and type(value) == "string" then
