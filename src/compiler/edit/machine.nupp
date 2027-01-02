@@ -410,6 +410,7 @@ export function listing(f: Function): string
             elseif machinekinds.arrayCall(ins.kind) then
                 local action = ins.kind == flow.BORROW and "borrow "
                     or ins.kind == flow.VIEW and "view "
+                    or ins.kind == flow.WORD_VALUE and "call.words "
                     or "call.bytes "
                 local extra = ins.x >= 0 and ", " .. x or ""
                 s ..= action .. ins.name .. "(array" .. tostring(ins.owner) .. extra .. ")"

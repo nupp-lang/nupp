@@ -7,17 +7,22 @@ import compiler.edit.graphinputs
 import compiler.edit.encoding
 import compiler.edit.evaluator
 import compiler.edit.floatbits
+import compiler.edit.flow
+import compiler.edit.frame
 import compiler.edit.kernelnative
 import compiler.edit.kernelsource
 import compiler.edit.locationcheck
 import compiler.edit.machine
 import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.store
 import compiler.gpu.binding
 import compiler.gpu.evaluate
 import compiler.gpu.lane
 import tests.compiler.ir.gpusourcecases
 
-const BLOCK: integer = 0x1000
+-- Where the argument words sit in the evaluator's memory.
+const BLOCK: integer = evaluator.FRAME + frame.KERNEL_ARGUMENTS * 8
 
 local function noLeaf(name: string, _: integer): integer
     error("unexpected call to " .. name)
@@ -60,8 +65,8 @@ local function length(p: lane.Parameter, data: evaluate.Data, position: integer)
     return #assert(data.integers[position])
 end
 
--- Lays the spans and the argument block out as the native entry takes
--- them, and gives the memory and each span's address. A span is the
+-- Lays the spans and the argument words of the task frame out as the
+-- native entry takes them, and gives the memory and each span's address. A span is the
 -- words a device would hold, which is the layout the native loop reads.
 local function layout(k: lane.Lane, data: evaluate.Data): ({[integer]: integer}, {[integer]: integer})
     local cells: {[integer]: integer} = {}
@@ -131,7 +136,7 @@ local function agrees(text: string, data: evaluate.Data): integer
     local k, g = graph(text)
     local cells, addresses = layout(k, data)
     evaluator.remember(cells)
-    local value, site = evaluator.evaluate(g, BLOCK, 0, noLeaf)
+    local value, site = evaluator.evaluate(g, 0, 0, noLeaf)
     assert(value == 0 and site == 0, ("%s stopped at %d"):format(k.name, site))
     local twin = copy(data)
     assert(evaluate.run(k, twin) == nil)
@@ -245,7 +250,7 @@ end
 
 -- f32 arithmetic, each comparison, a negation, a conversion from each
 -- integer and a select, with a scalar of each kind.
-const TONE = [[
+export const TONE = [[
 @gpu
 export function tone(exclusive out: Span<f32>, light: Span<f32>, marks: Span<i32>, gain: f32, steps: u32): nil
     assert(#light == #out)
@@ -385,7 +390,7 @@ export function floatBodies(): nil
 end
 
 -- Vector and matrix arithmetic with no math call.
-const TURN = [[
+export const TURN = [[
 @gpu
 export function turn(exclusive out: Span<f32x3>, points: Span<f32x3>, weights: Span<f32>, turn: f32x4x4, pull: f32x3, gain: f32): nil
     assert(#points == #out)
@@ -497,7 +502,7 @@ export function entryChecks(): nil
         end)
         local cells, addresses = layout(k, {integers = {out, pixels}, floats = {}, scalars = {[3] = 1}, reals = {}})
         evaluator.remember(cells)
-        local _, site = evaluator.evaluate(g, BLOCK, 0, noLeaf)
+        local _, site = evaluator.evaluate(g, 0, 0, noLeaf)
         assert(site ~= 0, "spans of different lengths ran")
         for i = 1, lengths[1] do
             assert.eq(get(cells, assert(addresses[1]) + (i - 1) * 4, 4), 9)
@@ -506,7 +511,7 @@ export function entryChecks(): nil
     -- An empty output runs no element.
     local cells = layout(k, {integers = {{}, {}}, floats = {}, scalars = {[3] = 1}, reals = {}})
     evaluator.remember(cells)
-    local value, site = evaluator.evaluate(g, BLOCK, 0, noLeaf)
+    local value, site = evaluator.evaluate(g, 0, 0, noLeaf)
     assert(value == 0 and site == 0)
 
     -- What has no native form yet says which part it is.
@@ -521,6 +526,77 @@ export function entryChecks(): nil
     local helper, why = kernelnative.lower(kernelsource.parseAll(gpusourcecases.LATEST)[1].lane)
     assert(helper == nil)
     assert.eq(why, "only a compute kernel runs as a loop")
+end
+
+-- A session compiles a module's kernels beside its functions: each
+-- kernel with a native loop is an entry under its own name, and a call
+-- the entry refuses is reported at the kernel's `assert`.
+export function boundInASession(): nil
+    local text = "export function twice(x: i64): i64\n    return x + x\nend\n"
+        .. gpusourcecases.BRIGHTEN
+        .. gpusourcecases.SHADE
+        .. gpusourcecases.MARK
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local target: native.Target = name == "arm64" and "arm64" or "x86_64"
+        local revision = session.compile(text, target, store.new(), nil, true, 1)
+        local names: {string} = {}
+        for i, entry in ipairs(revision.entries) do
+            names[i] = entry.name
+            assert(#entry.code > 0)
+        end
+        -- `shade` works in f32 and has no native loop yet.
+        assert.eq(table.concat(names, " "), "brighten mark twice")
+        local origin = assert(text:find("@gpu", 1, true))
+        local refusal = assert(text:find("assert", 1, true))
+        local message = session.failure(revision, "brighten", refusal - origin + 1)
+        assert(message:find("assertion failed in brighten", 1, true), message)
+    end
+    -- Ordinary code cannot call a kernel yet, and a function that can
+    -- suspend never will: the arguments ride in slots a suspended task fills.
+    local ok, problem = pcall(
+        session.compile,
+        gpusourcecases.BRIGHTEN .. "\nexport function run(x: i64, y: i64): i64\n    return brighten(x, y)\nend\n",
+        "arm64",
+        store.new(),
+        nil,
+        true,
+        1
+    )
+    assert(not ok)
+    assert(
+        tostring(problem):find("a call to the @gpu function brighten is not supported yet", 1, true),
+        tostring(problem)
+    )
+    -- A module of kernels alone.
+    local alone = session.compile(gpusourcecases.ROOTS, "arm64", store.new(), nil, true, 1)
+    assert.eq(#alone.entries, 1)
+    assert.eq(alone.entries[1].name, "roots")
+end
+
+-- The argument words are the saved-value slots after the pair and array
+-- results. A change to the frame's layout that moves or shrinks them
+-- stops here, not in a call that reads another function's words.
+export function frameSlots(): nil
+    assert.eq(frame.KERNEL_ARGUMENTS, frame.ARRAY_RESULT + 4)
+    assert.eq(frame.KERNEL_ARGUMENTS, 11)
+    assert.eq(frame.KERNEL_WORDS, 27)
+    assert.eq(frame.KERNEL_ARGUMENTS + frame.KERNEL_WORDS, frame.SECOND + flow.MAX_VALUES)
+    assert((frame.KERNEL_ARGUMENTS + frame.KERNEL_WORDS) * 8 <= frame.BYTES)
+    assert.eq(kernelnative.argumentWords(kernelsource.parseAll(TURN)[1].lane), 26)
+
+    local spans: {string}, names: {string} = {}, {}
+    for i = 1, 14 do
+        spans[i] = ("s%d: Span<u32>"):format(i)
+        names[i] = ("#s%d"):format(i)
+    end
+    local text = "@gpu\nexport function wide(exclusive out: Span<u32>, " .. table.concat(spans, ", ") .. "): nil\n"
+    for i = 1, 14 do
+        text ..= ("    assert(#s%d == #out)\n"):format(i)
+    end
+    text ..= "    for i in range(#out) do\n        out[i] = s1[i]\n    end\nend\n"
+    local none, why = kernelnative.lower(kernelsource.parseAll(text)[1].lane)
+    assert(none == nil)
+    assert.eq(why, "wide takes 30 argument words and a kernel call carries at most 27")
 end
 
 -- Both targets take each graph. Nothing here runs the machine code.

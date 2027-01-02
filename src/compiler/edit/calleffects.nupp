@@ -263,15 +263,16 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
             elseif a.byteCall then
                 local scalar = known[name] == 2 and masks[name] == callabi.FIRST_BYTE_ARRAY
                 local buffers = known[name] == control.BUFFER_CALL and masks[name] == callabi.BUFFER_ARRAYS
+                local words = known[name] == 2 and masks[name] == 1
                 local values = known[name] == #a.args and (masks[name] or 0) & 255 == 0
-                if d.suspended or not synchronous or not (values or #a.args == 2 and (scalar or buffers)) then
+                if d.suspended or not synchronous or not (values or #a.args == 2 and (scalar or buffers or words)) then
                     tokens.reject(
                         d.source,
                         callee.at,
                         "expected a synchronous scalar helper or byte writer in " .. name
                     )
                 end
-                growth = growth or scalar or buffers
+                growth = growth or scalar or buffers or words
             elseif a.unpack then
                 if a.optionalCall then
                     if d.suspended or called & SUSPENDS ~= 0 or known[name] ~= control.OPTIONAL_UNARY then

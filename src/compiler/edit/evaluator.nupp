@@ -27,6 +27,9 @@ export function remember(cells: {[integer]: integer}): nil
     memory = cells
 end
 
+-- Where the task frame sits in that memory.
+export const FRAME: integer = 0x800
+
 local function peek(address: integer, size: integer): integer
     local value: integer = 0
     for j = size - 1, 0, -1 do
@@ -318,6 +321,8 @@ local function interpret(
                     case "poke32" -> poke(a, 4, c)
                     case "poke8" -> poke(a, 1, c)
                     case "i64" -> truncated(floatbits.decode(a))
+                    case "frame@" -> peek(FRAME + c, 8)
+                    case "frame=" -> poke(FRAME + a, 8, c)
                     else -> error("invalid bit operation")
                 end
             elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
@@ -749,6 +754,7 @@ local function interpret(
             elseif k == flow.BORROW
                 or k == flow.PAIR_CALL
                 or k == flow.BYTE_CALL
+                or k == flow.WORD_VALUE
                 or k == flow.BUFFER_CALL
                 or k == flow.VIEW
             then
@@ -761,6 +767,11 @@ local function interpret(
                     assert(scalarPair(child) and child.body.arity == 1)
                 elseif k == flow.BYTE_CALL then
                     assert(child.byteMask == 1 and child.body.arity == 2 and not assert(child.arrayParams)[2])
+                elseif k == flow.WORD_VALUE then
+                    local params = assert(child.arrayParams)
+                    assert(not child.byteMask and child.body.arity == 2 and params[1] == 1 and not params[2])
+                    assert(not child.byteSpan and not child.span and not child.pairResult and not child.boolResult)
+                    assert(not child.optionalResult and not child.arrayResult)
                 elseif k == flow.BUFFER_CALL then
                     local params = assert(child.arrayParams)
                     assert(child.byteMask == 1 and child.body.arity == 2 and params[1] == 1 and params[2] == 2)
@@ -783,7 +794,7 @@ local function interpret(
                     assert(child.span)
                 end
                 local a = pair and values[op.x + 1] or 0
-                local c = k == flow.BYTE_CALL and values[op.x + 1] or 0
+                local c = (k == flow.BYTE_CALL or k == flow.WORD_VALUE) and values[op.x + 1] or 0
                 local data: {{integer}}? = nil
                 if k == flow.BUFFER_CALL then
                     data = {arrays[owner], arrays[op.x]}
