@@ -1338,6 +1338,7 @@ function M.colorLoopsAndCheckCallClobbers(): nil
 end
 
 M.arrayLoopProofs = boundstestcases.loops
+M.lengthCeilings = boundstestcases.ceilings
 M.boundsInvalidations = boundstestcases.invalidations
 M.boundsGuards = boundstestcases.guards
 M.boundsCertificates = boundstestcases.certificates
