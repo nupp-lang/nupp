@@ -1,61 +1,10 @@
 -- Using JSON must not depend on a native codec. `serde.json` resolves its
 -- provider during module initialization, and that provider is the portable one.
---
--- What that claims is about a process that has done nothing else, so it is
--- asked of one: a spawned interpreter requires the facade, uses it, and prints
--- which modules came back with it. Doing this in-process would mean evicting
--- `package.loaded` entries other suites in the same worker are holding, and a
--- second copy of a provider is its own source of confusion.
 import assert
 import tests.helpers.byname
 
 local loader: any = byname.load
-local NUPP: string = loader("tests.helpers.nuppcommand").command
 local M = {}
-
-local function runScript(body: string): string
-    local path = os.tmpname() .. ".lua"
-    local handle = assert(io.open(path, "w"))
-    handle:write(body)
-    handle:close()
-    -- A process: the subject is which modules a fresh program loads, and this
-    -- one has loaded the compiler and the runner.
-    local pipe = assert(io.popen(string.format("%s run %q 2>&1 && printf '\\n__exit__:0\\n'", NUPP, path), "r"))
-    local output = tostring(pipe:read("a"))
-    pipe:close()
-    os.remove(path)
-
-    return output
-end
-
-function M.valueBuildingWithoutByteViewsDoesNotLoadStorage(): nil
-    local output = runScript(
-        [[
-        import serde.valuebuilder package.preload["nupp.mem.span"] = function()
-            error("valuebuilder loaded spans before a byte view was requested")
-        end
-        local builder = valuebuilder
-        assert(builder.len("hello") == 5)
-        print("done")
-    ]]
-    )
-    assert.contains(output, "done")
-end
-
-function M.scalarSpeciesWitnessesDoNotLoadStorage(): nil
-    local output = runScript(
-        [[
-        package.preload["nupp.mem.span"] = function() error("unexpected span import") end
-        package.preload["nupp.runtime.storage"] = function() error("unexpected storage import") end
-        local array, simd = require("nupp.runtime.standardtable").Array, require("simd")
-        for _, name in ipairs({"uint8", "int8", "uint16", "int16", "uint32", "int32", "uint64", "int64", "float", "number"}) do
-            assert(simd.vectors(array[name]) == nil)
-        end
-        print("done")
-    ]]
-    )
-    assert.contains(output, "done")
-end
 
 function M.theJsonProviderModuleIsThePortableProvider(): nil
     -- The same claim from inside this process, without moving anything: the

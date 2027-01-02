@@ -9,6 +9,7 @@ reaches the modules below it.
 ]]
 import nupp.compiler.syntax.cst
 import nupp.compiler.syntax.lexer
+import nupp.compiler.check.moduleaccess
 import nupp.compiler.check.state
 import nupp.compiler.types
 
@@ -219,6 +220,12 @@ export function settle(c: state.Checker, stat: any): boolean
         if entry then
             entry.requiredModule = path
         end
+        return true
+    end
+    -- A project this one does not depend on by name has modules it cannot load.
+    if moduleaccess.refuse(c, path, stat.importPath[1]) then
+        stat.importRefused = true
+
         return true
     end
     if c.opts and c.opts.strict then

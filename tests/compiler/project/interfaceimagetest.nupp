@@ -1049,6 +1049,11 @@ end
     env.resolveModuleExports = function(self, name)
         return name == "producer" and decoded.exports or resolve(self, name)
     end
+    -- An import asks whether there is such a module before it reads one.
+    local find = env.findModulePath
+    env.findModulePath = function(self, name)
+        return name == "producer" and path or find(self, name)
+    end
     local consumer = parser.parse(
         [[
 import producer

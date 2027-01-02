@@ -1,16 +1,13 @@
-import io.http
-import bytes.span
-
 import assert
-import tests.helpers.byname
-
-local byteapi = byname.load("bytes")
+import bytes
+import bytes.span
+import io.http
 
 local tests = {}
 
 function tests.uploadBodiesUseTheSharedReaderContract(): nil
     local body = http.reader(io.Reader.of("abcdef"), 6)
-    local destination = byteapi.Buffer.create()
+    local destination = bytes.Buffer.create()
     assert(body.reader:readinto(destination, 0, 3) == 3)
     assert(destination:tostring() == "abc")
     assert(body.reader:read(3) == "def")
@@ -20,7 +17,7 @@ end
 -- A NaN's payload can spell the tag of any value in the runtime's own values,
 -- so the bytes of one that anyone wrote must still read as a number.
 function tests.aNanOfAnyPayloadReadsAsANumber(): nil
-    local buffer = byteapi.Buffer.create()
+    local buffer = bytes.Buffer.create()
     buffer:resize(8)
     for _, sign in ipairs({127, 255}) do
         for payload = 240, 255 do
@@ -39,7 +36,7 @@ function tests.aNanOfAnyPayloadReadsAsANumber(): nil
 end
 
 function tests.byteReadersBorrowBuffersAndSpans(): nil
-    local buffer = byteapi.Buffer.create("before")
+    local buffer = bytes.Buffer.create("before")
     do
         local reader = io.Reader.of(buffer)
         assert(reader:read(2) == "be")
@@ -55,7 +52,7 @@ function tests.byteReadersBorrowBuffersAndSpans(): nil
 end
 
 function tests.byteWriterExclusivelyBorrowsAndAppendsToItsBuffer(): nil
-    local buffer = byteapi.Buffer.create("old")
+    local buffer = bytes.Buffer.create("old")
     do
         local writer = io.Writer.of(buffer)
         assert(writer:write("new"))
@@ -76,9 +73,9 @@ end
 
 function CustomReader.readspan(exclusive self, exclusive destination: span.ByteWriteSpan): (integer?, string?)
     local chunk = assert(self:read(#destination))
-    const bytes = span.fromstring(chunk)
-    for index = 1, #bytes do
-        destination[index] = bytes[index]
+    const source = span.fromstring(chunk)
+    for index = 1, #source do
+        destination[index] = source[index]
     end
 
     return #chunk, nil
@@ -112,7 +109,7 @@ end
 function tests.customReadersFillBuffersAndWritableSpans(): nil
     local state = {bytes = "abcdef", closes = 0}
     local reader = CustomReader(state = state)
-    local destination = byteapi.Buffer.create(8)
+    local destination = bytes.Buffer.create(8)
     assert(reader:readinto(destination, 0, 3) == 3)
     local lease = destination:reserve(3)
     do
@@ -127,7 +124,7 @@ end
 
 function tests.stringReadersFillWritableSpans(): nil
     local reader = io.Reader.of("abc")
-    local destination = byteapi.Buffer.create(3)
+    local destination = bytes.Buffer.create(3)
     local lease = destination:reserve(3)
     do
         local output = lease:span()
@@ -139,7 +136,7 @@ function tests.stringReadersFillWritableSpans(): nil
 end
 
 function tests.buffersAppendConsumeAndBorrow(): nil
-    local buffer = byteapi.Buffer.create(4)
+    local buffer = bytes.Buffer.create(4)
     buffer:put("ab", 12)
     buffer:putf("-%02d", 3)
     assert(buffer:tostring() == "ab12-03")
@@ -149,8 +146,8 @@ function tests.buffersAppendConsumeAndBorrow(): nil
     buffer:skip(1)
     assert(buffer:tostring() == "2-03")
     do
-        local bytes = buffer:span(2, 3)
-        assert(#bytes == 2 and bytes[1] == 45 and bytes[2] == 48)
+        local view = buffer:span(2, 3)
+        assert(#view == 2 and view[1] == 45 and view[2] == 48)
     end
     do
         local writer = buffer:writer()
@@ -163,7 +160,7 @@ function tests.buffersAppendConsumeAndBorrow(): nil
 end
 
 function tests.bufferScalarRangesAndEndianAreExplicit(): nil
-    local buffer = byteapi.Buffer.create()
+    local buffer = bytes.Buffer.create()
     buffer:resize(16)
     buffer:writeu16be(0, 0x1234)
     assert(buffer:readstring(0, 2) == "\18\52")
@@ -180,7 +177,7 @@ end
 function tests.customReadersCanSupplyUploadBodiesWithInheritedReadinto(): nil
     local state = {bytes = "abc", closes = 0}
     local body = http.reader(CustomReader(state = state), 3)
-    local destination = byteapi.Buffer.create("head")
+    local destination = bytes.Buffer.create("head")
     assert(body.reader:readinto(destination:reserve(10)) == 3)
     assert(destination:tostring() == "headabc")
     body:close()

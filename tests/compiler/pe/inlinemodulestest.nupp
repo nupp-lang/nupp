@@ -41,9 +41,8 @@ end
 
 local MAIN = [[
 import inlining.shapes
-import inlining.shapes const clamp = shapes.clamp
 export function through(value: integer): integer
-    return shapes.clamp(value, 0, 10) + clamp(value, 1, 5)
+    return shapes.clamp(value, 0, 10) + shapes.clamp(value, 1, 5)
 end
 export function several(value: integer): integer
     local a, b = shapes.halves(value)
@@ -208,10 +207,7 @@ function M.anImportedInlineFunctionIsOnlyCalled(): ...any
     end
 
     matches(uses("local f = shapes.scaled\nprint(f(1))"), "^2 NUPP2158: .*not used as a value")
-    matches(
-        uses("import inlining.shapes const scaled = shapes.scaled\nprint(pcall(scaled, 1))"),
-        "^3 NUPP2158: .*not used as a value"
-    )
+    matches(uses("print(pcall(shapes.scaled, 1))"), "^2 NUPP2158: .*not used as a value")
     matches(uses("print(shapes.halves(3))"), "^2 NUPP2158: .*gives 2 results")
     assert.eq(uses("print((shapes.halves(3)), shapes.scaled(2))"), "")
 end

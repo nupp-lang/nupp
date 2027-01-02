@@ -3714,7 +3714,7 @@ export type Task<G> = Handle(G)
 
     for _, unknown in ipairs({
         source:gsub("types.shape%({", "types.shape(descriptors or {", 1),
-        source:gsub("import types\n", "import other local types = other\n", 1),
+        source:gsub("import types\n", "import other\nlocal types = other\n", 1),
         source:gsub("local function Handle%(F: type%)", "local function Handle(F: type, types: table)", 1),
         source:gsub("return types.shape", "F = types.integer\n    return types.shape", 1),
         source:gsub("return types.shape", "local F = types.integer\n    return types.shape", 1),

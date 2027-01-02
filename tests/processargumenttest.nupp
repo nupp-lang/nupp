@@ -50,9 +50,9 @@ end
     end
     local path = "=argument_process.nupp"
     local source = (
-        "import io.internal.fileformat local file = fileformat\nlocal record %s\nend\n"
+        "import io.internal.fileformat\nlocal record %s\nend\n"
         .. "function %s.seek(self, direction: any, offset: any): (any, any)\n"
-        .. "local value, problem = file.seek(self, %s)\nreturn value, problem\nend\nreturn %s\n"
+        .. "local value, problem = fileformat.seek(self, %s)\nreturn value, problem\nend\nreturn %s\n"
     ):format(recordName, recordName, swapped and "offset, direction" or "direction, offset", recordName)
     local parsed = parser.parse(source, path)
     assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
@@ -101,7 +101,7 @@ function M.processForwardingRejectsChangedCalleeAndMissingImportSite(): nil
         if site.node.kind == "call"
             and callee.kind == "dotIndex"
             and callee.obj.kind == "name"
-            and callee.obj.token.text == "file"
+            and callee.obj.token.text == "fileformat"
             and callee.name.text == "seek"
         then
             call = site.node
