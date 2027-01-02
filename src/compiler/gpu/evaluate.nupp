@@ -220,6 +220,8 @@ local function lanewise(name: string, x: number, y: number, z: number): number
         return math.f32.narrow(math.exp(x))
     elseif name == "log" then
         return math.f32.narrow(math.log(x))
+    elseif name == "atan" then
+        return math.f32.narrow(math.atan(x))
     elseif name == "atan2" then
         return math.f32.narrow(math.atan(x, y))
     elseif name == "pow" then

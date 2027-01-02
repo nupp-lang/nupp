@@ -516,6 +516,23 @@ local function conversion(st: State, s: Scope, t: integer, at: integer): Term
     return plain(emit(st, lane.CONVERT, t, term.v, 0, at), at)
 end
 
+-- The math functions the language dropped, and what to write for each.
+const REMOVED: {[string]: string} = {atan2 = "math.atan(y, x)", pow = "x ^ y"}
+
+-- A call of one of the f32 functions the emitter knows by name.
+local function called(st: State, name: string, list: {Term}, at: integer): Term
+    local values: {integer} = {}
+    local over = widest(st, list)
+    for i, term in ipairs(list) do
+        values[i] = spread(st, term, over)
+    end
+    local whole = name == "dot" or name == "length" or name == "distance"
+    local v = emit(st, lane.CALL, whole and lane.F32 or over, 0, 0, at)
+    st.k.names[#st.k.operations], st.k.operands[#st.k.operations] = name, values
+
+    return plain(v, at)
+end
+
 -- `math.u32.wrapadd(a, b)` and the like, and the f32 functions the
 -- emitter knows by name.
 local function mathCall(st: State, s: Scope, at: integer): Term
@@ -524,16 +541,15 @@ local function mathCall(st: State, s: Scope, at: integer): Term
     local first = tokens.name(c)
     local t = TYPES[first.text]
     if t == nil or t == lane.BOOL or c.text ~= "." then
-        local list = arguments(st, s, -1, "math." .. first.text)
-        local values: {integer} = {}
-        local over = widest(st, list)
-        for i, term in ipairs(list) do
-            values[i] = spread(st, term, over)
+        local instead = REMOVED[first.text]
+        if instead ~= nil then
+            reject(c.source, first.at, "math." .. first.text .. " is not in the language: write " .. instead)
         end
-        local whole = first.text == "dot" or first.text == "length" or first.text == "distance"
-        local v = emit(st, lane.CALL, whole and lane.F32 or over, 0, 0, at)
-        st.k.names[#st.k.operations], st.k.operands[#st.k.operations] = first.text, values
-        return plain(v, at)
+        local list = arguments(st, s, -1, "math." .. first.text)
+        -- The arc tangent of y over x is a function of its own on a device.
+        local name = first.text == "atan" and #list == 2 and "atan2" or first.text
+
+        return called(st, name, list, at)
     end
     expect(c, ".")
     local member = tokens.name(c)
@@ -657,7 +673,10 @@ local function atom(st: State, s: Scope): Term
         expect(c, ")")
         return term
     elseif take(c, "-") then
-        if c.arena.rows.kinds[c.ordinal] == tokenrows.NUMBER then
+        local after = tokens.lookahead(c)
+        tokens.skip(after)
+        -- `-2 ^ x` is the negative of a power.
+        if c.arena.rows.kinds[c.ordinal] == tokenrows.NUMBER and after.text ~= "^" then
             return number(st, true)
         end
         local x = known(st, primary(st, s))
@@ -863,7 +882,21 @@ local function member(st: State, s: Scope): Term
     return term
 end
 
-primary = member
+-- `x ^ y` binds tighter than a unary operator on its left and groups
+-- to the right, and is the device's `pow`.
+local function powered(st: State, s: Scope): Term
+    local c = st.c
+    local base = member(st, s)
+    if c.text ~= "^" then
+        return base
+    end
+    local at = c.at
+    tokens.skip(c)
+
+    return called(st, "pow", {base, primary(st, s)}, at)
+end
+
+primary = powered
 
 -- Arithmetic where a side is a vector or a matrix. An f32 on the other
 -- side of a vector fills every lane.
