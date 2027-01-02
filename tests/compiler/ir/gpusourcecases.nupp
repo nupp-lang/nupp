@@ -104,6 +104,38 @@ export function orbit(exclusive out: Span<f32x3>, points: Span<f32x3>, weights: 
 end
 ]]
 
+-- A span of structs: each particle moves, ages, and follows its leader.
+export const STEP = [[
+local struct Particle
+    position: f32x3
+    age: f32
+    velocity: f32x3
+    kind: u32
+    alive: boolean
+end
+
+@gpu
+export function step(exclusive to: Span<Particle>, from: Span<Particle>, leaders: Span<u32>, dt: f32): nil
+    assert(#from == #to)
+    assert(#leaders == #to)
+    for i in range(#to) do
+        local p = from[i]
+        p.position = p.position + p.velocity * dt
+        p.age = p.age + dt
+        if p.age > 2.0 then
+            p.alive = false
+        end
+        local leader = leaders[i]
+        if leader < #from and from[leader].alive then
+            p.velocity.y = from[leader].velocity.y
+            p.kind = math.u32.wrapadd(from[leader].kind, 1)
+        end
+        to[i] = p
+        to[i].age = p.age * 0.5
+    end
+end
+]]
+
 -- A shader module: the structs its functions name, a vertex function
 -- and a fragment function that follows it.
 export const QUAD = [[

@@ -1,782 +1,845 @@
-; Nupp formal grammar: the normative reference for
-; src/nupp/compiler/syntax/parser.nupp.
+; Nupp grammar, ABNF per RFC 5234 and RFC 7405.
 ;
-; Notation: ABNF per RFC 5234 with RFC 7405 case-sensitivity. Every quoted
-; terminal here is CASE-SENSITIVE (read "if" as %s"if"). Rule layering encodes
-; operator precedence and associativity. Context-sensitive constructs that ABNF
-; cannot express are marked [CS-n] and specified in the Notes section at the
-; bottom. Whitespace and comments (trivia) may appear between any two tokens
-; and are defined in the lexical grammar; the syntactic grammar is written
-; over the token stream.
+; Entry point: file. The rules are written over source characters, which
+; are Unicode code points. There is NO implicit space: adjacent elements
+; touch unless a rule allows space between them, with one of four rules.
 ;
-; LEVEL 0: untyped expressions and statements, including bit operators,
-; safe navigation, compound assignment, short functions, named varargs
-; and interpolated strings.
-; LEVEL 1: typed layer. Annotations, generics, record/interface/
-; struct declarations, cdef C declarations, and short-function
-; parameter annotations. Both levels are implemented.
+;   inline      spaces and one-line comments, possibly none; no line break
+;   spacing     the same, at least one
+;   gap         spaces, line breaks and comments, possibly none
+;   separation  the same, at least one
 ;
-; A `.nupp` file is held to the stricter rules of [CS-27]: more reserved
-; words, double-quoted strings only, parenthesized call arguments with the
-; "(" on the callee's line, and one spelling per operator. A `.lua` file
-; keeps the grammar as written here.
+; Where a rule says inline or spacing, a line break changes the reading.
+; Those are the boundaries of specs/todo/language/syntax-boundaries.md,
+; whose productions this grammar completes: call and annotation
+; arguments open on the line of what they follow, a returned value
+; starts on the line of its `return`, and `as` and `is` are operators
+; only on their operand's line.
+;
+; A word is a whole word: it is separated from a name, a number or
+; another word by space or by punctuation, and this grammar asks for
+; that separation beside every word. Names exclude the reserved words by
+; construction (the plain-name rules at the end of the file).
+;
+; A rule marked OPEN writes down syntax that no spec has settled. The
+; notes at the end list what ABNF cannot express and what this grammar
+; leaves out. scripts/grammar/check.nupp parses this file and runs the
+; cases in scripts/grammar/cases.txt through it.
 
 ;;; ------------------------------------------------------------------
-;;; Syntactic grammar
+;;; Files
 ;;; ------------------------------------------------------------------
 
-chunk          = *inner-annotation block
+; Inner annotations, then imports, then published declarations, then
+; statements. Each part may be absent.
+file            = [bom] [shebang] gap [file-body gap] [tail-comment]
+file-body       = inner-annotation *(separation inner-annotation) [separation
+                  file-rest]
+                / file-rest
+file-rest       = import-stmt *(sep import-stmt) [sep file-tail]
+                / file-tail
+file-tail       = publish-stmt *(sep publish-stmt) [sep block]
+                / block
+inner-annotation = "@!" name
 
-inner-annotation = "@" "!" ("nofmt" / "internal")
-
-block          = *stat [retstat]
-
-stat           = ";"
-               / ifstat
-               / whilestat
-               / dostat
-               / forstat
-               / repeatstat
-               / funcstat
-               / localstat
-               / conststat
-               / label
-               / "break"
-               / continuestat
-               / gotostat
-               / exprstat
-
-ifstat         = "if" exp "then" block
-                 *("elseif" exp "then" block)
-                 ["else" block]
-                 "end"
-
-whilestat      = "while" exp "do" block "end"
-
-dostat         = "do" block "end"
-
-forstat        = "for" (fornum / forin)
-fornum         = Name "=" exp "," exp ["," exp] "do" block "end"
-forin          = namelist "in" explist "do" block "end"
-
-repeatstat     = "repeat" block "until" exp
-
-continuestat   = %s"continue"                   ; reserved in .nupp, soft in .lua [CS-13]
-
-funcstat       = "function" funcname funcbody
-funcname       = Name *("." Name) [":" Name]
-                                                ; naming a type declared above in the
-                                                ; same block, a function of the type:
-                                                ; a method when `self` comes first, its
-                                                ; constructor when named so [CS-20]
-
-localstat      = "local" ("function" Name funcbody
-                          / namelist ["=" explist])
-conststat      = %s"const" ("function" Name funcbody
-                             / namelist ["=" explist]
-                             / ["..."] fieldvar "=" explist)
-                                                        ; soft keyword [CS-5]
-fieldvar       = Name "." Name *("." Name)
-
-label          = "::" Name "::"
-gotostat       = "goto" Name
-
-retstat        = "return" [explist] [";"]
-
-; An expression statement is either an assignment or a call. The parser
-; commits after reading one suffixedexp: "=" or "," continues an assignment;
-; otherwise the suffixedexp must be a call form. [CS-1]
-exprstat       = varlist "=" explist
-               / callexp
-varlist        = var *("," var)
-var            = suffixedexp                    ; must end in a Name or index suffix [CS-1]
-callexp        = suffixedexp                    ; must end in a call suffix [CS-1]
-
-funcbody       = "(" [parlist] ")" block "end"
-parlist        = namelist ["," ("..." / "..." Name)]
-               / "..."
-               / "..." Name                    ; named vararg [CS-12]
-
-namelist       = Name *("," Name)
-explist        = exp *("," exp)
-
-;;; Expressions. Precedence is encoded by layering, loosest first.
-;;; Binary layers are left-associative unless stated otherwise.
-
-exp            = condexp
-
-; Ternary conditional. Right-associative via the recursive third arm.
-; Removed from the language: the new compiler refuses it and reads
-; `if c then a else b end` as an expression instead. This rule stays until
-; kept code moves (specs/todo/language/if-expressions.md).
-; The second arm may not directly contain a method call. [CS-2]
-condexp        = orexp ["?" exp ":" condexp]
-
-; The "customary operators" (! && || !=) are alternate forms of
-; not/and/or/~= and mean exactly the same thing, so the grammar names both
-; and everything after the lexer sees only the classic form. Writing one
-; raises the `customary-operator` lint, which is a house-style judgment a
-; project turns off; it is not a restriction. [CS-19]
-; Nil-coalescing: yields the left unless it is nil, so unlike
-; "or" it keeps a false value. Binds at the same tier as "or".
-orexp          = andexp *(("or" / "||" / "??") andexp) [orexit]
-
-; Contextual exit suffix at the "or" tier: the operand's first result decides,
-; and is the whole value when it is truthy. The exit word sits on the "or"'s own
-; line and takes no operand. [CS-26]
-orexit         = ("or" / "||") (%s"return" / %s"break" / %s"continue")
-andexp         = cmpexp *(("and" / "&&") cmpexp)
-cmpexp         = borexp *(cmpop borexp)
-cmpop          = "<" / ">" / "<=" / ">=" / "~=" / "!=" / "=="
-borexp         = bxorexp *("|" bxorexp)
-bxorexp        = bandexp *("~" bandexp)
-bandexp        = shiftexp *("&" shiftexp)
-shiftexp       = catexp *(shiftop catexp)
-shiftop        = "<<" / ">>" / "~>>"
-catexp         = addexp [".." catexp]           ; right-associative
-addexp         = mulexp *(("+" / "-") mulexp)
-mulexp         = unexp *(mulop unexp)
-mulop          = "*" / "/" / "//" / "%"
-unexp          = unop unexp / powexp
-unop           = "not" / "!" / "#" / "-" / "~"
-powexp         = simpleexp ["^" unexp]          ; right-assoc; binds tighter than
-                                                ; unary on the left: -x^2 = -(x^2)
-
-simpleexp      = Numeral
-               / LiteralString
-               / IString
-               / "nil" / "true" / "false"
-               / "..."
-               / functiondef
-               / shortfn
-               / newexp
-               / tableconstructor
-               / suffixedexp
-
-; A switch is contextual: the Name `switch` is only committed when parsing the
-; following expression leaves the required `do` at the cursor. [CS-25]
-simpleexp      =/ switchexp / doexp
-switchexp      = %s"switch" exp "do" *switchcase [switchelse] "end"
-switchcase     = %s"case" (staticpattern / typepattern) [caseguard]
-                 "->" switchresult
-caseguard      = %s"where" exp                   ; contextual [CS-25]
-switchelse     = "else" "->" switchresult
-staticpattern  = staticvalue *("," staticvalue)
-staticvalue    = ["-"] Numeral / LiteralString / "nil" / "true" / "false"
-               / Name / "(" staticvalue ")"
-typepattern    = %s"is" type [%s"as" Name] ["{" switchfield *("," switchfield) "}"]
-switchfield    = Name [%s"as" Name]
-switchresult   = exp
-doexp          = "do" block "end"
-stat           =/ valueyield                  ; only within a do expression [CS-25]
-valueyield     = %s"yield" exp                 ; same line, contextual [CS-25]
-
-functiondef    = "function" funcbody
-
-; `new` is contextual and requires a same-line qualified name followed by call
-; arguments. The final suffix must be a call. [CS-20]
-newexp         = %s"new" suffixedexp
-
-; Short function expression: |a, b| -> expr / x -> expr /
-; "||" for no parameters (a .nupp file writes "|x|", never bare "x" [CS-27]) / -> do ... end for a block. "||" is one token,
-; shared with `or`, and position decides which it is [CS-19].
-; Nupp extension: parameters may carry type annotations.
-shortfn        = shortparams "->" (exp / "do" block "end")
-shortparams    = Name                              ; single untyped param
-               / "||"                              ; no parameters
-               / "|" [shortparam *("," shortparam)] "|"
-shortparam     = Name [":" posttype]
-               / "..." Name [":" posttype]        ; named vararg [CS-12]
-                                                   ; a top-level union "|"
-                                                   ; would be ambiguous with
-                                                   ; the closing pipe: use
-                                                   ; parens, |v: (A | B)| ->
-
-suffixedexp    = primaryexp *suffix
-primaryexp     = Name / "(" exp ")"
-suffix         = "." Name [ffitypearg]           ; [CS-14]
-ffitypearg     = "<" type ">"                   ; ffi.new<T>, ffi.cast<T>, ...
-               / "[" exp "]"
-               / methodcall                     ; method call [CS-2]
-               / callargs
-               / "?." safesuffix                ; safe navigation
-; A method call takes the safe-navigation check on the receiver (through
-; safesuffix, as obj?.:m()), on the method (obj:m?.(), .lua only [CS-27]),
-; or on both.
-methodcall     = ":" Name ["?."] callargs
-safesuffix     = Name
-               / "[" exp "]"
-               / callargs
-               / methodcall                     ; obj?.:m(...)
-callargs       = "(" [callarg *("," callarg)] ")"
-               / tableconstructor               ; .lua only [CS-27]
-               / LiteralString                  ; .lua only [CS-27]
-callarg        = exp
-               / Name "=" exp
-               / "{" namelist "}" "=" exp
-
-tableconstructor = "{" [fieldlist] "}"
-fieldlist      = field *(fieldsep field) [fieldsep]
-field          = "[" exp "]" "=" exp
-               / %s"const" Name "=" exp
-               / Name "=" exp
-               / exp
-fieldsep       = "," / ";"        ; a .nupp file refuses ";" here
+; `import a.b` binds the module as `b`. Braces bind types of the module.
+import-stmt     = %s"import" spacing module-path [".{" gap name-list gap "}"]
+publish-stmt    = %s"export" spacing module-path ".{" gap name-list gap "}"
+module-path     = name *("." name)
+name-list       = name *(gap "," gap name) [gap ","]
 
 ;;; ------------------------------------------------------------------
-;;; Lexical grammar
+;;; Statements
 ;;; ------------------------------------------------------------------
 
-; A source file is a sequence of tokens with trivia interleaved. A BOM may only
-; appear at the very start of the file, and a hashbang line only at the start or
-; directly after the BOM.
+block           = *(stmt sep) (stmt / final-stmt) [gap ";"]
+sep             = separation / gap 1*(";" gap)
 
-Trivia         = Whitespace / Comment / Hashbang / BOM
-Whitespace     = 1*(%x20 / %x09 / %x0A / %x0B / %x0C / %x0D)
-Comment        = "--" (LongBracket / *(%x00-09 / %x0B-10FFFF))   ; to end of line
-Hashbang       = "#" *(%x00-09 / %x0B-10FFFF)                    ; offset 0, or after BOM
-BOM            = %xEF.BB.BF                                       ; only at offset 0
+; What stands between an opening word and the word that closes it.
+body            = separation [block separation]
 
-Name           = NameStart *NameChar                              ; minus Keyword
-NameStart      = %x41-5A / %x61-7A / "_"
-NameChar       = NameStart / DIGIT
-Keyword        = "and" / "break" / "do" / "else" / "elseif" / "end" / "false"
-               / "for" / "function" / "goto" / "if" / "in" / "local" / "nil"
-               / "not" / "or" / "repeat" / "return" / "then" / "true"
-               / "until" / "while"
-               / NuppKeyword                    ; in a .nupp file [CS-27]
-NuppKeyword    = "cdef" / "continue" / "export" / "global" / "interface"
-               / "sealed" / "struct" / "switch"
+stmt            = if-stmt
+                / while-stmt
+                / do-stmt
+                / for-stmt
+                / repeat-stmt
+                / function-stmt
+                / local-stmt
+                / const-stmt
+                / type-stmt
+                / export-stmt
+                / cdef-stmt
+                / annotated-stmt
+                / assignment
+                / compound-stmt
+                / call-stmt
+                / %s"break"
 
-Numeral        = (HexNumeral / DecNumeral) [NumSuffix] ; separators [CS-11]
-DecNumeral     = 1*DIGIT ["." *DIGIT] [DecExponent]
-               / "." 1*DIGIT [DecExponent]
-DecExponent    = ("e" / "E") ["+" / "-"] 1*DIGIT
-HexNumeral     = "0" ("x" / "X") 1*HEXDIG ["." *HEXDIG] [HexExponent]
-HexExponent    = ("p" / "P") ["+" / "-"] 1*DIGIT
-; Numeral suffixes: 64-bit integers and imaginary numbers.
-; Case-insensitive; ULL order only (no LLU).
-NumSuffix      = IntSuffix / ImagSuffix
-IntSuffix      = [("u" / "U")] ("l" / "L") ("l" / "L")
-ImagSuffix     = "i" / "I"
-; A Numeral immediately followed by a NameChar is malformed. [CS-3] An IntSuffix
-; makes an integer, so it follows only a Numeral with no fraction or exponent.
+; Only these end a block. `yield` gives the value of the nearest do
+; expression (note 1).
+final-stmt      = return-stmt
+                / annotated-return
+                / yield-stmt
+                / %s"continue"
 
-; Interpolated string: backtick-
-; delimited, may span lines, "${" exp "}" splices values (tostring
-; semantics at runtime). Braces inside an interpolation are matched, so
-; table constructors work; interpolations nest. Lexed as a token sequence:
-; istringOpen (`...${), expression tokens, istringMid (}...${) ...,
-; istringClose (}...`); a backtick string with no "${" is a plain
-; LiteralString. [CS-9]
-IString        = "`" *(IChar / Interp) "`"
-Interp         = "${" exp "}"
-IChar          = Escape / %x00-23 / %x25-5B / %x5D-5F / %x61-10FFFF
-               / "$"                                ; '$' not followed by '{'
+if-stmt         = %s"if" separation expr separation %s"then" body
+                  *(%s"elseif" separation expr separation %s"then" body)
+                  [%s"else" body] %s"end"
+while-stmt      = %s"while" separation expr separation %s"do" body %s"end"
+do-stmt         = %s"do" body %s"end"
+for-stmt        = %s"for" separation (for-numeric / for-each) separation %s"do"
+                  body %s"end"
+for-numeric     = name gap "=" gap expr gap "," gap expr [gap "," gap expr]
+for-each        = name *(gap "," gap name) separation %s"in" separation expr
+repeat-stmt     = %s"repeat" body %s"until" separation expr
 
-LiteralString  = ShortString / LongString
-ShortString    = DQUOTE *DQChar DQUOTE / "'" *SQChar "'"   ; "'" .lua only [CS-27]
-DQChar         = Escape / %x00-09 / %x0B-21 / %x23-5B / %x5D-10FFFF  ; not " \ NL
-SQChar         = Escape / %x00-09 / %x0B-26 / %x28-5B / %x5D-10FFFF  ; not ' \ NL
-Escape         = "\" (%s"abfnrtv" / "\" / DQUOTE / "'" / LineBreak
-                 / "z" *(%x20 / %x09 / %x0A / %x0B / %x0C / %x0D)  ; skips it all
-                 / "x" 2HEXDIG / "u{" 1*HEXDIG "}"                 ; at most U+10FFFF
-                 / 1*3DIGIT)                                       ; at most 255
-LineBreak      = %x0D.0A / %x0A.0D / %x0A / %x0D                   ; one line
-LongString     = LongBracket                     ; [CS-4]
-LongBracket    = "[" *"=" "[" *ANYCHAR "]" *"=" "]"
-ANYCHAR        = %x00-10FFFF
+; A function that belongs to a type names the type: function Vec.length(self).
+function-stmt   = %s"function" spacing function-name signature body %s"end"
+function-name   = name *("." name)
 
-;;; ------------------------------------------------------------------
-;;; LEVEL 1: typed layer
-;;; ------------------------------------------------------------------
-; The typed layer is a superset: every level-0 program parses identically
-; under level 1. Its keywords are CONTEXTUAL [CS-5] except the ones a
-; `.nupp` file reserves [CS-27].
+local-stmt      = %s"local" spacing (local-function / binding)
+const-stmt      = %s"const" spacing (local-function / binding / const-field)
+local-function  = %s"function" spacing name signature body %s"end"
+binding         = binding-pattern gap "=" gap expr
+                / bind-list [gap "=" gap expr-list]
+const-field     = name 1*("." name) gap "=" gap expr-list
+bind-list       = bind-name *(gap "," gap bind-name)
+bind-name       = name [inline ":" gap type]
+binding-pattern = "{" gap binding-entry *(gap "," gap binding-entry)
+                  [gap ","] gap "}"
+binding-entry   = [%s"type" spacing] name [spacing %s"as" spacing name] [inline
+                  ":" gap type]
 
-; Compound assignment, statement position only, which is what
-; lets "~=" be exclusive-or assignment here while it stays the inequality
-; operator in every expression: Lua has no assignment expression for the
-; two readings to meet in. An indexed target's prefix and key are each
-; evaluated once, and a "?." target suppresses both the read and the
-; write, the value expression included, on a nil receiver.
-stat           =/ compoundstat
-compoundstat   = var compoundop exp
-compoundop     = "+=" / "-=" / "*=" / "/=" / "//=" / "%=" / "&=" / "|="
-               / "~=" / "<<=" / ">>=" / "~>>=" / "..=" / "??="
-               ; "~=" as exclusive-or assignment is .lua only [CS-27]
+; A returned value starts on the line of `return`. `return(` may carry
+; its value on the lines that follow, as `return (` may.
+; A bare `...` is passed on as the last value.
+return-stmt     = %s"return" [spacing (expr-list [gap "," gap "..."] / "...")
+                              / paren-expr *(gap "," gap expr)]
+annotated-return = annotation separation (annotated-return / return-stmt)
+yield-stmt      = %s"yield" spacing (tight-first expr-tail / short-function)
 
-; The checker resolves the extensible annotation registry and validates each
-; annotation's attachment target. See annotations.md. Parsing remains general
-; so unknown annotations survive losslessly and receive a semantic diagnostic.
-stat           =/ annotatedstat
-annotatedstat  = annotation stat
-annotation     = "@" Name [annotationargs]   ; @unsafe never consumes annotationargs
-simpleexp      =/ unsafeexp
-unsafeexp      = "@" %s"unsafe" unsafeoperand
-unsafeoperand  = (unop unexp / simpleexp) *(%s"as" type)
-; Unary/power precedence stays unchanged; permission ends before the first
-; unparenthesized binary operator even when power is nested under a unary node.
-; An expression annotation preserves its operand's result count. Unary operators,
-; postfix operations and casts belong to that operand; binary operators do not.
-; Parentheses explicitly include a larger expression. `nupp.adopt<Owner>(raw)`
-; and `nupp.release(owner)` are compiler-recognized calls inside `@unsafe`.
-; Only compiler-registered annotations with expression support are admitted.
-; @unsafe statement targets are do/if/for/while/repeat, value bindings,
-; assignments and calls. Function bodies reset permission. @!unsafe is invalid.
-annotationargs = "(" [annotationarg *("," annotationarg)] ")"
-annotationarg  = [Name "="] exp
-; affine(T, cleanup) is a compile-time affine type-generator call.
-; affine(T) is the transfer-only form and has no cleanup. C outputs state
-; borrowed provenance in their parameter
-; type and conditional initialization in the C status return type.
+; An expression statement is an assignment or a call, by construction.
+assignment      = var *(gap "," gap var) gap "=" gap expr-list
+compound-stmt   = var gap compound-op gap expr
+compound-op     = "+=" / "-=" / "*=" / "//=" / "/=" / "%=" / "&=" / "|="
+                / "<<=" / "~>>=" / ">>=" / "..=" / "??="
+var             = name / (name / group) *suffix access
+access          = gap "." gap name
+                / inline "[" gap expr gap "]"
+                / gap "?." gap (name / "[" gap expr gap "]")
+call-stmt       = (name / group) *suffix invocation
+invocation      = call
+                / gap ":" gap name call
+                / gap "?." gap (call / ":" gap name call)
 
-; `@nosuspend`, `@noalloc`, and `@noraise` annotate `do` blocks through
-; annotatedstat above. Their regions erase after effect checking.
+; The annotation a statement carries is validated by the checker, so any
+; statement takes one. `@unsafe do ... end` and `@unsafe` on a function
+; are this rule.
+annotated-stmt  = annotation separation stmt
+annotation      = "@" (plain-name [inline "(" gap [annotation-args gap] ")"]
+                       / %s"unsafe")
+annotation-args = annotation-arg *(gap "," gap annotation-arg)
+; OPEN (value-contracts, open question): whether a short function is an
+; annotation argument. This rule admits one.
+annotation-arg  = [name gap "=" gap] expr
 
-; Every file is a module [CS-5]. `local` is file-private and `export`
-; publishes from it.
-stat           =/ exportstat
-exportstat     = %s"export" (typedecl
-                              / "function" Name funcbody
-                              / %s"const" bindname "=" exp
-                              / "=" exp)
-stat           =/ typedeclstat
-localstat      = "local" ("function" Name funcbody
-                          / bindingpattern "=" exp
-                          / bindlist ["=" explist])
-conststat      = %s"const" ("function" Name funcbody
-                             / bindingpattern "=" exp
-                             / bindlist ["=" explist])
-bindlist       = bindname *("," bindname)
-bindname       = Name [":" type]
-bindingpattern = "{" bindingentry *("," bindingentry) [","] "}"
-bindingentry   = [%s"type"] Name [%s"as" Name] [":" type]
+;;; Declarations
 
-typedeclstat   = ["local"] typedecl
-typedecl       = "type" declname [generics] "=" type
-               / ["sealed"] "interface" declname [generics] [contracts]
-                 [refinement] recordbody "end"
-               / ("record" / "struct") declname [generics] [contracts] [refinement]
-                 recordbody "end"
-declname       = Name *("." Name)               ; a qualified name assigns the
-                                                ; declaration to that table,
-                                                ; the way "function M.f" does
-recordbody     = *(arraypart / annotatedentry / indexerdecl / typedecl)
-                                                ; nested decls allowed
-contracts      = "is" type *("," type)
-refinement     = "where" exp
-arraypart      = "{" type "}"                  ; the record is also a
-                                                ; sequence of this element
-                                                ; type; a struct has none
-annotatedentry = *annotation ([%s"weak"] fielddecl / metamethoddecl / inlinemethod
-                              / constructordecl / matchesdecl)
-                                                ; metadata attaches to one entry
-fielddecl      = Name ":" type ["=" exp]
-                                                ; one explicit type per field;
-                                                ; grouped names are rejected
-                                                ; with a targeted error
-indexerdecl    = "[" type "]" ":" type
-; `@readonly`, `@writeonly`, and `@private` use annotatedentry above.
-metamethoddecl = "metamethod" Name ":" functype
-inlinemethod   = "function" Name funcbody       ; implicit self receiver
-constructordecl = %s"constructor" funcbody      ; optional result is the construction policy [CS-20]
-matchesdecl    = %s"matches" exp "end"          ; interface runtime test [CS-20]
+type-stmt       = [%s"local" spacing] type-decl
+export-stmt     = %s"export" spacing (type-decl
+                                 / local-function
+                                 / %s"const" spacing bind-name gap "=" gap
+                                   expr)
+type-decl       = alias-decl / record-decl / interface-decl
+alias-decl      = %s"type" spacing decl-name [generics] gap "=" gap type
+record-decl     = (%s"record" / %s"struct") spacing decl-name [generics]
+                  [spacing contracts] [separation refinement] entries %s"end"
+interface-decl  = [%s"sealed" spacing] %s"interface" spacing decl-name
+                  [generics]
+                  [spacing contracts] entries %s"end"
+decl-name       = name *("." name)
+contracts       = %s"is" separation type *(gap "," gap type)
+refinement      = %s"where" separation expr
 
-; C declarations [CS-10]: "cdef" is reserved. Fields and parameters use
-; the same one-explicit-type-per-name rule as everywhere else; "..." is a
-; C vararg. A cdef declaration states no ownership of its own: a returned
-; pointer is made an owner by the Nupp function that wraps the call.
-stat           =/ cdefstat
-cdefstat       = "cdef" ("struct" Name *fielddecl "end"
-                         / "function" Name "(" [cdefparlist] ")" [":" cdefret]
-                           [cdeflib])
-cdeflib        = "from" LiteralString            ; resolve through ffi.load;
-                                                 ; omitted = default namespace
-cdefparlist    = cdefparam *("," cdefparam)
-cdefparam      = [cdefmode] Name ":" type [cdefborrow] [cdefcountedby]
-               / "..."                          ; C varargs, must be last
-cdefborrow     = %s"borrows" borrowroots       ; logical out value borrows
-                                                ; every named input
-cdefcountedby  = %s"countedBy" "(" Name ")"     ; element count for a borrowed pointer;
-                                                ; erased from the physical C ABI
-cdefret        = type
-cdefmode       = ownershipmode / %s"out"         ; out is logical in Lua and
-                                                ; remains positional in C
+; A declaration holds fields, associated types and nested declarations.
+; Functions are written outside it.
+entries         = separation *(entry separation)
+entry           = annotation separation entry
+                / field-decl
+                / associated-decl
+                / type-decl
+                / satisfies-decl
+field-decl      = [%s"weak" spacing] name inline ":" gap type [gap "=" gap
+                  expr]
+associated-decl = %s"associated" spacing %s"type" spacing name [separation
+                  %s"is" separation type]
+                  [gap ("==" / "=") gap type]
+; In an interface only.
+satisfies-decl  = %s"satisfies" (spacing short-function / signature body
+                  %s"end")
 
-; Function signatures (statement and expression positions):
-funcbody       = [generics] "(" [parlist] ")" [":" rettypes]
-                 [coroutineprotocol] block "end"
-parlist        = param *("," param)
-param          = [ownershipmode] Name [":" type]
-               / [ownershipmode] "..." [":" (type / typepack)]
-                                                ; must be last; ownership needs a type
-               / "..." Name [":" type]          ; named vararg [CS-12]
-ownershipmode  = %s"takes" / %s"borrows" / %s"exclusive" / %s"retains"
-               / %s"releases"                    ; contextual before a name
-rettypes       = predicate / borrowret / typepack
-                                                ; statement position only [CS-7]
-borrowret      = type %s"borrows" borrowroots   ; [CS-18] the result depends
-                                                ; on every named root
-borrowroots    = "(" Name *("," Name) ")"
-predicate      = Name %s"is" type               ; [CS-16] the function answers
-                                                ; whether that parameter holds
-                                                ; the type; the value returned
-                                                ; is a boolean
-generics       = "<" genericparam *("," genericparam) ">"
-genericparam   = Name ["..."] ["is" type] ["=" type]
-                                                ; `...` declares a pack [CS-21].
-                                                ; `= type` defaults the parameter,
-                                                ; and an application may leave out
-                                                ; every trailing parameter that has
-                                                ; one. A pack takes no default:
-                                                ; leaving it out already means the
-                                                ; empty pack
-               / %s"const" Name ":" constdomain ["=" type]
-                                                ; a const default is written where
-                                                ; its argument would be
-constdomain    = %s"string" / %s"boolean" / %s"integer" / "function"
-                                                ; `function` binds a named
-                                                ; declaration, not a value: its
-                                                ; argument is read in the value
-                                                ; namespace because the parameter
-                                                ; at that position says so
+; C declarations.
+cdef-stmt       = %s"cdef" spacing (cdef-record / cdef-function)
+cdef-record     = (%s"struct" / %s"union") spacing name separation *(field-decl
+                  separation) %s"end"
+cdef-function   = %s"function" spacing name "(" gap [cdef-params gap] ")"
+                  [inline ":" gap type] [spacing %s"from" inline string]
+cdef-params     = cdef-param *(gap "," gap cdef-param) [gap "," gap "..."]
+                / "..."
+cdef-param      = [cdef-mode spacing] name inline ":" gap type
+                  [spacing %s"borrows" inline borrow-roots]
+                  [spacing %s"countedBy(" gap name gap ")"]
+cdef-mode       = param-mode / %s"out"
 
-coroutineprotocol = %s"yields" typepack %s"resumes" typepack
+;;; Function signatures
 
-; Expression extensions (contextual operators [CS-6]):
-;   castexp: "e as T" binds at the mulexp tier (tighter than .. and + -)
-;   isexp:   "e is T" binds at the cmpexp tier
-mulexp         =/ unexp *("as" type)
-cmpexp         =/ borexp *("is" type)
+signature       = [generics] "(" gap [params gap] ")" [spacing protocol]
+                  [inline ":" gap results] [separation equalities]
+; The rest parameter is last. `...args: T` names the pack.
+params          = param *(gap "," gap param) [gap "," gap rest-param]
+                / rest-param
+param           = [param-mode spacing] name [inline ":" gap type]
+rest-param      = [param-mode spacing] "..." [inline ":" gap typepack]
+                / "..." name [inline ":" gap type]
+; OPEN (language-core, compile-time evaluation): `comptime` before a
+; parameter is named there and written nowhere.
+param-mode      = %s"takes" / %s"borrows" / %s"exclusive" / %s"retains"
+                / %s"releases" / %s"scoped" / %s"comptime"
+results         = predicate
+                / pack-union
+                / result-list [spacing %s"borrows" inline borrow-roots
+                               / spacing %s"preserves" spacing name]
+predicate       = name separation %s"is" separation type
+result-list     = type *(gap "," gap type) [gap "," gap pack-tail]
+                / pack-tail
+                / paren-pack
+borrow-roots    = "(" gap name *(gap "," gap name) gap ")"
+protocol        = %s"yields" inline pack-arm spacing %s"resumes" inline
+                  pack-arm
+equalities      = %s"where" separation type-equality *(gap "," gap
+                  type-equality)
+type-equality   = type gap "==" gap type
 
-; Types:
-type           = intersection *("|" intersection)
-intersection   = posttype *("&" posttype)       ; tighter than union [CS-22]
-posttype       = primtype *("?" / "*" / carraysuffix / memberindex)
-                                                ; optional / pointer / C array / member,
-                                                ; postfix, left to right:
-                                                ; T*? = nullable ptr
-carraysuffix   = "[" ("?" / constintexp) "]"    ; T[?] variable-length,
-                                                ; T[N] fixed. Zero-based cdata,
-                                                ; unlike the one-based {T}.
-memberindex    = ".[" type "]"                 ; T.[K], never a C array
-constintexp    = constintterm *(("+" / "-" / "*" / "//" / "%") constintterm)
-constintterm   = Numeral / Name / "(" constintexp ")"
-primtype       = annotation primtype            ; type contract annotations
-               / ["const"] primtype             ; read-only view [CS-15]
-               / %s"keyof" primtype
-               / %s"writekeyof" primtype
-               / %s"writeof" posttype
-               / templatetype
-               / LiteralString                  ; a literal type: the set
-                                                ; containing just that value
-               / "nil" / "true" / "false"
-               / typename
-               / tabletype
-               / functype
-               / "(" type ")"
-typename       = Name *("." Name) ["<" typearg *("," typearg) ">"]
-                 ["(" [type *("," type)] ")"] ; checked comptime type call [CS-24]
-; `affine(Representation [, Cleanup])` is the built-in affine type generator.
-; Its cleanup, when present, is a named function identity rather than a value.
-typearg        = type / typepack                 ; packs only where accepted [CS-21]
-tabletype      = "{" tablebody "}"
-tablebody      = mappedfield
-               / indexer *("," (indexer / shapefield))
-                                                ; indexer or mixed shape [CS-8]
-               / shapefield *("," (shapefield / indexer))
-                                                ; inline shape [CS-8]
-               / tuplebody                       ; tuple, including `{T,}`
-               / type                           ; homogeneous array
-tuplebody      = type "," [tupleitems]
-tupleitems     = %s"unpackof" type
-               / type *("," type) ["," [%s"unpackof" type]]
-; Shape annotations parse generally so unknown applications receive the same
-; semantic diagnostic as annotations elsewhere. Only @readonly and @writeonly
-; are admitted here, and a mapped field requires one of them.
-shapefield     = *annotation Name ":" type
-indexer        = *annotation "[" type "]" ":" type
-mappedfield    = 1*annotation "[" Name %s"in" type [%s"as" type] "]" ":" type
-templatetype   = istringOpen type *(istringMid type) istringClose
-functype       = "function" [generics] "(" [ftparams] ")"
-                 [":" typepack] [coroutineprotocol]
-ftparams       = ftparam *("," ftparam)
-ftparam        = [ownershipmode] Name ":" type  ; named [CS-8 lookahead]
-               / [ownershipmode] "..." [":" (type / typepack)]
-               / ownershipmode %s"self"       ; the receiver of the method a block lists
-               / Name "..."                   ; a generic pack argument [CS-21]
-               / type
-
-; A value sequence: fixed members, a homogeneous `...T` tail, a variadic
-; generic `P...` tail, or `unpackof T`, whose computed tuple/array becomes a
-; fixed/homogeneous tail. Parentheses admit zero or several fixed members and
-; pack unions. Bare comma lists are permitted only on statement returns. [CS-21]
-typepack       = "..." type
-               / Name "..."
-               / %s"unpackof" type
-               / type
-               / "(" [packbody] ")"
-packbody       = packitems / packunion
-packitems      = type *("," type) ["," packtail]
-               / packtail
-packtail       = "..." type / Name "..." / %s"unpackof" type
-packunion      = typepack 1*("|" typepack)
+generics        = "<" gap generic-param *(gap "," gap generic-param) gap ">"
+generic-param   = name ["..."] [separation %s"is" separation type] [gap "=" gap
+                  type]
+                / %s"const" spacing name inline ":" gap const-domain
+                  [gap "=" gap type-arg]
+; OPEN (edition-two-types removes `integer`): the domains of a const
+; parameter still carry the old names.
+const-domain    = %s"string" / %s"boolean" / %s"integer" / %s"function"
 
 ;;; ------------------------------------------------------------------
-;;; Notes: context-sensitive rules ABNF cannot express
+;;; Expressions
 ;;; ------------------------------------------------------------------
 ;
-; [CS-1] Expression statements. The parser reads one suffixedexp, then decides:
-;   a following "=", "," or a compound operator makes the statement an
-;   assignment (each var in the varlist must be an lvalue: a bare Name, or a
-;   suffixedexp whose final suffix is "." Name, "[" exp "]", or a "?." index,
-;   never a call); otherwise the suffixedexp itself must end in a call suffix
-;   (callargs, method call, or "?." callargs). Anything else is a syntax error.
+; Loosest first: or and ??, and, one comparison or `is`, |, ~, &, shifts,
+; .. (right), + and -, * / // % with `as`, unary, ^ (right), suffixes.
+; Each level is written as a first operand and a tail, so that a rule
+; can say what an expression starts with.
+
+expr            = short-function / or-expr
+expr-list       = expr *(gap "," gap expr)
+or-expr         = unary expr-tail
+paren-expr      = group *suffix power expr-tail
+expr-tail       = bit-tail compare-tail and-tail or-tail
+
+or-tail         = *((separation %s"or" separation / gap "??" gap) conjunction)
+                  [exit-suffix]
+conjunction     = comparison and-tail
+and-tail        = *(separation %s"and" separation comparison)
+
+; The exit word is on the line of its `or` and ends the expression.
+; `or return` may wrap the error it forwards in one construction.
+exit-suffix     = separation %s"or" spacing (%s"return" [spacing qualified
+                  call-args]
+                                / %s"break" / %s"continue")
+
+; One comparison per expression. Parentheses nest comparisons.
+; Both f(a<b,c>(d)) and f(a < b, c > (d)) pass two comparisons.
+comparison      = bit-or compare-tail
+compare-tail    = [gap relop gap bit-or / spacing %s"is" separation target]
+relop           = "<=" / ">=" / "==" / "~=" / "<" / ">"
+
+bit-or          = unary bit-tail
+bit-tail        = product-tail sum-tail concat-tail shift-tail
+                  bit-and-tail bit-xor-tail bit-or-tail
+bit-or-tail     = *(gap "|" gap bit-xor)
+bit-xor         = bit-and bit-xor-tail
+bit-xor-tail    = *(gap "~" gap bit-and)
+bit-and         = shift bit-and-tail
+bit-and-tail    = *(gap "&" gap shift)
+shift           = concat shift-tail
+shift-tail      = *(gap ("<<" / "~>>" / ">>") gap concat)
+concat          = sum concat-tail
+concat-tail     = [gap ".." gap concat]
+sum             = product sum-tail
+sum-tail        = *(gap ("+" gap product / minus product-tail))
+product         = unary product-tail
+
+; A cast binds tighter than multiplication and applies to the operand
+; before it. A star that touches the type belongs to the type, so a
+; multiplication right after a cast has space before its star.
+product-tail    = [gap mul-op gap unary product-tail
+                   / casts [after-cast gap unary product-tail]]
+casts           = 1*(spacing %s"as" separation target)
+after-cast      = separation "*" / gap div-op
+mul-op          = "*" / div-op
+div-op          = "//" / "/" / "%"
+
+unary           = minus / non-minus
+non-minus       = prefix unary / atom power / group *suffix power
+tight-first     = minus / prefix unary / atom power
+minus           = "-" (separation unary / non-minus)
+prefix          = %s"not" separation / ("#" / "~") gap
+power           = [gap "^" gap unary]
+group           = "(" gap expr gap ")"
+
+; A name or a group takes suffixes. The forms closed by `end` and the
+; literals take none: parentheses around one make it a group.
+atom            = number
+                / string
+                / interpolated-string
+                / long-string
+                / dedent-string
+                / %s"true" / %s"false" / %s"nil"
+                / function-expr
+                / if-expr
+                / do-expr
+                / switch-expr
+                / comptime-expr
+                / unsafe-expr
+                / new-expr
+                / table
+                / name *suffix
+
+suffix          = gap "." gap name
+                / gap ":" gap name call
+                / inline "[" gap expr gap "]"
+                / call
+                / gap "?." gap (name / "[" gap expr gap "]"
+                                / ":" gap name call / call)
+; The "(" shares a line with the callee or with the closing ">".
+; Only explicit type arguments on a call need the double colon. A generic
+; declaration or a type application keeps its angle brackets alone.
+call            = ["::" type-args] inline call-args
+call-args       = "(" gap [arguments gap] ")"
+arguments       = argument *(gap "," gap argument)
+; A bare `...` and a named pack `args...` can only be passed on.
+argument        = expr
+                / name gap "=" gap expr
+                / "{" gap name *(gap "," gap name) gap "}" gap "=" gap expr
+                / "..."
+                / name "..."
+type-args       = "<" gap type-arg *(gap "," gap type-arg) gap ">"
+type-arg        = type / pack-tail / paren-pack
+
+function-expr   = %s"function" inline signature body %s"end"
+
+; Each arm is one expression and `else` is required. An `if` that
+; starts a statement is the statement.
+if-expr         = %s"if" separation expr separation %s"then" separation expr
+                  *(separation %s"elseif" separation expr separation %s"then"
+                  separation expr)
+                  separation %s"else" separation expr separation %s"end"
+do-expr         = %s"do" body %s"end"
+comptime-expr   = %s"comptime" spacing %s"do" body %s"end"
+
+; `switch` is reserved, so the selector is read once.
+switch-expr     = %s"switch" separation expr separation %s"do" separation
+                  *(switch-case separation) [switch-else separation] %s"end"
+switch-case     = %s"case" separation (static-pattern / type-pattern)
+                  [separation %s"where" separation or-expr] gap "->" gap expr
+switch-else     = %s"else" gap "->" gap expr
+static-pattern  = static-value *(gap "," gap static-value)
+static-value    = ["-"] number / string / %s"nil" / %s"true" / %s"false"
+                / qualified / "(" gap static-value gap ")"
+type-pattern    = %s"is" separation type [separation %s"as" separation name]
+                  [gap "{" gap switch-field *(gap "," gap switch-field)
+                   gap "}"]
+switch-field    = name [separation %s"as" separation name]
+
+; The parentheses hold the one expression the permission covers.
+unsafe-expr     = %s"@unsafe" inline "(" gap expr gap ")"
+new-expr        = %s"new" spacing name *suffix call
+
+; A short function stands where a whole expression does, so its body
+; runs to the end of that expression. Its parameter types take
+; parentheses around a union.
+short-function  = "|" gap [short-params gap] "|" gap "->" gap expr
+short-params    = short-param *(gap "," gap short-param)
+short-param     = ["..."] name [inline ":" gap closed-type]
+
+table           = "{" gap [field *(gap "," gap field) [gap ","] gap] "}"
+field           = "[" gap expr gap "]" gap "=" gap expr
+                / [%s"const" spacing] name gap "=" gap expr
+                / expr
+
+;;; ------------------------------------------------------------------
+;;; Types
+;;; ------------------------------------------------------------------
+
+; After `as` and `is`. Marks touch the type, and a union or an
+; intersection takes parentheses, inside which the whole type grammar
+; applies.
+; OPEN (syntax-boundaries says nothing of them): `const` and the other
+; words that stand before a type, as in `p as const u8*`.
+target          = *type-prefix
+                  (%s"nil" / qualified [type-args] / "(" gap type gap ")")
+                  *type-mark
+qualified       = name *("." name)
+
+; In a declaration. `&` binds tighter than `|`. A function type with a
+; result is open: its result runs as far as it can, so such a type is
+; the last member of its union, and the last of its intersection unless
+; another function type follows, which makes an overload set. Every
+; other type is closed.
+type            = *(closed-members gap "|" gap) members
+members         = closed-type [gap "&" gap members]
+                / open-function [gap "&" gap overloads]
+overloads       = closed-function [gap "&" gap members]
+                / open-function [gap "&" gap overloads]
+closed-members  = closed-type [gap "&" gap closed-members]
+                / open-function gap "&" gap closed-overloads
+closed-overloads = closed-function [gap "&" gap closed-members]
+                / open-function gap "&" gap closed-overloads
+
+closed-type     = *type-prefix closed-primary *type-mark
+closed-function = *type-prefix function-head *type-mark
+open-function   = *type-prefix function-head inline ":" gap function-result
+type-prefix     = "@" name spacing
+                / (%s"const" / %s"keyof" / %s"writekeyof" / %s"writeof")
+                  spacing
+type-mark       = "?"
+                / "*"
+                / "[" gap (const-int / "?") gap "]"
+                / ".[" gap type gap "]"
+const-int       = const-term *(gap ("+" / "-" / "*" / "//" / "%") gap
+                  const-term)
+const-term      = number / qualified / "(" gap const-int gap ")"
+
+; A string, a number, nil, true or false is the type of that one value.
+closed-primary  = string
+                / template-type
+                / %s"nil" / %s"true" / %s"false"
+                / ["-"] number
+                / type-name
+                / shape-type
+                / function-head
+                / "(" gap type gap ")"
+; Parentheses that touch the name call a compile-time type function.
+type-name       = qualified [type-args] [type-call]
+type-call       = "(" gap [type *(gap "," gap type) gap] ")"
+
+function-head   = %s"function" inline [generics] "(" gap [type-params gap] ")"
+                  [spacing protocol]
+type-params     = type-param *(gap "," gap type-param) [gap "," gap type-rest]
+                / type-rest
+type-param      = [param-mode spacing] name inline ":" gap type
+                / param-mode spacing %s"self"
+                / type
+type-rest       = [param-mode spacing] "..." [inline ":" gap typepack]
+                / name "..."
+
+; The result of a function type. Its top level takes no `& function`,
+; which starts the next overload instead.
+function-result = pack-tail
+                / paren-pack
+                / pack-union
+                / result-type [spacing %s"borrows" inline borrow-roots
+                               / spacing %s"preserves" spacing name]
+result-type     = *(result-members gap "|" gap) (result-members /
+                  open-function)
+result-members  = closed-type *(gap "&" gap closed-value)
+closed-value    = *type-prefix value-primary *type-mark
+value-primary   = string
+                / template-type
+                / %s"nil" / %s"true" / %s"false"
+                / ["-"] number
+                / type-name
+                / shape-type
+                / "(" gap type gap ")"
+
+shape-type      = "{" gap shape-body gap "}"
+shape-body      = mapped-field
+                / shape-field *(gap "," gap shape-field) [gap ","]
+                / tuple-body
+shape-field     = *("@" name separation) name inline ":" gap type
+mapped-field    = 1*("@" name separation) "[" gap name separation %s"in"
+                  separation type
+                  [separation %s"as" separation type] gap "]" inline ":" gap
+                  type
+; OPEN (edition-two-types removes `{T}` and `{[K]: V}` and says nothing
+; of tuples): the tuple `{T, U}`.
+tuple-body      = type gap "," [gap tuple-items]
+tuple-items     = %s"unpackof" separation type
+                / type *(gap "," gap type) [gap "," [gap %s"unpackof"
+                  separation type]]
+template-type   = "`" *(template-text / *"$" "${" gap type gap "}") *"$" "`"
+
+; A sequence of values: fixed members, then at most one tail.
+typepack        = pack-tail / paren-pack / type
+pack-tail       = "..." type / name "..." / %s"unpackof" separation type
+paren-pack      = "(" gap [pack-body gap] ")"
+pack-body       = type 1*(gap "," gap type) [gap "," gap pack-tail]
+                / type gap "," gap pack-tail
+                / pack-tail
+                / pack-union
+pack-union      = pack-arm 1*(gap "|" gap pack-arm)
+pack-arm        = "(" gap [(type *(gap "," gap type) [gap "," gap pack-tail]
+                            / pack-tail) gap] ")"
+
+;;; ------------------------------------------------------------------
+;;; Literals
+;;; ------------------------------------------------------------------
+
+number          = hex-number / dec-number
+dec-number      = dec-digits ["." [dec-digits]] [dec-exponent]
+                / "." dec-digits [dec-exponent]
+dec-exponent    = "e" ["+" / "-"] dec-digits
+hex-number      = "0x" hex-digits ["." [hex-digits]] [hex-exponent]
+hex-exponent    = "p" ["+" / "-"] dec-digits
+dec-digits      = DIGIT *(DIGIT / "_")
+hex-digits      = HEXDIG *(HEXDIG / "_")
+
+string          = DQUOTE *(string-char / escape) DQUOTE
+string-char     = %x00-09 / %x0B-0C / %x0E-21 / %x23-5B / %x5D-10FFFF
+escape          = "\" (%s"a" / %s"b" / %s"f" / %s"n" / %s"r" / %s"t" / %s"v"
+                       / "\" / DQUOTE / "'" / break
+                       / %s"z" *(horizontal / break)
+                       / %s"x" 2HEXDIG
+                       / %s"u{" 1*HEXDIG "}"
+                       / 1*3DIGIT)
+
+; A backtick string splices each ${expr}. A "$" that no "{" follows is
+; text.
+interpolated-string = "`" *(template-text / *"$" interpolation) *"$" "`"
+interpolation   = "${" gap expr gap "}"
+template-text   = template-char
+                / template-escape
+                / 1*"$" (template-plain / template-escape)
+template-char   = template-plain / "{"
+template-plain  = %x00-23 / %x25-5B / %x5D-5F / %x61-7A / %x7C-10FFFF
+template-escape = escape / "\`" / "\$"
+
+; A long bracket closes at the first closer of its own level. Levels 0
+; to 2 are written out (note 3).
+long-string     = long-bracket
+dedent-string   = %s"dedent" inline long-string
+long-bracket    = "[[" *(not-bracket / "]" not-bracket) "]]"
+                / "[=[" *(not-bracket / 1*"]" (not-bracket-equal / "="
+                  not-bracket))
+                  1*"]" "=]"
+                / "[==[" *(not-bracket
+                           / *(1*"]" "=") 1*"]" (not-bracket-equal
+                                                 / "=" not-bracket-equal
+                                                 / "==" not-bracket))
+                  *(1*"]" "=") 1*"]" "==]"
+not-bracket     = %x00-5C / %x5E-10FFFF
+not-bracket-equal = %x00-3C / %x3E-5C / %x5E-10FFFF
+
+;;; ------------------------------------------------------------------
+;;; Space and comments
+;;; ------------------------------------------------------------------
+
+inline          = *(horizontal / flat-comment)
+spacing         = 1*(horizontal / flat-comment)
+gap             = *(horizontal / break / comment)
+separation      = 1*(horizontal / break / comment)
+horizontal      = SP / HTAB / %x0B / %x0C
+break           = CRLF / LF CR / CR / LF
+
+; A line comment takes its line break. The last line of a file may end
+; without one (tail-comment). A comment that starts with a long bracket
+; is a long comment.
+comment         = line-comment / long-comment
+line-comment    = "--" comment-text break
+tail-comment    = "--" comment-text
+long-comment    = "--" long-bracket
+flat-comment    = "--[[" *(inline-char / "]" inline-char) "]]"
+comment-text    = [comment-start *comment-char
+                   / "[" *"=" [comment-rest *comment-char]]
+comment-char    = %x00-09 / %x0B-0C / %x0E-10FFFF
+comment-start   = %x00-09 / %x0B-0C / %x0E-5A / %x5C-10FFFF
+comment-rest    = %x00-09 / %x0B-0C / %x0E-3C / %x3E-5A / %x5C-10FFFF
+inline-char     = %x00-09 / %x0B-0C / %x0E-5C / %x5E-10FFFF
+
+bom             = %xFEFF
+shebang         = "#" *comment-char
+
+;;; ------------------------------------------------------------------
+;;; Names
+;;; ------------------------------------------------------------------
+
+; The reserved words are and, break, cdef, continue, do, else, elseif,
+; end, export, false, for, function, global, goto, if, in, interface,
+; local, nil, not, or, repeat, return, sealed, struct, switch, then,
+; true, until and while. None is a name, after "." and ":" included.
+; Every other word this grammar quotes is a name wherever the rule that
+; quotes it does not apply.
 ;
-; [CS-2] Ternary vs. method call. Inside the SECOND arm of condexp (between
-;   "?" and ":"), a method-call suffix is not permitted at any depth unless
-;   enclosed in parentheses, brackets, a table constructor, or call arguments,
-;   because the ":" would be ambiguous with the ternary's own ":". This covers
-;   the safe-navigation forms too, "obj?.:m()" included, even though the "?."
-;   in front of the ":" would tell them apart. Use "cond ? (obj:m()) : e".
+; plain-name is every name but `unsafe`, which an annotation writes
+; without arguments. The rules below are generated: each follows one
+; prefix of a reserved word, and a prefix that is a whole reserved word
+; must go on. `scripts/grammar/check.nupp --names` prints them, and the
+; check fails when they differ.
+name            = plain-name / %s"unsafe"
+name-char       = ALPHA / DIGIT / "_"
+plain-name      = (%x41-5A / "_" / %x68 / %x6A-6B / %x6D / %x70-71 / %x76 / %x78-7A) *name-char
+                / %s"a" [plain-name-a]
+                / %s"b" [plain-name-b]
+                / %s"c" [plain-name-c]
+                / %s"d" [plain-name-d]
+                / %s"e" [plain-name-e]
+                / %s"f" [plain-name-f]
+                / %s"g" [plain-name-g]
+                / %s"i" [plain-name-i]
+                / %s"l" [plain-name-l]
+                / %s"n" [plain-name-n]
+                / %s"o" [plain-name-o]
+                / %s"r" [plain-name-r]
+                / %s"s" [plain-name-s]
+                / %s"t" [plain-name-t]
+                / %s"u" [plain-name-u]
+                / %s"w" [plain-name-w]
+plain-name-a    = (%x41-5A / "_" / DIGIT / %x61-6D / %x6F-7A) *name-char
+                / %s"n" [plain-name-an]
+plain-name-an   = (%x41-5A / "_" / DIGIT / %x61-63 / %x65-7A) *name-char
+                / %s"d" 1*name-char
+plain-name-b    = (%x41-5A / "_" / DIGIT / %x61-71 / %x73-7A) *name-char
+                / %s"r" [plain-name-br]
+plain-name-br   = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
+                / %s"e" [plain-name-bre]
+plain-name-bre  = (%x41-5A / "_" / DIGIT / %x62-7A) *name-char
+                / %s"a" [plain-name-brea]
+plain-name-brea = (%x41-5A / "_" / DIGIT / %x61-6A / %x6C-7A) *name-char
+                / %s"k" 1*name-char
+plain-name-c    = (%x41-5A / "_" / DIGIT / %x61-63 / %x65-6E / %x70-7A) *name-char
+                / %s"d" [plain-name-cd]
+                / %s"o" [plain-name-co]
+plain-name-cd   = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
+                / %s"e" [plain-name-cde]
+plain-name-cde  = (%x41-5A / "_" / DIGIT / %x61-65 / %x67-7A) *name-char
+                / %s"f" 1*name-char
+plain-name-co   = (%x41-5A / "_" / DIGIT / %x61-6D / %x6F-7A) *name-char
+                / %s"n" [plain-name-con]
+plain-name-con  = (%x41-5A / "_" / DIGIT / %x61-73 / %x75-7A) *name-char
+                / %s"t" [plain-name-cont]
+plain-name-cont = (%x41-5A / "_" / DIGIT / %x61-68 / %x6A-7A) *name-char
+                / %s"i" [plain-name-conti]
+plain-name-conti = (%x41-5A / "_" / DIGIT / %x61-6D / %x6F-7A) *name-char
+                / %s"n" [plain-name-contin]
+plain-name-contin = (%x41-5A / "_" / DIGIT / %x61-74 / %x76-7A) *name-char
+                / %s"u" [plain-name-continu]
+plain-name-continu = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
+                / %s"e" 1*name-char
+plain-name-d    = (%x41-5A / "_" / DIGIT / %x61-6E / %x70-7A) *name-char
+                / %s"o" 1*name-char
+plain-name-e    = (%x41-5A / "_" / DIGIT / %x61-6B / %x6D / %x6F-77 / %x79-7A) *name-char
+                / %s"l" [plain-name-el]
+                / %s"n" [plain-name-en]
+                / %s"x" [plain-name-ex]
+plain-name-el   = (%x41-5A / "_" / DIGIT / %x61-72 / %x74-7A) *name-char
+                / %s"s" [plain-name-els]
+plain-name-els  = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
+                / %s"e" plain-name-else
+plain-name-else = (%x41-5A / "_" / DIGIT / %x61-68 / %x6A-7A) *name-char
+                / %s"i" [plain-name-elsei]
+plain-name-elsei = (%x41-5A / "_" / DIGIT / %x61-65 / %x67-7A) *name-char
+                / %s"f" 1*name-char
+plain-name-en   = (%x41-5A / "_" / DIGIT / %x61-63 / %x65-7A) *name-char
+                / %s"d" 1*name-char
+plain-name-ex   = (%x41-5A / "_" / DIGIT / %x61-6F / %x71-7A) *name-char
+                / %s"p" [plain-name-exp]
+plain-name-exp  = (%x41-5A / "_" / DIGIT / %x61-6E / %x70-7A) *name-char
+                / %s"o" [plain-name-expo]
+plain-name-expo = (%x41-5A / "_" / DIGIT / %x61-71 / %x73-7A) *name-char
+                / %s"r" [plain-name-expor]
+plain-name-expor = (%x41-5A / "_" / DIGIT / %x61-73 / %x75-7A) *name-char
+                / %s"t" 1*name-char
+plain-name-f    = (%x41-5A / "_" / DIGIT / %x62-6E / %x70-74 / %x76-7A) *name-char
+                / %s"a" [plain-name-fa]
+                / %s"o" [plain-name-fo]
+                / %s"u" [plain-name-fu]
+plain-name-fa   = (%x41-5A / "_" / DIGIT / %x61-6B / %x6D-7A) *name-char
+                / %s"l" [plain-name-fal]
+plain-name-fal  = (%x41-5A / "_" / DIGIT / %x61-72 / %x74-7A) *name-char
+                / %s"s" [plain-name-fals]
+plain-name-fals = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
+                / %s"e" 1*name-char
+plain-name-fo   = (%x41-5A / "_" / DIGIT / %x61-71 / %x73-7A) *name-char
+                / %s"r" 1*name-char
+plain-name-fu   = (%x41-5A / "_" / DIGIT / %x61-6D / %x6F-7A) *name-char
+                / %s"n" [plain-name-fun]
+plain-name-fun  = (%x41-5A / "_" / DIGIT / %x61-62 / %x64-7A) *name-char
+                / %s"c" [plain-name-func]
+plain-name-func = (%x41-5A / "_" / DIGIT / %x61-73 / %x75-7A) *name-char
+                / %s"t" [plain-name-funct]
+plain-name-funct = (%x41-5A / "_" / DIGIT / %x61-68 / %x6A-7A) *name-char
+                / %s"i" [plain-name-functi]
+plain-name-functi = (%x41-5A / "_" / DIGIT / %x61-6E / %x70-7A) *name-char
+                / %s"o" [plain-name-functio]
+plain-name-functio = (%x41-5A / "_" / DIGIT / %x61-6D / %x6F-7A) *name-char
+                / %s"n" 1*name-char
+plain-name-g    = (%x41-5A / "_" / DIGIT / %x61-6B / %x6D-6E / %x70-7A) *name-char
+                / %s"l" [plain-name-gl]
+                / %s"o" [plain-name-go]
+plain-name-gl   = (%x41-5A / "_" / DIGIT / %x61-6E / %x70-7A) *name-char
+                / %s"o" [plain-name-glo]
+plain-name-glo  = (%x41-5A / "_" / DIGIT / %x61 / %x63-7A) *name-char
+                / %s"b" [plain-name-glob]
+plain-name-glob = (%x41-5A / "_" / DIGIT / %x62-7A) *name-char
+                / %s"a" [plain-name-globa]
+plain-name-globa = (%x41-5A / "_" / DIGIT / %x61-6B / %x6D-7A) *name-char
+                / %s"l" 1*name-char
+plain-name-go   = (%x41-5A / "_" / DIGIT / %x61-73 / %x75-7A) *name-char
+                / %s"t" [plain-name-got]
+plain-name-got  = (%x41-5A / "_" / DIGIT / %x61-6E / %x70-7A) *name-char
+                / %s"o" 1*name-char
+plain-name-i    = (%x41-5A / "_" / DIGIT / %x61-65 / %x67-6D / %x6F-7A) *name-char
+                / %s"f" 1*name-char
+                / %s"n" plain-name-in
+plain-name-in   = (%x41-5A / "_" / DIGIT / %x61-73 / %x75-7A) *name-char
+                / %s"t" [plain-name-int]
+plain-name-int  = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
+                / %s"e" [plain-name-inte]
+plain-name-inte = (%x41-5A / "_" / DIGIT / %x61-71 / %x73-7A) *name-char
+                / %s"r" [plain-name-inter]
+plain-name-inter = (%x41-5A / "_" / DIGIT / %x61-65 / %x67-7A) *name-char
+                / %s"f" [plain-name-interf]
+plain-name-interf = (%x41-5A / "_" / DIGIT / %x62-7A) *name-char
+                / %s"a" [plain-name-interfa]
+plain-name-interfa = (%x41-5A / "_" / DIGIT / %x61-62 / %x64-7A) *name-char
+                / %s"c" [plain-name-interfac]
+plain-name-interfac = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
+                / %s"e" 1*name-char
+plain-name-l    = (%x41-5A / "_" / DIGIT / %x61-6E / %x70-7A) *name-char
+                / %s"o" [plain-name-lo]
+plain-name-lo   = (%x41-5A / "_" / DIGIT / %x61-62 / %x64-7A) *name-char
+                / %s"c" [plain-name-loc]
+plain-name-loc  = (%x41-5A / "_" / DIGIT / %x62-7A) *name-char
+                / %s"a" [plain-name-loca]
+plain-name-loca = (%x41-5A / "_" / DIGIT / %x61-6B / %x6D-7A) *name-char
+                / %s"l" 1*name-char
+plain-name-n    = (%x41-5A / "_" / DIGIT / %x61-68 / %x6A-6E / %x70-7A) *name-char
+                / %s"i" [plain-name-ni]
+                / %s"o" [plain-name-no]
+plain-name-ni   = (%x41-5A / "_" / DIGIT / %x61-6B / %x6D-7A) *name-char
+                / %s"l" 1*name-char
+plain-name-no   = (%x41-5A / "_" / DIGIT / %x61-73 / %x75-7A) *name-char
+                / %s"t" 1*name-char
+plain-name-o    = (%x41-5A / "_" / DIGIT / %x61-71 / %x73-7A) *name-char
+                / %s"r" 1*name-char
+plain-name-r    = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
+                / %s"e" [plain-name-re]
+plain-name-re   = (%x41-5A / "_" / DIGIT / %x61-6F / %x71-73 / %x75-7A) *name-char
+                / %s"p" [plain-name-rep]
+                / %s"t" [plain-name-ret]
+plain-name-rep  = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
+                / %s"e" [plain-name-repe]
+plain-name-repe = (%x41-5A / "_" / DIGIT / %x62-7A) *name-char
+                / %s"a" [plain-name-repea]
+plain-name-repea = (%x41-5A / "_" / DIGIT / %x61-73 / %x75-7A) *name-char
+                / %s"t" 1*name-char
+plain-name-ret  = (%x41-5A / "_" / DIGIT / %x61-74 / %x76-7A) *name-char
+                / %s"u" [plain-name-retu]
+plain-name-retu = (%x41-5A / "_" / DIGIT / %x61-71 / %x73-7A) *name-char
+                / %s"r" [plain-name-retur]
+plain-name-retur = (%x41-5A / "_" / DIGIT / %x61-6D / %x6F-7A) *name-char
+                / %s"n" 1*name-char
+plain-name-s    = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-73 / %x75-76 / %x78-7A) *name-char
+                / %s"e" [plain-name-se]
+                / %s"t" [plain-name-st]
+                / %s"w" [plain-name-sw]
+plain-name-se   = (%x41-5A / "_" / DIGIT / %x62-7A) *name-char
+                / %s"a" [plain-name-sea]
+plain-name-sea  = (%x41-5A / "_" / DIGIT / %x61-6B / %x6D-7A) *name-char
+                / %s"l" [plain-name-seal]
+plain-name-seal = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
+                / %s"e" [plain-name-seale]
+plain-name-seale = (%x41-5A / "_" / DIGIT / %x61-63 / %x65-7A) *name-char
+                / %s"d" 1*name-char
+plain-name-st   = (%x41-5A / "_" / DIGIT / %x61-71 / %x73-7A) *name-char
+                / %s"r" [plain-name-str]
+plain-name-str  = (%x41-5A / "_" / DIGIT / %x61-74 / %x76-7A) *name-char
+                / %s"u" [plain-name-stru]
+plain-name-stru = (%x41-5A / "_" / DIGIT / %x61-62 / %x64-7A) *name-char
+                / %s"c" [plain-name-struc]
+plain-name-struc = (%x41-5A / "_" / DIGIT / %x61-73 / %x75-7A) *name-char
+                / %s"t" 1*name-char
+plain-name-sw   = (%x41-5A / "_" / DIGIT / %x61-68 / %x6A-7A) *name-char
+                / %s"i" [plain-name-swi]
+plain-name-swi  = (%x41-5A / "_" / DIGIT / %x61-73 / %x75-7A) *name-char
+                / %s"t" [plain-name-swit]
+plain-name-swit = (%x41-5A / "_" / DIGIT / %x61-62 / %x64-7A) *name-char
+                / %s"c" [plain-name-switc]
+plain-name-switc = (%x41-5A / "_" / DIGIT / %x61-67 / %x69-7A) *name-char
+                / %s"h" 1*name-char
+plain-name-t    = (%x41-5A / "_" / DIGIT / %x61-67 / %x69-71 / %x73-7A) *name-char
+                / %s"h" [plain-name-th]
+                / %s"r" [plain-name-tr]
+plain-name-th   = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
+                / %s"e" [plain-name-the]
+plain-name-the  = (%x41-5A / "_" / DIGIT / %x61-6D / %x6F-7A) *name-char
+                / %s"n" 1*name-char
+plain-name-tr   = (%x41-5A / "_" / DIGIT / %x61-74 / %x76-7A) *name-char
+                / %s"u" [plain-name-tru]
+plain-name-tru  = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
+                / %s"e" 1*name-char
+plain-name-u    = (%x41-5A / "_" / DIGIT / %x61-6D / %x6F-7A) *name-char
+                / %s"n" [plain-name-un]
+plain-name-un   = (%x41-5A / "_" / DIGIT / %x61-72 / %x75-7A) *name-char
+                / %s"s" [plain-name-uns]
+                / %s"t" [plain-name-unt]
+plain-name-uns  = (%x41-5A / "_" / DIGIT / %x62-7A) *name-char
+                / %s"a" [plain-name-unsa]
+plain-name-unsa = (%x41-5A / "_" / DIGIT / %x61-65 / %x67-7A) *name-char
+                / %s"f" [plain-name-unsaf]
+plain-name-unsaf = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
+                / %s"e" 1*name-char
+plain-name-unt  = (%x41-5A / "_" / DIGIT / %x61-68 / %x6A-7A) *name-char
+                / %s"i" [plain-name-unti]
+plain-name-unti = (%x41-5A / "_" / DIGIT / %x61-6B / %x6D-7A) *name-char
+                / %s"l" 1*name-char
+plain-name-w    = (%x41-5A / "_" / DIGIT / %x61-67 / %x69-7A) *name-char
+                / %s"h" [plain-name-wh]
+plain-name-wh   = (%x41-5A / "_" / DIGIT / %x61-68 / %x6A-7A) *name-char
+                / %s"i" [plain-name-whi]
+plain-name-whi  = (%x41-5A / "_" / DIGIT / %x61-6B / %x6D-7A) *name-char
+                / %s"l" [plain-name-whil]
+plain-name-whil = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
+                / %s"e" 1*name-char
+
+;;; ------------------------------------------------------------------
+;;; Notes
+;;; ------------------------------------------------------------------
 ;
-; [CS-3] Numeral boundary. A Numeral token extends through its optional suffix;
-;   if the character immediately after is a NameChar, the whole run is a single
-;   malformed-number error token (e.g. "0x", "12abc", "1LLx").
+; What ABNF does not express. The compiler holds each of these.
 ;
-; [CS-4] Long brackets. The closing bracket of a LongBracket must contain
-;   exactly as many "=" as the opening bracket ("[==[" closes with "]==]"),
-;   and the body extends to the FIRST such closer. Unterminated long strings
-;   and comments are error tokens extending to end of file.
+; 1. Placement. `yield` stands only inside a do expression, `break` and
+;    `continue` only inside a loop, `satisfies` only in an interface, and
+;    an import only at the top of a file.
+; 2. Two readings. ABNF alternatives have no order, so these choices
+;    are stated here. Where the next statement
+;    could also continue the one before it on the same line, it
+;    continues it: `x = a is (T)` tests, `x = f() or return E(a)`
+;    wraps, `local type A = B` declares an alias, `x = new T()`
+;    constructs, `x = comptime do ... end` is one expression, and
+;    `borrows(a)` or `yields(A) resumes(B)` after a signature belongs
+;    to the signature. A line break before the second part selects the
+;    other reading.
+; 3. Long brackets of level 3 and up, `[===[`, follow the pattern of
+;    levels 0 to 2 and are not written out. Of the long comments that
+;    hold no line break, flat-comment writes out level 0.
+; 4. A short function is the last operand of its expression: write
+;    `(|x| -> x) or f`, not `|x| -> x or f`, to apply `or` to it.
+; 5. Words need a separator. `not(x)`, `f()end` and `1and 2` are not
+;    derivable; write `not (x)`, `f() end` and `1 and 2`.
+; 6. A decimal escape in a string takes as many digits as it can, up to
+;    three.
 ;
-; [CS-5] Contextual keywords. A declaration is recognized only when the
-;   declared name sits on the introducer's own line AND the token after it
-;   fits the form: an alias ("type") continues with "=" or generics, a body
-;   form ("record"/"interface"/"struct") continues with anything
-;   other than "=" or ",". Two tokens of lookahead are not enough:
-;       local record
-;       i, j = f()
-;   has a name after the introducer and is still ordinary Lua. "type",
-;   "record", "interface", and "struct" are declaration introducers at
-;   statement position, optionally
-;   directly after "local", only when the next token is a Name.
-;   In every other position "type" and "record" are ordinary identifiers
-;   ("local record = 5" and "type(x)" keep their level-0 meaning), while
-;   "interface" and "struct" are reserved in a .nupp file [CS-27]. The contextual
-;   declaration shape keeps Lua's `type(x)` builtin unambiguous. A type alias
-;   annotated `@comptime` may name compiler-only value types and is available only
-;   in comptime code. The
-;   ordinary declaration forms apply inside recordbody for nested declarations. A
-;   local alias has one deliberate
-;   overlap with level 0: Lua reads `local type Alias = value` as the two
-;   adjacent statements `local type` and `Alias = value`, while level 1 reads
-;   it as an alias. Put a newline or semicolon after `type` to select the Lua
-;   meaning explicitly. Every bare declaration form is invalid Lua.
-;   `sealed` is contextual too: it modifies a declaration only immediately
-;   before `interface`, after an optional visibility modifier, as in
-;   `local sealed interface Token`. In a .lua file it is an identifier
-;   elsewhere; a .nupp file reserves it [CS-27]. A declared
-;   `is nupp.Affine<cleanup>` contract selects an inherent cleanup policy.
-;   `const` is likewise a soft keyword: at statement position it
-;   introduces a block-scoped immutable local when followed by a Name or
-;   `function`, or an immutable named field when followed by a dotted field
-;   path. `const... M.field = {...}` makes every named field in that fresh
-;   table graph immutable. Elsewhere it remains an ordinary identifier. A const
-;   binding cannot be assigned or redeclared in the same or an inner scope,
-;   including as a function parameter. A plain const binding's referenced table
-;   contents remain mutable unless its fields are declared const.
-;   `export` introduces a declaration when followed by an exportable
-;   declaration form. It is reserved in a .nupp file [CS-27]. A `module a.b`
-;   line and `export = value` were removed; both are reported with a fix.
-;
-; [CS-6] Contextual operators. "as" and "is" act as operators only in binary-
-;   operator position (after a complete operand) AND only when they appear on
-;   the same line as the preceding token, so the level-0 statement sequence
-;   "x = a" / "is(b)" on separate lines keeps its meaning. As identifiers
-;   they are untouched. Their right operand is a type, not an expression.
-;
-; [CS-7] Function-type returns. In a TYPE position (annotation, field, param),
-;   a function type's return list after ":" is a single type unless
-;   parenthesized: "function(): (number, string)". In STATEMENT position
-;   (funcbody of a function definition), the return list may be written
-;   without parens ("function f(): number, string") because the following
-;   block delimits it. This avoids ambiguity with the enclosing
-;   comma-separated annotation list.
-;
-; [CS-8] Table types. "{[K]: V}" is a map (explicit indexer), "{x: T, ...}"
-;   an inline shape (disambiguated from array element types by the Name-":"
-;   lookahead), "{T}" an array, "{T, U, ...}" a tuple. The explicit
-;   indexer is what lets inline shapes and maps coexist in one grammar.
-;   The ternary "?" never collides with the optional-type "?": ternary
-;   requires a complete expression on its left inside an expression context,
-;   while the optional marker appears only inside a type context; the two
-;   grammars never overlap on the same token.
-;
-; [CS-9] Interpolated strings. Inside "${ ... }" the lexer counts "{"/"}"
-;   pairs, so a "}" only terminates the interpolation at depth zero (table
-;   constructors inside interpolations work). Backtick strings inside an
-;   interpolation start a nested interpolated string. Backslash escapes
-;   "`" and "$". Raw newlines are permitted.
-;
-; [CS-10] cdef. "from" is contextual too: it introduces the library clause
-;   only directly after a cdef function signature and before a string, so
-;   "local from = 1" keeps its level-0 meaning. "cdef" is reserved in a
-;   .nupp file [CS-27] and always introduces a C declaration.
-;
-; [CS-11] Numeric separators. After the initial digit of a Numeral, every
-;   underscore is ignored before matching DecNumeral, HexNumeral, exponent,
-;   and suffix syntax. This permits separators anywhere in those components,
-;   including forms such as "1_000", "0_x_ff", and "1_e_3". A leading
-;   underscore remains part of a Name, and string-to-number conversions do
-;   not apply this source-level rule.
-;
-; [CS-12] Named varargs. The Name in "...Name" must be directly adjacent to
-;   the dots, with no trivia between them, and the parameter must be last.
-;   It binds a const table whose integer keys contain the arguments and whose
-;   `n` field contains their count; the ordinary "..." expression remains
-;   available. Named varargs are also accepted in short-function pipe lists.
-;
-; [CS-13] Continue. "continue" is recognized as a control-flow statement only
-;   when it is the last statement of a nested block. It targets the innermost
-;   enclosing loop and cannot cross a function boundary. In a .lua file it
-;   remains an ordinary Name in all other positions; a .nupp file reserves it
-;   and reports a `continue` that is not last in its block [CS-27].
-;
-; [CS-14] FFI type arguments. `ffi.new<T>()` and the other operations the
-;   checker knows about take a type between angle brackets. Only those
-;   names accept one, and only when reached through `ffi.`, so the general
-;   ambiguity does not arise: `a < b > (c)` is ordinary Lua everywhere
-;   else, including `t.new < a > b` on a table of your own.
-;
-; [CS-15] The `const` type modifier. `const` is already a statement soft
-;   keyword and may also name a type. In type position it modifies the
-;   type that follows, and only when one does: `x: const` is the type
-;   named const, `x: const?` and `x: const | T` likewise, while
-;   `x: const P*` is a read-only pointer. The only thing lost is naming a
-;   type `const` and immediately following it with another type, which was
-;   never valid.
-;
-; [CS-16] Predicate return types. `is` is a soft keyword already used as an
-;   expression operator. A return annotation of the form `Name is type` is a
-;   predicate: the Name must be a parameter of that function, and the type
-;   must be one that parameter could hold. The function returns a boolean;
-;   what the annotation adds is that a call used as a condition narrows the
-;   argument, exactly as writing `arg is type` there would. The body is
-;   trusted, which is the point: it is where a test the checker cannot see
-;   through gets declared once instead of cast at every use.
-;
-; [CS-18] Borrowing relations. `borrows` is already a soft keyword for a
-;   parameter mode; after a related type it names a parenthesized list of
-;   parameters the value borrows from. The value may
-;   not outlive any named argument, and no source may move while it is live.
-;   On a method the source may be left out by
-;   adding a wrapper type: the receiver is the only thing it could name. Where
-;   the result is also `affine(T, cleanup)`, it stays affine and holds
-;   the borrow as well, which is what a layered resource is.
-;   A Nupp body must prove the declared result provenance. A bodyless
-;   declaration remains a trusted boundary contract, as foreign ownership is.
-;
-; [CS-19] Customary operators. "!", "&&", "||" and "!=" are alternate
-;   forms of "not", "and", "or" and "~=". The lexer emits the classic
-;   token kind and keeps the written bytes as its text, so precedence,
-;   associativity, narrowing and code generation know only one form, and only
-;   the `customary-operator` lint and the formatter can tell which was used.
-;   A .nupp file refuses all four customary forms as operators [CS-27].
-;   "||" is also the empty parameter list of a short function. That is a
-;   position rather than a form: at the start of an operand "||" can only
-;   begin "|| -> e", and after a complete operand it can only be "or". So it
-;   stays one token and the parser, which knows which position it is in,
-;   decides. The consequence is that "a||b" now reads as "a or b" where it
-;   used to be a parse error, and that a union type must be written "A | B"
-;   rather than "A||B", which was never a type either.
-;   The one place the fold is undone is compound assignment. "~=" and "!=" are
-;   one token kind, but only "~=" is exclusive-or assignment: "!=" means
-;   inequality and nothing else, so "a != b" at statement position stays what
-;   it was, an expression that is not a statement. A .nupp file refuses "~="
-;   as an assignment too, so it means inequality everywhere [CS-27]. Diagnostics likewise quote
-;   the operator that was written rather than the kind it folded to.
-;
-; [CS-20] Construction declarations and expressions. `new` begins a
-;   construction only when followed on the same line by a Name, and its
-;   suffixed expression must end in call arguments. Inside a record body,
-;   `constructor` opens a declaration only before `(`, while `matches` opens
-;   an interface test only when it is not followed by `:`; those lookaheads
-;   preserve fields and ordinary variables with the same names.
-;
-; [CS-21] Type packs. A generic parameter followed immediately by `...`
-;   declares a variadic pack. In a pack use, `P...` is a variadic generic tail
-;   and `...T` is a homogeneous tail. Either tail is last. `thread` is the
-;   builtin whose angle-bracket arguments are packs; other generic types take
-;   ordinary types. A pack union is parenthesized and each arm is itself a
-;   parenthesized pack, which keeps its `|` distinct from a union of values.
-;
-; [CS-22] Intersection types. `&` joins types more tightly than `|`. Function
-;   intersections describe overload sets. Directly after a function type's
-;   return pack, `& function` starts the enclosing callable intersection; a
-;   return type that itself intersects a function is parenthesized.
-;
-; [CS-24] Type-function calls. Parentheses after a name in type position call a
-;   checked `@comptime function` whose result is `type` or `typepack`. Its
-;   checked parameter kinds decide whether each syntactic argument denotes a
-;   type, pack, or compile-time scalar. Angle brackets remain generic
-;   declaration application.
-;
-; [CS-25] Switch expressions. `switch` becomes an introducer only when parsing
-;   the complete following expression lands on `do`; without it, calls and
-;   references named switch retain their Lua meaning. Static cases accept only
-;   finite scalar literals, parentheses, optional numeric minus, or a Name whose
-;   checked type is one exact scalar. Type cases use the same runtime-testable
-;   types as `is`; `as` binds the narrowed whole value and braces bind direct
-;   fields. `where` after a pattern is contextual and introduces a guard the arm
-;   must also satisfy; it is spelled `where` rather than `and` because case
-;   values are read by the ordinary expression parser, which would fold `and`
-;   into the pattern. The guard's own arrow is suppressed so a bare Name in
-;   front of `->` reads as the guard rather than a short function's parameter,
-;   and restored inside brackets, where a lambda is still a lambda. A guarded
-;   arm is excluded from exhaustiveness and never makes a later arm
-;   unreachable. `yield exp` supplies the nearest do expression's result, including
-;   inside its nested statement blocks but never across a function boundary, only
-;   when the operand starts on the same line, and not when it starts with `(`,
-;   which remains a call. In a .lua file an operand starting with `{` or a
-;   LiteralString is call sugar too.
-;
-; [CS-26] Exit suffixes. `or return`, `or break` and `or continue` are read at
-;   the "or" tier, so `x + f() or return` groups as `(x + f()) or return`, and
-;   the exit word must begin on the same line as the `or` that introduces it.
-;   `return`, `break` and, in a .nupp file, `continue` are reserved words, so
-;   no pair can be an ordinary disjunction. The suffix takes no expression
-;   after the exit word and does
-;   not chain, and only one may apply to an expression; parentheses say when it
-;   applies to a whole ternary.
-;
-;
-; [CS-27] Nupp file rules. A file whose name does not end in ".lua" is held to
-;   these on top of the grammar above; a ".lua" file is not.
-;   - NuppKeyword words are reserved like any Keyword: never a Name, so never
-;     a variable, a parameter, a field after "." or ":", or a table key
-;     written `word = value`. `t["struct"]` and `{["struct"] = v}` still work.
-;   - "global" introduces nothing. A "global" declaration is reported and read
-;     as a local one; a module shares a declaration with "export".
-;   - A ShortString uses double quotes. A single-quoted one is reported with
-;     the double-quoted spelling of the same bytes as its fix.
-;   - callargs is only the parenthesized form, and its "(" must start on the
-;     line of the token before it. A "(" that begins a line ends the
-;     expression before it, so the line starts a new statement.
-;   - "!", "&&", "!=" and "||" in operator position are reported with "not",
-;     "and", "~=" and "or" as their fixes. "||" as a short function's empty
-;     parameter list is unaffected.
-;   - "~=" is inequality only: a compoundstat that uses it is reported, with
-;     "x = x ~ y" as the spelling of exclusive-or assignment.
-;   - A method call does not test for its method: "obj:m?.()" is reported,
-;     and "obj?.:m()" still tests the receiver.
-;   - A short function's parameters sit between pipes: "|x| -> e", not
-;     "x -> e".
-;   - `yield` followed on its line by "{" or a LiteralString yields that
-;     value; only "(" keeps the call reading.
-;
-; Associativity summary: "..", "^", and the ternary condexp are
-; right-associative; every other binary layer is left-associative. Precedence from
-; loosest to tightest: ternary; or/||/??; and/&&; comparisons; |; ~ (xor); &;
-; << >> ~>>; ..; + -; * / // %; unary (not ! # - ~); ^; suffixes (. : [] () ?.).
-; Bit and shift operators follow Lua 5.3 precedence.
+; Left out, because no spec defines the form: a binding as a condition
+; (`if x = e then`, `while const x = e do`), the imaginary suffix `2i`,
+; capture clauses after a signature (`takes(a) borrows(b)`), `borrows`
+; on one member of a result pack, and a `switch` that stands as a
+; statement.

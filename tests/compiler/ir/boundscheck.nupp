@@ -344,6 +344,72 @@ local function quiet(name: string, callees: Graphs?, visiting: {[string]: boolea
     return answer
 end
 
+-- Read a callee's body for the range every return tests its value against.
+-- The tests are the assertions that sit directly before a return and
+-- compare the returned value with a constant. A return with none of them
+-- leaves the result unbounded.
+local function ensured(name: string, callees: Graphs?): (integer?, integer?)
+    local g = callees and callees[name]
+    if not g then
+        return nil, nil
+    end
+    local body = g.body
+    local defined: {[integer]: integer} = {}
+    for at, op in ipairs(body.operations) do
+        if op.result >= 0 then
+            defined[op.result] = at
+        end
+    end
+
+    local function constant(v: integer): integer?
+        local at = defined[v]
+        if at and body.operations[at].kind == ir.CONSTANT then
+            return body.numbers[at]
+        end
+
+        return nil
+    end
+
+    local lo, hi = MAX, MIN
+    for at, op in ipairs(body.operations) do
+        if op.kind == ir.RETURN then
+            local low, high = MIN, MAX
+            local j = at - 1
+            while j >= 1 do
+                local test = body.operations[j]
+                if test.kind == flow.ASSERT then
+                    local kind = body.names[j]
+                    local right = test.x == op.x and constant(test.y) or nil
+                    local left = test.y == op.x and constant(test.x) or nil
+                    if right then
+                        if kind == "lt" and right > MIN then
+                            high = math.min(high, right - 1)
+                        elseif kind == "ge" then
+                            low = math.max(low, right)
+                        elseif kind == "eq" then
+                            low, high = math.max(low, right), math.min(high, right)
+                        end
+                    elseif left then
+                        if kind == "lt" and left < MAX then
+                            low = math.max(low, left + 1)
+                        elseif kind == "ge" then
+                            high = math.min(high, left)
+                        elseif kind == "eq" then
+                            low, high = math.max(low, left), math.min(high, left)
+                        end
+                    end
+                elseif test.kind ~= ir.CONSTANT then
+                    break
+                end
+                j -= 1
+            end
+            lo, hi = math.min(lo, low), math.max(hi, high)
+        end
+    end
+
+    return lo, hi
+end
+
 local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: integer, callees: Graphs?): nil
     local b = g.body
     local op = b.operations[at]
@@ -458,6 +524,12 @@ local function operate(s: State, g: control.Graph, facts: bounds.Facts, at: inte
                     invalidate(s, owner, false, false)
                     setRange(s, -owner, 0, maxLength(g, owner))
                 end
+            end
+        end
+        if k == ir.CALL and v >= 0 then
+            local lo, hi = ensured(b.names[at], callees)
+            if lo and hi and lo <= hi then
+                setRange(s, v, lo, hi)
             end
         end
     elseif k == flow.BOUNDS then

@@ -63,6 +63,39 @@ local function fieldType(c: Cursor, depth: integer): string
     return take(c, "?") and text .. "?" or text
 end
 
+-- Only a call has the attached ::< prefix. A comparison never needs
+-- to scan for a matching > to decide what the opening < means.
+export function callTypes(c: Cursor): {tokens.Token}
+    local at = c.at
+    if at ~= c.arena.rows.stops[c.ordinal - 1] + 1 or c.source:sub(at, at + 2) ~= "::<" then
+        reject(c.source, at, "attach type arguments to the callee with ::<T>(...)")
+    end
+    expect(c, ":")
+    expect(c, ":")
+    expect(c, "<")
+    local args: {tokens.Token} = {}
+    repeat
+        local start = c.at
+        local text = fieldType(c, 0)
+        args[#args + 1] = {text = text, at = start}
+    until not take(c, ",")
+    local last = c.at
+    expect(c, ">")
+    local inline = c.text == "("
+    for i = last + 1, c.at - 1 do
+        local ch = c.source:byte(i)
+        if ch == 10 or ch == 13 then
+            inline = false
+            break
+        end
+    end
+    if not inline then
+        reject(c.source, c.at, "expected '(' on the line of '>' after call type arguments")
+    end
+
+    return args
+end
+
 export function parameter(c: Cursor): string?
     if not take(c, "<") then
         return nil

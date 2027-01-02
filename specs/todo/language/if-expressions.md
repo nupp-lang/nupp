@@ -80,20 +80,19 @@ gives it. Where that spec refuses it, the fix is the `if` expression.
 
 ### Kept code
 
-`docs/grammar.abnf` and the parser under `src/nupp/compiler` describe the
-old compiler, which still reads the ternary. About 71 lines outside the old
-compiler use one by text match: 20 in `src`, 34 in `tests` and 15 in
-`bench`. Each converts by rule. `c ? a : b` becomes
-`if c then a else b end`, a ternary nested in the last arm becomes an
-`elseif`, and parentheses that only the ternary needed go:
+The parser under `src/nupp/compiler` still reads the ternary.
+`docs/grammar.abnf` describes the language without it. About 71 lines
+outside the old compiler use one by text match: 20 in `src`, 34 in `tests`
+and 15 in `bench`. Each converts by rule. `c ? a : b` becomes `if c then a
+else b end`, a ternary nested in the last arm becomes an `elseif`, and
+parentheses that only the ternary needed go:
 
 ```nupp
 return self.value == other.value ? 0 : (self.value < other.value ? -1 : 1)
 return if self.value == other.value then 0 elseif self.value < other.value then -1 else 1 end
 ```
 
-The sites convert when kept code moves to the new compiler. The ternary
-leaves `docs/grammar.abnf` in the same change.
+The sites convert when kept code moves to the new compiler.
 
 ### Line breaks and casts
 

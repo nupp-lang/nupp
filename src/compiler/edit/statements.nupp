@@ -101,6 +101,7 @@ export type Action = {
     span: boolean?,
     region: Region?,
     callee: tokens.Token?,
+    callTypes: {tokens.Token}?,
     methodAt: integer?,
     scalar: boolean?,
     -- An annotated i32 or u32 local, by the numbers in widths.nupp.
@@ -578,12 +579,17 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         byteArray = byteArray,
         arrayType = arrayType
     }
-    if (kind == "bind" or kind == "write")
+    local callable = (kind == "bind" or kind == "write")
         and not args[1].narrowAt
         and args[1].op == ""
         and not args[1].left.infix
-        and take(c, "(")
-    then
+    if callable and c.text == ":" then
+        if not nameguards.qualified(args[1].left.text) or nameguards.nested(args[1].left.text) then
+            reject(c.source, c.at, "expected a generic function name before ::<")
+        end
+        result.callTypes = typesyntax.callTypes(c)
+    end
+    if callable and take(c, "(") then
         if args[1].left.widenByte then
             reject(c.source, args[1].left.at, "cannot call a converted byte")
         end
