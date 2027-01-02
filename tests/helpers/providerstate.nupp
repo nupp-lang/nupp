@@ -62,20 +62,13 @@ export function instance(owned: any, replacements: any, preloads: any, globals: 
         if not owned[name] then
             return loader(name)
         end
-        local value: any
         local path = sourcefile(name)
-        if path:sub(-4) == ".lua" then
-            -- A plain Lua module's chunk runs with the instance's
-            -- environment as its _ENV.
-            value = assert(loadfile(path, "t", environment))()
-        else
-            local start = instanceLoaders[path]
-            if not start then
-                start = instanceLoader(path)
-                instanceLoaders[path] = start
-            end
-            value = start(environment)
+        local start = instanceLoaders[path]
+        if not start then
+            start = instanceLoader(path)
+            instanceLoaders[path] = start
         end
+        local value: any = start(environment)
         loaded[name] = value == nil and true or value
 
         return loaded[name]
