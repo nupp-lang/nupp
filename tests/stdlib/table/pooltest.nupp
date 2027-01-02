@@ -2,7 +2,6 @@
 import assert
 import tests.helpers.allocation
 import tests.helpers.byname
-import table.{Pool}
 
 const Pool = table.Pool
 
@@ -19,9 +18,9 @@ end
 
 function M.publicPoolPreservesTheHostTableAndRecordIdentity(): nil
     local tables = byname.load("table")
-    local events: Pool<Event> = tables.Pool(Event, 1)
+    local events: table.Pool<Event> = tables.Pool(Event, 1)
     assert.eq(tables, table)
-    assert((events as any) is Pool<Event>)
+    assert((events as any) is table.Pool<Event>)
     local event = events:acquire()
     assert((event as any) is Event)
     event.x = 17

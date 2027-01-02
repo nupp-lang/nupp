@@ -699,7 +699,7 @@ function M.finalNamespaceHomesKeepCheckedTypesOutsideTheCheckout(): nil
     local env = envMod.new("/private/tmp/nupp-bundled-layout-consumer", {config = {include = {"src"}}, cache = false})
     local source = [[
 import bytes
-import table import table.{Pool} local client: io.net.tls.TlsClientOptions = {hostname = "example.com"}
+local client: io.net.tls.TlsClientOptions = {hostname = "example.com"}
 local server: io.net.tls.TlsServerOptions = {certificate = "certificate", privatekey = "key"}
 local function ready(borrows session: io.net.tls.TlsSession): boolean
     return session:isready()
@@ -710,7 +710,7 @@ local record Value
     number: integer
 end
 local bits: bytes.Bitset = bytes.Bitset(64)
-local values: Pool<Value> = Pool(Value, 4)
+local values: table.Pool<Value> = Pool(Value, 4)
 local qualified: table.Pool<Value> = table.Pool(Value, 4)
 do
     local bytes: string = os.randombytes(0)

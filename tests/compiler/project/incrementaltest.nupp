@@ -70,7 +70,6 @@ export const value: table = rawget(_G, "os") as table
     local consumers = {
         "return os.monotonic()",
         "local system = os\nreturn system.monotonic()",
-        "import os local system = os\nreturn system.monotonic()",
     }
     for index, source in ipairs(consumers) do
         local path = directory .. "/src/user" .. index .. ".nupp"

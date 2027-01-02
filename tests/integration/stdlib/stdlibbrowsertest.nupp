@@ -380,8 +380,7 @@ function M.filesystemNamesAreOsPathsEverywhere(): nil
             {
                 "import io.http",
                 "import io.net",
-                "import io const paths = io",
-                "import io const process = io",
+                "const process = io",
                 "local function send(where: os.Path): nil",
                 "    local body = http.file(where)",
                 "    local listener = net.listen({path = where})",

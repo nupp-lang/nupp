@@ -53,7 +53,7 @@ local M = {}
 function M.descriptorTypesUseTheirOwningNamespaces(): nil
     local value = runs(
         [[
-import os.{DateFields} import assert.{Assertion} import io.{File} import types.{Layout} local struct NamespacedLayout
+import assert.{Assertion} import types.{Layout} local struct NamespacedLayout
     x: float
 end
 
@@ -70,8 +70,8 @@ end
 local assertion: assert.Assertion = assert
 local importedAssertion: Assertion = assertion
 local date: os.DateFields = os.date("*t")
-local importedDate: DateFields = date
-local function importedFile(handle: File): File
+local importedDate: os.DateFields = date
+local function importedFile(handle: io.File): io.File
     return handle
 end
 importedAssertion(importedField.name == field.name)

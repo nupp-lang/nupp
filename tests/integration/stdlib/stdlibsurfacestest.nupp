@@ -37,7 +37,7 @@ function M.standardSurfacesAreBundledOutsideThisCheckout(): nil
     local consumers: any = {
         process = table.concat(
             {
-                "import io local process = io",
+                "local process = io",
                 "local child = assert(process.popen({\"true\"}))",
                 "assert(child:isrunning() or not child:isrunning())",
             },
@@ -103,9 +103,8 @@ end
 function M.compilerProvidedPureLibraries(): nil
     runClean(
         [[
-      import io
       import bytes
-      import bytes local buffer = bytes.Buffer.create("hello")
+      local buffer = bytes.Buffer.create("hello")
       do
           local writer = buffer:reset():writer()
           assert(writer:write("world"))
@@ -328,9 +327,8 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
         table.concat(
             {
                 "import io.http",
-                "import io",
-                "import io const uri = io",
-                "import io const process = io",
+                "const uri = io",
+                "const process = io",
                 "do local client = http.Client.create() end",
                 "do",
                 "    local request = http.Request(",
@@ -345,21 +343,21 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
     )
     assert.eq((diagsOf(table.concat({"import io.http", "http.client()",}, "\n"))), "NUPP2004:2")
     assert.eq(
-        (diagsOf(table.concat({"import io const process = io", "process.new({args = {\"true\"}})",}, "\n"))),
+        (diagsOf(table.concat({"const process = io", "process.new({args = {\"true\"}})",}, "\n"))),
         "NUPP2004:2"
     )
 
     assertClean(
         table.concat(
             {
-                "import io const path = io",
-                "local source: path.Path = path.Path.of(\"src\", \"main.nupp\")",
+                "const path = io",
+                "local source: io.Path = path.Path.of(\"src\", \"main.nupp\")",
                 "print(source)",
             },
             "\n"
         )
     )
-    assert.eq((diagsOf(table.concat({"import io const path = io", "local value = path.Path()",}, "\n"))), "NUPP2209:2")
+    assert.eq((diagsOf(table.concat({"const path = io", "local value = path.Path()",}, "\n"))), "NUPP2209:2")
 
     local path = loader("io.internal.path")
     local first = path.Path.of("cache", "first")
@@ -376,14 +374,14 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
     assertClean(
         table.concat(
             {
-                "import io const uri = io",
-                "local endpoint: uri.URI = assert(uri.URI.of(\"https://example.com/api\"))",
+                "const uri = io",
+                "local endpoint: io.URI = assert(uri.URI.of(\"https://example.com/api\"))",
                 "print(endpoint)",
             },
             "\n"
         )
     )
-    assert.eq((diagsOf(table.concat({"import io const uri = io", "local value = uri.URI()",}, "\n"))), "NUPP2209:2")
+    assert.eq((diagsOf(table.concat({"const uri = io", "local value = uri.URI()",}, "\n"))), "NUPP2209:2")
 
     local uri = loader("io.internal.uri")
     local firstURI = assert(uri.URI.of("https://example.com/cache/first"))
