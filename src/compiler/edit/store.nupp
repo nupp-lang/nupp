@@ -15,7 +15,9 @@ export type Checked = {
     facts: bounds.Facts,
     fails: boolean,
     -- The body keeps the length of every array it can reach.
-    keeps: boolean?
+    keeps: boolean?,
+    -- The body can fail in its `@requires` tests and nowhere else.
+    entryOnly: boolean?
 }
 export type Cache = {
     identities: {[string]: string},

@@ -280,6 +280,26 @@ export type Range = {
     hi: integer
 }
 
+--- The range a callee's `@requires` lines demand of each argument, in
+--- parameter order.
+export type Demands = {[string]: {Range}}
+
+-- The values a scalar call passes, in parameter order. The third and
+-- fourth are staged directly before the call.
+local function passed(b: rows.Body, i: integer): {integer}
+    local op = b.operations[i]
+    if op.kind == ir.CALL then
+        return {op.x}
+    end
+    local arity = b.numbers[i]
+    local values: {integer} = {op.x, op.y}
+    for n = 3, arity do
+        values[n] = b.operations[i - arity + n - 1].x
+    end
+
+    return values
+end
+
 --- Whether a function leaves the length of every array it can reach as it
 --- found it: the write boundary a caller's length facts survive. It is read
 --- from the body alone, never from a caller. Of the array and record
@@ -321,7 +341,7 @@ local function step(
     facts: Facts?,
     kept: {[string]: boolean}?,
     results: {[string]: Range}?,
-    demands: {[string]: Range}?
+    demands: Demands?
 ): nil
     local b = g.body
     local op = b.operations[i]
@@ -392,17 +412,6 @@ local function step(
                 end
             end
         end
-        local need = demands and k == ir.CALL and demands[b.names[i]]
-        if need then
-            local low, high = s.lo[x] or MIN, s.hi[x] or MAX
-            if facts and low >= need.lo and high <= need.hi then
-                local met = facts.met or {}
-                met[i] = true
-                facts.met = met
-            end
-            -- The callee returns only when its precondition held.
-            s.lo[x], s.hi[x] = math.max(low, need.lo), math.min(high, need.hi)
-        end
         -- The callee tests or proves its postcondition at every return.
         local range = results and k == ir.CALL and results[b.names[i]]
         if range and v >= 0 then
@@ -462,6 +471,24 @@ local function step(
         s.hi[x] = math.min(high, lengthHigh == MIN and MIN or lengthHigh - 1)
         s.below[x] = (s.below[x] or 0) | (1 << (owner - 1))
     end
+    local need = demands and (k == ir.CALL or k == flow.SCALAR_CALL) and demands[b.names[i]]
+    local values = need and passed(b, i)
+    if need and values and #values == #need then
+        local proved = true
+        for n, value in ipairs(values) do
+            proved = proved and (s.lo[value] or MIN) >= need[n].lo and (s.hi[value] or MAX) <= need[n].hi
+        end
+        if facts and proved then
+            local met = facts.met or {}
+            met[i] = true
+            facts.met = met
+        end
+        -- The callee returns only when its precondition held.
+        for n, value in ipairs(values) do
+            s.lo[value] = math.max(s.lo[value] or MIN, need[n].lo)
+            s.hi[value] = math.min(s.hi[value] or MAX, need[n].hi)
+        end
+    end
 end
 
 local function outgoing(g: control.Graph, input: State, last: integer, n: integer): (integer, State)
@@ -493,7 +520,7 @@ local function solve(
     budget: workbudget.Budget,
     kept: {[string]: boolean}?,
     results: {[string]: Range}?,
-    demands: {[string]: Range}?
+    demands: Demands?
 ): Facts?
     local entries: {State} = {entry}
     -- Keep source-order sweeps so a backedge is revisited next pass.
@@ -555,7 +582,7 @@ export function analyze(
     limit: integer,
     kept: {[string]: boolean}?,
     results: {[string]: Range}?,
-    demands: {[string]: Range}?
+    demands: Demands?
 ): Facts
     -- Resuming a child can replace a jump argument with its result.
     -- Keep all guards until the resume schema contributes those facts.
@@ -592,6 +619,45 @@ local function known(s: State, v: integer, label: string): string
     return "the " .. label .. " side " .. text
 end
 
+local function between(low: integer, high: integer): string
+    if low == high then
+        return "is " .. tostring(low)
+    elseif low ~= MIN and high ~= MAX then
+        return "is between " .. tostring(low) .. " and " .. tostring(high)
+    elseif low ~= MIN then
+        return "is at least " .. tostring(low)
+    elseif high ~= MAX then
+        return "is at most " .. tostring(high)
+    end
+
+    return "has no known bound"
+end
+
+-- Why a call to a function with `@requires` can fail: the first argument
+-- the facts do not put inside the range its parameter requires, or that
+-- the callee can fail after its entry tests.
+local function unmet(g: control.Graph, facts: Facts, at: integer, s: State, need: {Range}): string
+    local b = g.body
+    local name = b.names[at]
+    for n, value in ipairs(passed(b, at)) do
+        local low, high = s.lo[value] or MIN, s.hi[value] or MAX
+        local range = need[n]
+        if range and (low < range.lo or high > range.hi) then
+            return "the call does not prove the @requires of "
+                .. name
+                .. ": argument "
+                .. tostring(n)
+                .. " "
+                .. between(low, high)
+                .. ", and its parameter "
+                .. "has to be"
+                .. between(range.lo, range.hi):sub(3)
+        end
+    end
+
+    return "the call proves the @requires of " .. name .. ", and " .. name .. " can fail after its entry tests"
+end
+
 const SYMBOLS: {[string]: string} = {lt = "<", ge = ">=", eq = "==", ne = "~="}
 const MISSING: {
     [string]: string
@@ -612,10 +678,24 @@ export function unproved(
     at: integer,
     kept: {[string]: boolean}?,
     results: {[string]: Range}?,
-    demands: {[string]: Range}?
+    demands: Demands?
 ): string?
     local b = g.body
     local op = b.operations[at]
+    local need = op and (op.kind == ir.CALL or op.kind == flow.SCALAR_CALL) and demands and demands[b.names[at]]
+    if need and not g.waits and not facts.exhausted then
+        for id, block in ipairs(b.blocks) do
+            local entry = facts.entries[id]
+            if entry and at > block.first and at <= block.first + block.count then
+                local s = copy(entry, g)
+                for i = block.first + 1, at - 1 do
+                    step(g, s, i, nil, kept, results, demands)
+                end
+
+                return unmet(g, facts, at, s, need)
+            end
+        end
+    end
     if not op or op.kind ~= flow.ASSERT or facts.safe[at] then
         return nil
     end
@@ -655,7 +735,16 @@ end
 
 -- Effects and array storage use the same certificate. Keep all owner
 -- identities stable across compaction, including accesses through aliases.
-export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: boolean}?): integer?
+
+--- `entryOnly` names the callees that can fail in their entry tests and
+--- nowhere else, so a call the facts mark as meeting them cannot fail.
+export function failure(
+    g: control.Graph,
+    facts: Facts,
+    safeCalls: {[string]: boolean}?,
+    entryOnly: {[string]: boolean}?
+): integer?
+    local met = entryOnly and facts.met
     for i, op in ipairs(g.body.operations) do
         local k = op.kind
         if k == flow.BOUNDS and not facts.removed[i]
@@ -690,6 +779,7 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
                 or k == flow.VIEW
             )
             and not (safeCalls and safeCalls[g.body.names[i]])
+            and not (k == flow.SCALAR_CALL and met and met[i] and entryOnly and entryOnly[g.body.names[i]])
             or k == flow.PUSH
             or (k == arithmetic.ADD or k == arithmetic.SUB or k == arithmetic.MUL) and not facts.safe[i]
         then
@@ -698,6 +788,32 @@ export function failure(g: control.Graph, facts: Facts, safeCalls: {[string]: bo
     end
 
     return nil
+end
+
+--- Whether a function can fail in its entry tests and nowhere else: the
+--- first `tests` assertions of the body, which are its `@requires` lines.
+--- A caller that proves them then calls something that cannot fail.
+export function failsAtEntryOnly(
+    g: control.Graph,
+    facts: Facts,
+    tests: integer,
+    safeCalls: {[string]: boolean}?,
+    entryOnly: {[string]: boolean}?
+): boolean
+    local assumed: Facts = table.clone(facts)
+    assumed.safe = table.clone(facts.safe)
+    local left = tests
+    for i, op in ipairs(g.body.operations) do
+        if left == 0 then
+            break
+        end
+        if op.kind == flow.ASSERT then
+            assumed.safe[i] = true
+            left -= 1
+        end
+    end
+
+    return left == 0 and failure(g, assumed, safeCalls, entryOnly) == nil
 end
 
 export function reduce(g: control.Graph, facts: Facts): control.Graph
