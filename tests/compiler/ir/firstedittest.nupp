@@ -1317,6 +1317,7 @@ M.literalBoundsProofs = literalbounds.certificates
 M.literalBoundsCleanup = literalbounds.cleanup
 M.zeroBasedIteration = iteration.adoption
 M.rangeLoops = iteration.ranges
+M.numericLoops = iteration.numeric
 M.removedNames = bancases.programs
 M.removedNamesInSource = bancases.sources
 M.sourceLoopValues = sourceloops.values
