@@ -11,6 +11,7 @@ import compiler.edit.ir
 import compiler.edit.storage
 import compiler.edit.seedfile
 import compiler.edit.utf8scan
+import compiler.edit.wrapping
 
 local type Graph = graphinputs.Graph
 local type TextTest = function(string, string, string): integer
@@ -329,9 +330,9 @@ local function interpret(
                     case "f<=" -> floatbits.decode(a) <= floatbits.decode(c) and 1 or 0
                     case "f==" -> floatbits.decode(a) == floatbits.decode(c) and 1 or 0
                     case "f32" -> floatbits.encode(a + 0.0)
-                    case "w+" -> a + c
-                    case "w-" -> a - c
-                    case "w*" -> a * c
+                    case "w+" -> wrapping.add(a, c)
+                    case "w-" -> wrapping.sub(a, c)
+                    case "w*" -> wrapping.mul(a, c)
                     case "peek64" -> peek(a + c * 8, 8)
                     case "peek32" -> peek(a + c * 4, 4)
                     case "peek8" -> peek(a + c, 1)
