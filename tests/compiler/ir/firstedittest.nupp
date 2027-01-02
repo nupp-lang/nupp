@@ -1469,6 +1469,7 @@ M.ifValues = ifvalues.run
 M.ifPredicates = ifpredicates.run
 M.lineFacts = linefacts.run
 M.assertionChains = assertionchains.adoption
+M.assertionSameCode = assertionchains.sameCode
 M.keptLengths = keptlengths.run
 M.assertReasons = assertreasons.run
 M.requiresCases = requirescases.run
