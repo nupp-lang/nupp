@@ -2194,7 +2194,10 @@ allocation once each. The seed still supplies the host string type.
 
 [locate](../../../../src/compiler/edit/locations.nupp) counts newlines
 before a zero-based offset. It returns a Position with one-based line and
-byte column. In a multibyte character, each byte advances the column.
+byte column. CR and LF end a line and terminate a line comment.
+CRLF and LFCR each count as one break. An offset between the two
+bytes stays on the preceding line. In a multibyte character, each
+byte advances the column.
 The caller binds fields by name. The two result words follow declaration
 order, even when a constructor lists its fields in another order. The
 [location probes](../../../../bench/first-edit/locations.nupp) reorder
@@ -2997,6 +3000,33 @@ and 22.38 and 21.06 ms for `infix.nupp` (134 uses, 67 references).
 Each run measured eleven batches of twelve arena imports, excluding
 scanning. The declaration parser and development driver still run
 on the seed.
+
+### Reading one token at a time
+
+The [parser cursor](../../../../src/compiler/edit/tokenarena.nupp)
+and file scanner now share [one step](../../../../src/compiler/edit/tokenstep.nupp).
+It returns a half-open byte range. An empty range means EOF. A missing
+start leaves the first bad byte in the second result, even at byte zero.
+The parser identifies the diagnostic on that error path. A quoted token
+replaces the scratch bytes. Each consumer saves the decoded value before
+the next quoted token.
+
+The four step functions occupied 1,144 bytes on ARM64 and 1,105 on
+x64, excluding callees. Twenty-four signed probes per target checked
+ranges, token kinds, decoded bytes, failures and line breaks. The
+[closed scanner](../../../../bench/first-edit/sourcetokens.nupp)
+selected 35 functions totaling 15,592 and 17,240 bytes respectively.
+The parser still runs on the seed.
+
+For a line break before a token, inspect only the gap from the previous
+token. Adjacent tokens need no read. A leading newline answers before
+any indentation. On the MBP, querying every gap in `lexeme.nupp`,
+`tokens.nupp` and `infix.nupp` took 0.74, 4.41 and 4.96 ms in the seed,
+down from 0.96, 6.09 and 11.85 ms. On a single line of 512 calls the
+time fell from 29.54 to 1.61 ms. Reading all tokens into a new arena
+without line queries took 2–3% longer on the three files and 13% longer
+on the single line. These medians of twelve alternating pairs isolate
+two operations. A parse queries only some gaps.
 
 ### Locating the executable entry
 
