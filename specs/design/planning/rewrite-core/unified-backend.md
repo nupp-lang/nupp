@@ -2665,8 +2665,8 @@ these operations. The user cannot name the backing array or pass one
 as a map. Native test inputs use a zero seed and at most eight entries.
 The linker rebuilds the small map and compares its representation
 before publishing the executable. This limit applies to the probe
-input. Maps can grow beyond it during execution. Removal, iteration,
-other key and value types and dynamic dispatch through Map remain open.
+input. Maps can grow beyond it during execution. Removal, other key
+and value types and dynamic dispatch through `Map` remain open.
 
 The local map sample inserts 32 keys and reads the last one. Each run
 reports the correct result after 1,000 fresh maps. A single workspace
@@ -2679,6 +2679,43 @@ checks ran concurrently.
 | --- | ---: | ---: | ---: |
 | ARM64 | 46.07 ms | 3,516 | 9.40 ms |
 | x64 under Rosetta | 49.86 ms | 3,937 | 19.38 ms |
+
+### Iterating integer maps
+
+A [map loop](../../../../tests/compiler/ir/mapiteration.nupp) visits keys
+in insertion order. Use a single name for the key or `_` to discard
+either part of the pair.
+
+```nupp
+local total = 0
+for key, value in index.buckets do
+    total += key * value
+end
+return total
+```
+
+The loop takes the entry count once, as an array loop takes its length.
+It reads the pair at each insertion position when it reaches that
+position. If the body updates a later key the loop sees the new value.
+An insertion waits for the next traversal. Growth preserves positions,
+so the loop can keep an integer counter across a resize. Both names are
+read-only inside the loop and go out of scope at its end.
+
+The compiler resolves a record field's type before it chooses the map
+helpers. The existing loop header and back edge stay in place. A loop
+that discards both names needs only the entry count.
+
+The MBP sample accumulates `total * 7 + key + value` over eight keys
+inserted in descending order. One fresh refresh selected seven bodies
+including the map runtime. Changing the multiplier selected only the
+loop function. Undo selected none and restored the original bytes.
+The two compile times exclude capture and linking. Execution includes
+launch and reports the median of five runs after one warmup.
+
+| Target | Refresh | Edit | Loop function | All bodies | 5,000 calls |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | 33.39 ms | 2.13 ms | 284 B | 3,476 B | 4.23 ms |
+| x64 under Rosetta | 87.01 ms | 2.35 ms | 241 B | 3,878 B | 10.02 ms |
 
 ### Compiling the hash-consing index
 
