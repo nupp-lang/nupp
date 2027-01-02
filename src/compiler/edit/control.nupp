@@ -909,6 +909,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     end
                     need = valueset.add(need, op.x)
                     first = paired and 3 or 2
+                elseif leaves[name] == OPTIONAL_INPUT then
+                    -- The second word is the tag of an i64? argument.
+                    assert(arity == 2 and mask == 0 and (literals[op.y] == 0 or literals[op.y] == 1))
                 else
                     assert(leaves[name] == arity)
                 end
