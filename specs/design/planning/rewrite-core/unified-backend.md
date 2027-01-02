@@ -3404,6 +3404,39 @@ The name client's 22 functions occupied 9,280 bytes on ARM64 and
 individual workspace measurements on the MacBook Pro. They exclude
 capture, linking and execution.
 
+### Returning instruction bytes
+
+The [stack and task frame encoders](../../../../src/compiler/edit/framebytes.nupp)
+choose a base register and pass four arguments to the memory encoder.
+The x64 calls also set the bit that requires an explicit displacement.
+Capture changes the seed's binary string result to `bytes`.
+
+```nupp
+export function x64Stack(slot: i64, reg: i64, op: i64): bytes
+    return memorybytes.x64(slot, 4, reg, memoryfields.EXPLICIT | op)
+end
+```
+
+The final call binds an immutable local and returns its owner. A named
+local follows the same rule. The verifier rejects a borrowed descriptor
+or a mutable array in its place. A call that only freezes a buffer keeps
+the conversion shortcut. Changing that helper's body can revoke the
+shortcut and restore the call in an unchanged client.
+
+A single block with one owned result can leave the producer's descriptor
+in the task frame. The encoder checks that the scalar call is immediately
+followed by the length of that owner and a return of that length. It
+keeps the failure branch and adjusts the site to identify the operation
+in the callee. If another owner needs cleanup, the usual return path
+moves the result and releases the other owner.
+
+On the MacBook Pro, those four functions compiled to 552 ARM64 bytes
+and 526 x64 bytes. Moving the result into a local slot and back took
+1,080 and 1,138 bytes. Both builds used the same four functions and
+the same 14 dependencies. The
+[return tests](../../../../tests/compiler/ir/bytecallcases.nupp)
+also exercise an intervening assertion and a failing byte conversion.
+
 ### Emitting a load for the next image
 
 The production [ARM64 and x64 encoders](../../../../src/compiler/edit/immediates.nupp)

@@ -16,10 +16,26 @@ import tests.compiler.ir.boundscheck
 import tests.compiler.ir.immediatecases
 import tests.compiler.ir.instructiongraphs
 
+const FRAME = "compiler.edit.framebytes"
 const ROOT = "bytecalls"
 const PROVIDER = "compiler.edit.memorybytes"
 const CLIENT = [[import compiler.edit.memorybytes
 import wide
+import compiler.edit.framebytes
+
+export function relay(slot: i64, reg: i64): bytes
+    return framebytes.x64Stack(slot, reg, 1)
+end
+
+export function named(slot: i64, reg: i64): bytes
+    local value: bytes = framebytes.x64Stack(slot, reg, 1)
+    assert(#value > 0)
+    return value
+end
+
+export function checked(a: i64, b: i64, c: i64, d: i64): bytes
+    return wide.quad(a, c, d, b)
+end
 
 export function arm(reg: i64, form: i64, slot: i64, base: i64): i64
     local output: bytes = memorybytes.arm(slot, base, reg, form)
@@ -75,6 +91,32 @@ local function forwarded(graphs: Graphs): nil
         value, site = evaluator.evaluate(caller, 1, overflow, unexpected, nil, graphs, 3, 4)
         assert(value == 0 and site == trap + (assert(caller.slot) - assert(quad.slot)) * control.BORROW_SITE)
     end
+end
+
+local function returned(graphs: Graphs): nil
+    -- ARM stack load, ARM task-frame store, x64 task-frame store and
+    -- x64 stack store with a displacement too large for a signed byte.
+    local function check(name: string, slot: integer, reg: integer, op: integer?, expected: string): nil
+        local graph = assert(graphs[name])
+        local output, site = evaluator.evaluateArray(graph, slot, reg, unexpected, nil, graphs, op)
+        assert(site == 0 and storage.pack(output) == expected, name)
+        assert(assert(graph.immutable)[assert(graph.resultOwner)])
+    end
+
+    check(FRAME .. ".armStack", 16, 19, memoryfields.LOAD, string.char(0xf3, 0x43, 0x40, 0xf9))
+    check(FRAME .. ".armFrame", 0, 1, memoryfields.STORE, string.char(0x41, 0, 0, 0xf9))
+    check(FRAME .. ".x64Frame", 16, 9, memoryfields.STORE, string.char(0x4c, 0x89, 0x8a, 128, 0, 0, 0))
+    local expected = string.char(0x4c, 0x89, 0xbc, 0x24, 128, 0, 0, 0)
+    check(FRAME .. ".x64Stack", 16, 15, memoryfields.STORE, expected)
+    check(ROOT .. ".relay", 16, 15, nil, expected)
+    check(ROOT .. ".named", 16, 15, nil, expected)
+
+    local checked = assert(graphs[ROOT .. ".checked"])
+    local quad = assert(graphs["wide.quad"])
+    local empty, failed = evaluator.evaluateArray(checked, 1, 256, unexpected, nil, graphs, 3, 4)
+    local _, site = evaluator.evaluateArray(quad, 1, 3, unexpected, nil, graphs, 4, 256)
+    assert(#empty == 0 and site > 0)
+    assert(failed == site + (assert(checked.slot) - assert(quad.slot)) * control.BORROW_SITE)
 end
 
 local function proofs(graphs: Graphs): nil
@@ -134,11 +176,27 @@ local function validation(files: modules.Sources, target: native.Target): nil
         end)
         assert(work.current == revision)
     end
+    for _, body in ipairs({
+        "return wide.duo(a)",
+        "return wide.quad(a, a, a, a, a)",
+        "return wide.duo(a, a == 0)",
+        "local value: Array<u8> = {} return value",
+        "local value: bytes = wide.duo(a, a) return value[0]",
+        "local value: bytes = wide.duo(a, a) return bytes(value)",
+        "local wide = a return wide.duo(a, a)",
+        "@tail return wide.duo(a, a)"
+    }) do
+        local bad = "import wide\nexport function bad(a: i64): bytes " .. body .. " end"
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
+        assert(work.current == revision)
+    end
     workspace.close(work)
 end
 
 export function adoption(): nil
-    local files = realmodules.capture(PROVIDER)
+    local files = realmodules.capture(FRAME)
     files[ROOT] = CLIENT
     files.wide = immediatecases.WIDE
         .. [[
@@ -151,6 +209,7 @@ export function duo(a: i64, b: i64): bytes
 end]]
     local graphs = instructiongraphs.lower(ROOT, files)
     forwarded(graphs)
+    returned(graphs)
     proofs(graphs)
     encoding(graphs, "arm", 16, 31, 19, memoryfields.LOAD, string.char(0xf3, 0x43, 0x40, 0xf9))
     encoding(graphs, "arm", 511, 31, 10, memoryfields.ADDRESS, string.char(0xea, 0xe3, 0x3f, 0x91))

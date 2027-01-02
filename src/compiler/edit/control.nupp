@@ -1014,6 +1014,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     assert((b.names[cursor] or "") == (g.recordResult or ""), "wrong result type")
                 end
                 if returned and op.y ~= ir.ABSENT then
+                    if immutable[returned] then
+                        assert(pushed[returned] and not textOwners[returned], "expected a produced bytes result")
+                    end
                     local before = snapshotPair and 2 or 1
                     assert(j > before)
                     local length = b.operations[cursor - before]

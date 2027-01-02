@@ -1,6 +1,6 @@
 -- Lower suspension at a checked edge. Only the encoder knows about SP,
 -- the x2/rdx frame argument and the x3/rcx cancellation input.
-import compiler.edit.memorybytes
+import compiler.edit.framebytes
 import compiler.edit.memoryfields
 import compiler.edit.packedfields
 import compiler.edit.native
@@ -31,18 +31,18 @@ export type Writer = {
 export function stack(arm: boolean, slot: integer, reg: integer, load: boolean): string
     local op = load and memoryfields.LOAD or memoryfields.STORE
     if arm then
-        return memorybytes.arm(slot, 31, reg, op)
+        return framebytes.armStack(slot, reg, op)
     end
 
-    return memorybytes.x64(slot, 4, reg, memoryfields.EXPLICIT | op)
+    return framebytes.x64Stack(slot, reg, op)
 end
 
 local function access(w: Writer, slot: integer, reg: integer, load: boolean): nil
     local op = load and memoryfields.LOAD or memoryfields.STORE
     if w.arm then
-        w.put(memorybytes.arm(slot, 2, reg, op))
+        w.put(framebytes.armFrame(slot, reg, op))
     else
-        w.put(memorybytes.x64(slot, 2, reg, memoryfields.EXPLICIT | op))
+        w.put(framebytes.x64Frame(slot, reg, op))
     end
 end
 

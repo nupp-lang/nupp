@@ -248,7 +248,7 @@ export function results(
             assert(growing[owner])
         end
         assert(
-            (owner ~= g.resultOwner or snapshotPair) and arrays[owner] == 0,
+            (owner ~= resultOwner or g.arrayResult == "bytes") and arrays[owner] == 0,
             "bytes cannot escape as a mutable array"
         )
     end
@@ -312,7 +312,7 @@ export function results(
                     assert(b.arity == 1)
                 end
                 assert(not g.span and not g.boolResult and not g.recordWidths)
-                assert(boolMask == 0 and not immutable[resultOwner])
+                assert(boolMask == 0)
             end
         end
         assert(not suspended and (snapshotPair or g.textSlice or not g.pairResult and not g.optionalResult))
