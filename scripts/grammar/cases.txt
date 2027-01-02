@@ -315,6 +315,13 @@ reject number: 2i
 reject number: _1
 accept string: ""
 accept string: "a\\n\\"b\\x41\\u{1F600}\\065"
+one string: "\\0\\255blob"
+one string: "\\27[0m"
+one string: "\\1\\22\\333\\4"
+one string: "\\0651"
+one string: "\\7"
+one string: "\\12x\\3"
+reject string: "\\x4"
 accept string: "caf\u{e9}"
 reject string: "a\nb"
 reject string: "a
