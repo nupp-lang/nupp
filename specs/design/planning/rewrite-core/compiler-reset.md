@@ -791,7 +791,9 @@ now unpacks that pair and appends the bytes to a
   copies the source and initializes the token columns, name pool and
   empty collections in one allocation. The [line-break query](unified-backend.md#passing-record-strings-to-span-readers)
   borrows the arena's text for the gap between two tokens, including
-  any comments. Unchanged modules retain their
+  any comments. The [token scanner](unified-backend.md#scanning-a-token-with-three-integer-results)
+  borrows the text and a mutable byte buffer, then returns the kind
+  and both byte offsets. Unchanged modules retain their
   token ranges and name IDs. Scalar infix expressions store their source lengths
   or generated terms in [postorder rows](unified-backend.md#postorder-syntax-storage)
   with sparse bindings for resolved operands. The constructor, append,
