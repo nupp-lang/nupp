@@ -23,6 +23,16 @@ import compiler.edit.widths
 
 local type Scope = lexicalscope.Scope
 
+-- A typed span parameter: the values of its data address and of its
+-- length in elements, the name of its element, and whether it may be
+-- written.
+export type HeldSpan = {
+    data: integer,
+    length: integer,
+    element: string,
+    exclusive: boolean
+}
+
 export type Context = {
     choose: (function(Scope, tokens.Range, integer): integer)?,
     body: rows.Body,
@@ -40,7 +50,9 @@ export type Context = {
     untyped: {[integer]: integer},
     constants: {integer},
     counts: {[integer]: boolean},
-    offsets: {integer}
+    offsets: {integer},
+    -- The typed span parameters, by name.
+    spans: {[string]: HeldSpan}?
 }
 
 local function emit(
@@ -192,6 +204,10 @@ local function typedScalar(ctx: Context, origin: integer, s: Scope, t: tokens.To
         return recordlower.accessOwned(ctx.body, ctx.text, #ctx.constants, flow.OWNED_GET, owned, -1, t.at)
     end
     if t.text:sub(1, 1) == "#" then
+        local held = ctx.spans and ctx.spans[t.text:sub(2)]
+        if held then
+            return held.length
+        end
         return arrayOp(ctx, flow.LENGTH, array(ctx, s, t.text:sub(2), t.at), -1, -1, t.at)
     end
     local id = s.values[t.text]
@@ -503,12 +519,9 @@ local function negate(ctx: Context, origin: integer, s: Scope, x: integer, at: i
     return kind == widths.I32 and ranged(ctx, origin, s, v, kind, at) or v
 end
 
-export function subscript(ctx: Context, origin: integer, s: Scope, t: tokens.Token): (integer, integer)
+-- The index of a subscript, with its offset if it has one.
+local function position(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer
     local sub = assert(t.index)
-    local owner = array(ctx, s, sub.path, t.at)
-    if ctx.textOwners[owner] then
-        tokens.reject(ctx.text, t.at, "expected a byte span for indexing a string")
-    end
     local index = typedScalar(ctx, origin, s, {text = sub.left.text, at = sub.left.at})
     if kindOf(ctx, index) == widths.F32 then
         tokens.reject(ctx.text, sub.left.at, "an index is an integer, and this is an f32")
@@ -525,7 +538,40 @@ export function subscript(ctx: Context, origin: integer, s: Scope, t: tokens.Tok
         end
     end
 
-    return owner, index
+    return index
+end
+
+export function subscript(ctx: Context, origin: integer, s: Scope, t: tokens.Token): (integer, integer)
+    local owner = array(ctx, s, assert(t.index).path, t.at)
+    if ctx.textOwners[owner] then
+        tokens.reject(ctx.text, t.at, "expected a byte span for indexing a string")
+    end
+
+    return owner, position(ctx, origin, s, t)
+end
+
+-- Where one element of a typed span parameter is, as its type and its
+-- index. The index is checked against the length the caller passed.
+local function spanIndex(ctx: Context, origin: integer, s: Scope, held: HeldSpan, t: tokens.Token): (integer, integer)
+    local kind = widths.named(held.element)
+    if kind == nil then
+        local message = "%s is a span of %s, and an element is read or written here only in a span of i32, u32 or f32"
+        tokens.reject(ctx.text, t.at, message:format(assert(t.index).path, held.element))
+    end
+    local at = assert(t.bracket)
+    local index = position(ctx, origin, s, t)
+    emit(ctx, flow.ASSERT, index, constant(ctx, origin, s, 0, at), "ge", at, -1)
+    emit(ctx, flow.ASSERT, index, held.length, "lt", at, -1)
+
+    return assert(kind), index
+end
+
+local function spanRead(ctx: Context, origin: integer, s: Scope, held: HeldSpan, t: tokens.Token): integer
+    local kind, index = spanIndex(ctx, origin, s, held, t)
+    local at = assert(t.bracket)
+    local word = apply(ctx, bitwise.PEEK32, held.data, index, "peek32", at)
+
+    return kind == widths.I32 and signExtend(ctx, origin, s, word, at) or mark(ctx, word, kind)
 end
 
 export function bounds(ctx: Context, owner: integer, index: integer, at: integer): nil
@@ -536,6 +582,12 @@ end
 local function operand(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer
     local bracket = t.bracket
     if bracket ~= nil then
+        local held = ctx.spans and ctx.spans[assert(t.index).path]
+        if held then
+            -- `i64(xs[i])` arrives as one operand, as the widening of a byte does.
+            local item = spanRead(ctx, origin, s, held, t)
+            return t.widenByte and convert(ctx, origin, s, widths.I64, item, t.at) or item
+        end
         local owner, index = subscript(ctx, origin, s, t)
         local bytes = ctx.byteArrays[owner] == true or ctx.byteSpan == true and owner == 1
         if t.widenByte and not t.internal and (s.values.i64 ~= nil or s.arrays.i64 ~= nil) then
@@ -783,6 +835,29 @@ end
 
 export function setFrameWord(ctx: Context, origin: integer, s: Scope, offset: integer, v: integer, at: integer): nil
     emit(ctx, bitwise.FSET, constant(ctx, origin, s, offset, at), v, "frame=", at)
+end
+
+-- `xs[i] = e` on a typed span parameter, which must be exclusive.
+export function spanWrite(
+    ctx: Context,
+    origin: integer,
+    s: Scope,
+    held: HeldSpan,
+    t: tokens.Token,
+    e: infix.Expression
+): nil
+    if not held.exclusive then
+        tokens.reject(
+            ctx.text,
+            t.at,
+            ("cannot write %s, which is not an exclusive parameter"):format(assert(t.index).path)
+        )
+    end
+    local kind, index = spanIndex(ctx, origin, s, held, t)
+    local at = assert(t.bracket)
+    local v = coerce(ctx, origin, s, evaluateTyped(ctx, origin, s, e), kind, e.left.at)
+    local offset = apply(ctx, bitwise.SHL, index, constant(ctx, origin, s, 2, at), "<<", at)
+    emit(ctx, bitwise.POKE32, apply(ctx, bitwise.WADD, held.data, offset, "w+", at), v, "poke32", at)
 end
 
 export function evaluate(ctx: Context, origin: integer, s: Scope, e: infix.Expression): integer

@@ -614,7 +614,8 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         assert(
                             g.textField and i == 1 and j == 2 and j == #block and terminator.kind == flow.TEXT_RECORD
                         )
-                        assert(ins.x == 2 and ins.name == g.recordResult and ins.edge == 0 and ins.result == -1)
+                        assert(ins.x == (g.textLayout and -1 or 2) and ins.name == g.body.names[2])
+                        assert(ins.edge == 0 and ins.result == -1)
                         assert(valueset.isEmpty(ins.after) and #p.owned == 0)
                     elseif ins.kind == flow.SPAN_PROVIDER
                         or ins.kind == flow.TEXT_JOIN
@@ -839,8 +840,12 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         local packed = g.byteArrays and g.byteArrays[ins.owner]
                         assert((packed == true) == (ins.kind == flow.VIEW) and ins.x == -1 and s.left == 0)
                     end
-                elseif ins.kind == flow.SPAN_PROVIDER or ins.kind == flow.TEXT_JOIN or ins.kind == flow.TEXT_PATH then
-                    assert(s.left == 0, "span provider uses the incoming arguments")
+                elseif ins.kind == flow.SPAN_PROVIDER
+                    or ins.kind == flow.TEXT_JOIN
+                    or ins.kind == flow.TEXT_PATH
+                    or ins.kind == flow.TEXT_RECORD and g.textLayout
+                then
+                    assert(ins.x == -1 and s.left == 0, "span provider uses the incoming arguments")
                 elseif ins.kind ~= flow.OWNED_RECORD_CALL then
                     if ins.kind == flow.BYTE_CALL then
                         assert(assert(g.byteArrays)[ins.owner] and (params[ins.owner] or growing[ins.owner]))

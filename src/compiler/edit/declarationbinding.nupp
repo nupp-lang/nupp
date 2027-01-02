@@ -1,5 +1,6 @@
 import compiler.edit.arguments
 import compiler.edit.bindingreads
+import compiler.edit.emptyfields
 import compiler.edit.constantbindings
 import compiler.edit.digitspan
 import compiler.edit.localmaps
@@ -27,6 +28,7 @@ export function bind(
     d.name = path .. "." .. raw.name
     d.inputs = table.clone(raw.inputs)
     bindingreads.signature(reads, names, raw)
+    emptyfields.bind(d, names, reads)
     local aggregates = arguments.expand(d, names.types)
     local actions = raw.actions
     if d.recordMaps then
@@ -124,7 +126,7 @@ export function bind(
         end
         local length = t.text:sub(1, 1) == "#" and t.text:sub(2) or nil
         -- The hidden array of an Array<i64?> has no source name.
-        if length and length:sub(1, 1) == "$" and locals[length] == "array" then
+        if length and length:sub(1, 1) == "$" and array(length) then
             return t.text
         end
         if length and nameguards.qualified(length) then
@@ -414,7 +416,8 @@ export function bind(
         if record then
             local managed = record.managed
             local empty = managed and managed.child == 0
-            if not action
+            if record.singleText
+                or not action
                 or action.kind ~= (empty and "arrayCall" or "bind")
                 or empty and action.byteArray ~= nil
                 or action.scalar
@@ -470,7 +473,7 @@ export function bind(
             end
             action.kind, action.byteArray, action.immutable = "arrayCall", true, true
         elseif action and action.kind == "arrayCall" and #action.args == 0 then
-            if result ~= "u8" and result ~= "i64"
+            if result ~= "u8" and result ~= "i64" and result ~= "empty-i64"
                 or action.byteArray ~= nil and action.byteArray ~= (result == "u8")
             then
                 tokens.reject(d.source, t.at, "expected a nullary producer of the declared array type")

@@ -73,6 +73,10 @@ export function classify(d: source.Declaration): (integer, boolean)
     if d.textInput and d.optionalResult and not d.structured and not d.suspended and #d.parameters == 1 then
         return d.textResult and ir.STRING_LOOKUP or ir.INTEGER_LOOKUP, false
     end
+    if d.textLayout then
+        assert(d.textField and d.recordResult and d.byteSpan and #d.parameters == 1)
+        return control.TEXT_STORAGE, true
+    end
     if d.textField then
         assert(d.recordResult and d.recordSize == 2 and d.byteSpan and #d.parameters == 2)
         return control.recordSignature(nil, d.textField), true

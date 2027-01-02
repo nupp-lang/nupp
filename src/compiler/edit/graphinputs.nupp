@@ -13,6 +13,7 @@ import compiler.edit.tokens
 import compiler.edit.emptiness
 import compiler.edit.textjoin
 import compiler.edit.textpath
+import compiler.edit.textlayout
 import compiler.edit.utf8scan
 
 local type FieldView = {
@@ -61,6 +62,7 @@ export type Graph = {
     ownedManaged: {[integer]: tokens.Managed}?,
     ownedText: {[integer]: integer}?,
     textField: integer?,
+    textLayout: textlayout.Plan?,
     recordResult: string?,
     recordSize: integer?,
     arrayResult: string?,
@@ -261,6 +263,7 @@ export function results(
             "bytes cannot escape as a mutable array"
         )
     end
+    assert(not g.textLayout or g.textField)
     assert(g.joinMask == nil or g.textJoin)
     if g.textJoin or g.textPath then
         assert(g.textSlice and not g.textReader and not g.textField and not g.digest and not g.fileRead)
@@ -298,10 +301,16 @@ export function results(
         return false
     end
     if g.textField then
-        assert(g.textField == 1 or g.textField == 2)
-        assert(g.recordResult and g.recordResult ~= "" and g.recordSize == 2 and not g.managedResult)
+        if g.textLayout then
+            local plan = g.textLayout
+            assert(plan.field == g.textField and plan.width == g.recordSize)
+            assert(textlayout.words(plan) > plan.width)
+        else
+            assert((g.textField == 1 or g.textField == 2) and g.recordSize == 2)
+        end
+        assert(g.recordResult and g.recordResult ~= "" and not g.managedResult)
         assert(g.byteSpan and not g.byteMask and not suspended and not g.span and not g.recordWidths)
-        assert(b.arity == 3 and #b.blocks == 1 and #b.operations == 2 and #b.types == 3)
+        assert(b.arity == (g.textLayout and 2 or 3) and #b.blocks == 1 and #b.operations == 2 and #b.types == b.arity)
         assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.TEXT_RECORD)
         assert(g.arrayResult == "i64" and not resultOwner and not g.aliasResult and not g.digest)
         assert(not g.optionalResult and not g.pairResult and not g.boolResult and boolMask == 0)

@@ -47,25 +47,38 @@ end
 const BIAS: integer = 1234567
 const GIVEN: integer = BIAS * 3 + BIAS
 
--- An ordinary function that takes the kernel's spans and scalars and
--- calls it, or nil for a kernel ordinary code cannot name the types of.
-local function caller(k: lane.Lane): string?
-    local parameters: {string}, arguments: {string} = {}, {}
+-- The kernel's parameters as an ordinary function writes them, or nil
+-- for a kernel ordinary code cannot name the types of.
+local function parameters(k: lane.Lane): string?
+    local list: {string} = {}
     for _, p in ipairs(k.parameters) do
         local wide = spanparameters.vector(p)
         if not p.span and not wide and p.type ~= lane.I32 and p.type ~= lane.U32 and p.type ~= lane.F32 then
             return nil
         end
         local name = p.span and spanparameters.element(p) or wide or widths.name(p.type)
-        parameters[
-            #parameters + 1
+        list[
+            #list + 1
         ] = (p.writable and "exclusive " or "") .. p.name .. ": " .. (p.span and "Span<" .. name .. ">" or name)
+    end
+
+    return table.concat(list, ", ")
+end
+
+-- An ordinary function of the kernel's parameters that calls it.
+local function caller(k: lane.Lane): string?
+    local taken = parameters(k)
+    if taken == nil then
+        return nil
+    end
+    local arguments: {string} = {}
+    for _, p in ipairs(k.parameters) do
         arguments[#arguments + 1] = p.name
     end
 
     return (
         "\nexport function run(%s, carried: i64): i64\n    local before = carried * 3\n    %s(%s)\n    return before + carried\nend\n"
-    ):format(table.concat(parameters, ", "), k.name, table.concat(arguments, ", "))
+    ):format(taken, k.name, table.concat(arguments, ", "))
 end
 
 -- The module's entries as the session laid them out, each in its
@@ -265,6 +278,24 @@ export function shifts(exclusive out: Span<i32>, a: Span<i32>, counts: Span<u32>
 end
 ]]
 
+local function shiftData(): evaluate.Data
+    return {
+        integers = {
+            filled(300, zero),
+            filled(300, function(i: integer): integer
+                local n = scramble(i)
+                return n >= 0x80000000 and n - 0x100000000 or n
+            end),
+            filled(300, function(i: integer): integer
+                return i % 7 == 0 and 4294967295 or i % 40
+            end)
+        },
+        floats = {},
+        scalars = {},
+        reals = {}
+    }
+end
+
 local type Case = {
     text: string,
     data: evaluate.Data
@@ -303,20 +334,7 @@ local function cases(): {Case}
             add(gpusourcecases.MIX, {filled(300, zero), keys, entries}, {[4] = bias})
         end
     end
-    add(
-        SHIFTS,
-        {
-            filled(300, zero),
-            filled(300, function(i: integer): integer
-                local n = scramble(i)
-                return n >= 0x80000000 and n - 0x100000000 or n
-            end),
-            filled(300, function(i: integer): integer
-                return i % 7 == 0 and 4294967295 or i % 40
-            end)
-        },
-        {}
-    )
+    list[#list + 1] = {text = SHIFTS, data = shiftData()}
     for _, limit in ipairs({0, 10, 20, 4294967295}) do
         add(
             gpusourcecases.MARK,
@@ -612,6 +630,90 @@ local function run(target: native.Target): nil
     )
 end
 
+-- A loop over f32 spans, for the function below that does the same by
+-- hand.
+local BLEND = [[
+@gpu
+export function blend(exclusive out: Span<f32>, a: Span<f32>, b: Span<f32>, gain: f32): nil
+    assert(#a == #out)
+    assert(#b == #out)
+    for i in range(#out) do
+        local x = a[i] * gain + b[i] / 4.0
+        if x > 1.0 then
+            x = 1.0 - x
+        elseif x < b[i] then
+            x = -x
+        end
+        out[i] = x
+    end
+end
+]]
+
+-- A kernel's loop written in ordinary code: a function of the same
+-- parameters that reads and writes the elements itself in a `while`
+-- and calls nothing.
+local function written(text: string, k: lane.Lane): string
+    local body = assert(text:match("%): nil\n(.*)\nend%s*$"))
+    local loop, count = body:gsub("for i in range%(#out%) do", "local i = 0\n    while i < #out do")
+    assert(count == 1 and loop:sub(-8) == "\n    end", k.name)
+
+    return (
+        "\nexport function run(%s, carried: i64): i64\n    local before = carried * 3\n%s\n        i = i + 1\n    end\n    return before + carried\nend\n"
+    ):format(parameters(k), loop:sub(1, -9))
+end
+
+local function byHand(target: native.Target): nil
+    local a: {number}, b: {number}, blank: {number} = {}, {}, {}
+    local nan = 0.0 / 0.0
+    for i = 1, 270 do
+        local n = scramble(i) & 0xffff
+        a[i] = i % 31 == 0 and nan or i % 29 == 0 and math.huge or i % 19 == 0 and -0.0 or (n - 32768) / 1024.0
+        b[i] = i % 23 == 0 and -math.huge or i % 17 == 0 and nan or (scramble(i + 7) % 4096 - 2048) / 64.0
+        blank[i] = 7.0
+    end
+    local list: {
+        Case
+    } = {
+        {
+            text = gpusourcecases.BRIGHTEN,
+            data = {
+                integers = {filled(257, zero), filled(257, scramble)},
+                floats = {},
+                scalars = {[3] = 4294967295},
+                reals = {}
+            }
+        },
+        {text = SHIFTS, data = shiftData()},
+        {text = BLEND, data = {integers = {}, floats = {blank, a, b}, scalars = {}, reals = {[4] = 0.75}}}
+    }
+    local elements: integer = 0
+    for i, case in ipairs(list) do
+        local k = kernelsource.parseAll(case.text)[1].lane
+        local want, count = expected(k, case.data)
+        local status, rest = want:match("^([^\n]*\n)(.*)$")
+        local path = (".nupp/kernelcalls_%s_hand_%d"):format(target, i)
+        local got = launch(case.text .. written(case.text, k), k, case.data, target, path, "run")
+        assert(
+            got == assert(status) .. tostring(GIVEN) .. "\n" .. assert(rest),
+            ("%s by hand on %s differs from the lane evaluator"):format(k.name, target)
+        )
+        elements += count
+    end
+    -- An index past the end stops the function and writes nothing.
+    local k = kernelsource.parseAll(gpusourcecases.BRIGHTEN)[1].lane
+    local text = gpusourcecases.BRIGHTEN .. written(gpusourcecases.BRIGHTEN, k):gsub("i < #out", "i <= #out")
+    local data: evaluate.Data = {integers = {{9, 9}, {1, 2}}, floats = {}, scalars = {[3] = 0}, reals = {}}
+    local got = launch(text, k, data, target, (".nupp/kernelcalls_%s_hand_past"):format(target), "run")
+    local status, _, rest = got:match("^(%-?%d+) (%-?%d+)\n(.*)$")
+    assert(tonumber(status) == taskabi.ASSERTION, "an index past the end ran")
+    assert(rest:match("^%-?%d+\n(.*)$") == "1\n2\n1\n2\n", "the writes before the refused one are kept")
+    print(
+        (
+            "%s: %d loops written in ordinary code, %d words, 1 index past the end refused"
+        ):format(target, #list, elements)
+    )
+end
+
 -- One call of a `@vertex` or `@fragment` function: the values of its
 -- inputs and what its parameters hold.
 local type Shading = {
@@ -880,5 +982,7 @@ end
 
 run("arm64")
 run("x86_64")
+byHand("arm64")
+byHand("x86_64")
 stages("arm64")
 stages("x86_64")

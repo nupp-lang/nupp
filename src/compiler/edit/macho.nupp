@@ -170,7 +170,12 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and not p.optionalResult
             and (
                 p.byteSpan == nil and not p.textField
-                or p.byteSpan ~= nil and width == 2 and p.x == 0 and (p.textField == 1 or p.textField == 2)
+                or p.byteSpan ~= nil
+                and p.x == 0
+                and p.textField ~= nil
+                and p.textField >= 1
+                and p.textField <= width
+                and (p.z == nil or width == 2)
             )
             and not p.wordMap
             and not p.xs
@@ -178,7 +183,7 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and not p.alias
             and (p.byteMask or 0) == 0
             and p.y == 0
-            and (p.z ~= nil) == (p.byteSpan ~= nil)
+            and (p.z == nil or p.byteSpan ~= nil)
             and p.w == nil
             and p.fifth == nil,
             "expected a record constructor for " .. p.name
@@ -879,10 +884,15 @@ local function entry(
         if probe.arrayResult or probe.recordResult then
             local slot = scratch // 8 + frame.ARRAY_RESULT
             if probe.textField then
-                -- Report the scalar and byte length, never a heap address.
-                code ..= arraycode.recordScalar(arm, slot, 2 - probe.textField)
+                -- The unary constructor has no scalar input. Read the copied
+                -- first byte through its field, never report an address.
+                if probe.z == nil then
+                    code ..= arraycode.recordByte(arm, slot, probe.textField - 1)
+                else
+                    code ..= arraycode.recordScalar(arm, slot, 2 - probe.textField)
+                end
                 code ..= stackStore(arm, row + REPORT_BYTES, 0)
-                code ..= arraycode.recordScalar(arm, slot, 2 + arrayabi.LENGTH)
+                code ..= arraycode.recordScalar(arm, slot, assert(probe.recordSize) + arrayabi.LENGTH)
                 code ..= stackStore(arm, row + REPORT_BYTES + 8, 0)
             else
                 code ..= arraycode.firstElement(arm, slot, not probe.recordResult and probe.arrayResult ~= "i64")

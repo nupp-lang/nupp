@@ -5,6 +5,7 @@ import compiler.edit.importrows
 import compiler.edit.modules
 import compiler.edit.source
 import compiler.edit.sourcetokens
+import compiler.edit.arenafactory
 import compiler.edit.tokenarena
 import compiler.edit.workspace
 import tests.compiler.ir.scannercases
@@ -49,7 +50,7 @@ local function syntax(): nil
         end,
         "duplicate type Index"
     )
-    local arena = tokenarena.new(APP)
+    local arena = arenafactory.new(APP)
     tokenarena.read(arena, #APP + 1)
     assert(table.concat(parsed.arena.rows.nameIds, ",") == table.concat(arena.rows.nameIds, ","))
     assert(table.concat(parsed.arena.rows.kinds, ",") == table.concat(arena.rows.kinds, ","))

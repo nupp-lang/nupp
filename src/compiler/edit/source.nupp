@@ -10,6 +10,7 @@ import compiler.edit.nametext
 import compiler.edit.textjoin
 import compiler.edit.textpath
 import compiler.edit.textpathsyntax
+import compiler.edit.textlayout
 import compiler.edit.textslice
 import compiler.edit.bitwise
 import compiler.edit.consteval
@@ -21,6 +22,7 @@ import compiler.edit.literals
 import compiler.edit.mapliteral
 import compiler.edit.spanparameters
 import compiler.edit.statements
+import compiler.edit.arenafactory
 import compiler.edit.tokenarena
 import compiler.edit.tokens
 import compiler.edit.postorder
@@ -93,6 +95,8 @@ export type Declaration = {
     aliasResult: boolean?,
     localMaps: boolean?,
     wordMapMask: integer?,
+    -- The positions of the parameters that are an Array<i64?>.
+    cellMask: integer?,
     pairResult: boolean?,
     textInput: boolean?,
     textSlice: boolean?,
@@ -108,6 +112,7 @@ export type Declaration = {
     resultType: tokens.Token?,
     structInputs: boolean?,
     textField: integer?,
+    textLayout: textlayout.Plan?,
     recordResult: string?,
     recordSize: integer?,
     managedResult: tokens.Managed?,
@@ -158,7 +163,7 @@ export type Constant = {
 }
 export record Module
     rows: declarationrows.Columns
-    arena: tokenarena.Arena
+    arena: arenafactory.Arena
     layouts: {typesyntax.Layout}
     imports: {tokens.Import}
     bodyStart: integer
@@ -606,6 +611,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local textInput: string? = nil
         local textPair = false
         local borrowedMap: tokens.Token? = nil
+        local cellMask: integer = 0
+        local cellNames: {[string]: string}? = nil
         local byteSpan: string? = nil
         local seen: {[string]: boolean} = {}
         local optionalInput: tokens.OptionalArm? = nil
@@ -684,6 +691,15 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 if not flagged then
                     boolMask = boolMask | (1 << (#params - 1))
                 end
+            elseif tokens.optionalArrayType(c) then
+                -- Borrowed as its hidden array of pairs. The source
+                -- name reaches the body only through the cell forms.
+                local bit = 1 << (#params - 1)
+                arrayMask, cellMask = arrayMask | bit, cellMask | bit
+                local hidden = "$cells" .. "p" .. #params
+                cellNames = cellNames or {}
+                cellNames[param.text] = hidden
+                params[#params] = hidden
             elseif c.text == "Array" then
                 local bit = 1 << (#params - 1)
                 if tokens.arrayType(c) then
@@ -902,6 +918,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         c.structReturn = resultType ~= nil or nil
         -- Named parameters can bind to records with concrete map fields.
         c.localMaps = (borrowedMap ~= nil or parameterTypes ~= nil) or nil
+        c.optionalCells = cellNames
         if booleanGuards then
             local managed = resultType and #params == 2 and boolMask == 2 and parameterTypes and parameterTypes[1]
             if pairResult or optionalResult or textResult or resultType and not managed then
@@ -1228,6 +1245,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             or arrayResult ~= nil
             or arrayMask ~= 0 and not forwarding
             or wide and (#actions > 0 or suspended)
+            -- Arguments in the task frame are read only by the graph lowering.
+            or framed ~= nil
         if structured or noraise or ensures or #actions > 0 then
             for _, s in ipairs(body) do
                 if s.op == "call" then
@@ -1271,6 +1290,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             fileRead = fileRead or nil,
             localMaps = (maps or cells) or nil,
             wordMapMask = borrowedMap and 1 or nil,
+            cellMask = cellMask ~= 0 and cellMask or nil,
             pairResult = pairResult or nil,
             parameterTypes = parameterTypes,
             scalarMask = scalarMask,

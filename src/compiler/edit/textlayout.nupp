@@ -1,0 +1,87 @@
+-- One owner for the incoming text copy, fresh collections and a fresh
+-- record child. Field numbers start at one. Header offsets count words
+-- from zero and contain no process addresses.
+import compiler.edit.arrayabi
+
+export type Plan = {
+    width: integer,
+    field: integer,
+    arrays: integer,
+    child: integer,
+    childWidth: integer,
+    childArrays: integer
+}
+
+local function descriptors(width: integer, mask: integer): integer
+    assert(width >= 0 and width <= 24 and mask >= 0 and mask >> width == 0)
+    local size: integer = 0
+    while mask ~= 0 do
+        size += arrayabi.WORDS
+        mask = mask & (mask - 1)
+    end
+
+    return size
+end
+
+export function words(plan: Plan): integer
+    local root = descriptors(plan.width, plan.arrays)
+    local nested = descriptors(plan.childWidth, plan.childArrays)
+    assert(plan.field > 0 and plan.field <= plan.width)
+    assert(plan.arrays & (1 << (plan.field - 1)) == 0)
+    if plan.child == 0 then
+        assert(plan.childWidth == 0)
+    else
+        assert(plan.child >= 1 and plan.child <= plan.width and plan.child ~= plan.field)
+        assert(plan.arrays & (1 << (plan.child - 1)) == 0 and nested > 0)
+    end
+
+    return plan.width + arrayabi.WORDS + root + plan.childWidth + nested
+end
+
+-- Keep the precise layout on the terminal. Rechecking the operation
+-- detects a changed descriptor mask even when the width still matches.
+export function key(plan: Plan): string
+    return table.concat(
+        {
+            tostring(plan.width),
+            tostring(plan.field),
+            tostring(plan.arrays),
+            tostring(plan.child),
+            tostring(plan.childWidth),
+            tostring(plan.childArrays)
+        },
+        "/"
+    )
+end
+
+-- Only field pointers are installed here. Descriptor words start clear.
+-- The encoder fills the string descriptor after computing the byte tail.
+export function pointers(plan: Plan): {integer}
+    local count = words(plan)
+    local offsets: {integer} = {}
+    for i = 1, count do
+        offsets[i] = -1
+    end
+    local cursor = plan.width + arrayabi.WORDS
+    offsets[plan.field] = plan.width
+
+    local function install(base: integer, width: integer, mask: integer): nil
+        for i = 1, width do
+            if mask & (1 << (i - 1)) ~= 0 then
+                offsets[base + i] = cursor
+                cursor += arrayabi.WORDS
+            end
+        end
+    end
+
+    install(0, plan.width, plan.arrays)
+    if plan.child ~= 0 then
+        local base = cursor
+        offsets[plan.child] = base
+        cursor += plan.childWidth
+        install(base, plan.childWidth, plan.childArrays)
+    end
+    assert(cursor == count)
+
+    return offsets
+end

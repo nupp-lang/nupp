@@ -86,6 +86,8 @@ local type Index = {
     addresses: {integer},
     masks: {[string]: integer},
     nonIntegerResults: {[string]: boolean},
+    -- The positions of each function's Array<i64?> parameters.
+    cells: {[string]: integer?},
     arrayResults: {[string]: string},
     structResults: {[string]: string},
     recordInputs: {[string]: string},
@@ -99,6 +101,9 @@ local type Index = {
     -- What a function that is not exported checks of its parameters on
     -- entry, when it has no `@requires`: its callers may prove that.
     inferred: bounds.Demands,
+    -- The inferred functions that are `@noraise`: they have one body, with
+    -- no check, and every call has to prove what the check tested.
+    strict: {[string]: boolean},
     inferredFrom: {[string]: {
         text: string,
         ranges: {bounds.Range}?
@@ -273,7 +278,8 @@ local function identity(
         parts[#parts + 1] = "read-source-v1"
     end
     if d.recordResult then
-        local version = d.textField and "text-record-v1:"
+        local version = d.textLayout and "text-storage-v1:"
+            or d.textField and "text-record-v1:"
             or d.managedResult and d.managedResult.child == 0 and "empty-columns-v1:"
             or "owned-record-v1:"
         parts[#parts + 1] = version .. d.recordResult .. ":" .. tostring(d.recordSize)
@@ -298,6 +304,9 @@ local function identity(
     end
     if d.wordMapMask then
         parts[#parts + 1] = "word-map-v1:" .. tostring(d.wordMapMask)
+    end
+    if d.cellMask then
+        parts[#parts + 1] = "optional-cells-v1:" .. tostring(d.cellMask)
     end
     if d.recordWidths then
         parts[#parts + 1] = "borrowed-record-v2"
@@ -348,7 +357,7 @@ local function identity(
                 #parts + 1
             ] = "requires-range-v1:" .. resultrange.keys(
                 index.demands[name]
-            ) .. (index.entryOnly[name] and ":entry-only" or "")
+            ) .. (index.entryOnly[name] and ":entry-only" or "") .. (index.strict[name] and ":strict" or "")
         end
         -- A proved call goes to the copy without the entry tests, and can
         -- fail only where that copy can.
@@ -449,6 +458,7 @@ local function withProvedEntries(declarations: {source.Declaration}, index: Inde
             out[#out + 1] = d
         end
         index.inferred[d.name] = nil
+        index.strict[d.name] = nil
         local checks = inferredChecks(d, index)
         if checks then
             index.inferred[d.name] = checks
@@ -456,7 +466,9 @@ local function withProvedEntries(declarations: {source.Declaration}, index: Inde
                 index.inferred[d.name] = nil
             end
         end
-        if demanded(d, index) then
+        if index.inferred[d.name] and d.noraise then
+            index.strict[d.name] = true
+        elseif demanded(d, index) then
             if not out then
                 out = table.move(declarations, 1, i, 1, {})
             end
@@ -521,6 +533,12 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                     callee.at,
                     "a call to a function with i32 or u32 in its signature is not supported yet"
                 )
+            end
+            local wanted, passed = index.cells[callee.text] or 0, action.cellArguments or 0
+            if wanted ~= passed and not action.mapHelper then
+                local message = wanted & ~passed ~= 0 and callee.text .. " takes an Array<i64?> here"
+                    or callee.text .. " takes an Array<i64>, not an Array<i64?>"
+                tokens.reject(d.source, callee.at, message)
             end
             local takesFlag = signature == control.OPTIONAL_FLAG
             local takesOptional = signature == control.OPTIONAL_INPUT or takesFlag
@@ -609,10 +627,33 @@ local function prepare(
         localrecords.mark(g, index.localConstructors)
     end
     local facts = bounds.analyze(g, capacity.WORK, index.keptLengths, index.resultRanges, index.demands)
+    local strict = index.strict[d.name] == true
     if d.provedEntry then
         assert(bounds.assume(g, facts, d.provedEntry), "missing entry test")
+    elseif strict then
+        assert(bounds.assume(g, facts, 0), "missing entry check")
     end
     local moved = retarget(g, facts, index)
+    -- A `@noraise` function that is not exported has no check of its own,
+    -- so a call that does not prove it has nowhere to go.
+    for at, op in ipairs(g.body.operations) do
+        local k = op.kind
+        if (k == flow.WORD_VALUE or k == flow.SCALAR_CALL or k == ir.CALL)
+            and index.strict[g.body.names[at]]
+            and not (facts.met and facts.met[at])
+        then
+            local called = g.body.names[at]
+            local why = bounds.unproved(g, facts, at, index.keptLengths, index.resultRanges, index.demands)
+            local reason = why and why:gsub("the @requires of ", "the bounds check that opens ", 1) or nil
+            tokens.reject(
+                d.source,
+                g.body.positions[at],
+                called .. " is @noraise and not exported, so each call has to prove its index" .. (
+                    reason and ": " .. reason or ""
+                )
+            )
+        end
+    end
     local failedAt = bounds.failure(g, facts, safeCalls, index.entryOnly)
     if failedAt and d.noraise then
         local why = bounds.unproved(g, facts, failedAt, index.keptLengths, index.resultRanges, index.demands)
@@ -637,7 +678,8 @@ local function prepare(
         facts = facts,
         fails = failedAt ~= nil,
         keeps = not d.suspended and bounds.keeps(g, index.keptLengths),
-        entryOnly = failedAt ~= nil
+        entryOnly = strict
+        or failedAt ~= nil
         and demanded(d, index) ~= nil
         and bounds.failsAtEntryOnly(
             g,
@@ -721,6 +763,7 @@ local function newIndex(): Index
         slots = {},
         masks = {},
         nonIntegerResults = {},
+        cells = {},
         arrayResults = {},
         structResults = {},
         recordInputs = {},
@@ -731,6 +774,7 @@ local function newIndex(): Index
         safeCalls = {},
         failing = {},
         inferred = {},
+        strict = {},
         inferredFrom = {},
         demands = {},
         entryOnly = {},
@@ -892,7 +936,11 @@ local function compileBodies(
         local i = plan and #revision.entries + 1 or position
         if reuse then
             local slot = index.byName[d.name]
-            if not slot or known[d.name] ~= signature or masks[d.name] ~= callabi.parameterMask(d) then
+            if not slot
+                or known[d.name] ~= signature
+                or masks[d.name] ~= callabi.parameterMask(d)
+                or index.cells[d.name] ~= d.cellMask
+            then
                 return nil
             end
             i = slot
@@ -1006,6 +1054,7 @@ local function compileBodies(
         end
         if not reuse then
             masks[d.name] = callabi.parameterMask(d)
+            index.cells[d.name] = d.cellMask
             if demand then
                 index.demands[d.name] = demand
             end

@@ -55,6 +55,7 @@ import tests.compiler.ir.recordresults
 import tests.compiler.ir.recordclients
 import tests.compiler.ir.recordarrays
 import tests.compiler.ir.recordtext
+import tests.compiler.ir.arenafactorycases
 import tests.compiler.ir.fieldindexes
 import tests.compiler.ir.recordmaps
 import tests.compiler.ir.mapfields
@@ -117,6 +118,7 @@ import tests.compiler.ir.kernelnativecases
 import tests.compiler.ir.kernelroutinecases
 import tests.compiler.ir.kernelstagecases
 import tests.compiler.ir.valuetypecases
+import tests.compiler.ir.spanelementcases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
@@ -1499,6 +1501,9 @@ M.kernelBoundInASession = kernelnativecases.boundInASession
 M.kernelExportedFromASession = kernelnativecases.exportedFromASession
 M.kernelFrameSlots = kernelnativecases.frameSlots
 M.kernelCalledFromOrdinaryCode = kernelnativecases.calledFromOrdinaryCode
+M.spanElementLoops = spanelementcases.loops
+M.spanElements = spanelementcases.elements
+M.spanElementRefusals = spanelementcases.refusals
 M.routinesMatchTheirDefinitions = kernelroutinecases.routinesMatchTheirDefinitions
 M.routinesKernelsCallRoutines = kernelroutinecases.kernelsCallRoutines
 M.routinesStagesCallRoutines = kernelroutinecases.stagesCallRoutines
@@ -1567,6 +1572,7 @@ M.ownedRecordClients = recordclients.adoption
 M.borrowedRecordArrays = recordarrays.adoption
 M.borrowedRecordText = recordtext.adoption
 M.ownedRecordText = recordtext.factory
+M.arenaFactory = arenafactorycases.adoption
 M.recordTextCaller = recordtext.caller
 M.fieldIndexes = fieldindexes.adoption
 M.borrowedRecordMaps = recordmaps.adoption

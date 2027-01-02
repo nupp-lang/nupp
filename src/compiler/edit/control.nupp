@@ -13,6 +13,7 @@ import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.tokens
 import compiler.edit.textpath
+import compiler.edit.textlayout
 import compiler.edit.valuewords
 import compiler.edit.valuepredicates
 import compiler.edit.valueset
@@ -112,6 +113,7 @@ export const TEXT_GUARD: integer = -131
 export const TEXT_READER: integer = -54
 export const TEXT_UNARY: integer = -55
 export const TEXT_JOIN_PAIR: integer = -134
+export const TEXT_STORAGE: integer = -135
 export const SPAN_WRITE: integer = -56
 export const TEXT_RANGE: integer = -57
 export const SPAN_WORD_BYTES: integer = -60
@@ -164,6 +166,7 @@ export function recordProducer(signature: integer?): boolean
         or signature == EMPTY_RECORD
         or signature == TEXT_FIRST
         or signature == TEXT_SECOND
+        or signature == TEXT_STORAGE
 end
 
 const THREE_BYTES = -66
@@ -1050,10 +1053,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 end
                 calls, forwarded = true, true
             elseif k == flow.TEXT_RECORD then
-                assert(g.textField and allocated == 1 and op.x == 2 and op.y == 1 and v == -1)
-                assert(b.numbers[cursor] == 1 and b.names[cursor] == g.recordResult)
+                local storage = g.textLayout
+                local name = assert(g.recordResult) .. (storage and textlayout.key(storage) or "")
+                assert(g.textField and allocated == 1 and op.x == (storage and -1 or 2) and op.y == 1 and v == -1)
+                assert(b.numbers[cursor] == 1 and b.names[cursor] == name)
                 use(1)
-                use(2)
+                if not storage then
+                    use(2)
+                end
                 calls = true
             elseif k == flow.TEXT_JOIN or k == flow.TEXT_PATH then
                 assert(allocated == 1 and op.x == -1 and op.y == 1 and v == -1)

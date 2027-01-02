@@ -12,6 +12,7 @@ import compiler.edit.names
 import compiler.edit.tokenrows
 import tests.compiler.ir.mapgraphs
 import compiler.edit.source
+import compiler.edit.arenafactory
 import compiler.edit.tokenarena
 import compiler.edit.tokens
 import compiler.edit.workspace
@@ -309,7 +310,7 @@ local function nameIds(): nil
 end
 
 local function token(
-    arena: tokenarena.Arena,
+    arena: arenafactory.Arena,
     ordinal: integer,
     raw: string,
     at: integer,
@@ -323,7 +324,7 @@ end
 local function scanners(): nil
     local quoted = [["name\0é"]]
     local text = "name -- note\n" .. quoted .. " --[[gap]] name "
-    local arena = tokenarena.new(text)
+    local arena = arenafactory.new(text)
     local firstQuote = assert(text:find(quoted, 1, true))
     local lastName = assert(text:find("name", firstQuote + #quoted, true))
     token(arena, 1, "name", 1, nil, 5)
@@ -341,7 +342,7 @@ local function scanners(): nil
     token(arena, 2, quoted, firstQuote, "name\0é", firstQuote + #quoted)
     assert(#arena.rows.kinds == 4)
 
-    local empty = tokenarena.new("")
+    local empty = arenafactory.new("")
     assert.raises(function()
         tokenarena.read(empty, 0)
     end)
@@ -349,7 +350,7 @@ local function scanners(): nil
     assert(#empty.rows.kinds == 1)
 
     local function bad(input: string, at: integer, contains: string): nil
-        local broken = tokenarena.new(input)
+        local broken = arenafactory.new(input)
         token(broken, 1, "a", 1, nil, 2)
         for _, ordinal in ipairs({2, 2, 20}) do
             local raw, first, literal, after, message = tokenarena.read(broken, ordinal)
@@ -408,8 +409,8 @@ local function cursors(): nil
 end
 
 local function edits(): nil
-    local function compare(old: tokenarena.Arena, text: string): tokenarena.Arena
-        local fresh = tokenarena.new(text)
+    local function compare(old: arenafactory.Arena, text: string): arenafactory.Arena
+        local fresh = arenafactory.new(text)
         local edited = tokenarena.edit(old, text)
         local i: integer = 1
         while true do
@@ -434,7 +435,7 @@ local function edits(): nil
 
     -- These words share the first byte and length. The same slot
     -- can alternate between two IDs and edits can reverse their order.
-    local original = compare(tokenarena.new(""), "alpha alpha apple apple alpha")
+    local original = compare(arenafactory.new(""), "alpha alpha apple apple alpha")
     local swapped = compare(original, "apple alpha apple apple alpha")
     assert(table.concat(original.rows.nameIds, ",") == "1,1,2,2,1,0")
     assert(table.concat(swapped.rows.nameIds, ",") == "1,2,1,1,2,0")
@@ -444,13 +445,13 @@ local function edits(): nil
     -- Turning a minus into a comment skips several old candidate
     -- boundaries before the first shared token end on the next line.
     local line = string.rep(" 1 + 2 + 3 + 4", 32) .. "\n + b"
-    local before = compare(tokenarena.new(""), "a -" .. line)
+    local before = compare(arenafactory.new(""), "a -" .. line)
     local after = compare(before, "a --" .. line)
     assert(after.pool == before.pool and after.reused > after.prefix)
 
     local text = [[a + b - 1 + "é" + b + a]]
-    local first = compare(tokenarena.new(""), text)
-    local quoted = compare(tokenarena.new(""), [["one" + a + 1 + a + "two" + ""]])
+    local first = compare(arenafactory.new(""), text)
+    local quoted = compare(arenafactory.new(""), [["one" + a + 1 + a + "two" + ""]])
     local shifted = compare(quoted, [["one" + a + 23 + 45 + a + "two" + ""]])
     assert(shifted.prefix > 0 and shifted.reused > shifted.prefix and shifted.pool == quoted.pool)
     compare(shifted, quoted.text)

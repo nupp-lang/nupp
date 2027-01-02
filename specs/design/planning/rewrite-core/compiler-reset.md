@@ -786,8 +786,11 @@ now unpacks that pair and appends the bytes to a
   The [name extractors](unified-backend.md#checked-string-slices)
   borrow UTF-8 input and return owned text. Empty text and a missing
   name remain distinct. The parser shares a [token arena](incremental-compiler.md#revision-owned-tokens)
-  across speculative reads. Unchanged modules retain their token ranges
-  and name IDs. Scalar infix expressions store their source lengths
+  across speculative reads. The
+  [arena constructor](unified-backend.md#constructing-a-token-arena)
+  copies the source and initializes the token columns, name pool and
+  empty collections in one allocation. Unchanged modules retain their
+  token ranges and name IDs. Scalar infix expressions store their source lengths
   or generated terms in [postorder rows](unified-backend.md#postorder-syntax-storage)
   with sparse bindings for resolved operands. The constructor, append,
   truncate and both field readers compile together on both targets

@@ -1,0 +1,174 @@
+import assert
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.session
+import compiler.edit.textlayout
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+
+const ROOT = "compiler.edit.arenafactory"
+const ENTRY = ROOT .. ".new"
+const ROWS = "compiler.edit.tokenrows"
+
+local function layout(work: workspace.Workspace): nil
+    local graphs, signatures = mapgraphs.resolve(ROOT, work.files, assert(work.current))
+    local graph = assert(graphs[ENTRY])
+    local plan = assert(graph.textLayout)
+    assert(graph.textField == 1 and plan.field == 1 and plan.width == 10 and plan.arrays == 250)
+    assert(plan.child == 3 and plan.childWidth == 4 and plan.childArrays == 15)
+    -- The string and six collection descriptors precede the four row pointers.
+    local targets = {10, 14, 38, 18, 22, 26, 30, 34}
+    local pointers = textlayout.pointers(plan)
+    assert(textlayout.words(plan) == 58 and #pointers == 58)
+    for i, target in ipairs(pointers) do
+        local expected = targets[i] or -1
+        if i >= 39 and i <= 42 then
+            expected = 42 + (i - 39) * 4
+        end
+        assert(target == expected, "pointer at word " .. tostring(i - 1))
+    end
+
+    local input = {0, 195, 169, 33}
+    local fields, bytes = evaluator.evaluateTextRecord(graph, input, 0)
+    input[1] = 4
+    assert(
+        #fields == plan.width
+        and #bytes == 4
+        and bytes[1] == 0
+        and bytes[2] == 195
+        and bytes[3] == 169
+        and bytes[4] == 33
+    )
+    for _, field in ipairs(fields) do
+        assert(field == 0)
+    end
+    assert.raises(function()
+        evaluator.evaluateTextRecord(graph, {195}, 0)
+    end)
+
+    -- Neither the string nor the nested record owns a collection descriptor.
+    for _, bit in ipairs({1, 4, 1024}) do
+        plan.arrays = 250 | bit
+        assert.raises(function()
+            control.verify(graph, signatures)
+        end)
+    end
+    -- Moving scratch to the prefix slot preserves size but changes ownership.
+    plan.arrays = (250 & ~2) | 256
+    assert(textlayout.words(plan) == 58)
+    assert.raises(function()
+        control.verify(graph, signatures)
+    end)
+    plan.arrays = 250
+    plan.childArrays = 31
+    assert.raises(function()
+        control.verify(graph, signatures)
+    end)
+    plan.childArrays = 15
+    graph.textField = 2
+    assert.raises(function()
+        control.verify(graph, signatures)
+    end)
+    graph.textField = 1
+    control.verify(graph, signatures)
+end
+
+local function invalid(work: workspace.Workspace): nil
+    local current = assert(work.current)
+
+    local function reject(path: string, pattern: string, replacement: string): nil
+        local original = assert(work.files[path])
+        local changed, count = original:gsub(pattern, replacement, 1)
+        assert(count == 1, pattern)
+        assert.raises(function()
+            workspace.edit(work, path, changed)
+        end)
+        assert(work.current == current and work.files[path] == original)
+    end
+
+    reject(ROOT, "new%(text: string%)", "new(text: i64)")
+    reject(ROOT, "text = text", "text = scratch")
+    reject(ROOT, "prefix = 0", "prefix = 1")
+    reject(ROOT, "scratch = {}", "scratch = 0")
+    reject(ROOT, "rows = tokenrows%.new%(%)", "rows = tokenrows.new(text)")
+    reject(ROOT, "rows = tokenrows%.new%(%)", "rows = names.new()")
+    reject(ROWS, "return {kinds =", "assert(false)\n    return {kinds =")
+    reject(
+        ROWS,
+        "export function new%(%): Columns",
+        [[export record Other
+    kinds: Array<i64>
+    starts: Array<i64>
+    stops: Array<i64>
+    nameIds: Array<i64>
+end
+export function new(): Other]]
+    )
+    reject("compiler.edit.names", "return cells", "cells:push(1)\n    return cells")
+end
+
+local function shifted(work: workspace.Workspace): nil
+    local original = assert(work.files[ROOT])
+    local initial = assert(work.current)
+    local first = assert(initial.origins[ENTRY]).first
+    local site = assert(original:find("{", first, true)) - first + 1
+    local before = session.failure(initial, ENTRY, site)
+    assert(before:find("record allocation failed", 1, true))
+    local moved = assert(workspace.edit(work, ROOT, "\n" .. original))
+    assert(#moved.selected == 0)
+    local after = session.failure(moved, ENTRY, site)
+    assert(before ~= after and after:find("record allocation failed", 1, true))
+    local undo = assert(workspace.edit(work, ROOT, original))
+    assert(#undo.selected == 0 and session.failure(undo, ENTRY, site) == before)
+end
+
+local function flat(): nil
+    local files = {
+        flat = [[export record Buffer
+    count: i64
+    words: Array<string>
+    text: string
+end
+export function new(text: string): Buffer
+    return {count = 0, words = {}, text = text}
+end]]
+    }
+    local work = workspace.open("flat", "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local graphs = mapgraphs.resolve("flat", files, revision)
+    local graph = assert(graphs["flat.new"])
+    local plan = assert(graph.textLayout)
+    assert(plan.child == 0 and plan.childWidth == 0 and plan.childArrays == 0)
+    assert(plan.width == 3 and plan.arrays == 2 and graph.textField == 3)
+    local pointers = textlayout.pointers(plan)
+    assert(#pointers == 11 and pointers[1] == -1 and pointers[2] == 7 and pointers[3] == 3)
+    local fields, bytes = evaluator.evaluateTextRecord(graph, {}, 0)
+    assert(#fields == 3 and #bytes == 0)
+    workspace.close(work)
+end
+
+export function adoption(): nil
+    flat()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local files = realmodules.capture(ROOT)
+    local initial = assert(workspace.refresh(work, files))
+    layout(work)
+    invalid(work)
+    shifted(work)
+    local original = assert(files[ROOT])
+    local swapped, count = original:gsub("(text: string)(%s+)(scratch: Array<i64>)", "%3%2%1")
+    assert(count == 1)
+    local edited = assert(workspace.edit(work, ROOT, swapped))
+    assert(#edited.selected == 1 and edited.selected[1] == ENTRY)
+    local graphs = mapgraphs.resolve(ROOT, work.files, edited)
+    local plan = assert(assert(graphs[ENTRY]).textLayout)
+    local pointers = textlayout.pointers(plan)
+    assert(plan.field == 2 and plan.arrays == 249 and pointers[1] == 14 and pointers[2] == 10)
+    local undo = assert(workspace.edit(work, ROOT, original))
+    assert(#undo.selected == 0)
+    for i, entry in ipairs(undo.entries) do
+        assert(entry.key == initial.entries[i].key and entry.code == initial.entries[i].code)
+    end
+    workspace.close(work)
+end
