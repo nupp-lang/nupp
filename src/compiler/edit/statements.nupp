@@ -292,6 +292,21 @@ local function callArguments(c: Cursor, action: Action): nil
             action.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, at = at}
             return
         end
+        -- `if v ~= nil then` or `if v then` opens the only block that
+        -- sees v. The call binds hidden names, and the block starts by
+        -- giving the payload its source name.
+        local look = tokens.lookahead(c)
+        if take(look, "if") and take(look, key.text) then
+            local tested = look.text == "then" or take(look, "~=") and take(look, "nil") and look.text == "then"
+            if tested then
+                local payload, present = "$payload" .. c.ordinal, "$present" .. c.ordinal
+                c.optionalArm = {name = key, payload = payload, present = present}
+                action.key = {text = payload, at = key.at}
+                action.unpack = {text = present, at = key.at}
+                action.optionalCall = true
+                return
+            end
+        end
     end
     if action.unpack and not action.scan and #action.args > 1 then
         if #action.args < 3 then
@@ -918,12 +933,36 @@ export function sequence(
                     reject(c.source, header.at, "control nesting exceeds 16")
                 end
                 local id = reserve(builder, #actions + 1)
-                local region, callee, args = guardRegion(c, id)
+                local arm = c.optionalArm
+                c.optionalArm = nil
+                local region: Region, callee: tokens.Token?, args: {Expression}?
+                if arm then
+                    assert(kind == "if" and c.text == arm.name.text)
+                    local at = advance(c).at
+                    if take(c, "~=") then
+                        expect(c, "nil")
+                    end
+                    local flag: tokens.Token = {text = arm.present, at = at}
+                    region = {test = {left = flag, right = {text = "0", at = at}, op = "~=", operatorAt = at}, id = id}
+                else
+                    region, callee, args = guardRegion(c, id)
+                end
                 expect(c, kind == "while" and "do" or "then")
                 chain[#chain + 1] = id
                 actions[
                     #actions + 1
                 ] = {kind = kind, key = header, fields = {}, args = args or {}, region = region, callee = callee}
+                if arm then
+                    local payload: tokens.Token = {text = arm.payload, at = arm.name.at}
+                    actions[
+                        #actions + 1
+                    ] = {
+                        kind = "bind",
+                        key = arm.name,
+                        fields = {},
+                        args = {{left = payload, right = payload, op = ""}}
+                    }
+                end
                 local _, exits = sequence(c, layouts, inputs, actions, builder, depth + #chain, booleanResult)
                 complete = complete and exits
                 regionrows.split(assert(builder.ranges), id, #actions + 1)

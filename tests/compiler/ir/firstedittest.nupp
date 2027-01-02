@@ -1400,6 +1400,7 @@ M.optionalMapLookup = optionalcases.mapLookup
 M.optionalDecisions = optionalcases.decisions
 M.optionalDependencies = optionalcases.dependencies
 M.optionalCalls = optionalcalls.guarded
+M.optionalArms = optionalcalls.arms
 M.stringResults = stringabi.results
 M.stringResultDependencies = stringabi.resultDependencies
 M.stringEscapes = stringabi.simpleEscapes

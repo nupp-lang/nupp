@@ -426,6 +426,13 @@ export function lower(
                     s.order[#s.order + 1], s.values[key] = key, first
                     return
                 end
+                if a.optionalCall then
+                    -- The block that tests the tag is the next statement.
+                    local flag = emit(flow.PRESENCE, -1, -1, "", extra.at, ir.I64)
+                    s.order[#s.order + 1], s.values[key] = key, first
+                    s.order[#s.order + 1], s.values[extra.text] = extra.text, flag
+                    return
+                end
                 local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
                 -- A map assignment discards both prior-value results. Keep
                 -- them out of subsequent joins and loop parameters.
