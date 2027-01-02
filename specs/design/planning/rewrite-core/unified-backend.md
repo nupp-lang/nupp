@@ -2944,6 +2944,69 @@ also checked failure of the allocation and overflow of the header
 addition. These measurements cover construction alone. Filling
 the arena and using its string collections are separate work.
 
+### Advancing the parser through token rows
+
+[Lookahead](../../../../src/compiler/edit/tokenlook.nupp) scans until
+the requested ordinal, a new name, a quoted string or a terminal row.
+It can skip over a run of numbers, punctuation and repeated names.
+The cursor saves each new name before scanning on. It also saves the
+decoded literal before another quote can replace the scratch bytes.
+Reads past EOF or a lexical error repeat the terminal row.
+
+The native loop passes the name dictionary a borrowed slice of the
+arena's source. A token occupies the half-open interval from `first`
+to `stop`. The slice ends at `stop - 1`, inclusive. Both bounds are
+checked before the call, even for an empty slice. A bad range reports
+the slice site and leaves the dictionary unchanged.
+
+The [typed graph](../../../../src/compiler/edit/graphinputs.nupp)
+records which string field supplies the bytes and which mutable word
+array receives the insertion. The verifier and location checker
+validate both owners. The bounds pass and independent replay forget
+lengths of mutable word fields that could alias the writer.
+The immutable source length survives the call.
+
+The driver compiled 46 functions. Changing the target check selected
+only `tokenlook.advance`. Undo checked and selected no functions and
+restored every body byte. Times are medians in milliseconds over seven
+trials. Each build started with a new workspace after source capture.
+Each timed launch ran 1,000 lookaheads on `1 + 2 + x` with fresh rows
+and a fresh dictionary. This includes startup, argument setup and
+cleanup. The x64 image ran under Rosetta.
+
+| Target | Loop bytes | All body bytes | Fresh | Edit | Undo | Run |
+|---|---:|---:|---:|---:|---:|---:|
+| ARM64 | 516 | 16,940 | 326.20 | 7.76 | 1.96 | 4.65 |
+| x64 | 618 | 18,368 | 329.71 | 7.77 | 1.94 | 11.79 |
+
+An earlier x64 edit took 73.23 ms during validation alongside the
+census. Across the seven timing trials x64 edits took 6.86–8.00 ms.
+The runs do not isolate the cause of the longer edit.
+
+The seed still materializes substrings. Bypassing the recent-name hint
+slowed single-token reads by 22–32% across three compiler files, so
+the seed still checks the hint against the actual word. Source capture
+drops this shortcut for the native slice. The two readers agreed on
+token text, locations, literal values, errors and name IDs.
+
+Median milliseconds over nine alternating trials on the seed follow.
+A batch asks for the last ordinal in a single call.
+
+| Source | Tokens including EOF | Single reads before → after | Batch before → after |
+|---|---:|---:|---:|
+| `lexeme.nupp` | 732 | 4.14 → 3.93 | 3.57 → 2.68 |
+| `tokens.nupp` | 5,112 | 36.62 → 36.84 | 32.81 → 29.23 |
+| `infix.nupp` | 6,320 | 44.30 → 43.77 | 42.12 → 33.29 |
+
+The workspace and linker reach 203 edit modules before conversion and
+200 through converted imports. The replacement accepts three unchanged
+roots with four functions. After conversion it accepts 110 roots on
+each target. Compiling those together selects 390 functions totaling
+148,744 bytes on ARM64 and 154,295 on x64. Of the 90 remaining roots,
+83 depend on the token arena. Those roots can have other blockers too.
+The cursor still needs to store strings and return a mix of integers,
+strings and optional values.
+
 ### Scanning a token with three integer results
 
 The [scanner](../../../../src/compiler/edit/tokenscan.nupp) takes the
