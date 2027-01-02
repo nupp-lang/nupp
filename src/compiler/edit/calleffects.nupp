@@ -348,11 +348,17 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 tokens.reject(d.source, s.left.at, "array parameter mismatch in call to " .. s.left.text)
             end
             local called = effects[s.left.text] or 0
+            local blocked: string? = nil
             if called & FRAMED ~= 0 and (wide or (known[s.left.text] or 0) > 2) then
-                tokens.reject(d.source, s.left.at, "cannot tail transfer across the wide frame ABI")
+                blocked = "cannot tail transfer across the wide frame ABI"
+            elseif called ~= 0 and #d.body ~= 1 then
+                blocked = "a framed call requires an unconditional tail transfer"
             end
-            if called ~= 0 and #d.body ~= 1 then
-                tokens.reject(d.source, s.left.at, "a framed call requires an unconditional tail transfer")
+            if blocked then
+                if s.tail then
+                    tokens.reject(d.source, s.tail, "@tail cannot be a jump here: " .. blocked)
+                end
+                tokens.reject(d.source, s.left.at, blocked)
             end
             flags = flags | called
         end

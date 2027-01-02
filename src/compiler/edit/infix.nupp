@@ -432,6 +432,17 @@ end
 
 -- Use the graph for a guard chain in any arm or for statements
 -- following early returns. A decision tree can only continue with a return.
+-- `@tail` before a return asks for a jump to the function it calls.
+export function tailMark(c: Cursor): boolean
+    if c.text ~= "@" then
+        return false
+    end
+    local look = tokens.lookahead(c)
+    tokens.skip(look)
+
+    return look.text == "tail"
+end
+
 local function needsStatements(c: Cursor): boolean
     local peek = tokens.lookahead(c)
     local depth = 0
@@ -456,7 +467,7 @@ local function needsStatements(c: Cursor): boolean
         end
     until depth == 0 and peek.text ~= "if"
 
-    return peek.text ~= "return" and peek.text ~= "end"
+    return peek.text ~= "return" and peek.text ~= "end" and not tailMark(peek)
 end
 
 -- A leading tree of returns can keep the decision representation. If any
@@ -481,7 +492,7 @@ local function decisionPrefix(c: Cursor): boolean
         expect(peek, "then")
     end
 
-    return peek.text == "return" and not needsStatements(c)
+    return (peek.text == "return" or tailMark(peek)) and not needsStatements(c)
 end
 
 -- Lookahead may scan tokens that the parser will use later. Discard its
@@ -590,7 +601,52 @@ local function scalarArm(c: Cursor, body: {tokens.Statement}, edges: statementro
     return id
 end
 
+local tree: function(
+    Cursor,
+    {tokens.Statement},
+    statementrows.Columns,
+    integer,
+    string?,
+    boolean?,
+    boolean?,
+    boolean?
+): integer
+
 export function statement(
+    c: Cursor,
+    body: {tokens.Statement},
+    edges: statementrows.Columns,
+    depth: integer,
+    parameter: string?,
+    textResult: boolean?,
+    continuation: boolean?,
+    booleanResult: boolean?
+): integer
+    if continuation or not tailMark(c) then
+        return tree(c, body, edges, depth, parameter, textResult, continuation, booleanResult)
+    end
+    local at = c.at
+    tokens.skip(c)
+    tokens.skip(c)
+    if c.text ~= "return" then
+        tokens.reject(c.source, at, "@tail goes before a return")
+    end
+    local id = tree(c, body, edges, depth, parameter, textResult, continuation, booleanResult)
+    -- A call in return position with its arguments in place is the one
+    -- return that leaves no work behind it.
+    if body[id].op ~= "call" then
+        tokens.reject(
+            c.source,
+            at,
+            "@tail needs a return that can be a jump: return f(a, b) with plain names as arguments"
+        )
+    end
+    body[id].tail = at
+
+    return id
+end
+
+tree = function(
     c: Cursor,
     body: {tokens.Statement},
     edges: statementrows.Columns,
