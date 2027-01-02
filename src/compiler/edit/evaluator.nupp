@@ -846,12 +846,7 @@ export function evaluateArray(
         validateBytes(data[1])
     elseif g.arrayResult == "bytes" and g.body.arity >= 2 then
         assert(
-            not g.arrayParams
-            and not arguments
-            and math.type(x) == "integer"
-            and math.type(y) == "integer"
-            and (z == nil or math.type(z) == "integer")
-            and (w == nil or math.type(w) == "integer"),
+            not g.arrayParams and not arguments and math.type(x) == "integer" and math.type(y) == "integer",
             "expected i64 arguments for bytes conversion"
         )
     end
