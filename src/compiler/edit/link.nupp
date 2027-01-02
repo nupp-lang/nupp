@@ -219,7 +219,7 @@ local function extraKey(p: macho.Probe, words: integer): string
 end
 
 local function checkBoolean(value: integer, name: string): nil
-    assert(math.type(value) == "integer" and (value == 0 or value == 1), "expected a boolean argument for " .. name)
+    assert(value == 0 or value == 1, "expected a boolean argument for " .. name)
 end
 
 local function scalarKey(p: macho.Probe, entry: session.Entry): string
@@ -321,10 +321,10 @@ local function recordWords(name: string, items: {integer}, width: integer, mask:
     assert(width > 0 and width <= flow.MAX_FIELDS and #items == width, "wrong record width for " .. name)
     assert(mask >= 0 and flags >= 0 and (mask | flags) >> width == 0 and mask & flags == 0)
     for i in pairs(items) do
-        assert(math.type(i) == "integer" and i >= 1 and i <= width, "extra record word for " .. name)
+        assert(i >= 1 and i <= width, "extra record word for " .. name)
     end
     for i = 1, width do
-        assert(math.type(items[i]) == "integer", "missing record word for " .. name)
+        assert(items[i] ~= nil, "missing record word for " .. name)
         local bit = 1 << (i - 1)
         if flags & bit ~= 0 then
             checkBoolean(items[i], name)
@@ -350,7 +350,7 @@ local function recordArraysKey(
     end
     assert(mask > 0 and mask >> width == 0, "unexpected record arrays for " .. name)
     for field in pairs(arrays) do
-        assert(math.type(field) == "integer" and field >= 1 and field <= width)
+        assert(field >= 1 and field <= width)
         assert(mask & (1 << (field - 1)) ~= 0, "unexpected array field for " .. name)
     end
     local data = packedfields.word(mask) .. packedfields.word(maps) .. packedfields.word(strings)
@@ -361,10 +361,10 @@ local function recordArraysKey(
                 macho.requireMapStorage(items)
             else
                 for i in pairs(items) do
-                    assert(math.type(i) == "integer" and i >= 1 and i <= #items)
+                    assert(i >= 1 and i <= #items)
                 end
                 for i = 1, #items do
-                    assert(math.type(items[i]) == "integer", "expected an i64 element for " .. name)
+                    assert(items[i] ~= nil, "expected an i64 element for " .. name)
                 end
             end
             if strings & (1 << (field - 1)) ~= 0 then
@@ -449,12 +449,12 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
     end
     if arrayMasks then
         for position, mask in pairs(arrayMasks) do
-            assert(widths[position] and math.type(mask) == "integer" and mask > 0)
+            assert(widths[position] and mask > 0)
         end
     end
     local maps = entry.recordMaps or {}
     for position, bits in pairs(maps) do
-        assert(math.type(bits) == "integer" and bits > 0 and bits & assert(assert(arrayMasks)[position]) == bits)
+        assert(bits > 0 and bits & assert(assert(arrayMasks)[position]) == bits)
     end
     assert(not p.alias or maps[1] == maps[2], "incompatible map field aliases")
     local parts: {string} = {"record", packedfields.word(bools)}
@@ -483,7 +483,7 @@ local function recordKey(p: macho.Probe, entry: session.Entry): string
                     assert(fields[field], "unexpected record child for " .. p.name)
                 end
                 for field in pairs(fields) do
-                    assert(math.type(field) == "integer" and field >= 1 and field <= width)
+                    assert(field >= 1 and field <= width)
                     assert((mask | fieldsMask | arrayMask) & (1 << (field - 1)) == 0, "record fields overlap")
                 end
                 -- Use the launcher's field order regardless of map insertion order.

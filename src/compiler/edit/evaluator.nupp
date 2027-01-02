@@ -57,7 +57,7 @@ end
 local function validateBytes(items: {integer}): nil
     for i = 1, #items do
         local item = items[i]
-        assert(math.type(item) == "integer" and item >= 0 and item < 256, "invalid u8 argument")
+        assert(item >= 0 and item < 256, "invalid u8 argument")
     end
 end
 
@@ -949,10 +949,7 @@ export function evaluateArray(
         )
         validateBytes(data[1])
     elseif g.arrayResult == "bytes" and g.body.arity >= 2 then
-        assert(
-            not g.arrayParams and not arguments and math.type(x) == "integer" and math.type(y) == "integer",
-            "expected i64 arguments for bytes conversion"
-        )
+        assert(not g.arrayParams and not arguments, "expected i64 arguments for bytes conversion")
     end
     local result, _, site = ownedResult(g, x, y, leaf, arguments, helpers, z, w)
 
