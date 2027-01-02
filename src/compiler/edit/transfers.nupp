@@ -1,39 +1,9 @@
 -- External transfers have fixed width. Their byte offsets are final only
 -- after local branch relaxation. Runtime symbols cannot be source names.
 import compiler.edit.branchslots
+import compiler.edit.runtimesymbols
 import compiler.edit.transferrows
 import compiler.edit.packedfields
-
-export const PUSH = "$array.push"
-export const PUSH_BYTE = "$array.pushByte"
-export const FREE = "$array.free"
-export const REALLOC = "$array.realloc"
-export const DIGEST = "$span.digest"
-export const DIGEST_RANGE = "$span.digestRange"
-export const FILE_READ = "$span.read"
-export const symbols: {
-    [string]: integer
-} = {
-    [PUSH] = branchslots.PUSH,
-    [PUSH_BYTE] = branchslots.PUSH_BYTE,
-    [FREE] = branchslots.FREE,
-    [REALLOC] = branchslots.REALLOC,
-    [DIGEST] = branchslots.DIGEST,
-    [DIGEST_RANGE] = branchslots.DIGEST_RANGE,
-    [FILE_READ] = branchslots.FILE_READ
-}
-
-local function addresses(): {[string]: integer}
-    local result: {[string]: integer} = {}
-    for name, symbol in pairs(symbols) do
-        local link = symbol >= branchslots.FREE and 1 or 0
-        result[name] = branchslots.runtime(symbol, link)
-    end
-
-    return result
-end
-
-export const runtime = addresses()
 
 -- The wire format has no process-local IDs. Keep one name column beside
 -- the same numeric rows for fresh templates and restored templates.
@@ -56,7 +26,7 @@ local function extent(list: List): integer
 end
 
 export function add(list: List, at: integer, callee: string, call: boolean): nil
-    local kind = (runtime[callee] ~= nil and transferrows.RUNTIME or 0)
+    local kind = (runtimesymbols.lookup(callee) ~= nil and transferrows.RUNTIME or 0)
         | (list.arm and transferrows.ARM or 0)
         | (call and transferrows.CALL or 0)
     local stop = extent(list) + transferrows.HEADER + #callee
@@ -77,7 +47,7 @@ export function fits(list: List, arm: boolean, ordinals: {[string]: integer}, ca
         return false
     end
     for _, name in ipairs(list.names) do
-        if symbols[name] == nil and (ordinals[name] or caller) >= caller then
+        if runtimesymbols.lookup(name) == nil and (ordinals[name] or caller) >= caller then
             return false
         end
     end
@@ -126,7 +96,7 @@ export function unpack(payload: string): (string?, List?)
         end
         local kind = rows[i]
         if kind & transferrows.RUNTIME ~= 0 then
-            local symbol = symbols[name]
+            local symbol = runtimesymbols.lookup(name)
             local call = kind & transferrows.CALL ~= 0
             if not symbol or call ~= (symbol >= branchslots.FREE) then
                 return nil

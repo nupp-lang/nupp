@@ -1619,6 +1619,13 @@ comparisons. It binds local and imported tables, preserving key order
 and recording each key's byte count, bytes and value for invalidation.
 A change to an unrelated table leaves the caller's code intact.
 
+A key can be a string literal or a local or imported string constant.
+The binder compares the decoded bytes after resolving names. Two aliases
+for the same key are a duplicate even if one uses an escape. An edit to
+an imported key invalidates the lookup that read the table. The
+[test](../../../../tests/compiler/ir/symbolkeys.nupp) changes one key,
+checks a hit and a miss in both directions, then undoes the edit.
+
 Only literal maps with no writable alias qualify. A private, nonempty
 literal can infer its value type from the first constant. The remaining
 values must agree. An empty map and an exported map need a declared type.
@@ -1781,6 +1788,192 @@ The caller adds 152 bytes to the 2,808-byte lookup on ARM64 and
 only the lookup. Undo reuses both functions without checking or
 selecting either one. The signed executable returned the expected
 answers before the edit, after it and after undo on both targets.
+
+### Borrowing a computed string in a predicate
+
+The [name classifier](../../../../src/compiler/edit/removednames.nupp)
+takes a full name and computes its first segment. It can pass both
+strings to the same predicate that tests the diagnostic dictionary.
+
+```nupp
+export function contains(text: string): boolean
+    local head: string = nametext.head(text)
+    return removedhints.contains(text, head)
+end
+```
+
+A direct return and a call in an `if` guard use the same branch.
+The predicate must be a total decision over two strings. Its
+`TEXT_TEST` operation names two owners and produces one boolean.
+The verifier checks that both arguments came from the validated input
+or a string producer. Passing an arbitrary byte buffer would skip UTF-8
+validation.
+
+The caller keeps the original pointer in its frame. The allocator
+keeps its length live through the call that builds the prefix. The
+encoder loads the pointer and length of each local from its descriptor.
+Two arguments can refer to the same owner. The call borrows them and
+leaves cleanup to the caller.
+
+The predicate returns a boolean in `x0` or `rax`. The caller restores
+the task frame after the call. Only producing the prefix can fail.
+The signed probes counted one release for a nonempty prefix and none
+for an empty prefix. The classifier occupies 228 bytes on ARM64 and
+233 bytes on x64, excluding its dependencies.
+
+### Joining a name with constant text
+
+The parser and contract binder agree on two names for a parameter.
+For `items`, the [name helpers](../../../../src/compiler/edit/nametext.nupp)
+build `#items` for its length and `old(items)` for its value at entry.
+
+```nupp
+export function oldName(inner: string): string
+    return "old(" .. inner .. ")"
+end
+```
+
+The [binder](../../../../src/compiler/edit/textjoin.nupp) combines
+neighboring literals and resolved string constants into runs. Each
+gap stands for one copy of the borrowed input. Empty runs preserve
+a leading, trailing or repeated input. A change to an imported
+constant invalidates the function that reads it.
+
+The typed graph stores one `TEXT_JOIN` at the first `..`. The
+verifier checks the input, the validity of each UTF-8 run and the
+limits of eight copies and 512 constant bytes. The unary form handles
+a single return with one string parameter. The expression can fail
+even with a literal prefix because the result may require allocation.
+
+The [encoder](../../../../src/compiler/edit/textjoincode.nupp)
+checks the product of input length and copy count, then adds the
+constant byte count with overflow checking. An empty result has a zero
+descriptor. Otherwise one allocation holds the full result. A failed
+allocation or length overflow leaves no partial result to release.
+A synchronous caller owns the completed descriptor just as it owns
+a string slice. All copies use byte lengths, so a zero byte can occur
+anywhere in the string.
+
+Runs of one, two or four bytes go directly into a store. Longer and
+three-byte runs use a position-independent pool. ARM64 calls one local
+copy loop, and x64 uses `rep movsb`. Neither target reads beyond a run.
+
+On the MBP, direct stores and omitting an unreachable empty path
+reduced the two helpers compared with copying every literal from
+a pool. The timing columns use the shorter version.
+
+| Target | oldName, bytes | lengthName, bytes | Fresh, ms | Edit, ms | Undo, ms | 10,000 calls, ms |
+|---|---:|---:|---:|---:|---:|---:|
+| ARM64 | 260 → 212 | 240 → 200 | 79.64 | 0.85 | 0.46 | 4.60 |
+| x64 via Rosetta | 221 → 168 | 200 → 158 | 73.95 | 0.79 | 0.41 | 10.37 |
+
+The fresh build covers 16 functions with source in memory and one
+worker. Changing `old(` to `pre(` selected only `oldName`. Undo checked
+and selected zero functions. These are single observations. The last
+column gives the median of five launches after a warmup. It includes
+process launch, construction and release, and excludes signing and
+linking.
+
+Signed probes on both targets forced allocation failure with a null
+allocator and exercised addition and multiplication overflow with a
+synthetic length. Each reported the right status and site with no
+result to release. A real join with eight copies and 512 literal bytes
+produced 528 bytes. Its body fit one 1,024-byte slot on both targets
+(960 bytes on ARM64 and 874 on x64).
+
+### Joining two borrowed strings
+
+The [diagnostic helpers](../../../../src/compiler/edit/nametext.nupp)
+take the name and its context separately.
+
+```nupp
+export function unknownName(kind: string, text: string): string
+    return "unknown " .. kind .. " " .. text
+end
+```
+
+Each gap after a literal run has one bit in the join mask. A zero
+copies the first parameter and a one copies the second. The first
+gap uses the low bit. The example has mask 2. A missing mask means
+the function takes one string. A zero mask means it takes two and
+uses only the first. Swapping the arguments changes the code key
+even when the literal runs stay the same.
+
+Both strings arrive as a pointer and a byte length. The frame stays
+between them in `x2` on ARM64 and `rdx` on x64. The encoder counts
+copies of each input and checks both products, their sum and the
+addition of the literal bytes before allocating the result.
+
+A reader calls the helper with `TEXT_PAIR_PRODUCER`. Both operands
+name string owners. Either can refer to the reader's input or to a
+previous result, and both can refer to the same string. The original
+length stays live if either operand needs it. Earlier results keep
+their lengths in their descriptors. The caller owns the new result
+and releases each allocation once.
+
+The MBP compiled 19 functions from the name helpers and their
+dependencies with one worker and the sources in memory. Changing
+`unknown ` to `missing ` rebuilt only `unknownName`. Undo checked
+and selected zero functions.
+
+| Target | Body bytes | unknownName | removedHint | Fresh, ms | Edit, ms | Undo, ms | 10,000 calls, ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ARM64 | 5,924 | 240 | 252 | 84.96 | 1.03 | 0.59 | 5.02 |
+| x64 via Rosetta | 5,828 | 216 | 226 | 87.51 | 0.84 | 0.47 | 11.87 |
+
+The first three time columns are single observations. The last column
+is the median of five launches after one warmup, including allocation
+and release, excluding linking and signing. The two helper sizes are
+included in the total body bytes.
+
+A join with eight alternating inputs and 512 constant bytes used
+952 bytes on ARM64 and 912 on x64. Both fit a 1,024-byte slot.
+
+### Returning a diagnostic after an optional lookup
+
+The [name diagnostic](../../../../src/compiler/edit/removed.nupp)
+tries the complete name first. For `string.pack` the dictionary
+offers a replacement. For `warn` the stored string is empty, so the
+message omits the suggestion. Only a missing entry computes the
+first component and tries the dictionary again. The method
+diagnostic can return nil instead of a message.
+
+The typed graph ends in `TEXT_PATH`. Its
+[plan](../../../../src/compiler/edit/textpath.nupp) records each
+lookup, local production, test and return in source order. A span
+has a definition bit and a presence bit. Both have to hold on every
+incoming edge before a call or a length test can use that span.
+Testing a pointer for nil establishes presence on the other edge.
+Testing a length for zero then distinguishes an empty suggestion.
+The verifier repeats the check with resolved call signatures.
+
+Only forward edges are allowed. The encoder interns equal exits by
+resolved callee and ordered span IDs with the existing hash-consing
+implementation. It leaves the lookups and guards in place. Parameters
+and dictionary results are borrowed. One owned temporary may survive
+a call. The common exit releases it on success and failure, leaving
+the returned string with the caller. Checked calls carry the original
+failure site through the same frame convention as other calls.
+
+This first form accepts up to 24 steps and two input strings. Only a
+single-input function can return an optional string. The native slot
+size still bounds the emitted code.
+
+The MBP compiled 25 functions from the diagnostic module and its
+dependencies with one worker and the sources in memory. Giving
+`warn` a suggestion rebuilt only the dictionary lookup. Undo checked
+and selected zero functions.
+
+| Target | Body bytes | unknown | method | Fresh, ms | Edit, ms | Undo, ms | 10,000 calls, ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ARM64 | 10,508 | 512 | 184 | 179.81 | 41.35 | 6.51 | 5.38 |
+| x64 via Rosetta | 8,995 | 513 | 175 | 175.39 | 38.74 | 8.76 | 11.25 |
+
+The two function sizes are included in total body bytes. Fresh,
+edit and undo are single observations. The last column is the
+median of five launches after one warmup. Each call misses both
+lookups, builds the prefix and the message, and releases both
+allocations. The times include launch and exclude signing and linking.
 
 ### Borrowed records and wider scalar arguments
 
@@ -2632,7 +2825,7 @@ the [index operand constructor](../../../../src/compiler/edit/tokenvalue.nupp).
 The capture step translates the seed's table type to a nominal record
 and `integer` to `i64`. The function body stays the same.
 
-The current constructor takes one string and one integer and returns
+The index operand constructor takes one string and one integer and returns
 both in a two-field record. One allocation holds two field words, a
 four-word string descriptor and the UTF-8 bytes. The descriptor borrows
 the trailing bytes. Only the outer record owns memory. The input can
@@ -2673,6 +2866,83 @@ copy and release. It excludes process startup. The harness checked each
 length from 0 through 4,096, overwrote the original buffer, and injected
 allocation and size failures. The pinned compiler reproduced the block
 copy bytes on both targets. These results describe one constructor.
+
+### Constructing a token arena
+
+The [arena constructor](../../../../src/compiler/edit/arenafactory.nupp)
+takes the module text and returns storage for a revision. It calls
+`tokenrows.new()` for the token columns and `names.new()` for the
+interned name pool. The capture step changes the type annotations.
+The body is the one the parser uses.
+
+The [binder](../../../../src/compiler/edit/emptyfields.nupp) checks
+each initializer against its field. A child must be a fresh record
+of the declared nominal type with empty collections and zero scalar
+fields. The array helper must return its sole empty list without
+intervening work. Binding records which constructors supplied these
+facts. Adding a push to the pool constructor invalidates the proof.
+The compiler refuses the unsupported initializer instead of discarding
+its effect.
+
+The [layout](../../../../src/compiler/edit/textlayout.nupp) uses
+word offsets until the allocation succeeds. The root occupies ten
+words. A four-word string descriptor and six empty collection
+descriptors follow. The child starts at word 38 and holds four
+pointers to its own four descriptors. The copied bytes start at
+word 58, or byte 464. The code checks the total size before allocation
+and publishes the completed record only after the copy. Only the root
+owns the allocation.
+
+The verifier checks that the text, collection and child fields do
+not overlap. The terminal also records the layout, so a change that
+moves a descriptor to a scalar slot fails verification even if the
+header size stays the same. The [tests](../../../../tests/compiler/ir/arenafactorycases.nupp)
+also exchange the first two fields, shift the constructor in its file
+and reject a child with the same fields but a different nominal type.
+
+On the M5 Pro MBP, one worker compiled 16 functions from the constructor
+and its imports with sources in memory. Exchanging the text and
+scratch field declarations selected just the arena constructor.
+Undo checked and selected zero functions.
+
+| Target | Body bytes | Constructor bytes | Fresh, ms | Edit, ms | Undo, ms | 10,000 calls, ms |
+|---|---:|---:|---:|---:|---:|---:|
+| ARM64 | 7,116 | 344 | 98.09 | 5.32 | 5.23 | 4.74 |
+| x64 via Rosetta | 8,319 | 378 | 171.60 | 7.74 | 7.12 | 11.06 |
+
+The first three times are single observations. The last column
+includes launch and gives the median of five runs after one warmup.
+Each call copies 64 bytes. The constructor is included in body bytes.
+The [tests](../../../../tests/compiler/ir/arenafactorycases.nupp)
+exercise the portable evaluator. Separate signed probes checked the
+58 header words and eight words of copied text before return.
+
+For a direct comparison a development harness linked the emitted
+constructor and a C implementation built with Apple Clang 21 at
+`-O2`, without LTO. Both use the same allocator, layout and release.
+The Nupp and Clang bodies measured 344 and 344 bytes on ARM64
+and 378 and 373 bytes on x64. The table gives nanoseconds
+per allocation, initialization, copy and release. Each cell is the
+median of 11 batches of 10,000 calls, alternating order after warmup.
+
+| Input bytes | Nupp ARM64 | Clang ARM64 | Nupp Rosetta | Clang Rosetta |
+|---:|---:|---:|---:|---:|
+| 0 | 21.46 | 20.33 | 61.29 | 55.08 |
+| 64 | 24.18 | 23.86 | 63.12 | 60.31 |
+| 1024 | 30.78 | 28.48 | 43.11 | 44.14 |
+| 4096 | 67.40 | 64.19 | 74.53 | 99.47 |
+
+The ARM64 loop clears four words per iteration with a paired vector
+store. The encoder emits up to two more stores for the last zero to
+three words. Probes exercised all four remainders. In a separate
+alternating comparison on 64-byte inputs, this change took the median
+from 35.81 to 23.28 ns and added eight bytes.
+
+Both implementations passed every length from 0 through 4,096, with
+the original buffer overwritten before comparing the copy. The harness
+also checked failure of the allocation and overflow of the header
+addition. These measurements cover construction alone. Filling
+the arena and using its string collections are separate work.
 
 ### Integer map storage
 
@@ -3921,6 +4191,31 @@ The signed executable timings include launch and give the median
 of five warm runs. The compile and edit times are single observations.
 The native probe checks the structural reader. Resolving names,
 opening the mapped file and checking its digest still use the seed.
+
+### Resolving runtime symbols
+
+The [linker table](../../../../src/compiler/edit/runtimesymbols.nupp)
+maps seven stable names to reserved negative ordinals. A miss returns
+`nil` so a user function can resolve through its ordinary slot. A cached
+row marked as a runtime transfer must name a known runtime entry.
+The [slot binder](../../../../src/compiler/edit/branchslots.nupp)
+checks the call bit when it converts the ordinal to an address. Array
+operations require a call and span helpers require a tail jump.
+
+Only the names enter the cache. The lookup uses the same frozen map
+lowering as the diagnostic dictionary. It needs no second table of
+precomputed addresses.
+
+The lookup alone emitted 700 bytes on ARM64 and 392 on x64.
+The MBP built the five functions including its dependencies in
+28.4 and 27.9 ms with source in memory. Changing one name selected
+only the lookup in 3.7 and 3.5 ms. Undo reused all five functions
+in 1.5 ms on both targets. These are single observations.
+
+Signed probes exercised the seven names, misses, the edit and undo.
+A separate executable made 20,000 calls for `$span.read` in 6.8 ms
+on ARM64 and 14.3 ms through Rosetta. These medians of five runs
+include launch and exclude signing and linking.
 
 ### Editor and linker coverage
 

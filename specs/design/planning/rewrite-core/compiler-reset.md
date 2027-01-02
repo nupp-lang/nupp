@@ -649,6 +649,16 @@ now unpacks that pair and appends the bytes to a
   [nil tests on lookup calls](unified-backend.md#testing-a-lookup-result-for-nil)
   to share one lookup across full names and module names. The caller
   can also test an optional integer returned from a string lookup.
+  The [name classifier](unified-backend.md#borrowing-a-computed-string-in-a-predicate)
+  now passes a full name and its computed prefix to that predicate.
+  The compiler [joins names with constant text](unified-backend.md#joining-a-name-with-constant-text)
+  to represent lengths and values saved at function entry. The
+  [diagnostic helpers](unified-backend.md#joining-two-borrowed-strings)
+  join two independent strings. A reader can pass its input and
+  earlier results in either position. The
+  [full diagnostic](unified-backend.md#returning-a-diagnostic-after-an-optional-lookup)
+  tests the optional hint, retries with the prefix only on a miss
+  and returns the selected message. The method diagnostic can return nil.
   Synchronous helpers can grow a caller's packed byte array. The
   escape decoder consumes paired optional codes and offsets from
   both hex and Unicode readers.
@@ -748,8 +758,10 @@ now unpacks that pair and appends the bytes to a
   to transfer control to the displacement encoder. The [x64 layout
   pass](unified-backend.md#choosing-short-x64-branches) settles local
   branch widths before emission. The [cached transfer reader](unified-backend.md#cached-branch-and-call-rows)
-  validates branch slots and name ranges on both targets. The seed
-  still binds the names and links both images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
+  validates branch slots and name ranges on both targets. The
+  [runtime symbol lookup](unified-backend.md#resolving-runtime-symbols)
+  binds named string keys to reserved ordinals. The seed still drives
+  relocation and links both images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
   reuse a borrowed input or transfer a new array. Keep the distinction
   when adding internal callers that retain a possibly borrowed result.
   [Byte publication](unified-backend.md#publishing-immutable-bytes)
@@ -774,8 +786,11 @@ now unpacks that pair and appends the bytes to a
   The [name extractors](unified-backend.md#checked-string-slices)
   borrow UTF-8 input and return owned text. Empty text and a missing
   name remain distinct. The parser shares a [token arena](incremental-compiler.md#revision-owned-tokens)
-  across speculative reads. Unchanged modules retain their token ranges
-  and name IDs. Scalar infix expressions store their source lengths
+  across speculative reads. The
+  [arena constructor](unified-backend.md#constructing-a-token-arena)
+  copies the source and initializes the token columns, name pool and
+  empty collections in one allocation. Unchanged modules retain their
+  token ranges and name IDs. Scalar infix expressions store their source lengths
   or generated terms in [postorder rows](unified-backend.md#postorder-syntax-storage)
   with sparse bindings for resolved operands. The constructor, append,
   truncate and both field readers compile together on both targets

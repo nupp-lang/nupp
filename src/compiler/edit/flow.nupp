@@ -46,6 +46,7 @@ export const WORD_PRODUCER: integer = opcodes.WORD_PRODUCER
 export const YIELD: integer = opcodes.YIELD
 export const WORD_UPDATE: integer = opcodes.WORD_UPDATE
 export const STRUCT_CALL: integer = opcodes.STRUCT_CALL
+export const TEXT_TEST: integer = opcodes.TEXT_TEST
 export const WORD_TEST: integer = opcodes.WORD_TEST
 export const SET_TEST: integer = opcodes.SET_TEST
 export const FORWARD_UPDATE: integer = opcodes.FORWARD_UPDATE
@@ -62,9 +63,12 @@ export const SPAN_PROVIDER: integer = opcodes.SPAN_PROVIDER
 export const POP: integer = opcodes.POP
 export const SPAN_PRODUCER: integer = opcodes.SPAN_PRODUCER
 export const TEXT_PRODUCER: integer = opcodes.TEXT_PRODUCER
+export const TEXT_PAIR_PRODUCER: integer = opcodes.TEXT_PAIR_PRODUCER
 export const SPAN_WRITE: integer = opcodes.SPAN_WRITE
 export const SLICE_WRITE: integer = opcodes.SLICE_WRITE
 export const TEXT_RANGE: integer = opcodes.TEXT_RANGE
+export const TEXT_JOIN: integer = opcodes.TEXT_JOIN
+export const TEXT_PATH: integer = opcodes.TEXT_PATH
 export const TEXT_RECORD: integer = opcodes.TEXT_RECORD
 export const TEXT_RECORD_CALL: integer = opcodes.TEXT_RECORD_CALL
 export const SPAN_WORD_PRODUCER: integer = opcodes.SPAN_WORD_PRODUCER
@@ -349,6 +353,8 @@ export function site(b: rows.Body, i: integer): integer
         at > 0
         and (
             b.operations[i].kind == TEXT_RECORD
+            or b.operations[i].kind == TEXT_JOIN
+            or b.operations[i].kind == TEXT_PATH
             or b.operations[i].kind == BOUNDS
             or b.operations[i].kind == SLICE_WRITE
             or b.operations[i].kind == ASSERT

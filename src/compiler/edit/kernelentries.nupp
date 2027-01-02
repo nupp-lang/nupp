@@ -2,17 +2,51 @@
 -- compiles beside its ordinary functions, so a compiled module binds
 -- each kernel's name to its native loop.
 import compiler.edit.kernelnative
+import compiler.edit.kernelroutines
 import compiler.edit.source
 import compiler.edit.statementrows
 
--- One declaration for each kernel that has a native loop, then the module's own: a
+-- One declaration for each routine a loop calls and for each kernel that has a native
+-- loop, then the module's own: a
 -- kernel is compiled first, so a function below it in the session's order can name it.
 -- A kernel without one (an f32 or vector kernel today) is left out: it still has its
 -- shader.
 export function bind(text: string, unit: source.Module, declarations: {source.Declaration}): {source.Declaration}
     local result: {source.Declaration} = {}
+    -- The routines the loops call come first, each once, so a loop
+    -- below can name the one it calls.
+    local seen: {[string]: boolean} = {}
+    local routines: {string} = {}
+    for _, kernel in ipairs(unit.kernels) do
+        if kernelnative.lower(kernel.lane, nil, nil, true) then
+            for _, name in ipairs(kernelroutines.needed(kernel.lane)) do
+                if not seen[name] then
+                    seen[name] = true
+                    routines[#routines + 1] = name
+                end
+            end
+        end
+    end
+    table.sort(routines)
+    for _, name in ipairs(routines) do
+        result[#result + 1] = {
+            routine = name,
+            name = name,
+            public = false,
+            structured = true,
+            parameters = {"word"},
+            edges = statementrows.new(),
+            body = {},
+            -- Nothing of the module's text is its source.
+            text = name,
+            first = 1,
+            source = text,
+            actions = {},
+            inputs = {}
+        }
+    end
     for i, kernel in ipairs(unit.kernels) do
-        if kernelnative.lower(kernel.lane) then
+        if kernelnative.lower(kernel.lane, nil, nil, true) then
             local next = unit.kernels[i + 1]
             local last = next and next.first - 1 or #text
             for _, d in ipairs(declarations) do

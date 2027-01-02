@@ -9,9 +9,11 @@ import compiler.edit.ir
 import compiler.edit.predicates
 import compiler.edit.literals
 import compiler.edit.removed
+import compiler.edit.removednames
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.tokens
+import compiler.edit.textpath
 import compiler.edit.postorder
 
 local type Index = {
@@ -108,6 +110,20 @@ end
 
 export function summary(d: source.Declaration, effects: {[string]: integer}, index: Index): (integer, boolean)
     local known, masks = index.known, index.masks
+    if d.textPath then
+        textpath.check(d.textPath, known, ir.STRING_LOOKUP, control.TEXT_UNARY, control.TEXT_JOIN_PAIR, d.source)
+        for _, step in ipairs(d.textPath.steps) do
+            if step.name ~= "" then
+                local called = effects[step.name] or 0
+                if step.kind == "lookup" and called ~= 0
+                    or step.kind ~= "lookup" and called & (FRAMED | SUSPENDS) ~= FRAMED
+                then
+                    tokens.reject(d.source, step.at, "expected a synchronous string helper")
+                end
+            end
+        end
+        return FRAMED | FAILS, true
+    end
     if d.generic then
         tokens.reject(d.source, d.first, "expected a concrete specialization")
     end
@@ -121,6 +137,14 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
         if callee and a.nilArgument and not optional then
             tokens.reject(d.source, callee.at, "nil is not an i64: " .. callee.text .. " does not take an i64?")
         end
+        local literal = a.flagArgument
+        if callee and literal and not optional then
+            tokens.reject(
+                d.source,
+                callee.at,
+                literal .. " is not an i64: " .. callee.text .. " does not take a boolean?"
+            )
+        end
         if a.sliceAt and (not callee or known[callee.text] ~= control.SPAN_WRITE) then
             tokens.reject(d.source, a.sliceAt, "expected a synchronous (Span<u8>, Array<i64>) helper")
         end
@@ -130,6 +154,10 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
             flags = flags | (effects[callee.text] or 0)
         elseif callee and control.recordProducer(known[callee.text]) and not a.recordResult then
             tokens.reject(d.source, callee.at, "owned records require an inferred local binding")
+        elseif callee and a.region and known[callee.text] == control.TEXT_TEST then
+            if not d.textReader or d.suspended or effects[callee.text] ~= 0 or #a.args ~= 2 then
+                tokens.reject(d.source, callee.at, "expected a synchronous predicate over two strings")
+            end
         elseif callee and a.region then
             local signature = known[callee.text]
             local called = effects[callee.text] or 0
@@ -190,12 +218,11 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                         tokens.reject(d.source, callee.at, "expected a synchronous owned record producer")
                     end
                 elseif a.stringResult then
-                    if not d.textReader
-                        or not synchronous
-                        or signature ~= control.TEXT_UNARY and signature ~= control.TEXT_RANGE
-                        or #a.args ~= (signature == control.TEXT_RANGE and 3 or 1)
-                        or a.unpack
-                    then
+                    local arity = signature == control.TEXT_UNARY and 1
+                        or signature == control.TEXT_JOIN_PAIR and 2
+                        or signature == control.TEXT_RANGE and 3
+                        or -1
+                    if not d.textReader or not synchronous or #a.args ~= arity or a.unpack then
                         tokens.reject(d.source, callee.at, "expected a matching synchronous string producer")
                     end
                 elseif a.immutable or bytesPair then
@@ -367,7 +394,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 and not (d.structured and (not wide or d.byteSpan) and effects[callee.text] == FRAMED)
             )
         then
-            if known[callee.text] == nil and removed.name(callee.text) then
+            if known[callee.text] == nil and removednames.contains(callee.text) then
                 tokens.reject(d.source, callee.at, removed.unknown("function", callee.text))
             end
             tokens.reject(d.source, callee.at, "expected a non-failing unary leaf " .. callee.text)
@@ -409,6 +436,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
     for _, s in ipairs(d.body) do
         if s.op == "publish"
             or s.op == "digest"
+            or s.op == "textJoin"
             or s.op == "readSource"
             or arithmetic.classify(s.op) ~= nil
             or shiftFails(s.op, s.right)

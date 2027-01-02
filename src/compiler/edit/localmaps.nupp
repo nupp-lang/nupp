@@ -276,6 +276,8 @@ export function lower(
         local target = a.key.index and a.key.index.path or nametext.root(a.key.text)
         local destination = target and maps[target]
         local value = a.args[1]
+        local first = a.kind == "call" and a.callee and a.callee.text == "table.remove" and #a.args == 2 and a.args[1]
+        local removed = first and first.op == "" and not first.left.index and maps[first.left.text] or nil
         local loop = a.collection
         local input = loop and actions[loop.header].iterator
         local source = input and maps[input.text]
@@ -320,6 +322,21 @@ export function lower(
                 key,
                 value
             })
+        elseif removed then
+            -- `table.remove(m, key)` is a statement: its results have
+            -- no names.
+            local key = a.args[2]
+            if not removed.declared or key.narrowAt then
+                tokens.reject(text, a.key.at, "expected an initialized map and an i64 key")
+            end
+            local at = a.key.at
+            checkExpression(text, maps, key)
+            local call = helper("remove", hidden("prior", i, at), hidden("present", i, at), at, {
+                storage(removed, at),
+                key
+            })
+            call.discard = true
+            actions[i] = call
         else
             check(text, maps, a.key)
             check(text, maps, a.callee)

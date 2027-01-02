@@ -4,6 +4,15 @@ export const ADD: integer = 7
 export const SUB: integer = 8
 export const MUL: integer = 9
 
+-- Both operands name immutable string owners. Only the predicate
+-- result is an SSA value.
+export const TEXT_TEST: integer = 51
+-- One checked allocation for the entire string expression.
+export const TEXT_JOIN: integer = 52
+-- Both operands name string owners. The result owns the joined bytes.
+export const TEXT_PAIR_PRODUCER: integer = 53
+export const TEXT_PATH: integer = 54
+
 export const NEW: integer = 66
 export const LIST: integer = 67
 export const INIT: integer = 68
@@ -79,11 +88,16 @@ export const WORD_VALUE: integer = 123
 -- Borrow an inclusive slice of span 1. x and y are both SSA bounds.
 -- The number column holds the separate mutable word descriptor.
 export const SLICE_WRITE: integer = 124
+-- Keep the end of the portable opcode space reserved for terminators.
+export const BRANCH: integer = 125
+export const JUMP: integer = 126
+export const RETURN: integer = 127
 
 export function spanProducer(kind: integer): boolean
     return kind == SPAN_PRODUCER
         or kind == SPAN_WORD_PRODUCER
         or kind == TEXT_PRODUCER
+        or kind == TEXT_PAIR_PRODUCER
         or kind == TEXT_RANGE
         or kind == TEXT_RECORD_CALL
 end

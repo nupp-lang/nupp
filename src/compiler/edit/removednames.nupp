@@ -1,0 +1,9 @@
+-- Classify a name before the caller builds a diagnostic. The hint table
+-- owns its strings. The borrowed prefix lives only through the test.
+import compiler.edit.nametext
+import compiler.edit.removedhints
+
+export function contains(text: string): boolean
+    local head: string = nametext.head(text)
+    return removedhints.contains(text, head)
+end

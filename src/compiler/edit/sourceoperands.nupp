@@ -23,6 +23,16 @@ import compiler.edit.widths
 
 local type Scope = lexicalscope.Scope
 
+-- A typed span parameter: the values of its data address and of its
+-- length in elements, the name of its element, and whether it may be
+-- written.
+export type HeldSpan = {
+    data: integer,
+    length: integer,
+    element: string,
+    exclusive: boolean
+}
+
 export type Context = {
     choose: (function(Scope, tokens.Range, integer): integer)?,
     body: rows.Body,
@@ -40,7 +50,9 @@ export type Context = {
     untyped: {[integer]: integer},
     constants: {integer},
     counts: {[integer]: boolean},
-    offsets: {integer}
+    offsets: {integer},
+    -- The typed span parameters, by name.
+    spans: {[string]: HeldSpan}?
 }
 
 local function emit(
@@ -192,6 +204,10 @@ local function typedScalar(ctx: Context, origin: integer, s: Scope, t: tokens.To
         return recordlower.accessOwned(ctx.body, ctx.text, #ctx.constants, flow.OWNED_GET, owned, -1, t.at)
     end
     if t.text:sub(1, 1) == "#" then
+        local held = ctx.spans and ctx.spans[t.text:sub(2)]
+        if held then
+            return held.length
+        end
         return arrayOp(ctx, flow.LENGTH, array(ctx, s, t.text:sub(2), t.at), -1, -1, t.at)
     end
     local id = s.values[t.text]
@@ -413,6 +429,82 @@ local function convert(ctx: Context, origin: integer, s: Scope, kind: integer, x
     return ranged(ctx, origin, s, copy, kind, at)
 end
 
+-- The low 32 bits of a word as an i32 or a u32.
+local function wrapped(ctx: Context, origin: integer, s: Scope, kind: integer, v: integer, at: integer): integer
+    local low = low32(ctx, origin, s, v, at)
+
+    return kind == widths.U32 and mark(ctx, low, kind) or signExtend(ctx, origin, s, low, at)
+end
+
+-- A word clamped to the range of an i32 or a u32, with no branch. The
+-- word shifted down by the type's bits says which side it is past: all
+-- ones in `over` when it is above the greatest, in `under` when it is
+-- below the least.
+local function clamped(ctx: Context, origin: integer, s: Scope, kind: integer, v: integer, at: integer): integer
+    local function number(n: integer): integer
+        return constant(ctx, origin, s, n, at)
+    end
+
+    local function word(op: string, x: integer, y: integer): integer
+        return apply(ctx, assert(bitwise.classify(op)), x, y, op, at)
+    end
+
+    local signed = kind == widths.I32
+    local top = word("~>>", v, number(signed and 31 or 32))
+    local over = word("~>>", word("w-", number(0), top), number(63))
+    local under = word("~>>", signed and word("w+", top, number(1)) or top, number(63))
+    local kept = word("&", v, word("~", word("|", over, under), number(-1)))
+    local result = word("|", kept, word("&", over, number(widths.limit(kind) - 1)))
+    if signed then
+        result = word("|", result, word("&", under, number(widths.low(kind))))
+    end
+
+    return mark(ctx, result, kind)
+end
+
+-- The forms an i32 or a u32 has by name. `wrap` keeps the low bits of
+-- an integer and `saturate` clamps an integer or an f32 to the range,
+-- a NaN to 0. `wrapadd`, `wrapsub` and `wrapmul` keep the low bits of
+-- the sum, the difference and the product of two values of the type.
+-- None of them can fail.
+local function named(
+    ctx: Context,
+    origin: integer,
+    s: Scope,
+    form: string,
+    x: integer,
+    y: integer?,
+    at: integer
+): integer
+    local target: string = form:sub(6, 8)
+    local name: string = form:sub(10)
+    local kind = assert(widths.named(target))
+    local float = ctx.untyped[x] == nil and kindOf(ctx, x) == widths.F32
+    if name == "saturate" then
+        return clamped(ctx, origin, s, kind, float and apply(ctx, bitwise.FTOI, x, x, "i64", at) or x, at)
+    elseif name == "wrap" then
+        if float then
+            tokens.reject(
+                ctx.text,
+                at,
+                form .. " takes an integer, and this is an f32: use math." .. target .. ".saturate"
+            )
+        end
+        return wrapped(ctx, origin, s, kind, x, at)
+    end
+    local second = assert(y)
+    for _, v in ipairs({x, second}) do
+        if ctx.untyped[v] == nil and kindOf(ctx, v) ~= kind then
+            local got = widths.name(kindOf(ctx, v))
+            tokens.reject(ctx.text, at, ("%s takes two %s, and one of these is an %s"):format(form, target, got))
+        end
+    end
+    local left, right = coerce(ctx, origin, s, x, kind, at), coerce(ctx, origin, s, second, kind, at)
+    local op = name == "wrapadd" and "w+" or name == "wrapsub" and "w-" or "w*"
+
+    return wrapped(ctx, origin, s, kind, apply(ctx, assert(bitwise.classify(op)), left, right, op, at), at)
+end
+
 local function negate(ctx: Context, origin: integer, s: Scope, x: integer, at: integer): integer
     local kind = ctx.untyped[x] == nil and kindOf(ctx, x) or widths.I64
     if kind == widths.U32 then
@@ -427,12 +519,9 @@ local function negate(ctx: Context, origin: integer, s: Scope, x: integer, at: i
     return kind == widths.I32 and ranged(ctx, origin, s, v, kind, at) or v
 end
 
-export function subscript(ctx: Context, origin: integer, s: Scope, t: tokens.Token): (integer, integer)
+-- The index of a subscript, with its offset if it has one.
+local function position(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer
     local sub = assert(t.index)
-    local owner = array(ctx, s, sub.path, t.at)
-    if ctx.textOwners[owner] then
-        tokens.reject(ctx.text, t.at, "expected a byte span for indexing a string")
-    end
     local index = typedScalar(ctx, origin, s, {text = sub.left.text, at = sub.left.at})
     if kindOf(ctx, index) == widths.F32 then
         tokens.reject(ctx.text, sub.left.at, "an index is an integer, and this is an f32")
@@ -449,7 +538,40 @@ export function subscript(ctx: Context, origin: integer, s: Scope, t: tokens.Tok
         end
     end
 
-    return owner, index
+    return index
+end
+
+export function subscript(ctx: Context, origin: integer, s: Scope, t: tokens.Token): (integer, integer)
+    local owner = array(ctx, s, assert(t.index).path, t.at)
+    if ctx.textOwners[owner] then
+        tokens.reject(ctx.text, t.at, "expected a byte span for indexing a string")
+    end
+
+    return owner, position(ctx, origin, s, t)
+end
+
+-- Where one element of a typed span parameter is, as its type and its
+-- index. The index is checked against the length the caller passed.
+local function spanIndex(ctx: Context, origin: integer, s: Scope, held: HeldSpan, t: tokens.Token): (integer, integer)
+    local kind = widths.named(held.element)
+    if kind == nil then
+        local message = "%s is a span of %s, and an element is read or written here only in a span of i32, u32 or f32"
+        tokens.reject(ctx.text, t.at, message:format(assert(t.index).path, held.element))
+    end
+    local at = assert(t.bracket)
+    local index = position(ctx, origin, s, t)
+    emit(ctx, flow.ASSERT, index, constant(ctx, origin, s, 0, at), "ge", at, -1)
+    emit(ctx, flow.ASSERT, index, held.length, "lt", at, -1)
+
+    return assert(kind), index
+end
+
+local function spanRead(ctx: Context, origin: integer, s: Scope, held: HeldSpan, t: tokens.Token): integer
+    local kind, index = spanIndex(ctx, origin, s, held, t)
+    local at = assert(t.bracket)
+    local word = apply(ctx, bitwise.PEEK32, held.data, index, "peek32", at)
+
+    return kind == widths.I32 and signExtend(ctx, origin, s, word, at) or mark(ctx, word, kind)
 end
 
 export function bounds(ctx: Context, owner: integer, index: integer, at: integer): nil
@@ -460,6 +582,12 @@ end
 local function operand(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer
     local bracket = t.bracket
     if bracket ~= nil then
+        local held = ctx.spans and ctx.spans[assert(t.index).path]
+        if held then
+            -- `i64(xs[i])` arrives as one operand, as the widening of a byte does.
+            local item = spanRead(ctx, origin, s, held, t)
+            return t.widenByte and convert(ctx, origin, s, widths.I64, item, t.at) or item
+        end
         local owner, index = subscript(ctx, origin, s, t)
         local bytes = ctx.byteArrays[owner] == true or ctx.byteSpan == true and owner == 1
         if t.widenByte and not t.internal and (s.values.i64 ~= nil or s.arrays.i64 ~= nil) then
@@ -634,12 +762,17 @@ export function subtree(ctx: Context, origin: integer, s: Scope, terms: tokens.R
         local x = subtree(ctx, origin, s, terms, id - 1)
         if op == infix.NEGATE then
             return negate(ctx, origin, s, x, at)
+        elseif op:sub(1, 5) == "math." then
+            return named(ctx, origin, s, op, x, nil, at)
         end
         return convert(ctx, origin, s, widths.named(op) or widths.I64, x, at)
     end
-    local kind = assert(arithmetic.classify(op) or bitwise.classify(op))
     local x = subtree(ctx, origin, s, terms, nodes.first[id - 1] - 1)
     local y = subtree(ctx, origin, s, terms, id - 1)
+    if op:sub(1, 5) == "math." then
+        return named(ctx, origin, s, op, x, y, at)
+    end
+    local kind = assert(arithmetic.classify(op) or bitwise.classify(op))
 
     local right = bitwise.shifts(kind) and not ctx.counts[y] and tokens.term(terms, id - 1) or nil
 
@@ -702,6 +835,29 @@ end
 
 export function setFrameWord(ctx: Context, origin: integer, s: Scope, offset: integer, v: integer, at: integer): nil
     emit(ctx, bitwise.FSET, constant(ctx, origin, s, offset, at), v, "frame=", at)
+end
+
+-- `xs[i] = e` on a typed span parameter, which must be exclusive.
+export function spanWrite(
+    ctx: Context,
+    origin: integer,
+    s: Scope,
+    held: HeldSpan,
+    t: tokens.Token,
+    e: infix.Expression
+): nil
+    if not held.exclusive then
+        tokens.reject(
+            ctx.text,
+            t.at,
+            ("cannot write %s, which is not an exclusive parameter"):format(assert(t.index).path)
+        )
+    end
+    local kind, index = spanIndex(ctx, origin, s, held, t)
+    local at = assert(t.bracket)
+    local v = coerce(ctx, origin, s, evaluateTyped(ctx, origin, s, e), kind, e.left.at)
+    local offset = apply(ctx, bitwise.SHL, index, constant(ctx, origin, s, 2, at), "<<", at)
+    emit(ctx, bitwise.POKE32, apply(ctx, bitwise.WADD, held.data, offset, "w+", at), v, "poke32", at)
 end
 
 export function evaluate(ctx: Context, origin: integer, s: Scope, e: infix.Expression): integer

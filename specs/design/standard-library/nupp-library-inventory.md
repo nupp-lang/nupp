@@ -75,8 +75,8 @@ the migration is open, then use the generated reference for the living API.
 
 ## Coverage
 
-The inventory covers 3,192 names. Keep or change 1,893 operations and
-1,182 types, fields and values. Retire 92 operations and 25 other names.
+The inventory covers 3,286 names. Keep or change 1,911 operations and
+1,258 types, fields and values. Retire 92 operations and 25 other names.
 Count each overload set once and count renamed operations under the new
 name. Proposed additions are counted separately.
 
@@ -150,6 +150,23 @@ shipped; the rest are proposed.
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
+| `grammar` | Keep | `buffer`, `compile` | `Buffer`, `Change`, `Cursor`, `Document`, `Options`, `Parser`, `Tape` |
+| `grammar.Buffer` | Keep |  | `choice`, `count`, `far`, `frame`, `limit`, `pos`, `scratch`, `space`, `stop`, `text`, `top`, `words` |
+| `grammar.Change` | Keep |  | `first`, `inserted`, `parsed`, `removed` |
+| `grammar.Cursor` | Keep | `length`, `lexeme`, `next`, `start` | `offset`, `tape` |
+| `grammar.Document` | Keep | `edit` | `parser`, `tape` |
+| `grammar.Options` | Keep |  | `budget`, `emit`, `restart`, `root` |
+| `grammar.Parser` | Keep | `document`, `parse`, `parseinto` | `budget`, `code`, `entry`, `restart` |
+| `grammar.Tape` | Keep | `cursor` | `count`, `text`, `words` |
+| `grammar.abnf` | Keep | `grammar` | `Node`, `Rules` |
+| `grammar.abnf.Node` | Keep |  | `body`, `exact`, `first`, `hi`, `items`, `kind`, `last`, `lo`, `name`, `points` |
+| `grammar.analysis` | Keep | `analyze`, `boundary` | `First`, `Index` |
+| `grammar.analysis.First` | Keep |  | `bytes`, `empty`, `single` |
+| `grammar.automaton` | Keep | `build` | `Options`, `State` |
+| `grammar.automaton.Options` | Keep |  | `literals`, `root`, `symbols` |
+| `grammar.automaton.State` | Keep |  | `accept`, `edges` |
+| `grammar.machine` | Keep | `buffer`, `compile`, `run` | `Buffer`, `Code` |
+| `grammar.machine.Buffer` | Keep |  | `choice`, `count`, `far`, `frame`, `limit`, `pos`, `scratch`, `space`, `stop`, `text`, `top`, `words` |
 | `regex` | Keep | `compile`, `escape`, `trycompile` | `Error`, `Match`, `Options`, `Regex` |
 | `regex.Error` | Keep |  | `message`, `start`, `stop` |
 | `regex.Match` | Keep | `get`, `span` | `start`, `stop`, `text` |

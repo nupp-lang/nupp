@@ -67,8 +67,15 @@ export function classify(d: source.Declaration): (integer, boolean)
         end
         return SPAN_WORDS, true
     end
+    if d.textInput and d.boolResult and #d.parameters == 2 and not d.structured and not d.suspended then
+        return control.TEXT_TEST, false
+    end
     if d.textInput and d.optionalResult and not d.structured and not d.suspended and #d.parameters == 1 then
         return d.textResult and ir.STRING_LOOKUP or ir.INTEGER_LOOKUP, false
+    end
+    if d.textLayout then
+        assert(d.textField and d.recordResult and d.byteSpan and #d.parameters == 1)
+        return control.TEXT_STORAGE, true
     end
     if d.textField then
         assert(d.recordResult and d.recordSize == 2 and d.byteSpan and #d.parameters == 2)
@@ -76,7 +83,10 @@ export function classify(d: source.Declaration): (integer, boolean)
     end
     if d.textReader then
         assert(d.byteSpan and not d.arrayResult and #d.parameters <= 3)
-        return control.TEXT_READER, true
+        return d.boolResult and control.TEXT_GUARD or control.TEXT_READER, true
+    end
+    if source.twoStrings(d) then
+        return control.TEXT_JOIN_PAIR, true
     end
     if d.textSlice then
         if not d.optionalResult and #d.parameters == 3 then

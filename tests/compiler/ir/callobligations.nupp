@@ -990,6 +990,192 @@ local function inferred(): nil
     workspace.close(work)
 end
 
+const SHAPE_HELP = [[
+@requires(i >= 0 and i < #xs)
+export function at(xs: Array<i64>, i: i64): i64
+    return xs[i]
+end
+
+@ensures(result == nil or (result >= 0 and result < #xs))
+export function find(xs: Array<i64>, value: i64): i64?
+    local i = 0
+    while i < #xs do
+        if xs[i] == value then return i end
+        i += 1
+    end
+    return nil
+end
+
+@requires(x >= 0 and x < 100)
+export function half(x: i64): i64
+    return x + 1
+end
+
+@ensures(result >= old(n))
+export function grow(n: i64, by: i64): i64
+    local t = n
+    if by > 0 then
+        t = n + by
+    end
+    return t
+end
+]]
+
+const SHAPES = [[
+import shapehelp
+
+local function get(xs: Array<i64>, i: i64): i64
+    return xs[i]
+end
+
+@noraise
+export function total(xs: Array<i64>): i64
+    local sum = 0
+    local i = 0
+    while i < #xs do
+        local x = shapehelp.at(xs, i)
+        sum = sum ~ x
+        i += 1
+    end
+    return sum
+end
+
+@noraise
+export function own(xs: Array<i64>): i64
+    local sum = 0
+    local i = 0
+    while i < #xs do
+        local x = get(xs, i)
+        sum = sum ~ x
+        i += 1
+    end
+    return sum
+end
+
+export function pick(xs: Array<i64>, i: i64): i64
+    local x = shapehelp.at(xs, i)
+    return x
+end
+
+export function mine(xs: Array<i64>, i: i64): i64
+    local x = get(xs, i)
+    return x
+end
+
+export function found(xs: Array<i64>, v: i64): i64
+    local at = shapehelp.find(xs, v)
+    if at ~= nil then
+        return xs[at]
+    end
+    return -1
+end
+
+export function plain(x: i64): i64
+    local y = shapehelp.half(x)
+    return y
+end
+
+export function grown(n: i64, by: i64): i64
+    local t = shapehelp.grow(n, by)
+    return t
+end
+]]
+
+-- A function that is not exported and is `@noraise` has one body: its
+-- opening check is what every call has to prove, and a call that does not
+-- is an error at the call, since the body has no check to fall back on.
+local function strict(): nil
+    local get = "@noraise\n" .. GET
+    local total = TOTAL:gsub("at%(xs, i%)", "get(xs, i)")
+    local pick = PICK:gsub("at%(xs, i%)", "get(xs, i)")
+    local guarded = [[
+export function guarded(xs: Array<i64>, i: i64): i64
+    local t = 0
+    if i >= 0 and i < #xs then
+        local x = get(xs, i)
+        t = x
+    end
+    return t
+end]]
+    for _, target in ipairs({"arm64", "x86_64"}) do
+        local loose = session.compile(GET .. total, target as any, store.new(), nil, true, 1)
+        local revision = session.compile(
+            get .. "@noraise\n" .. total .. "\n" .. guarded,
+            target as any,
+            store.new(),
+            nil,
+            true,
+            1
+        )
+        -- No copy, and the one body is the copy the other form makes.
+        assert(#revision.entries == 3 and revision.effects["get@proved"] == nil)
+        assert(entry(revision, "get").code == entry(loose, "get@proved").code)
+        for _, name in ipairs({"get", "total", "guarded"}) do
+            assert(assert(revision.effects[name]) & session.FAILS == 0, name)
+        end
+        assert(size(assert(revision.proofs.total).met) == 1 and size(assert(revision.proofs.guarded).met) == 1)
+        -- The loop is the same size whichever body it calls.
+        assert(#entry(revision, "total").code == #entry(loose, "total").code)
+        -- With no caller it still compiles.
+        assert(#session.compile(get, target as any, store.new(), nil, true, 1).entries == 1)
+    end
+    refused(
+        get .. pick,
+        "get is @noraise and not exported, so each call has to prove its index: the call does not prove the bounds check that opens get: argument 2 has no known bound"
+    )
+    -- A check that does not open the body cannot be assumed: the function
+    -- itself is rejected, as before.
+    local late = get:gsub("return xs%[i%]", "local j = i + 1\n    return xs[j - 1]")
+    assert(late ~= get)
+    refused(late, "possible failure in @noraise function get")
+    -- Exported, every module may call it, so it keeps the rule it had.
+    refused("@noraise\nexport " .. GET:sub(7), "possible failure in @noraise function get")
+
+    -- Through edits: losing `@noraise` brings the checked body and the
+    -- copy back, and the unproved caller compiles again.
+    local work = workspace.open(ROOT, "arm64", 1)
+    local text = get .. "@noraise\n" .. total
+    local first = assert(workspace.refresh(work, {[ROOT] = text}))
+    assert(#first.entries == 2)
+    local ok, message = pcall(function()
+        workspace.edit(work, ROOT, text .. "\n" .. pick)
+    end)
+    assert(not ok and tostring(message):find("so each call has to prove its index", 1, true) ~= nil, tostring(message))
+    local relaxed = assert(workspace.edit(work, ROOT, GET .. "@noraise\n" .. total .. "\n" .. pick))
+    assert(#relaxed.entries == 4 and entry(relaxed, ROOT .. ".get@proved").code == entry(first, ROOT .. ".get").code)
+    assert(assert(relaxed.effects[ROOT .. ".pick"]) & session.FAILS ~= 0)
+    local again = assert(workspace.edit(work, ROOT, text))
+    assert(#again.entries == 2 and entry(again, ROOT .. ".get").code == entry(first, ROOT .. ".get").code)
+    assert(assert(again.effects[ROOT .. ".get"]) & session.FAILS == 0)
+    workspace.close(work)
+end
+
+-- Every contract shape through a module build, the path a program takes:
+-- a helper module with the contracts and a root that imports it, on both
+-- targets. Names are bound across the modules and each copy is made.
+local function moduleShapes(): nil
+    for _, target in ipairs({"arm64", "x86_64"}) do
+        local work = workspace.open("shapes", target as any, 1)
+        local revision = assert(workspace.refresh(work, {shapes = SHAPES, shapehelp = SHAPE_HELP}))
+        assert(#revision.entries == 15)
+        for _, name in ipairs({"shapehelp.at", "shapehelp.half", "shapes.get"}) do
+            local copy = entry(revision, name .. "@proved")
+            assert(copy.code ~= "" and #copy.code < #entry(revision, name).code, name)
+            assert(assert(revision.effects[name .. "@proved"]) & session.FAILS == 0, name)
+        end
+        for _, name in ipairs({"total", "own", "found"}) do
+            assert(assert(revision.effects["shapes." .. name]) & session.FAILS == 0, name)
+        end
+        for _, name in ipairs({"pick", "mine", "plain", "grown"}) do
+            assert(assert(revision.effects["shapes." .. name]) & session.FAILS ~= 0, name)
+        end
+        assert(size(assert(revision.proofs["shapes.total"]).met) == 1)
+        assert(size(assert(revision.proofs["shapes.own"]).met) == 1)
+        assert(size(assert(revision.proofs["shapes.found"]).removed) == 1)
+        workspace.close(work)
+    end
+end
+
 export function run(): nil
     ranges()
     checked()
@@ -1001,5 +1187,7 @@ export function run(): nil
     unary()
     importedAt()
     inferred()
+    strict()
+    moduleShapes()
     edited()
 end

@@ -11,6 +11,7 @@ import compiler.edit.native
 import compiler.edit.source
 import compiler.edit.sourcegraph
 import tests.compiler.ir.boundscheck
+import tests.compiler.ir.edgerecord
 
 const I32_MIN = -2147483648
 const I32_MAX = 2147483647
@@ -55,6 +56,7 @@ local function check(text: string, x: integer, y: integer, expected: integer, ma
             ("%s with %d, %d gave %d at %d, expected %d at %d"):format(d.text, x, y, value, failure, expected, site)
         )
     end
+    edgerecord.note(d.text, x, y, expected, site)
 end
 
 local function binary(kind: string, expr: string): string

@@ -1,0 +1,139 @@
+-- Read a text-returning body in source order, with one forward exit
+-- for each guard. Local names are visible only inside their block.
+import compiler.edit.textpath
+import compiler.edit.tokens
+
+local type Scope = {[string]: integer}
+
+export function starts(c: tokens.Cursor): boolean
+    if c.text ~= "local" then
+        return false
+    end
+    local look = tokens.lookahead(c)
+    tokens.skip(look)
+    tokens.skip(look)
+
+    return tokens.take(look, ":") and look.text == "string"
+end
+
+local function span(c: tokens.Cursor, scope: Scope): integer
+    local name = tokens.name(c)
+    local key = scope[name.text]
+    if key == nil then
+        tokens.reject(c.source, name.at, "unknown string span " .. name.text)
+    end
+
+    return key
+end
+
+local function call(c: tokens.Cursor, scope: Scope, binary: boolean): (tokens.Token, integer, integer)
+    local callee = tokens.name(c)
+    if scope[callee.text] then
+        tokens.reject(c.source, callee.at, "a string span cannot be called")
+    end
+    if tokens.take(c, ".") then
+        callee = tokens.member(c, callee)
+    end
+    tokens.expect(c, "(")
+    local x = span(c, scope)
+    local y: integer = 0
+    if binary and tokens.take(c, ",") then
+        y = span(c, scope)
+    end
+    tokens.expect(c, ")")
+
+    return callee, x, y
+end
+
+local function append(c: tokens.Cursor, plan: textpath.Plan, step: textpath.Step): nil
+    if #plan.steps >= textpath.MAX_STEPS then
+        tokens.reject(c.source, step.at, "string return path exceeds " .. tostring(textpath.MAX_STEPS) .. " steps")
+    end
+    plan.steps[#plan.steps + 1] = step
+end
+
+local function binding(c: tokens.Cursor, plan: textpath.Plan, scope: Scope): string
+    local name = tokens.name(c)
+    if scope[name.text] then
+        tokens.reject(c.source, name.at, "duplicate string span " .. name.text)
+    end
+    tokens.expect(c, ":")
+    tokens.expect(c, "string")
+    local kind = tokens.take(c, "?") and "lookup" or "produce"
+    tokens.expect(c, "=")
+    local callee, x = call(c, scope, false)
+    append(c, plan, {kind = kind, name = callee.text, at = callee.at, x = x, y = 0, skip = 0})
+    scope[name.text] = plan.arity + #plan.steps
+
+    return name.text
+end
+
+local function comparison(c: tokens.Cursor): string
+    local op = c.text
+    if not tokens.take(c, "==") then
+        tokens.expect(c, "~=")
+    end
+    if tokens.take(c, "nil") then
+        return op == "==" and "nil" or "present"
+    end
+    if c.literal ~= "" then
+        tokens.reject(c.source, c.at, "expected nil or an empty string")
+    end
+    tokens.skip(c)
+
+    return op == "==" and "empty" or "nonempty"
+end
+
+local function result(c: tokens.Cursor, plan: textpath.Plan, scope: Scope): nil
+    local at = c.at
+    if tokens.take(c, "nil") then
+        if not plan.optional then
+            tokens.reject(c.source, at, "nil requires a string? result")
+        end
+        append(c, plan, {kind = "absent", name = "", at = at, x = 0, y = 0, skip = 0})
+    else
+        local callee, x, y = call(c, scope, true)
+        append(c, plan, {kind = "return", name = callee.text, at = callee.at, x = x, y = y, skip = 0})
+    end
+end
+
+local function block(c: tokens.Cursor, plan: textpath.Plan, scope: Scope): nil
+    local locals: {string} = {}
+    while c.text ~= "return" do
+        local at = c.at
+        if tokens.take(c, "local") then
+            locals[#locals + 1] = binding(c, plan, scope)
+        elseif tokens.take(c, "if") then
+            repeat
+                local x = span(c, scope)
+                local kind = comparison(c)
+                tokens.expect(c, "then")
+                local guard: textpath.Step = {kind = kind, name = "", at = at, x = x, y = 0, skip = 0}
+                append(c, plan, guard)
+                block(c, plan, scope)
+                guard.skip = #plan.steps + 1
+                at = c.at
+            until not tokens.take(c, "elseif")
+            tokens.expect(c, "end")
+        else
+            tokens.reject(c.source, at, "expected a string local, guard, or return")
+        end
+    end
+    tokens.skip(c)
+    result(c, plan, scope)
+    for _, name in ipairs(locals) do
+        scope[name] = nil
+    end
+end
+
+-- The caller consumes the function's closing end.
+export function parse(c: tokens.Cursor, parameters: {string}, optional: boolean): textpath.Plan
+    local scope: Scope = {}
+    for i, name in ipairs(parameters) do
+        scope[name] = i
+    end
+    local plan: textpath.Plan = {arity = #parameters, optional = optional, steps = {}}
+    block(c, plan, scope)
+
+    return plan
+end

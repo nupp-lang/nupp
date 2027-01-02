@@ -65,6 +65,27 @@ return Manifest(
     remove(dir)
 end
 
+function M.anUnknownNameFailsTheProjectsCheck(): nil
+    local dir = tempProject({
+        ["package.nupp"] = [[
+return Manifest(edition = 1, include = {"src"}, build = {entries = {"main"}})
+]],
+        ["src/main.nupp"] = "return unknown_project_value\n",
+    })
+    local errorPath = os.tmpname()
+    -- Through an untyped io: a typed file handle cannot be stored through io.stderr.
+    local stdio: any = io
+    local originalStderr: any = stdio.stderr
+    local sink: any = assert(stdio.open(errorPath, "wb"))
+    stdio.stderr = sink
+    local status = project.check(dir)
+    sink:close()
+    stdio.stderr = originalStderr
+    os.remove(errorPath)
+    testAssert.eq(status, 1, "the project's check reports an unknown name")
+    remove(dir)
+end
+
 function M.manifestBuildDiscoversModulesAndPreservesPaths(): nil
     local dir = tempProject({
         [

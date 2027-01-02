@@ -11,9 +11,11 @@ import compiler.edit.nametext
 import compiler.edit.locations
 import compiler.edit.keywords
 import compiler.edit.removed
+import compiler.edit.removednames
 import compiler.edit.signaturetypes
 import compiler.edit.tokenrows
 import compiler.edit.literals
+import compiler.edit.arenafactory
 import compiler.edit.tokenarena
 import compiler.edit.tokenvalue
 import compiler.edit.postorder
@@ -135,6 +137,7 @@ export function hiddenFields(layout: Managed): integer
 end
 
 export type StructItem = {
+    factory: boolean?,
     key: Token,
     value: Token
 }
@@ -174,13 +177,15 @@ export type Cursor = {
     forwardBytes: boolean?,
     forwardWords: boolean?,
     localMaps: boolean?,
+    -- Each local Array<i64?> by name: the hidden array of its cells.
+    optionalCells: {[string]: string}?,
     -- Set when a declaration names i32 or u32, converts or negates.
     typedScalars: boolean?,
     byteSpan: string?,
     -- Set while an `@ensures` line is read: the operands of each `old(...)`.
     olds: {Token}?,
     source: string,
-    arena: tokenarena.Arena,
+    arena: arenafactory.Arena,
     syntax: Syntax,
     ordinal: integer,
     text: string,
@@ -204,13 +209,13 @@ export function expressions(text: string): Syntax
     return Syntax(text = text, base = 0, nodes = postorder.new(), operands = {})
 end
 
-export function fromArena(arena: tokenarena.Arena): Cursor
+export function fromArena(arena: arenafactory.Arena): Cursor
     local syntax = expressions(arena.text)
     return {source = arena.text, arena = arena, syntax = syntax, ordinal = 0, text = "", at = 1}
 end
 
-export function cursor(text: string, previous: tokenarena.Arena?): Cursor
-    local arena = previous and tokenarena.edit(previous, text) or tokenarena.new(text)
+export function cursor(text: string, previous: arenafactory.Arena?): Cursor
+    local arena = previous and tokenarena.edit(previous, text) or arenafactory.new(text)
     return fromArena(arena)
 end
 
@@ -507,14 +512,14 @@ end
 -- Reject a removed name at the cursor, whether bare or `module.name`.
 local function removedName(c: Cursor, kind: string): nil
     local text = c.text
-    if not removed.name(text) then
+    if not removednames.contains(text) then
         local look = lookahead(c)
         skip(look)
         if not take(look, ".") then
             return
         end
         text = text .. "." .. look.text
-        if not removed.name(text) then
+        if not removednames.contains(text) then
             return
         end
     end
@@ -582,7 +587,7 @@ local function scalarOperand(c: Cursor): Token
         if take(c, ".") then
             key ..= "." .. name(c).text
         end
-        return {text = "#" .. key, at = at}
+        return {text = nametext.lengthName(key), at = at}
     end
     local negative = c.text == "-"
     if negative then
@@ -691,11 +696,6 @@ export function takeNarrowing(c: Cursor): Token?
     return keyword
 end
 
---- The token that stands for `old(name)` or `old(#name)` in a postcondition.
-export function oldName(inner: string): string
-    return "old(" .. inner .. ")"
-end
-
 -- `old(x)` in a postcondition is the value of `x` at entry. Only a name or
 -- the length of one for now.
 local function oldOperand(c: Cursor, olds: {Token}): Token
@@ -710,7 +710,7 @@ local function oldOperand(c: Cursor, olds: {Token}): Token
     skip(c)
     olds[#olds + 1] = inner
 
-    return {text = oldName(inner.text), at = at}
+    return {text = nametext.oldName(inner.text), at = at}
 end
 
 export function operand(c: Cursor): Token

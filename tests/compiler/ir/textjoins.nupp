@@ -1,0 +1,258 @@
+import assert
+import compiler.edit.callabi
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.sourcegraph
+import compiler.edit.session
+import compiler.edit.textjoin
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+
+const SETTINGS = [[export const MARK: string = "é"]]
+const CHANGED = [[export const MARK: string = "π"]]
+const APP = [[import settings
+const RIGHT: string = "]"
+export function wrap(text: string): string
+    return "old(" .. text .. ")"
+end
+export function pair(text: string): string
+    return text .. "/" .. text
+end
+export function marked(text: string): string
+    return settings.MARK .. "\0[" .. text .. text .. RIGHT
+end]]
+
+-- Each gap between decoded literal runs inserts one copy of the input.
+local function check(work: workspace.Workspace, index: integer, runs: {string}, input: string, expected: string): nil
+    local d = assert(work.units.app).declarations[index]
+    assert(d.textSlice and d.structured and callabi.classify(d) == control.TEXT_UNARY)
+    local graph = sourcegraph.lower(d)
+    control.verify(graph, {})
+    assert(graph.body.operations[2].kind == flow.TEXT_JOIN and graph.resultOwner == nil)
+    assert(d.joinMask == nil and graph.joinMask == nil)
+    local parts = assert(graph.textJoin)
+    assert(#parts == #runs)
+    for i, run in ipairs(runs) do
+        assert(parts[i] == run, d.name)
+    end
+    local result, site = evaluator.evaluateSlice(graph, input, 0, 0)
+    assert(site == 0 and result == expected, d.name)
+end
+
+-- Corrupt only the plan, leaving the types and control flow intact.
+-- The verifier must not depend on the parser enforcing the limits.
+local function rejectedPlans(work: workspace.Workspace): nil
+    local d = assert(work.units.app).declarations[1]
+    local graph = sourcegraph.lower(d)
+    assert.raises(function()
+        evaluator.evaluateSlice(graph, "x", 0, 0, nil, nil, "extra")
+    end)
+    graph.joinMask = 0
+    assert.raises(function()
+        control.verify(graph, {})
+    end)
+    graph.joinMask = nil
+    for _, invalid in ipairs({
+        {"no gap"},
+        {"", string.char(255)},
+        {"", string.rep("x", textjoin.MAX_LITERAL_BYTES + 1)},
+        {"", "", "", "", "", "", "", "", "", ""}
+    }) do
+        graph.textJoin = invalid
+        assert.raises(function()
+            control.verify(graph, {})
+        end)
+    end
+end
+
+local function pairJoins(): nil
+    local work = workspace.open("app", "arm64", 1)
+
+    local function source(expression: string): string
+        return "export function join(a: string, b: string): string return " .. expression .. " end"
+    end
+
+    local function pair(mask: integer, a: string, b: string, expected: string): nil
+        local d = assert(work.units.app).declarations[1]
+        assert(d.joinMask == mask and callabi.classify(d) == control.TEXT_JOIN_PAIR)
+        local graph = sourcegraph.lower(d)
+        control.verify(graph, {})
+        assert(graph.body.arity == 4 and graph.joinMask == mask and graph.body.operations[2].kind == flow.TEXT_JOIN)
+        local result, site = evaluator.evaluateSlice(graph, a, 0, 0, nil, nil, b)
+        assert(site == 0 and result == expected)
+    end
+
+    local original = source([[b .. "/" .. a .. a]])
+    local initial = assert(workspace.refresh(work, {app = original}))
+    pair(1, "é", "🌍\0", "🌍\0/éé")
+    pair(1, "", "", "/")
+    local graph = sourcegraph.lower(assert(work.units.app).declarations[1])
+    assert.raises(function()
+        evaluator.evaluateSlice(graph, "x", 0, 0)
+    end)
+    assert.raises(function()
+        evaluator.evaluateSlice(graph, "x", 0, 0, nil, nil, string.char(255))
+    end)
+    graph.joinMask = nil
+    assert.raises(function()
+        control.verify(graph, {})
+    end)
+    for _, invalid in ipairs({-1, 8}) do
+        graph.joinMask = invalid
+        assert.raises(function()
+            control.verify(graph, {})
+        end)
+    end
+
+    -- Swap only the operands. The literal runs and source offsets stay fixed.
+    local edited = assert(workspace.edit(work, "app", source([[a .. "/" .. b .. b]])))
+    assert(#edited.selected == 1 and edited.entries[1].key ~= initial.entries[1].key)
+    assert(edited.entries[1].code ~= initial.entries[1].code)
+    pair(6, "a", "bc", "a/bcbc")
+    local undo = assert(workspace.edit(work, "app", original))
+    assert(#undo.selected == 0 and undo.entries[1].code == initial.entries[1].code)
+    pair(1, "a", "bc", "bc/aa")
+
+    assert(workspace.edit(work, "app", source([[a .. "!"]])))
+    pair(0, "a", "bc", "a!")
+    local limit = string.rep("b .. ", textjoin.MAX_INPUTS - 1) .. "b"
+    local current = assert(workspace.edit(work, "app", source(limit)))
+    pair((1 << textjoin.MAX_INPUTS) - 1, "", "bc", string.rep("bc", textjoin.MAX_INPUTS))
+    for _, bad in ipairs({
+        source(limit .. " .. a"),
+        "export function bad(a: string, b: i64): string return a .. b end",
+        "export function bad(a: i64, b: string): string return a .. b end",
+        "export function bad(a: string, b: string?): string return a .. b end",
+        "export function bad(a: string, b: string): string? return a .. b end"
+    }) do
+        assert.raises(function()
+            workspace.edit(work, "app", bad)
+        end)
+        assert(work.current == current)
+    end
+    workspace.close(work)
+end
+
+export const CALLER = [[local function join(a: string, b: string): string
+    return b .. "/" .. a .. a
+end
+export function width(text: string): i64
+    local first: string = join(text, text)
+    local other: string = join(text, first)
+    local result: string = join(other, first)
+    return #result
+end]]
+
+local function pairCaller(): nil
+    local work = workspace.open("app", "arm64", 1)
+    local files: {[string]: string} = {app = CALLER}
+    local revision = assert(workspace.refresh(work, files))
+    local graphs, signatures = mapgraphs.resolve("app", files, revision)
+    local reader = assert(graphs["app.width"])
+    assert(reader.textReader and signatures["app.join"] == control.TEXT_JOIN_PAIR)
+    local owners = {{1, 1}, {1, 2}, {3, 2}}
+    local count: integer = 0
+    for _, op in ipairs(reader.body.operations) do
+        if op.kind == flow.TEXT_PAIR_PRODUCER then
+            count += 1
+            assert(op.x == owners[count][1] and op.y == owners[count][2])
+        end
+    end
+    assert(count == #owners)
+
+    local function unexpected(name: string, _: integer): integer
+        error("unexpected call to " .. name)
+    end
+
+    for _, text in ipairs({"", "é\0🌍"}) do
+        local bytes: {integer} = {}
+        for i = 1, #text do
+            bytes[i] = assert(text:byte(i))
+        end
+        local width, site = evaluator.evaluate(reader, 0, 0, unexpected, {bytes}, graphs)
+        local first = text .. "/" .. text .. text
+        local other = first .. "/" .. text .. text
+        assert(site == 0 and width == #(first .. "/" .. other .. other))
+    end
+    for _, args in ipairs({"text", "text, #text", "0, first"}) do
+        local bad = CALLER:gsub("join%(text, first%)", "join(" .. args .. ")")
+        assert.raises(function()
+            workspace.edit(work, "app", bad)
+        end)
+        assert(work.current == revision)
+    end
+    workspace.close(work)
+end
+
+export function adoption(): nil
+    pairCaller()
+    pairJoins()
+    local work = workspace.open("app", "arm64", 1)
+    local initial = assert(workspace.refresh(work, {app = APP, settings = SETTINGS}))
+    rejectedPlans(work)
+    local operatorAt = assert(APP:find("..", 1, true))
+    local site = operatorAt - assert(work.units.app).declarations[1].first + 1
+    local failure = session.failure(initial, "app.wrap", site)
+    assert(failure:find("string concatenation failed in app.wrap", 1, true))
+    check(work, 1, {"old(", ")"}, "name", "old(name)")
+    check(work, 1, {"old(", ")"}, "", "old()")
+    check(work, 2, {"", "/", ""}, "a\0🌍", "a\0🌍/a\0🌍")
+    check(work, 2, {"", "/", ""}, "", "/")
+    check(work, 3, {"é\0[", "", "]"}, "x", "é\0[xx]")
+
+    -- A same-width change must invalidate only the function that copies it.
+    local edited = assert(workspace.edit(work, "settings", CHANGED))
+    assert(#edited.selected == 1 and edited.selected[1] == "app.marked")
+    assert(edited.entries[3].key ~= initial.entries[3].key and edited.entries[3].code ~= initial.entries[3].code)
+    check(work, 3, {"π\0[", "", "]"}, "é", "π\0[éé]")
+    local undo = assert(workspace.edit(work, "settings", SETTINGS))
+    assert(#undo.selected == 0)
+    for i, entry in ipairs(undo.entries) do
+        assert(entry.key == initial.entries[i].key and entry.code == initial.entries[i].code)
+    end
+    check(work, 3, {"é\0[", "", "]"}, "", "é\0[]")
+
+    for _, expression in ipairs({
+        "text .. missing",
+        "text .. settings.MISSING",
+        "text .. 1",
+        "text .. nil",
+        "text .. #text",
+        "text .. text(text)",
+        "text ..",
+        "text . . text",
+        string.rep("text .. ", textjoin.MAX_INPUTS) .. "text",
+        [[text .. "]] .. string.rep("a", textjoin.MAX_LITERAL_BYTES + 1) .. [["]],
+        [[text .. "\xff"]]
+    }) do
+        local bad = APP .. "\nexport function bad(text: string): string return " .. expression .. " end"
+        assert.raises(function()
+            workspace.edit(work, "app", bad)
+        end)
+        assert(work.current == undo and work.files.app == APP)
+    end
+    for _, signature in ipairs({"(text: i64): string", "(text: string): i64", "(text: string): boolean"}) do
+        local bad = "export function bad" .. signature .. [[ return "old(" .. text .. ")" end]]
+        assert.raises(function()
+            workspace.edit(work, "app", bad)
+        end)
+        assert(work.current == undo)
+    end
+    assert.raises(function()
+        workspace.edit(work, "settings", "export const MARK: i64 = 7")
+    end)
+    assert(work.current == undo and work.files.settings == SETTINGS)
+    assert.raises(
+        function()
+            workspace.edit(
+                work,
+                "app",
+                "@noraise\n" .. [[export function wrap(text: string): string return text .. "!" end]]
+            )
+        end,
+        "@noraise"
+    )
+    assert(work.current == undo)
+    workspace.close(work)
+end

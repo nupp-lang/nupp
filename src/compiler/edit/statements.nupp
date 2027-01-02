@@ -93,12 +93,17 @@ export type Action = {
     -- A unary call whose i64? result is tested for nil right after it.
     optionalCall: boolean?,
     nilArgument: boolean?,
+    flagArgument: string?,
     truth: tokens.Token?,
     narrowed: boolean?,
     byteCall: boolean?,
     sliceAt: integer?,
     wordPair: boolean?,
     mapHelper: boolean?,
+    -- A call to the runtime of Array<i64?>. Its array is not a map.
+    cellHelper: boolean?,
+    -- Neither result of the call is read.
+    discard: boolean?,
     mapHit: string?,
     recordCall: boolean?,
     recordPair: boolean?,
@@ -256,7 +261,8 @@ end
 -- `f(nil)` passes an absent i64?. The callee's signature decides later
 -- whether it takes one.
 local function nilOperand(c: Cursor, action: Action): Expression?
-    if action.kind ~= "bind" or c.text ~= "nil" then
+    local text = c.text
+    if action.kind ~= "bind" or text ~= "nil" and text ~= "true" and text ~= "false" then
         return nil
     end
     local look = tokens.lookahead(c)
@@ -264,10 +270,93 @@ local function nilOperand(c: Cursor, action: Action): Expression?
     if look.text ~= ")" then
         return nil
     end
-    local zero: tokens.Token = {text = "0", at = advance(c).at}
-    action.nilArgument = true
+    -- `f(true)` and `f(false)` pass a boolean? as a word. The literal
+    -- becomes that word here, so no later pass reads it as a name.
+    local word: tokens.Token = {text = text == "true" and "1" or "0", at = advance(c).at}
+    if text == "nil" then
+        action.nilArgument = true
+    else
+        action.flagArgument = text
+    end
 
-    return {left = zero, right = zero, op = ""}
+    return {left = word, right = word, op = ""}
+end
+
+-- `if v ~= nil then` or `if v then` opens the only block that sees v.
+-- The action binds hidden names, and the block starts by giving the
+-- payload its source name.
+local function optionalBlock(c: Cursor, action: Action, id: integer): boolean
+    local key = action.key
+    local look = tokens.lookahead(c)
+    if not (take(look, "if") and take(look, key.text)) then
+        return false
+    end
+    if look.text ~= "then" and not (take(look, "~=") and take(look, "nil") and look.text == "then") then
+        return false
+    end
+    local payload, present = "$payload" .. id, "$present" .. id
+    local truth = "$truth" .. id
+    c.optionalArm = {name = key, payload = payload, present = present, truth = truth}
+    action.truth = {text = truth, at = key.at}
+    action.key = {text = payload, at = key.at}
+    action.unpack = {text = present, at = key.at}
+
+    return true
+end
+
+local function word(text: string, at: integer): Expression
+    local t: tokens.Token = {text = text, at = at, internal = true}
+    return {left = t, right = t, op = ""}
+end
+
+-- An Array<i64?> is a hidden Array<i64> of pairs: the value, then a
+-- tag that is 0 for nil. Only the runtime reads or writes a pair.
+local function cellCall(entry: string, key: tokens.Token, id: integer, args: {Expression}): Action
+    return {
+        kind = "bind",
+        key = key,
+        unpack = {text = "$tag" .. id, at = key.at, internal = true},
+        callee = {text = "compiler.edit.wordmap." .. entry, at = key.at},
+        mapHelper = true,
+        cellHelper = true,
+        wordPair = true,
+        fields = {},
+        args = args
+    }
+end
+
+local function cellIndex(c: Cursor, target: tokens.Token): Expression
+    local index = assert(target.index)
+    if target.widenByte then
+        reject(c.source, target.at, "expected an index into an Array<i64?>")
+    end
+    local left: tokens.Token = {text = index.left.text, at = index.left.at}
+    local right = index.right
+    if not right then
+        return {left = left, right = left, op = ""}
+    end
+
+    return {
+        left = left,
+        right = {text = right.text, at = right.at},
+        op = assert(index.op),
+        operatorAt = index.operatorAt
+    }
+end
+
+-- `local v = xs[i]` reads an i64?. The next statement has to open the
+-- block that sees the value.
+local function cellRead(c: Cursor, key: tokens.Token, cells: string, index: Expression, id: integer): Action
+    local result = cellCall("cell", key, id, {word(cells, key.at), index, word("0", key.at)})
+    if not optionalBlock(c, result, id) then
+        reject(
+            c.source,
+            key.at,
+            key.text .. " is an i64?: test it in the next statement with if " .. key.text .. " ~= nil then"
+        )
+    end
+
+    return result
 end
 
 local function callArguments(c: Cursor, action: Action, id: integer): nil
@@ -343,22 +432,9 @@ local function callArguments(c: Cursor, action: Action, id: integer): nil
             action.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, at = at}
             return
         end
-        -- `if v ~= nil then` or `if v then` opens the only block that
-        -- sees v. The call binds hidden names, and the block starts by
-        -- giving the payload its source name.
-        local look = tokens.lookahead(c)
-        if take(look, "if") and take(look, key.text) then
-            local tested = look.text == "then" or take(look, "~=") and take(look, "nil") and look.text == "then"
-            if tested then
-                local payload, present = "$payload" .. id, "$present" .. id
-                local truth = "$truth" .. id
-                c.optionalArm = {name = key, payload = payload, present = present, truth = truth}
-                action.truth = {text = truth, at = key.at}
-                action.key = {text = payload, at = key.at}
-                action.unpack = {text = present, at = key.at}
-                action.optionalCall = true
-                return
-            end
+        if optionalBlock(c, action, id) then
+            action.optionalCall = true
+            return
         end
     end
     if action.unpack and not action.scan and #action.args > 1 then
@@ -533,6 +609,16 @@ local function initializer(c: Cursor): Expression
     return expression(c)
 end
 
+local function optionalArray(c: Cursor): boolean
+    local look = tokens.lookahead(c)
+    if not (take(look, "Array") and take(look, "<") and take(look, "i64") and take(look, "?") and take(look, ">")) then
+        return false
+    end
+    tokens.accept(c, look)
+
+    return true
+end
+
 local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {Action}, builder: Builder): Action
     local binding = take(c, "local")
     local scalar = false
@@ -550,6 +636,9 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
     if binding then
         if not nameguards.identifier(key.text) then
             reject(c.source, key.at, "expected a local name")
+        end
+        if c.optionalCells and c.optionalCells[key.text] then
+            reject(c.source, key.at, "duplicate local " .. key.text)
         end
         if take(c, ",") then
             local second = name(c)
@@ -585,6 +674,27 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             local immutable = stringResult or take(c, "bytes")
             if immutable then
                 byteArray = true
+            elseif optionalArray(c) then
+                expect(c, "=")
+                expect(c, "{")
+                local cells: tokens.Token = {text = "$cells" .. (#actions + 1), at = key.at, internal = true}
+                if not take(c, "}") then
+                    repeat
+                        local at = c.at
+                        if take(c, "nil") then
+                            args[#args + 1] = word("0", at)
+                            args[#args + 1] = word("0", at)
+                        else
+                            args[#args + 1] = arrayElement(c)
+                            args[#args + 1] = word("1", at)
+                        end
+                    until not take(c, ",")
+                    expect(c, "}")
+                end
+                local known = c.optionalCells or {}
+                known[key.text] = cells.text
+                c.optionalCells = known
+                return {kind = "list", key = cells, fields = {}, args = args}
             elseif c.text == "Array" then
                 byteArray = tokens.arrayType(c)
             else
@@ -653,6 +763,25 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             end
             kind = "bind"
             args[1] = initializer(c)
+            local read = args[1]
+            local cells = c.optionalCells
+            if cells and read.op == "" then
+                local index = read.left.index
+                local from = index and cells[index.path]
+                if from then
+                    if scalar or read.narrowAt then
+                        reject(c.source, key.at, "an element of an Array<i64?> is an i64?: leave the type out")
+                    end
+                    return cellRead(c, key, from, cellIndex(c, read.left), #actions + 1)
+                end
+                local counted = read.left.text:sub(1, 1) == "#" and cells[read.left.text:sub(2)]
+                if counted then
+                    -- Two words hold each element.
+                    local length: tokens.Token = {text = "#" .. counted, at = read.left.at, internal = true}
+                    local two: tokens.Token = {text = "1", at = read.left.at}
+                    args[1] = {left = length, right = two, op = ">>", operatorAt = read.left.at}
+                end
+            end
         end
     elseif key.text == "coroutine.yield" then
         if c.byteSpan then
@@ -700,6 +829,35 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
         args[1] = {left = key, right = infix.parse(c), op = op.text:sub(1, 1), operatorAt = op.at}
     else
         expect(c, "=")
+        local cells = key.index and c.optionalCells and c.optionalCells[key.index.path]
+        if cells then
+            -- `xs[i] = nil` stores nil. The length does not change.
+            local id = #actions + 1
+            local prior: tokens.Token = {text = "$prior" .. id, at = key.at, internal = true}
+            local index = cellIndex(c, key)
+            local at = c.at
+            local value, tag = word("0", at), word("0", at)
+            if not take(c, "nil") then
+                value, tag = arrayElement(c), word("1", at)
+            end
+            return cellCall("store", prior, id, {word(cells, key.at), index, value, tag})
+        end
+        if key.index and c.text == "nil" then
+            -- In Lua this removes a key. Here a collection of V holds
+            -- no nil, and removing is a call.
+            local open = key.text:find("[", 1, true) or #key.text + 1
+            local root, index = key.text:sub(1, open - 1), key.text:sub(open + 1, -2)
+            reject(
+                c.source,
+                c.at,
+                key.text
+                .. " = nil does not remove an element in Nupp: use table.remove("
+                .. root
+                .. ", "
+                .. index
+                .. ")"
+            )
+        end
         local booleans = c.booleans
         if not key.index and key.text:find(".", 1, true) and booleans and booleans[c.text] then
             local flag = advance(c)
@@ -777,6 +935,7 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
     local stride: integer = 1
     local started = false
     local collection: Collection? = nil
+    local cells: string? = nil
 
     local function bind(key: tokens.Token, value: tokens.Token): nil
         local expr: Expression = {left = value, right = value, op = ""}
@@ -821,7 +980,19 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
             input = name(c)
             expect(c, ")")
         end
-        bind(limit, {text = "#" .. input.text, at = input.at})
+        cells = c.optionalCells and c.optionalCells[input.text] or nil
+        if cells then
+            if not builtin then
+                reject(c.source, input.at, "iterate an Array<i64?> with ipairs(" .. input.text .. ")")
+            end
+            local length: tokens.Token = {text = "#" .. cells, at = input.at, internal = true}
+            local two: tokens.Token = {text = "1", at = input.at}
+            local half: Expression = {left = length, right = two, op = ">>", operatorAt = input.at}
+            actions[#actions + 1] = {kind = "bind", key = limit, scalar = true, fields = {}, args = {half}}
+            input = {text = cells, at = input.at, internal = true}
+        else
+            bind(limit, {text = "#" .. input.text, at = input.at})
+        end
         if c.localMaps and not builtin then
             collection = {counter = #actions + 1, header = #actions + 2}
             actions[#actions].collection = collection
@@ -871,7 +1042,10 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
             collection.key = #actions
         end
     end
-    if element and element.text ~= "_" then
+    if element and element.text ~= "_" and cells then
+        -- Every index is visited. The element is an i64?.
+        actions[#actions + 1] = cellRead(c, element, cells, word(counter.text, at), #actions + 1)
+    elseif element and element.text ~= "_" then
         local path = input.text
         local left = tokenvalue.new(counter.text, at)
         bind(element, {text = path, at = input.at, internal = true, bracket = at, index = {path = path, left = left}})
@@ -895,7 +1069,7 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
             for i = body, #out do
                 local a = out[i]
                 if a.key.text == variable and not a.key.internal and not a.key.index then
-                    if a.kind == "bind" then
+                    if a.kind == "bind" and not a.narrowed then
                         break
                     elseif a.kind == "write" then
                         reject(c.source, a.key.at, "cannot assign to the loop variable " .. variable)
@@ -946,6 +1120,43 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
     return loop, step
 end
 
+-- A returned predicate shares the call and borrow checks of the same
+-- predicate in a guard. Both arms exit, even inside another statement.
+local function predicateReturn(c: Cursor, actions: {Action}, builder: Builder): boolean
+    local look = tokens.lookahead(c)
+    tokens.skip(look)
+    if not nameguards.identifier(look.text) then
+        return false
+    end
+    tokens.skip(look)
+    if look.text ~= "(" and look.text ~= "." then
+        return false
+    end
+    local key = advance(c)
+    local test, callee, args = infix.guard(c)
+    if not callee or not args then
+        reject(c.source, key.at, "expected a predicate call")
+    end
+    if c.text ~= "else" and c.text ~= "elseif" and c.text ~= "end" then
+        reject(c.source, c.at, "unreachable statement after return")
+    end
+    local first = #actions + 1
+    local id = reserve(builder, first)
+    local rows = assert(builder.ranges)
+    regionrows.split(rows, id, first + 2)
+    regionrows.close(rows, id, first + 3)
+    local header: tokens.Token = {text = "if", at = key.at}
+    local region: Region = {test = test, id = id}
+    actions[first] = {kind = "if", key = header, fields = {}, args = args, region = region, callee = callee}
+    for i = 1, 2 do
+        local flag: tokens.Token = {text = i == 1 and "1" or "0", at = callee.at}
+        local result: Expression = {left = flag, right = flag, op = ""}
+        actions[first + i] = {kind = "return", key = key, fields = {}, args = {result}}
+    end
+
+    return true
+end
+
 export function sequence(
     c: Cursor,
     layouts: Layouts,
@@ -986,6 +1197,9 @@ export function sequence(
         local tailed = infix.tailMark(c)
         if tailed and depth > 0 then
             reject(c.source, c.at, "@tail cannot be a jump here: only the last return of a function can be one")
+        end
+        if kind == "return" and booleanResult and predicateReturn(c, actions, builder) then
+            return true, true
         end
         if depth == 0
             and (

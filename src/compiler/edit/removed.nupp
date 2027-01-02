@@ -3,32 +3,29 @@
 import compiler.edit.nametext
 import compiler.edit.removedhints
 
-export function name(text: string): boolean
-    return removedhints.contains(text, nametext.head(text))
-end
-
 -- The diagnostic for an unresolved name of the given kind.
 export function unknown(kind: string, text: string): string
-    local head = text
-    local hint = removedhints.lookup(head)
-    if hint == nil then
-        head = nametext.head(text)
-        hint = removedhints.lookup(head)
-    end
-    if hint == nil then
-        return "unknown " .. kind .. " " .. text
-    elseif hint == "" then
-        return head .. " does not exist in Nupp"
+    local exact: string? = removedhints.lookup(text)
+    if exact == nil then
+        local head: string = nametext.head(text)
+        local prefix: string? = removedhints.lookup(head)
+        if prefix == nil then
+            return nametext.unknownName(kind, text)
+        elseif prefix == "" then
+            return nametext.removedName(head)
+        end
+
+        return nametext.removedHint(head, prefix)
+    elseif exact == "" then
+        return nametext.removedName(text)
     end
 
-    return head .. " does not exist in Nupp: " .. hint
+    return nametext.removedHint(text, exact)
 end
 
 -- Operators that always mean numbers or strings. A type cannot give
 -- them a method.
-const METHODS: {
-    [string]: string
-} = {
+const METHODS = {
     ["__mod"] = "%",
     ["__pow"] = "^",
     ["__idiv"] = "//",
@@ -41,12 +38,20 @@ const METHODS: {
     ["__shr"] = ">>"
 }
 
+local function operator(text: string): string?
+    return METHODS[text]
+end
+
+local function methodDiagnostic(text: string, op: string): string
+    return text .. " does not exist in Nupp: " .. op .. " has no method, only +, -, *, / and unary - do"
+end
+
 -- The diagnostic for declaring a method of a removed operator, or nil.
 export function method(text: string): string?
-    local op = METHODS[text]
+    local op: string? = operator(text)
     if op == nil then
         return nil
     end
 
-    return text .. " does not exist in Nupp: " .. op .. " has no method, only +, -, *, / and unary - do"
+    return methodDiagnostic(text, op)
 end

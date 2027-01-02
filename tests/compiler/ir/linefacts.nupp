@@ -4,6 +4,7 @@ import compiler.edit.graphinputs
 import compiler.edit.evaluator
 import compiler.edit.source
 import compiler.edit.sourcegraph
+import compiler.edit.arenafactory
 import compiler.edit.tokenarena
 import compiler.edit.tokens
 
@@ -23,7 +24,7 @@ end
 
 -- One letter per token: t touches, l follows a line break, b both
 -- cannot happen, and a dot is a token after spaces on its line.
-local function facts(a: tokenarena.Arena): string
+local function facts(a: arenafactory.Arena): string
     local out: {string} = {}
     local ordinal: integer = 1
     while true do
@@ -41,9 +42,9 @@ end
 local function tokenFacts(): nil
     local text = "a<b < c\nd -- x\n  e --[[\n]] f (g)h --[[ y ]] i"
     --            a < b < c  d       e          f ( g ) h            i
-    local fresh = tokenarena.new(text)
+    local fresh = arenafactory.new(text)
     assert(facts(fresh) == ".tt..lll.ttt.")
-    assert(facts(tokenarena.new("\r  a \nb\n  c\t d")) == "lll.")
+    assert(facts(arenafactory.new("\r  a \nb\n  c\t d")) == "lll.")
     local c = tokens.cursor("x\n-y")
     assert(not tokens.attached(c) and not tokens.startsLine(c))
     tokens.skip(c)
@@ -54,7 +55,7 @@ local function tokenFacts(): nil
     assert(tokens.attached(c) and not tokens.startsLine(c))
     -- A lone carriage return ends a line comment, as a line feed does.
     for _, ending in ipairs({"\r", "\n", "\r\n", "\n\r"}) do
-        local commented = tokenarena.new("a -- b" .. ending .. "c")
+        local commented = arenafactory.new("a -- b" .. ending .. "c")
         assert(tokenarena.read(commented, 1) == "a" and tokenarena.read(commented, 2) == "c")
         assert(tokenarena.read(commented, 3) == "" and tokenarena.breaks(commented, 2))
     end
@@ -69,7 +70,7 @@ local function tokenFacts(): nil
         assert(changed ~= text)
         local edited = tokenarena.edit(fresh, changed)
         tokenarena.read(edited, 100)
-        assert(facts(edited) == facts(tokenarena.new(changed)))
+        assert(facts(edited) == facts(arenafactory.new(changed)))
     end
 end
 

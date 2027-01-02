@@ -1,0 +1,102 @@
+-- Each gap between literal runs selects one borrowed span. A set bit
+-- selects the second span. Only a unary join has no mask.
+import compiler.edit.tokens
+
+export const MAX_INPUTS: integer = 8
+export const MAX_LITERAL_BYTES: integer = 512
+
+-- Two adjacent dots separate terms. A single dot can qualify a constant.
+local function separator(c: tokens.Cursor): boolean
+    if c.text ~= "." then
+        return false
+    end
+    local look = tokens.lookahead(c)
+    tokens.skip(look)
+
+    return look.text == "." and tokens.attached(look)
+end
+
+local function term(c: tokens.Cursor): tokens.Token
+    if c.literal ~= nil then
+        return tokens.advance(c)
+    end
+    local first = tokens.name(c)
+    if c.text == "." and not separator(c) then
+        tokens.skip(c)
+        return {text = first.text .. "." .. tokens.name(c).text, at = first.at}
+    end
+
+    return first
+end
+
+export function parse(c: tokens.Cursor): tokens.Statement?
+    local look = tokens.lookahead(c)
+    if not tokens.take(look, "return") or look.text == "nil" then
+        return nil
+    end
+    local first = term(look)
+    if not separator(look) then
+        return nil
+    end
+    local op: tokens.Token = {text = "..", at = look.at}
+    local terms: {tokens.Token} = {first}
+    repeat
+        tokens.rejectPack(look)
+        tokens.skip(look)
+        tokens.skip(look)
+        terms[#terms + 1] = term(look)
+    until not separator(look)
+    tokens.accept(c, look)
+
+    return {left = op, right = op, op = "textJoin", arguments = terms}
+end
+
+-- Keep empty runs at the ends and between consecutive copies. The
+-- original terms stay in the syntax cache for later constant bindings.
+export function bind(
+    source: string,
+    item: tokens.Statement,
+    parameters: {string},
+    resolve: (function(tokens.Token): tokens.Token)?
+): ({string}, integer?)
+    local mask: integer = 0
+    local runs: {string} = {""}
+    local bytes: integer = 0
+    for _, part in ipairs(item.arguments) do
+        local literal = part.literal
+        if literal == nil and (part.text == parameters[1] or part.text == parameters[2]) then
+            if #runs > MAX_INPUTS then
+                tokens.reject(
+                    source,
+                    part.at,
+                    "a string join can contain at most " .. tostring(MAX_INPUTS) .. " input spans"
+                )
+            end
+            if part.text == parameters[2] then
+                mask = mask | (1 << (#runs - 1))
+            end
+            runs[#runs + 1] = ""
+        else
+            if literal == nil and resolve then
+                literal = resolve(part).literal
+            end
+            if literal == nil then
+                tokens.reject(source, part.at, "use the module resolver for string constants")
+            end
+            bytes += #literal
+            if bytes > MAX_LITERAL_BYTES then
+                tokens.reject(
+                    source,
+                    part.at,
+                    "a string join can contain at most " .. tostring(MAX_LITERAL_BYTES) .. " constant bytes"
+                )
+            end
+            runs[#runs] = runs[#runs] .. literal
+        end
+    end
+    if #runs == 1 then
+        tokens.reject(source, item.left.at, "expected the string parameter in the join")
+    end
+
+    return runs, #parameters == 2 and mask or nil
+end

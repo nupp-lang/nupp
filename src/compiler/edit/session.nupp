@@ -1,6 +1,7 @@
 -- The caller key tracks signatures, frame requirements, logical failure distances
 -- and any constructor contract used to initialize local storage.
 import compiler.edit.kernelentries
+import compiler.edit.kernelroutines
 import compiler.edit.kernelvalue
 import compiler.gpu.lane
 import compiler.edit.transfers
@@ -10,6 +11,7 @@ import compiler.edit.branchslots
 import compiler.edit.callabi
 import compiler.edit.calltargets
 import compiler.edit.bounds
+import compiler.edit.proofreport
 import compiler.edit.capacity
 import compiler.edit.control
 import compiler.edit.flow
@@ -33,6 +35,7 @@ export type Entry = {
     boolMask: integer?,
     textInput: boolean?,
     textSlice: boolean?,
+    joinPair: boolean?,
     textReader: boolean?,
     textResult: boolean?,
     pairResult: boolean?,
@@ -96,6 +99,9 @@ local type Index = {
     -- What a function that is not exported checks of its parameters on
     -- entry, when it has no `@requires`: its callers may prove that.
     inferred: bounds.Demands,
+    -- The inferred functions that are `@noraise`: they have one body, with
+    -- no check, and every call has to prove what the check tested.
+    strict: {[string]: boolean},
     inferredFrom: {[string]: {
         text: string,
         ranges: {bounds.Range}?
@@ -176,6 +182,9 @@ export function failure(r: Revision, entry: string, site: integer): string
         return tokens.diagnostic(d.source, d.digestAt, "digest failed in " .. d.name)
     end
     local at = d.first + site - 1
+    if site == d.sliceSite and d.source:sub(at, at + 1) == ".." then
+        return tokens.diagnostic(d.source, at, "string concatenation failed in " .. d.name)
+    end
     if site == d.sliceSite then
         return tokens.diagnostic(d.source, at, "string slice failed in " .. d.name)
     end
@@ -241,7 +250,10 @@ local function identity(
     local parts: {
         string
     } = {
-        d.kernel and "kernel-loop-v1" or d.structured and "edition2-loop-v14" or "edition2-i64-frame-v12",
+        d.kernel and "kernel-loop-v2"
+        or d.routine and "kernel-routine-v1"
+        or d.structured and "edition2-loop-v14"
+        or "edition2-i64-frame-v12",
         target,
         tostring(share),
         tostring(flags),
@@ -264,7 +276,8 @@ local function identity(
         parts[#parts + 1] = "read-source-v1"
     end
     if d.recordResult then
-        local version = d.textField and "text-record-v1:"
+        local version = d.textLayout and "text-storage-v1:"
+            or d.textField and "text-record-v1:"
             or d.managedResult and d.managedResult.child == 0 and "empty-columns-v1:"
             or "owned-record-v1:"
         parts[#parts + 1] = version .. d.recordResult .. ":" .. tostring(d.recordSize)
@@ -274,6 +287,10 @@ local function identity(
     end
     if d.textReader then
         parts[#parts + 1] = "text-reader-v1"
+    elseif d.textPath then
+        parts[#parts + 1] = d.optionalResult and "optional-text-path-v1" or "text-path-v1"
+    elseif d.textJoin then
+        parts[#parts + 1] = d.joinMask ~= nil and "text-join-pair-v1:" .. tostring(d.joinMask) or "text-join-v2"
     elseif d.textSlice then
         parts[#parts + 1] = d.optionalResult and "optional-slice-v1" or "text-slice-v1"
     elseif d.textResult then
@@ -335,7 +352,7 @@ local function identity(
                 #parts + 1
             ] = "requires-range-v1:" .. resultrange.keys(
                 index.demands[name]
-            ) .. (index.entryOnly[name] and ":entry-only" or "")
+            ) .. (index.entryOnly[name] and ":entry-only" or "") .. (index.strict[name] and ":strict" or "")
         end
         -- A proved call goes to the copy without the entry tests, and can
         -- fail only where that copy can.
@@ -436,6 +453,7 @@ local function withProvedEntries(declarations: {source.Declaration}, index: Inde
             out[#out + 1] = d
         end
         index.inferred[d.name] = nil
+        index.strict[d.name] = nil
         local checks = inferredChecks(d, index)
         if checks then
             index.inferred[d.name] = checks
@@ -443,7 +461,9 @@ local function withProvedEntries(declarations: {source.Declaration}, index: Inde
                 index.inferred[d.name] = nil
             end
         end
-        if demanded(d, index) then
+        if index.inferred[d.name] and d.noraise then
+            index.strict[d.name] = true
+        elseif demanded(d, index) then
             if not out then
                 out = table.move(declarations, 1, i, 1, {})
             end
@@ -482,29 +502,22 @@ local function retarget(g: graphinputs.Graph, facts: bounds.Facts, index: Index)
     return moved
 end
 
-local function needsProofs(d: source.Declaration): boolean
-    if d.noraise or d.arrayMask or d.recordWidths or #d.parameters == 1 and not d.suspended then
-        return true
-    end
-    for _, a in ipairs(d.actions) do
-        if a.kind == "list"
-            or a.kind == "arrayCall"
-            or a.kind == "assert"
-            or a.kind == "while" and not d.suspended
-            or a.unpack
-            or a.byteCall
-            or a.byteView
-        then
-            return true
-        end
-    end
-
-    return false
-end
-
 local function callees(d: source.Declaration, index: Index): ir.Signatures
     local known = index.known
     local leaves: ir.Signatures = {}
+    if d.textPath then
+        calltargets.visit(d, function(name: string): nil
+            leaves[name] = assert(known[name])
+        end)
+        return leaves
+    end
+    local kernel = d.kernel
+    if kernel then
+        -- Each routine its loop calls is a leaf of one word.
+        for _, name in ipairs(kernelroutines.needed(kernel.lane)) do
+            leaves[name] = 1
+        end
+    end
     for _, action in ipairs(d.actions) do
         local callee = action.callee
         if callee then
@@ -603,10 +616,33 @@ local function prepare(
         localrecords.mark(g, index.localConstructors)
     end
     local facts = bounds.analyze(g, capacity.WORK, index.keptLengths, index.resultRanges, index.demands)
+    local strict = index.strict[d.name] == true
     if d.provedEntry then
         assert(bounds.assume(g, facts, d.provedEntry), "missing entry test")
+    elseif strict then
+        assert(bounds.assume(g, facts, 0), "missing entry check")
     end
     local moved = retarget(g, facts, index)
+    -- A `@noraise` function that is not exported has no check of its own,
+    -- so a call that does not prove it has nowhere to go.
+    for at, op in ipairs(g.body.operations) do
+        local k = op.kind
+        if (k == flow.WORD_VALUE or k == flow.SCALAR_CALL or k == ir.CALL)
+            and index.strict[g.body.names[at]]
+            and not (facts.met and facts.met[at])
+        then
+            local called = g.body.names[at]
+            local why = bounds.unproved(g, facts, at, index.keptLengths, index.resultRanges, index.demands)
+            local reason = why and why:gsub("the @requires of ", "the bounds check that opens ", 1) or nil
+            tokens.reject(
+                d.source,
+                g.body.positions[at],
+                called .. " is @noraise and not exported, so each call has to prove its index" .. (
+                    reason and ": " .. reason or ""
+                )
+            )
+        end
+    end
     local failedAt = bounds.failure(g, facts, safeCalls, index.entryOnly)
     if failedAt and d.noraise then
         local why = bounds.unproved(g, facts, failedAt, index.keptLengths, index.resultRanges, index.demands)
@@ -631,7 +667,8 @@ local function prepare(
         facts = facts,
         fails = failedAt ~= nil,
         keeps = not d.suspended and bounds.keeps(g, index.keptLengths),
-        entryOnly = failedAt ~= nil
+        entryOnly = strict
+        or failedAt ~= nil
         and demanded(d, index) ~= nil
         and bounds.failsAtEntryOnly(
             g,
@@ -725,6 +762,7 @@ local function newIndex(): Index
         safeCalls = {},
         failing = {},
         inferred = {},
+        strict = {},
         inferredFrom = {},
         demands = {},
         entryOnly = {},
@@ -796,18 +834,14 @@ local function checkOmitted(
     flags: integer
 ): (integer, boolean?, boolean)
     revision.checked[#revision.checked + 1] = d.name
-    if d.structured and needsProofs(d) then
+    -- Every structured function has its proofs run, so that no proof
+    -- depends on an annotation.
+    if d.structured then
         local _, checked = prepare(revision, d, index, cache, nil, false, true, index.safeCalls)
         return FRAMED | (checked.fails and FAILS or 0), checked.directRecord, checked.keeps == true
     end
     local start = os.monotonic()
-    if d.structured then
-        local leaves = callees(d, index)
-        local graph = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
-        control.verify(graph, leaves)
-    else
-        ir.verify(ir.check(d.source, d, index.known), index.known)
-    end
+    ir.verify(ir.check(d.source, d, index.known), index.known)
     revision.lowerMs += os.monotonic() - start
 
     return flags, nil, false
@@ -914,6 +948,7 @@ local function compileBodies(
                     d.name
                 ] ~= (d.structInputs or d.textInput or d.byteSpan or (d.recordWidths or d.wordMapMask) and true)
                 or revision.entries[i].textSlice ~= d.textSlice
+                or (revision.entries[i].joinPair == true) ~= source.twoStrings(d)
                 or revision.entries[i].textReader ~= d.textReader
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
@@ -1053,7 +1088,7 @@ local function compileBodies(
         local prepared: graphinputs.Graph? = nil
         local verified: control.Facts? = nil
         local old = previous and previous.entries[i]
-        if d.structured and needsProofs(d) then
+        if d.structured then
             local graph, checked, facts = prepare(revision, d, index, cache, key, code ~= nil, share, index.safeCalls)
             prepared, directRecord, verified = graph, checked.directRecord, facts
             keepsLengths = checked.keeps == true and flags & SUSPENDS == 0
@@ -1110,7 +1145,7 @@ local function compileBodies(
                 first = d.first,
                 digestAt = d.digest and first.left.at or nil,
                 fileReadAt = d.fileRead and first.left.at or nil,
-                sliceSite = d.textSlice and first.left.at - d.first + 1 or nil,
+                sliceSite = d.textSlice and not d.textPath and first.left.at - d.first + 1 or nil,
                 messages = assertionMessages(d),
                 forward = first and first.op == "call" and first.left.text or nil
             }
@@ -1146,6 +1181,7 @@ local function compileBodies(
             arity = #d.parameters,
             textInput = d.textInput,
             textSlice = d.textSlice,
+            joinPair = source.twoStrings(d) or nil,
             textReader = d.textReader,
             textResult = d.textResult,
             pairResult = d.pairResult,
@@ -1225,6 +1261,37 @@ local function compileBodies(
     revision.relocations = relocations
 
     return revision
+end
+
+--- The obligations of every function of a compiled module and what became
+--- of each, for a report: the functions are lowered again, so this is not
+--- for a build. `declarations` are the ones the revision was compiled from.
+--- A function the revision holds no facts for is left out.
+export function obligations(revision: Revision, declarations: {source.Declaration}): {proofreport.Record}
+    local index = assert(revision.index, "the revision keeps no index")
+    local out: {proofreport.Record} = {}
+    for _, d in ipairs(withProvedEntries(declarations, index)) do
+        local facts = revision.proofs[d.name]
+        if facts and not d.kernel then
+            local leaves = callees(d, index)
+            local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
+            local tests = d.requires and #d.requires or 0
+            local records = proofreport.collect(
+                d.name,
+                d.source,
+                g,
+                facts,
+                d.noraise == true,
+                tests,
+                index.keptLengths,
+                index.resultRanges,
+                index.demands
+            )
+            table.move(records, 1, #records, #out + 1, out)
+        end
+    end
+
+    return out
 end
 
 export function compileEdit(

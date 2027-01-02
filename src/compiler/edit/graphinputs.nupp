@@ -11,6 +11,10 @@ import compiler.edit.rows
 import compiler.edit.source
 import compiler.edit.tokens
 import compiler.edit.emptiness
+import compiler.edit.textjoin
+import compiler.edit.textpath
+import compiler.edit.textlayout
+import compiler.edit.utf8scan
 
 local type FieldView = {
     parent: integer,
@@ -26,6 +30,9 @@ export type Graph = {
     digest: boolean?,
     fileRead: boolean?,
     textSlice: boolean?,
+    textJoin: {string}?,
+    textPath: textpath.Plan?,
+    joinMask: integer?,
     textReader: boolean?,
     byteSpan: boolean?,
     recordWidths: {[integer]: integer}?,
@@ -55,6 +62,7 @@ export type Graph = {
     ownedManaged: {[integer]: tokens.Managed}?,
     ownedText: {[integer]: integer}?,
     textField: integer?,
+    textLayout: textlayout.Plan?,
     recordResult: string?,
     recordSize: integer?,
     arrayResult: string?,
@@ -255,11 +263,54 @@ export function results(
             "bytes cannot escape as a mutable array"
         )
     end
-    if g.textField then
-        assert(g.textField == 1 or g.textField == 2)
-        assert(g.recordResult and g.recordResult ~= "" and g.recordSize == 2 and not g.managedResult)
+    assert(not g.textLayout or g.textField)
+    assert(g.joinMask == nil or g.textJoin)
+    if g.textJoin or g.textPath then
+        assert(g.textSlice and not g.textReader and not g.textField and not g.digest and not g.fileRead)
         assert(g.byteSpan and not g.byteMask and not suspended and not g.span and not g.recordWidths)
-        assert(b.arity == 3 and #b.blocks == 1 and #b.operations == 2 and #b.types == 3)
+        assert(not g.recordResult and not g.recordSize and not g.managedResult)
+        assert(#b.blocks == 1 and #b.operations == 2 and #b.types == b.arity)
+        assert(
+            b.operations[1].kind == flow.ARGARRAY
+            and b.operations[2].kind == (g.textPath and flow.TEXT_PATH or flow.TEXT_JOIN)
+        )
+        if g.joinMask ~= nil or g.textPath and g.textPath.arity == 2 then
+            assert(b.arity == 4 and b.types[3] == ir.I64 and b.types[4] == ir.I64)
+            if g.joinMask ~= nil then
+                assert(g.joinMask >= 0 and g.joinMask >> (#assert(g.textJoin) - 1) == 0)
+            end
+        else
+            assert(b.arity == 2)
+        end
+        assert(
+            g.arrayResult == "bytes" and not resultOwner and not g.aliasResult and (g.textPath or not g.optionalResult)
+        )
+        assert(not g.pairResult and not g.boolResult and boolMask == 0)
+        assert(#arrays == 1 and paramsByOwner[1] == 1 and not growing[1])
+        if g.textPath then
+            assert(not g.textJoin and g.textPath.arity * 2 == b.arity)
+            assert(g.textPath.optional == (g.optionalResult == true) and (not g.optionalResult or b.arity == 2))
+            return false
+        end
+        local parts, remaining = assert(g.textJoin), textjoin.MAX_LITERAL_BYTES
+        assert(#parts >= 2 and #parts <= textjoin.MAX_INPUTS + 1)
+        for _, part in ipairs(parts) do
+            remaining -= #part
+            assert(remaining >= 0 and utf8scan.invalidOffset(part) == #part)
+        end
+        return false
+    end
+    if g.textField then
+        if g.textLayout then
+            local plan = g.textLayout
+            assert(plan.field == g.textField and plan.width == g.recordSize)
+            assert(textlayout.words(plan) > plan.width)
+        else
+            assert((g.textField == 1 or g.textField == 2) and g.recordSize == 2)
+        end
+        assert(g.recordResult and g.recordResult ~= "" and not g.managedResult)
+        assert(g.byteSpan and not g.byteMask and not suspended and not g.span and not g.recordWidths)
+        assert(b.arity == (g.textLayout and 2 or 3) and #b.blocks == 1 and #b.operations == 2 and #b.types == b.arity)
         assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.TEXT_RECORD)
         assert(g.arrayResult == "i64" and not resultOwner and not g.aliasResult and not g.digest)
         assert(not g.optionalResult and not g.pairResult and not g.boolResult and boolMask == 0)
@@ -292,7 +343,7 @@ export function results(
     end
     if g.textReader then
         assert(g.byteSpan and not g.byteMask and not suspended and not g.span and not g.optionalResult)
-        assert(not g.pairResult and not g.arrayResult and not g.boolResult and not g.recordWidths)
+        assert(not g.pairResult and not g.arrayResult and not g.recordWidths)
         assert(b.arity >= 2 and b.arity <= 4 and paramsByOwner[1] == 1 and not paramsByOwner[2])
     end
     if g.textSlice then

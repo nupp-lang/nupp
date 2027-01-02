@@ -7,6 +7,10 @@ import compiler.edit.regionrows
 import compiler.edit.removed
 import compiler.edit.declarationrows
 import compiler.edit.nametext
+import compiler.edit.textjoin
+import compiler.edit.textpath
+import compiler.edit.textpathsyntax
+import compiler.edit.textlayout
 import compiler.edit.textslice
 import compiler.edit.bitwise
 import compiler.edit.consteval
@@ -18,6 +22,7 @@ import compiler.edit.literals
 import compiler.edit.mapliteral
 import compiler.edit.spanparameters
 import compiler.edit.statements
+import compiler.edit.arenafactory
 import compiler.edit.tokenarena
 import compiler.edit.tokens
 import compiler.edit.postorder
@@ -62,6 +67,9 @@ export type Declaration = {
     -- An `@gpu` function compiled as a native loop over its output. Its
     -- graph comes from the kernel's lane, not from `body`.
     kernel: kernelsource.Kernel?,
+    -- A routine an `@gpu` function's loop calls, by the name it is
+    -- reached by: its graph comes from `kernelroutines`.
+    routine: string?,
     -- The parameters of a function that takes a typed span. They ride in
     -- the task frame, and `parameters` names two unread register words.
     frameParameters: {spanparameters.Parameter}?,
@@ -90,6 +98,9 @@ export type Declaration = {
     pairResult: boolean?,
     textInput: boolean?,
     textSlice: boolean?,
+    textJoin: {string}?,
+    textPath: textpath.Plan?,
+    joinMask: integer?,
     textReader: boolean?,
     textResult: boolean?,
     parameterTypes: {[integer]: tokens.Token}?,
@@ -99,6 +110,7 @@ export type Declaration = {
     resultType: tokens.Token?,
     structInputs: boolean?,
     textField: integer?,
+    textLayout: textlayout.Plan?,
     recordResult: string?,
     recordSize: integer?,
     managedResult: tokens.Managed?,
@@ -149,7 +161,7 @@ export type Constant = {
 }
 export record Module
     rows: declarationrows.Columns
-    arena: tokenarena.Arena
+    arena: arenafactory.Arena
     layouts: {typesyntax.Layout}
     imports: {tokens.Import}
     bodyStart: integer
@@ -164,6 +176,10 @@ const structuredOperand = infix.structuredOperand
 const SCALAR_ACTIONS: {
     [string]: boolean
 } = {bind = true, write = true, call = true, assert = true, ["if"] = true, ["while"] = true, ["return"] = true}
+
+export function twoStrings(d: Declaration): boolean
+    return d.joinMask ~= nil or d.textPath ~= nil and d.textPath.arity == 2
+end
 
 export function requireScalarGraph(d: Declaration): nil
     local leadingArray = #d.parameters > 2
@@ -245,7 +261,10 @@ local function checkSpan(text: string, param: string, actions: {Action}, body: {
                 end
             end
         end
-        if t.index or nametext.prefix(t.text) == param or t.text:sub(1, 1) == "#" and t.text ~= "#" .. param then
+        if t.index
+            or nametext.prefix(t.text) == param
+            or t.text:sub(1, 1) == "#" and t.text ~= nametext.lengthName(param)
+        then
             reject(text, t.at, "expected a scalar or the length of the borrowed span")
         end
     end
@@ -369,6 +388,9 @@ export function relocate(before: Declaration, text: string, first: integer): Dec
     }
     d.body = syntaxshift.body(shift, before.body)
     d.actions = syntaxshift.actions(shift, before.actions)
+    if before.textPath then
+        d.textPath = textpath.copy(before.textPath, delta)
+    end
     if before.frameParameters then
         local parameters: {spanparameters.Parameter} = {}
         for i, item in ipairs(before.frameParameters) do
@@ -807,10 +829,13 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             end
             arrayMask = arrayMask | 1
         end
-        if textPair and (#params ~= 2 or not booleanResult or suspended or noraise) then
-            reject(text, fn.at, "expected a synchronous predicate over two strings")
+        local join = textInput and textResult and textjoin.parse(c) or nil
+        local routed = textInput and textResult and textpathsyntax.starts(c)
+        local plan: textpath.Plan? = nil
+        if textPair and (#params ~= 2 or suspended or not join and not routed and (not booleanResult or noraise)) then
+            reject(text, fn.at, "expected a synchronous predicate or string result over two strings")
         end
-        local slice = textInput and textResult and textslice.starts(c)
+        local slice = textInput and textResult and (routed or join ~= nil or textslice.starts(c))
         local reader = textInput and not textResult and c.text == "local"
         if reader then
             if #params > 3
@@ -819,16 +844,23 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 or arrayMask ~= 0
                 or arrayResult
                 or resultType
-                or booleanResult
+                or booleanResult and #params ~= 1
                 or nilResult
                 or pairResult
                 or optionalResult
                 or suspended
             then
-                reject(text, fn.at, "expected a synchronous string reader returning i64")
+                reject(text, fn.at, "expected a synchronous string reader returning i64 or a predicate of one string")
             end
             byteSpan, arrayMask, textInput = textInput, 1, nil
+            arrayPredicate = booleanResult
         elseif slice then
+            if routed and (#params ~= (textPair and 2 or 1) or textPair and optionalResult or scalarMask) then
+                reject(text, fn.at, "expected one string or two strings with a nonoptional result")
+            end
+            if join and (#params ~= (textPair and 2 or 1) or optionalResult or scalarMask) then
+                reject(text, fn.at, "a string join takes one or two strings and returns a string")
+            end
             if suspended or generic or parameterTypes or boolMask ~= 0 or arrayMask ~= 0 or #params > 3 then
                 reject(text, fn.at, "expected a string and up to two i64 parameters")
             end
@@ -905,10 +937,10 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             end
             body = predicates.parse(c, edges, params, boolMask, textInput)
         else
-            if contractAt and (textInput or textResult) then
+            if contractAt and (textInput or textResult or join or routed) then
                 reject(text, contractAt, "a contract is not supported on a string function yet")
             end
-            if not textInput and not textResult then
+            if not textInput and not textResult and not join and not routed then
                 if contractAt then
                     local resume = c.ordinal
                     local whole = true
@@ -992,7 +1024,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                         then
                             reject(text, inner.at, "old takes a parameter or the length of an array parameter for now")
                         end
-                        local key = tokens.oldName(inner.text)
+                        local key = nametext.oldName(inner.text)
                         if not bound[key] then
                             bound[key] = true
                             actions[
@@ -1021,8 +1053,13 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 end
                 local absent: tokens.Token = {text = "nil", at = at}
                 body[1] = {left = absent, op = "return", right = absent, arguments = {}}
+            elseif routed then
+                local start = tokens.current(c)
+                plan = textpathsyntax.parse(c, params, optionalResult == true)
+                body[1] = {left = start, right = start, op = "textPath", arguments = {}}
+                c.textSlice = nil
             elseif slice then
-                body[1] = textslice.result(c, params[1])
+                body[1] = join or textslice.result(c, params[1])
                 c.textSlice = nil
             elseif not complete and (not (c.forwardBytes or c.forwardWords) or c.text ~= "end") then
                 local hash = byteSpan
@@ -1063,6 +1100,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         c.byteSpan, c.pairResult, c.booleans, c.textSlice, c.nilResult = nil, nil, nil, nil, nil
         c.flagResult = nil
         c.optionals = nil
+        local cells = c.optionalCells ~= nil
+        c.optionalCells = nil
         local maps = borrowedMap ~= nil
         if c.localMaps and not maps then
             for _, action in ipairs(actions) do
@@ -1085,6 +1124,11 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 reject(text, fn.at, "local word maps require a synchronous i64 or aggregate predicate result")
             end
             localmaps.lower(text, params, actions, builder.ranges, body, borrowedMap, nil)
+            structured = true
+        elseif cells then
+            if suspended or generic or pairResult or optionalResult or booleanResult or textResult or arrayResult then
+                reject(text, fn.at, "a function with a local Array<i64?> needs a synchronous i64 result for now")
+            end
             structured = true
         end
         if byteMask ~= 0 or arrayPredicate or borrowedMap then
@@ -1187,6 +1231,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             or arrayResult ~= nil
             or arrayMask ~= 0 and not forwarding
             or wide and (#actions > 0 or suspended)
+            -- Arguments in the task frame are read only by the graph lowering.
+            or framed ~= nil
         if structured or noraise or ensures or #actions > 0 then
             for _, s in ipairs(body) do
                 if s.op == "call" then
@@ -1224,10 +1270,11 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             nilResult = nilResult or nil,
             arrayResult = slice and "bytes" or arrayResult,
             textSlice = slice or nil,
+            textPath = plan,
             textReader = reader or nil,
             digest = digest or nil,
             fileRead = fileRead or nil,
-            localMaps = maps or nil,
+            localMaps = (maps or cells) or nil,
             wordMapMask = borrowedMap and 1 or nil,
             pairResult = pairResult or nil,
             parameterTypes = parameterTypes,
@@ -1337,6 +1384,9 @@ export function parse(text: string): {Declaration}
         end
         if d.body[1] and d.body[1].op == "lookup" then
             reject(text, d.body[1].left.at, "use the module resolver for constant maps")
+        end
+        if d.body[1] and d.body[1].op == "textJoin" then
+            d.textJoin, d.joinMask = textjoin.bind(text, d.body[1], d.parameters)
         end
         if d.textResult then
             for _, step in ipairs(d.body) do

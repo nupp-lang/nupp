@@ -129,6 +129,61 @@ export function put(cells: {integer}, key: integer, value: integer, seed: intege
     return 0, 0
 end
 
+-- Remove a key and return its value and 1, or 0 and 0 when it is not
+-- there. Later entries move down one ordinal, so the insertion order
+-- holds, and every slot is rebuilt from the log. The array never grows.
+export function remove(cells: {integer}, key: integer, seed: integer): (integer, integer)
+    if #cells < 3 then
+        return 0, 0
+    end
+    local seedAt: integer = 1
+    assert(cells[seedAt + 1] == seed)
+    local capacityAt: integer = 2
+    local capacity = cells[capacityAt + 1]
+    if capacity == 0 then
+        return 0, 0
+    end
+    local found, _ = slot(cells, key, seed, capacity)
+    if found < 0 then
+        return 0, 0
+    end
+    local valueAt = found + 1
+    local previous = cells[valueAt + 1]
+    local sizeAt: integer = 0
+    local left = cells[sizeAt + 1] - 1
+    local last = 3 + left + (left << 1)
+    local at = found
+    while at < last do
+        local from = at + 3
+        local fromValue = from + 1
+        local toValue = at + 1
+        cells[at + 1] = cells[from + 1]
+        cells[toValue + 1] = cells[fromValue + 1]
+        at = from
+    end
+    local lastValue = last + 1
+    cells[last + 1] = 0
+    cells[lastValue + 1] = 0
+    local i: integer = 0
+    while i < capacity do
+        local hashAt = 5 + i + (i << 1)
+        cells[hashAt + 1] = 0
+        i += 1
+    end
+    cells[sizeAt + 1] = left
+    i = 0
+    while i < left do
+        local keyAt = 3 + i + (i << 1)
+        local existing = cells[keyAt + 1]
+        local again, hashAt = slot(cells, existing, seed, capacity)
+        assert(again < 0)
+        cells[hashAt + 1] = i + 1
+        i += 1
+    end
+
+    return previous, 1
+end
+
 -- Capture the half-open insertion range once. A later grow may move
 -- the cells but preserves these ordinals, including overwritten keys.
 export function bounds(cells: {integer}, first: integer, seed: integer): (integer, integer)
@@ -156,4 +211,26 @@ export function entry(cells: {integer}, index: integer, seed: integer): (integer
     local valueAt = keyAt + 1
 
     return cells[keyAt + 1], cells[valueAt + 1]
+end
+
+-- An Array<i64?> of n elements is 2n words: each value, then a tag that
+-- is 0 for nil. The seed is not used.
+export function cell(cells: {integer}, index: integer, seed: integer): (integer, integer)
+    assert(index >= 0)
+    local valueAt = index << 1
+    local tagAt = valueAt + 1
+    assert(tagAt < #cells)
+
+    return cells[valueAt + 1], cells[tagAt + 1]
+end
+
+export function store(cells: {integer}, index: integer, value: integer, tag: integer): (integer, integer)
+    assert(index >= 0)
+    local valueAt = index << 1
+    local tagAt = valueAt + 1
+    assert(tagAt < #cells)
+    cells[valueAt + 1] = value
+    cells[tagAt + 1] = tag
+
+    return 0, 0
 end

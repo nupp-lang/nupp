@@ -101,7 +101,7 @@ end
 local function fields(s: Shift, items: {tokens.StructItem}): {tokens.StructItem}
     local result: {tokens.StructItem} = {}
     for i, item in ipairs(items) do
-        result[i] = {key = token(s, item.key), value = token(s, item.value)}
+        result[i] = {key = token(s, item.key), value = token(s, item.value), factory = item.factory}
     end
 
     return result

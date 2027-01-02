@@ -1,0 +1,145 @@
+-- A forward string decision. Parameters are spans 1 through arity.
+-- Step i can define span arity+i. Only a lookup can produce a nil pointer.
+import compiler.edit.budgetfactory
+import compiler.edit.cons
+import compiler.edit.indexfactory
+import compiler.edit.tokens
+
+export const MAX_STEPS: integer = 24
+
+export type Step = {
+    kind: string,
+    name: string,
+    at: integer,
+    x: integer,
+    y: integer,
+    skip: integer
+}
+
+export type Plan = {
+    arity: integer,
+    optional: boolean,
+    steps: {Step}
+}
+
+-- Rebinding or moving a declaration must leave the cached syntax intact.
+export function copy(plan: Plan, delta: integer, resolve: (function(tokens.Token): tokens.Token)?): Plan
+    local steps: {Step} = {}
+    for i, original in ipairs(plan.steps) do
+        local step: Step = table.clone(original)
+        step.at += delta
+        if resolve and step.name ~= "" then
+            step.name = resolve({text = step.name, at = step.at}).text
+        end
+        steps[i] = step
+    end
+
+    return {arity = plan.arity, optional = plan.optional, steps = steps}
+end
+
+-- Each predecessor contributes definitions and non-nil facts. The only
+-- control transfers are forward, so a single pass sees every predecessor.
+export function check(
+    plan: Plan,
+    signatures: {[string]: integer},
+    lookup: integer,
+    unary: integer,
+    pair: integer,
+    source: string?
+): nil
+    local count = #plan.steps
+    assert(count > 0 and count <= MAX_STEPS and (plan.arity == 1 or plan.arity == 2))
+    local defined: {[integer]: integer}, present: {[integer]: integer} = {}, {}
+    local nullable: integer = 0
+    local owned = false
+
+    local function feed(index: integer, names: integer, facts: integer): nil
+        assert(index >= 1 and index <= count)
+        defined[index] = (defined[index] or names) & names
+        present[index] = (present[index] or facts) & facts
+    end
+
+    local inputs = (1 << plan.arity) - 1
+    feed(1, inputs, inputs)
+    for i, step in ipairs(plan.steps) do
+        local names, facts = assert(defined[i]), assert(present[i])
+        local kind, x, y = step.kind, step.x, step.y
+
+        local function requireFact(valid: boolean, reason: string): nil
+            if not valid then
+                if source then
+                    tokens.reject(source, step.at, reason)
+                end
+                error(reason)
+            end
+        end
+
+        local function use(id: integer, test: boolean): integer
+            assert(id >= 1 and id < plan.arity + i)
+            local bit = 1 << (id - 1)
+            assert(names & bit ~= 0, "string use outside its defining path")
+            if test then
+                requireFact(nullable & bit ~= 0, "a nil test requires an optional string")
+            else
+                requireFact(facts & bit ~= 0, "test the optional string for nil before using it")
+            end
+
+            return bit
+        end
+
+        assert(step.at > 0)
+        if kind == "absent" then
+            assert(plan.optional and x == 0 and y == 0 and step.name == "" and step.skip == 0)
+        elseif kind == "lookup" or kind == "produce" or kind == "return" then
+            assert(step.name ~= "" and step.skip == 0)
+            use(x, false)
+            local result = signatures[step.name]
+            if kind == "return" then
+                if y ~= 0 then
+                    use(y, false)
+                end
+                requireFact(result == (y == 0 and unary or pair), "expected a matching owned string result")
+            else
+                assert(y == 0)
+                local bit = 1 << (plan.arity + i - 1)
+                if kind == "lookup" then
+                    requireFact(result == lookup, "expected a string lookup returning string?")
+                    nullable = nullable | bit
+                else
+                    requireFact(result == unary, "expected a string producer returning string")
+                    requireFact(not owned, "a string decision can hold one owned temporary")
+                    owned = true
+                    facts = facts | bit
+                end
+                feed(i + 1, names | bit, facts)
+            end
+        else
+            local test = kind == "nil" or kind == "present"
+            assert(test or kind == "empty" or kind == "nonempty")
+            assert(y == 0 and step.name == "" and step.skip > i + 1)
+            local bit = use(x, test)
+            feed(i + 1, names, kind == "present" and facts | bit or facts)
+            feed(step.skip, names, kind == "nil" and facts | bit or facts)
+        end
+    end
+end
+
+-- Equal exits have the same resolved callee and the same two span IDs.
+-- Keep the last copy so even redirected branches still go forward.
+export function exits(plan: Plan): {integer}
+    local index = indexfactory.new(budgetfactory.new(MAX_STEPS * MAX_STEPS), false)
+    local names: {[string]: integer} = {}
+    local targets: {integer} = {}
+    for i = #plan.steps, 1, -1 do
+        local step = plan.steps[i]
+        if step.kind == "return" or step.kind == "absent" then
+            local name = names[step.name] or i
+            names[step.name] = name
+            targets[i] = assert(cons.intern(index, name, step.x, step.y, i))
+        else
+            targets[i] = i
+        end
+    end
+
+    return targets
+end

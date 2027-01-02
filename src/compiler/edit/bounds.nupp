@@ -867,6 +867,8 @@ export function failure(
         if k == flow.SLICE_WRITE
             or k == flow.BOUNDS and not facts.removed[i]
             or k == flow.TEXT_RECORD
+            or k == flow.TEXT_JOIN
+            or k == flow.TEXT_PATH
             or k == flow.SPAN_PROVIDER
             or k == flow.ASSERT and not facts.safe[i]
             or (
@@ -1063,55 +1065,10 @@ export function reduce(g: graphinputs.Graph, facts: Facts): graphinputs.Graph
         out.blocks[id] = {first = start, count = #out.operations - start}
     end
 
-    return {
-        body = out,
-        slot = g.slot,
-        span = g.span,
-        digest = g.digest,
-        fileRead = g.fileRead,
-        byteSpan = g.byteSpan,
-        textSlice = g.textSlice,
-        byteArrays = g.byteArrays,
-        immutable = g.immutable,
-        byteMask = g.byteMask,
-        boolMask = g.boolMask,
-        callMasks = g.callMasks,
-        failing = g.failing,
-        boolResult = g.boolResult,
-        recordLinks = g.recordLinks,
-        wordMapMask = g.wordMapMask,
-        mapCalls = g.mapCalls,
-        recordArrays = g.recordArrays,
-        recordMaps = g.recordMaps,
-        recordStrings = g.recordStrings,
-        recordScalars = g.recordScalars,
-        recordFlags = g.recordFlags,
-        recordWidths = g.recordWidths,
-        recordKeys = g.recordKeys,
-        recordInputs = g.recordInputs,
-        localRecords = g.localRecords,
-        ownedRecords = g.ownedRecords,
-        ownedWidths = g.ownedWidths,
-        recordSizes = g.recordSizes,
-        optionalResult = g.optionalResult,
-        pairResult = g.pairResult,
-        parameters = g.parameters,
-        arguments = g.arguments,
-        arrays = g.arrays,
-        arrayParams = g.arrayParams,
-        arrayFields = g.arrayFields,
-        fieldViews = g.fieldViews,
-        growing = g.growing,
-        resultOwner = g.resultOwner,
-        aliasResult = g.aliasResult,
-        arrayResult = g.arrayResult,
-        managedResult = g.managedResult,
-        ownedManaged = g.ownedManaged,
-        ownedText = g.ownedText,
-        textField = g.textField,
-        recordResult = g.recordResult,
-        recordSize = g.recordSize,
-        safe = safe,
-        accesses = accesses
-    }
+    -- Rewriting operations changes their indices, not the calling
+    -- convention or ownership of the graph's inputs.
+    local reduced = table.clone(g)
+    reduced.body, reduced.safe, reduced.accesses = out, safe, accesses
+
+    return reduced
 end

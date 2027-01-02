@@ -1671,7 +1671,7 @@ static int compilerpackageenv (const char *name, const char *value) {
  * @return Zero for an ordinary program or a configured compiler package.
  */
 static int compilerpackage (const char *bundle) {
-  static const char marker[] = "\\sources\\nupp.lua";
+  static const char marker[] = "\\sources\\package.nupp";
   size_t directory = (size_t)(strrchr(bundle, '\\') - bundle);
   char *path = malloc(directory + sizeof(marker));
 

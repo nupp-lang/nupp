@@ -1,0 +1,156 @@
+-- The proof report of a function: each assertion, bounds check and call
+-- with a precondition, as proved, enforced or unsatisfied, and an
+-- exhausted work budget apart from a failed proof.
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.graphinputs
+import compiler.edit.ir
+import compiler.edit.proofreport
+import compiler.edit.resultrange
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+
+const TEXT = [[
+@requires(i >= 0 and i < #xs)
+export function at(xs: Array<i64>, i: i64): i64
+    return xs[i]
+end
+export function total(xs: Array<i64>): i64
+    local sum = 0
+    local i = 0
+    while i < #xs do
+        assert(i >= 0)
+        local x = at(xs, i)
+        sum = sum ~ x
+        i += 1
+    end
+    return sum
+end
+export function pick(xs: Array<i64>, i: i64): i64
+    assert(i < 9)
+    local x = at(xs, i)
+    return x + xs[0]
+end]]
+
+local function find(records: {proofreport.Record}, kind: string, nth: integer?): proofreport.Record
+    local left: integer = nth or 1
+    for _, r in ipairs(records) do
+        if r.kind == kind then
+            left -= 1
+            if left == 0 then
+                return r
+            end
+        end
+    end
+    error("no " .. kind)
+end
+
+local function count(records: {proofreport.Record}, kind: string): integer
+    local n: integer = 0
+    for _, r in ipairs(records) do
+        if r.kind == kind then
+            n += 1
+        end
+    end
+
+    return n
+end
+
+export function run(): nil
+    local parsed = source.parse(TEXT)
+    local leaves: ir.Signatures = {at = control.WORD_VALUE}
+    local graphs: {[string]: graphinputs.Graph} = {}
+    for n, d in ipairs(parsed) do
+        graphs[d.name] = sourcegraph.lower(d, n > 1 and leaves or {})
+    end
+    local need = assert(resultrange.demands(parsed[1].requires, parsed[1].parameters))
+    local demands: bounds.Demands = {at = need}
+    local kept: {[string]: boolean} = {at = true}
+
+    -- The function with the contract: two entry tests that run, and a
+    -- bounds check they prove.
+    local at = assert(graphs.at)
+    local atRecords = proofreport.collect("at", TEXT, at, bounds.analyze(at, 8192), false, 2)
+    assert(#atRecords == 3 and count(atRecords, "requires") == 2)
+    assert(find(atRecords, "requires").state == proofreport.ENFORCED and find(atRecords, "requires").line == 1)
+    local read = find(atRecords, "bounds")
+    assert(read.state == proofreport.PROVED and read.line == 3 and read.collection == 1 and read.reason == nil)
+
+    -- A loop: its assertion and the callee's precondition are proved, and
+    -- the call names the function whose contract that rests on.
+    local total = assert(graphs.total)
+    local totalFacts = bounds.analyze(total, 8192, kept, nil, demands)
+    local totalRecords = proofreport.collect("total", TEXT, total, totalFacts, false, 0, kept, nil, demands)
+    assert(#totalRecords == 2)
+    assert(find(totalRecords, "assert").state == proofreport.PROVED and find(totalRecords, "assert").line == 9)
+    local call = find(totalRecords, "call")
+    assert(call.state == proofreport.PROVED and call.line == 10 and call.depends[1] == "at" and not call.exhausted)
+
+    -- An unknown index: the assertion and the callee's tests run, with the
+    -- reason, and so does the check of the read that follows.
+    local pick = assert(graphs.pick)
+    local pickFacts = bounds.analyze(pick, 8192, kept, nil, demands)
+    local pickRecords = proofreport.collect("pick", TEXT, pick, pickFacts, false, 0, kept, nil, demands)
+    assert(#pickRecords == 3)
+    local kept9 = find(pickRecords, "assert")
+    assert(kept9.state == proofreport.ENFORCED and kept9.line == 17)
+    assert(assert(kept9.reason):find("is not proved", 1, true) ~= nil)
+    local unmet = find(pickRecords, "call")
+    assert(unmet.state == proofreport.ENFORCED and unmet.depends[1] == "at")
+    assert(assert(unmet.reason):find("the call does not prove the @requires of at", 1, true) ~= nil)
+    assert(find(pickRecords, "bounds").state == proofreport.ENFORCED and find(pickRecords, "bounds").line == 19)
+
+    -- Under `@noraise` the same obligations are unsatisfied.
+    local strict = proofreport.collect("pick", TEXT, pick, pickFacts, true, 0, kept, nil, demands)
+    for _, r in ipairs(strict) do
+        assert(r.state == proofreport.UNSATISFIED and not r.exhausted)
+    end
+
+    -- A budget that runs out is said apart from a failed proof.
+    local starved = bounds.analyze(total, 1, kept, nil, demands)
+    assert(starved.exhausted)
+    local spent = proofreport.collect("total", TEXT, total, starved, false, 0, kept, nil, demands)
+    assert(#spent == 2)
+    for _, r in ipairs(spent) do
+        assert(r.state == proofreport.ENFORCED and r.exhausted)
+    end
+    assert(assert(find(spent, "assert").reason):find("the work budget of 1 units ran out", 1, true) ~= nil)
+
+    -- The JSON form: one object for each record, with its fields.
+    local text = proofreport.json(totalRecords)
+    assert(text:find("^{\"version\":1,\"obligations\":%[{") ~= nil and text:sub(-2) == "]}")
+    assert(
+        text:find(
+            "{\"name\":\"total\",\"kind\":\"call\",\"state\":\"proved\",\"line\":10,\"column\":%d+,\"depends\":%[\"at\"%],\"exhausted\":false}"
+        ) ~= nil,
+        text
+    )
+    local reasons = proofreport.json(pickRecords)
+    assert(
+        reasons:find("\"collection\":1", 1, true) ~= nil
+        and reasons:find("\"reason\":\"the call does not", 1, true) ~= nil
+    )
+    assert(proofreport.json({}) == "{\"version\":1,\"obligations\":[]}")
+
+    -- A compiled module gives the same records, and those of the copy
+    -- that proved calls reach: its entry tests are proved at each call.
+    local declarations = source.parse(TEXT)
+    local revision = session.compileDeclarations(declarations, "arm64", store.new(), nil, true, 1)
+    local all = session.obligations(revision, declarations)
+    local by: {[string]: {proofreport.Record}} = {}
+    for _, r in ipairs(all) do
+        local list = by[r.name] or {}
+        list[#list + 1], by[r.name] = r, list
+    end
+    assert(#all == 11 and #assert(by.at) == 3 and #assert(by.total) == 2 and #assert(by.pick) == 3)
+    local copy = assert(by["at@proved"])
+    assert(#copy == 3)
+    for _, r in ipairs(copy) do
+        assert(r.state == proofreport.PROVED)
+    end
+    assert(find(assert(by.total), "call").state == proofreport.PROVED)
+    assert(find(assert(by.pick), "call").state == proofreport.ENFORCED)
+    assert(find(assert(by.at), "requires").state == proofreport.ENFORCED)
+end

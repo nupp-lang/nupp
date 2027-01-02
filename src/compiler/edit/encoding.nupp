@@ -1,6 +1,8 @@
 -- Emit the checked block plan. A and B are x0/x1 or rax/rsi. The
 -- incoming frame pointer is x2 or rdx and is private to the encoder.
 import compiler.edit.transfers
+import compiler.edit.runtimesymbols
+import compiler.edit.branchslots
 import compiler.edit.budgetfactory
 import compiler.edit.allocation
 import compiler.edit.armfields
@@ -26,6 +28,9 @@ import compiler.edit.machinekinds
 import compiler.edit.native
 import compiler.edit.taskabi
 import compiler.edit.textrecord
+import compiler.edit.textjoincode
+import compiler.edit.callframe
+import compiler.edit.textpathcode
 import compiler.edit.resumecode
 import compiler.edit.x64fields
 import compiler.edit.valuepredicates
@@ -42,7 +47,6 @@ const FAILURE_SITE = -2000
 -- Keep up to 1024 local failure labels clear of routed callee sites.
 const CALLEE_SITE = -4096
 const ARM_PAIR_SLOTS = 64
-const FRAME_LIMIT = 4096
 const MOVE_KEY_BIAS = control.VALUES + 3
 
 local type Failure = {
@@ -100,26 +104,6 @@ local function moves(f: machine.Function, list: {allocation.Move}): string
     end
 
     return code
-end
-
-local function stackFrame(arm: boolean, bytes_: integer, calls: boolean, hasInput: boolean): (string, string)
-    -- ARM64 uses unshifted immediate SP adjustments and frame addresses.
-    assert(bytes_ >= 0 and bytes_ < FRAME_LIMIT and bytes_ % 16 == 0)
-    if arm then
-        local enter = calls and packedfields.words({0xa9bf7bfd, 0x910003fd}) or ""
-        local leave = calls and word(0xa8c17bfd) or ""
-        if bytes_ > 0 then
-            enter ..= word(0xd10003ff | (bytes_ << 10))
-            leave = word(0x910003ff | (bytes_ << 10)) .. leave
-        end
-        return enter, leave .. word(0xd65f03c0)
-    end
-    local arg = hasInput and byte(0x48, 0x89, 0xf8) or ""
-    if bytes_ == 0 then
-        return arg, byte(0xc3)
-    end
-
-    return byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(bytes_) .. arg, byte(0xc9, 0xc3)
 end
 
 local function encodeCompare(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
@@ -582,6 +566,40 @@ local function byteArray(f: machine.Function, owner: integer): boolean
     return packed ~= nil and packed[owner] == true
 end
 
+local function textArguments(arm: boolean, p: allocation.Plan, ins: machine.Instruction, step: allocation.Step): string
+    local framed = ins.kind == flow.TEXT_PAIR_PRODUCER
+    local first = framed and assert(ins.secondOwner) or ins.owner
+    local other = framed and assert(ins.thirdOwner) or assert(ins.secondOwner)
+    local size = arm and 1 or 6
+    -- A checked producer keeps x2/rdx for the task frame. A leaf test
+    -- can use that register for the second pointer.
+    local otherData = framed and (arm and 3 or 1) or 2
+    local otherSize = framed and (arm and 4 or 9) or (arm and 3 or 1)
+    local code = ""
+    if ins.y >= 0 then
+        -- Copy the original length before either pointer or descriptor load
+        -- overwrites its register. If both inputs alias, copy to both sizes.
+        local length = register(arm, step.right)
+        if other == 1 then
+            code ..= moveRegister(arm, length, otherSize)
+        end
+        if first == 1 then
+            code ..= moveRegister(arm, length, size)
+        end
+    end
+
+    local function pair(owner: integer, data: integer, count: integer): string
+        local slot = p.arrays[owner]
+        if owner == 1 then
+            return stack(arm, slot, data, true)
+        end
+
+        return arraycode.ownedView(arm, slot, data, count)
+    end
+
+    return code .. pair(first, arm and 0 or 7, size) .. pair(other, otherData, otherSize)
+end
+
 local function array(f: machine.Function, p: allocation.Plan, ins: machine.Instruction, step: allocation.Step): string
     local arm = f.target == "arm64"
     local slot = p.arrays[ins.owner]
@@ -725,7 +743,7 @@ end
 
 export function minimum(f: machine.Function, p: allocation.Plan): integer
     assert(not p.homes)
-    if f.graph.digest or f.graph.fileRead or f.graph.textField then
+    if f.graph.digest or f.graph.fileRead or f.graph.textField or f.graph.textJoin or f.graph.textPath then
         return f.target == "arm64" and 4 or 5
     end
     local arm = f.target == "arm64"
@@ -771,6 +789,9 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
                 if ins.kind == flow.RESULT_CALL then
                     size += arm and 4 or 5
                 end
+            elseif ins.kind == flow.TEXT_TEST then
+                -- Two pointers and the second length, then the call and frame reload.
+                size += arm and 20 or 23
             elseif machinekinds.arrayCall(ins.kind) or machinekinds.scalarCall(ins.kind) and ins.kind ~= ir.CALL then
                 -- Argument setup, call, frame reload, status test and branch.
                 size += arm and (machinekinds.scalarCall(ins.kind) and 20 or 24)
@@ -795,32 +816,6 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
     end
 
     return size
-end
-
--- Calls always go to earlier slots. Distances add along a chain, so the
--- caller's slot bounds the high word of every resulting signed site.
-local function slotDistance(base: integer, destination: integer): integer
-    assert(destination >= 0 and destination < base and base // capacity.SLOT <= 0x7fffffff)
-    local bytes_ = base - destination
-    assert(bytes_ % capacity.SLOT == 0, "checked call must target an earlier slot")
-
-    return bytes_ // capacity.SLOT
-end
-
--- Add to the high half only. Keep x1/rsi (status) and x2/rdx (frame)
--- intact, and leave the helper's original low-word source offset alone.
-local function advanceSite(target: native.Target, distance: integer): string
-    if target == "arm64" then
-        local add = distance < 4096 and word(0x11000129 | (distance << 10))
-            or native.load(target, 0, distance) .. word(0x0b000129)
-        return word(0xb9402449) .. add .. word(0xb9002449)
-    elseif distance == 1 then
-        return byte(0xff, 0x42, 36)
-    elseif distance < 128 then
-        return byte(0x83, 0x42, 36, distance)
-    end
-
-    return byte(0x81, 0x42, 36) .. word(distance)
 end
 
 -- Keep empty parts as label anchors. Walking backward folds a whole chain
@@ -870,22 +865,47 @@ export function encode(
 ): native.Fragment
     local arm = f.target == "arm64"
     local fixups = transfers.new(arm, template)
+    if f.graph.textPath then
+        assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.TEXT_PATH)
+        return textpathcode.encode(f.target, base, f.graph.textPath, slots, distancesByName, fixups)
+    end
+    if f.graph.textJoin then
+        assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.TEXT_JOIN)
+        return textjoincode.encode(
+            f.target,
+            base,
+            f.graph.textJoin,
+            flow.site(f.graph.body, 2),
+            fixups,
+            f.graph.joinMask
+        )
+    end
     if f.graph.textField then
         assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.TEXT_RECORD)
-        return textrecord.encode(f.target, base, f.graph.textField, flow.site(f.graph.body, 2), fixups)
+        return textrecord.encode(
+            f.target,
+            base,
+            f.graph.textField,
+            flow.site(f.graph.body, 2),
+            fixups,
+            f.graph.textLayout
+        )
     end
     if f.graph.digest or f.graph.fileRead then
         -- The verifier proves a single tail transfer with the incoming
         -- span and task frame unchanged. No frame or spills survive it.
         assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.SPAN_PROVIDER)
         local ranged = f.graph.digest and f.graph.body.arity == 4
-        local symbol = ranged and transfers.DIGEST_RANGE or f.graph.digest and transfers.DIGEST or transfers.FILE_READ
+        local symbol = ranged and runtimesymbols.DIGEST_RANGE
+            or f.graph.digest and runtimesymbols.DIGEST
+            or runtimesymbols.FILE_READ
         local prefix = ranged and digestrange.fromSlice(arm and 1 or 0) or ""
         local jump = native.branchSpace(arm, true)
         if fixups then
             transfers.add(fixups, #prefix, symbol, false)
         else
-            jump = native.jump(f.target, assert(transfers.runtime[symbol]) - base - #prefix, false)
+            local address = branchslots.runtime(assert(runtimesymbols.lookup(symbol)), 0)
+            jump = native.jump(f.target, address - base - #prefix, false)
         end
         return {
             code = prefix .. jump,
@@ -897,7 +917,7 @@ export function encode(
             exhausted = false
         }
     end
-    local enter, leave = stackFrame(arm, p.bytes, f.facts.calls, f.graph.body.arity > 0)
+    local enter, leave = callframe.stackFrame(arm, p.bytes, f.facts.calls, f.graph.body.arity > 0)
     local saved: integer = 1
     while saved <= p.saved do
         local slot = p.words + (f.facts.calls and 1 or 0) + saved - 1
@@ -1162,7 +1182,7 @@ export function encode(
                 local total = graphinputs.managedWidth(assert(constructor), width)
                 put(native.load(f.target, arm and 0 or 7, 0))
                 put(native.load(f.target, arm and 1 or 6, total * 8))
-                patch(0, "", false, transfers.REALLOC)
+                patch(0, "", false, runtimesymbols.REALLOC)
                 put(stack(arm, p.words, 2, true))
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
                 guard(ins, taskabi.ALLOCATION, "eq", false)
@@ -1179,7 +1199,7 @@ export function encode(
             elseif ins.kind == flow.PUSH then
                 tests += 1
                 arrayArguments(ins, step)
-                patch(0, "", false, byteArray(f, ins.owner) and transfers.PUSH_BYTE or transfers.PUSH)
+                patch(0, "", false, byteArray(f, ins.owner) and runtimesymbols.PUSH_BYTE or runtimesymbols.PUSH)
                 put(arm and word(0xf100001f) or byte(0x48, 0x85, 0xc0))
                 guard(ins, taskabi.ALLOCATION, "eq", false)
             elseif ins.kind == flow.RESULT_CALL and localRecord(f, ins.owner) then
@@ -1203,7 +1223,9 @@ export function encode(
                         put(moveRegister(false, 7, 9))
                     end
                 end
-                if ins.kind == flow.SLICE_WRITE then
+                if ins.kind == flow.TEXT_TEST or ins.kind == flow.TEXT_PAIR_PRODUCER then
+                    put(textArguments(arm, p, ins, step))
+                elseif ins.kind == flow.SLICE_WRITE then
                     sliceArguments(ins, step)
                 elseif machinekinds.arrayCall(ins.kind) then
                     arrayArguments(ins, step)
@@ -1216,22 +1238,14 @@ export function encode(
                 end
                 patch(0, "", false, ins.name)
                 put(stack(arm, p.words, 2, true))
-                if ins.kind ~= ir.CALL or ins.checked then
-                    local distance = distancesByName and assert(distancesByName[ins.name])
-                        or slotDistance(base, assert(slots[ins.name]))
-                    assert(distance > 0 and distance <= 0x7fffffff)
+                if ins.kind ~= flow.TEXT_TEST and (ins.kind ~= ir.CALL or ins.checked) then
+                    local distance = callframe.distance(base, slots, distancesByName, ins.name)
                     if not seen[distance] then
                         seen[distance] = true
                         distances[#distances + 1] = distance
                     end
                     tests += 1
-                    -- The callee published its status in the shared task frame.
-                    put(
-                        arm and packedfields.words({
-                            0xf9400041,
-                            0xf100003f | (taskabi.DONE << 10)
-                        }) or byte(0x48, 0x8b, 0x32, 0x48, 0x83, 0xfe, taskabi.DONE)
-                    )
+                    put(callframe.checkStatus(arm))
                     patch(CALLEE_SITE - distance, "ne", false, "")
                     if j == forward then
                         patch(FINISH, "", false, "")
@@ -1332,7 +1346,7 @@ export function encode(
     if #distances > 0 then
         for i, distance in ipairs(distances) do
             mark(CALLEE_SITE - distance)
-            put(advanceSite(f.target, distance))
+            put(callframe.advanceSite(f.target, distance))
             if i < #distances then
                 patch(CALLEE_FAILURE, "", false, "")
             end
@@ -1391,12 +1405,12 @@ export function encode(
                 if layout.arrays & (1 << field) ~= 0 then
                     put(stack(arm, slot + arrayabi.DATA, arg, true))
                     put(recordWord(arm, true, arg, arg, field))
-                    patch(0, "", false, transfers.FREE)
+                    patch(0, "", false, runtimesymbols.FREE)
                 end
             end
         end
         put(arraycode.descriptor(arm, slot, false, arg))
-        patch(0, "", false, transfers.FREE)
+        patch(0, "", false, runtimesymbols.FREE)
         if layout then
             mark(SKIP_DROP - owner)
         end

@@ -26,6 +26,8 @@ import tests.compiler.ir.grammarcases
 import tests.compiler.ir.importcases
 import tests.compiler.ir.scannercases
 import tests.compiler.ir.slicecases
+import tests.compiler.ir.textjoins
+import tests.compiler.ir.textpaths
 import tests.compiler.ir.lexemes
 import tests.compiler.ir.arenacases
 import tests.compiler.ir.spanwords
@@ -53,6 +55,7 @@ import tests.compiler.ir.recordresults
 import tests.compiler.ir.recordclients
 import tests.compiler.ir.recordarrays
 import tests.compiler.ir.recordtext
+import tests.compiler.ir.arenafactorycases
 import tests.compiler.ir.fieldindexes
 import tests.compiler.ir.recordmaps
 import tests.compiler.ir.mapfields
@@ -73,6 +76,8 @@ import tests.compiler.ir.branchlayoutcases
 import tests.compiler.ir.bucketcalls
 import tests.compiler.ir.wordmapcases
 import tests.compiler.ir.maplocals
+import tests.compiler.ir.mapremoval
+import tests.compiler.ir.optionalelements
 import tests.compiler.ir.mapinputs
 import tests.compiler.ir.mapiteration
 import tests.compiler.ir.mappredicates
@@ -94,6 +99,8 @@ import tests.compiler.ir.stringabi
 import tests.compiler.ir.optionalcalls
 import tests.compiler.ir.optionalarrays
 import tests.compiler.ir.lookupcalls
+import tests.compiler.ir.symbolkeys
+import tests.compiler.ir.textguards
 import tests.compiler.ir.optionalcases
 import tests.compiler.ir.optionalflagresults
 import tests.compiler.ir.optionalflags
@@ -110,6 +117,7 @@ import tests.compiler.ir.floatcases
 import tests.compiler.ir.kernelnativecases
 import tests.compiler.ir.kernelroutinecases
 import tests.compiler.ir.kernelstagecases
+import tests.compiler.ir.spanelementcases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
@@ -121,6 +129,7 @@ import tests.compiler.ir.linefacts
 import tests.compiler.ir.assertionchains
 import tests.compiler.ir.keptlengths
 import tests.compiler.ir.assertreasons
+import tests.compiler.ir.proofreports
 import tests.compiler.ir.requirescases
 import tests.compiler.ir.ensurescases
 import tests.compiler.ir.resultfacts
@@ -1358,6 +1367,7 @@ M.rangeLoops = iteration.ranges
 M.numericLoops = iteration.numeric
 M.removedNames = bancases.programs
 M.booleanTernaries = bancases.ternaries
+M.nilStores = bancases.nilStores
 M.packRefusals = packcases.refusals
 M.tailMarks = tailcases.marks
 M.removedNamesInSource = bancases.sources
@@ -1422,6 +1432,8 @@ M.byteLengthAcrossCall = bytearrays.lengthAcrossCall
 M.hexadecimalSource = literalcases.moduleResolution
 M.realRowLayouts = rowlayouts.realRowLayouts
 M.lookupPresence = lookupcalls.adoption
+M.symbolKeys = symbolkeys.adoption
+M.borrowedTextPredicates = textguards.adoption
 M.optionalMapLookup = optionalcases.mapLookup
 M.optionalDecisions = optionalcases.decisions
 M.optionalDependencies = optionalcases.dependencies
@@ -1429,6 +1441,7 @@ M.optionalArrayResults = optionalarrays.results
 M.wordValueCalls = wordvalues.calls
 M.optionalParameters = optionalinputs.parameters
 M.optionalBooleanConditions = optionalflags.conditions
+M.optionalModuleBuild = optionalflags.modules
 M.optionalBooleanResults = optionalflagresults.results
 M.optionalArguments = optionalinputs.arguments
 M.optionalWordCalls = optionalwords.calls
@@ -1463,12 +1476,14 @@ M.ifValues = ifvalues.run
 M.ifPredicates = ifpredicates.run
 M.lineFacts = linefacts.run
 M.assertionChains = assertionchains.adoption
+M.assertionSameCode = assertionchains.sameCode
 M.keptLengths = keptlengths.run
 M.assertReasons = assertreasons.run
 M.requiresCases = requirescases.run
 M.ensuresCases = ensurescases.run
 M.resultFacts = resultfacts.run
 M.callObligations = callobligations.run
+M.proofReports = proofreports.run
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
 M.kernelMapsAndGathers = kernelnativecases.mapsAndGathers
@@ -1485,6 +1500,9 @@ M.kernelBoundInASession = kernelnativecases.boundInASession
 M.kernelExportedFromASession = kernelnativecases.exportedFromASession
 M.kernelFrameSlots = kernelnativecases.frameSlots
 M.kernelCalledFromOrdinaryCode = kernelnativecases.calledFromOrdinaryCode
+M.spanElementLoops = spanelementcases.loops
+M.spanElements = spanelementcases.elements
+M.spanElementRefusals = spanelementcases.refusals
 M.routinesMatchTheirDefinitions = kernelroutinecases.routinesMatchTheirDefinitions
 M.routinesKernelsCallRoutines = kernelroutinecases.kernelsCallRoutines
 M.routinesStagesCallRoutines = kernelroutinecases.stagesCallRoutines
@@ -1500,6 +1518,8 @@ M.floatArithmetic = floatcases.arithmetic
 M.floatComparisons = floatcases.comparisons
 M.floatConversions = floatcases.conversions
 M.floatRefusals = floatcases.refusals
+M.floatSaturating = floatcases.saturating
+M.floatLiteralsInAModule = floatcases.literalsInAModule
 M.floatEncoded = floatcases.encoded
 M.divisionValues = divisioncases.values
 M.divisionTyped = divisioncases.typed
@@ -1509,6 +1529,9 @@ M.widthSigned = widthcases.signed
 M.widthUnsigned = widthcases.unsigned
 M.widthShifts = widthcases.shifts
 M.widthBits = widthcases.bits
+M.widthArithmeticShifts = widthcases.arithmeticShifts
+M.widthWrapping = widthcases.wrapping
+M.widthUnfailingConversions = widthcases.unfailingConversions
 M.widthConversions = widthcases.conversions
 M.widthLocals = widthcases.locals
 M.widthRefusals = widthcases.refusals
@@ -1544,6 +1567,7 @@ M.ownedRecordClients = recordclients.adoption
 M.borrowedRecordArrays = recordarrays.adoption
 M.borrowedRecordText = recordtext.adoption
 M.ownedRecordText = recordtext.factory
+M.arenaFactory = arenafactorycases.adoption
 M.recordTextCaller = recordtext.caller
 M.fieldIndexes = fieldindexes.adoption
 M.borrowedRecordMaps = recordmaps.adoption
@@ -1565,6 +1589,8 @@ M.branchLayout = branchlayoutcases.adoption
 M.bucketCalls = bucketcalls.adoption
 M.orderedWordMaps = wordmapcases.adoption
 M.localMaps = maplocals.adoption
+M.mapRemoval = mapremoval.adoption
+M.optionalElements = optionalelements.adoption
 M.borrowedMaps = mapinputs.adoption
 M.mapIteration = mapiteration.adoption
 M.mapPredicates = mappredicates.adoption
@@ -1606,6 +1632,8 @@ M.nativeTokenStep = tokenstepcases.run
 M.typedScanners = scannercases.adoption
 M.spanGuards = guardcases.adoption
 M.textSlices = slicecases.adoption
+M.textJoins = textjoins.adoption
+M.textPaths = textpaths.adoption
 
 function M.identifierComponents(): nil
     for _, bad in ipairs({"", "4t", ".", "é", "#", "#1", "\0", " "}) do

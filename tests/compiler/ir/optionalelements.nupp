@@ -1,0 +1,172 @@
+-- A local Array<i64?>: nil in the literal, ipairs over every index,
+-- an indexed read and a store, against a model in the test.
+import compiler.edit.evaluator
+import compiler.edit.graphinputs
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.workspace
+import bench.realmodules
+import tests.compiler.ir.mapgraphs
+
+export const ROOT = "optionalelements"
+const RUNTIME = "compiler.edit.wordmap"
+
+export const PROGRAM = [[export function holes(a: i64, b: i64): i64
+    local xs: Array<i64?> = {a, nil, b, nil, 7}
+    local total = 0
+    for i, v in ipairs(xs) do
+        if v then
+            total = total * 3 + v
+        else
+            total = total * 3 + 100 + i
+        end
+    end
+    return total
+end
+
+export function pick(i: i64, a: i64): i64
+    local xs: Array<i64?> = {a, nil, 5}
+    local t = -1
+    local v = xs[i]
+    if v ~= nil then
+        t = v
+    end
+    return t
+end
+
+export function fill(i: i64, a: i64): i64
+    local xs: Array<i64?> = {nil, 1, nil}
+    xs[i] = a
+    xs[1] = nil
+    local n = #xs
+    local total = n
+    for _, v in ipairs(xs) do
+        if v ~= nil then
+            total = total * 10 + v
+        else
+            total = total * 10 + 9
+        end
+    end
+    return total
+end
+
+export function empty(a: i64, b: i64): i64
+    local xs: Array<i64?> = {}
+    local total = a
+    for _, v in ipairs(xs) do
+        if v then
+            total += v
+        end
+    end
+    local n = #xs
+    return total + n + b
+end]]
+
+export function sources(): modules.Sources
+    local files = realmodules.capture(RUNTIME)
+    files[ROOT] = PROGRAM
+
+    return files
+end
+
+local function unreachable(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+export function expectedHoles(a: integer, b: integer): integer
+    local total: integer = 0
+    -- -1 stands for nil here.
+    local xs: {integer} = {a, -1, b, -1, 7}
+    for i, v in ipairs(xs) do
+        local hole = i == 2 or i == 4
+        total = total * 3 + (hole and 100 + i - 1 or v)
+    end
+
+    return total
+end
+
+export function expectedPick(i: integer, a: integer): integer
+    local xs: {integer} = {a, -1, 5}
+    return xs[i + 1]
+end
+
+export function expectedFill(i: integer, a: integer): integer
+    local xs: {integer} = {9, 1, 9}
+    xs[i + 1] = a
+    xs[2] = 9
+    local total: integer = 3
+    for _, v in ipairs(xs) do
+        total = total * 10 + v
+    end
+
+    return total
+end
+
+local function build(target: native.Target): nil
+    local work = workspace.open(ROOT, target, 1)
+    assert(workspace.refresh(work, sources()))
+    workspace.close(work)
+end
+
+export function adoption(): nil
+    local files = sources()
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local plans = mapgraphs.resolve(ROOT, files, revision)
+
+    local function check(name: string, x: integer, y: integer, expected: integer): nil
+        local graph: graphinputs.Graph = assert(plans[ROOT .. "." .. name])
+        local value, site = evaluator.evaluate(graph, x, y, unreachable, nil, plans)
+        assert(
+            site == 0 and value == expected,
+            name .. " " .. x .. " " .. y .. " gave " .. value .. ", expected " .. expected
+        )
+    end
+
+    for _, a in ipairs({-5, 0, 1, 4}) do
+        for _, b in ipairs({-2, 0, 3}) do
+            check("holes", a, b, expectedHoles(a, b))
+            check("empty", a, b, a + b)
+        end
+        for i = 0, 2 do
+            check("pick", i, a, expectedPick(i, a))
+            check("fill", i, a, expectedFill(i, a))
+        end
+    end
+    workspace.close(work)
+    build("x86_64")
+
+    -- An element is read only where the next statement tests it, and
+    -- the array itself has no other use yet.
+    local head = "export function f(i: i64): i64 local xs: Array<i64?> = {1, nil} "
+    local refusals: {
+        {string}
+    } = {
+        {"local v = xs[i] return v end", "v is an i64?: test it in the next statement with if v ~= nil then"},
+        {"local v: i64 = xs[i] if v then return v end return 0 end", "leave the type out"},
+        {"for _, v in ipairs(xs) do return 1 end return 0 end", "v is an i64?: test it in the next statement"},
+        {"for _, v in xs do if v then return v end end return 0 end", "iterate an Array<i64?> with ipairs(xs)"},
+        {"return xs[i] end", "xs"},
+        {"return #xs + i end", "unknown array xs"},
+        {"local xs = 4 return xs end", "duplicate local xs"},
+        {"xs[i] += 1 return 0 end", "expected a scalar or field assignment"},
+        {"for _, v in ipairs(xs) do if v then v = 2 end end return 0 end", "cannot assign to the loop variable v"}
+    }
+    local misses: {string} = {}
+    for _, refusal in ipairs(refusals) do
+        local edition = sources()
+        edition[ROOT] = head .. refusal[1]
+        local ok, message = pcall(modules.resolve, ROOT, edition)
+        if ok or not tostring(message):find(refusal[2], 1, true) then
+            misses[#misses + 1] = refusal[2] .. " <= " .. tostring(message)
+        end
+    end
+    assert(#misses == 0, table.concat(misses, "\n"))
+    local plain = sources()
+    plain[ROOT] = "export function f(i: i64): i64 local xs: Array<i64> = {1, nil} return i end"
+    assert(not pcall(modules.resolve, ROOT, plain), "nil in an Array<i64>")
+    local result = sources()
+    result[ROOT] = "export function f(i: i64): i64? local xs: Array<i64?> = {1, nil} return i end"
+    local ok, message = pcall(modules.resolve, ROOT, result)
+    assert(not ok and tostring(message):find("needs a synchronous i64 result", 1, true), tostring(message))
+end

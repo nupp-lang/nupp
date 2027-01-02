@@ -1,0 +1,25 @@
+-- Templates store stable names. The linker resolves them to the reserved
+-- ordinals that branchslots uses to select the runtime entry points.
+import compiler.edit.branchslots
+
+export const PUSH: string = "$array.push"
+export const PUSH_BYTE: string = "$array.pushByte"
+export const FREE: string = "$array.free"
+export const REALLOC: string = "$array.realloc"
+export const DIGEST: string = "$span.digest"
+export const DIGEST_RANGE: string = "$span.digestRange"
+export const FILE_READ: string = "$span.read"
+
+const SYMBOLS = {
+    [PUSH] = branchslots.PUSH,
+    [PUSH_BYTE] = branchslots.PUSH_BYTE,
+    [FREE] = branchslots.FREE,
+    [REALLOC] = branchslots.REALLOC,
+    [DIGEST] = branchslots.DIGEST,
+    [DIGEST_RANGE] = branchslots.DIGEST_RANGE,
+    [FILE_READ] = branchslots.FILE_READ
+}
+
+export function lookup(name: string): integer?
+    return SYMBOLS[name]
+end

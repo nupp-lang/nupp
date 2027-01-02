@@ -6,6 +6,8 @@ import compiler.edit.control
 import compiler.edit.graphinputs
 import compiler.edit.arithmetic
 import compiler.edit.flow
+
+import compiler.edit.textlayout
 import compiler.edit.ir
 import compiler.edit.lexicalscope
 import compiler.edit.producerlower
@@ -16,6 +18,7 @@ import compiler.edit.sourceoperands
 import compiler.edit.statements
 import compiler.edit.infix
 import compiler.edit.kernelnative
+import compiler.edit.kernelroutines
 import compiler.edit.ifvalue
 import compiler.edit.textslice
 import compiler.edit.tokens
@@ -28,12 +31,7 @@ import compiler.gpu.lane
 import compiler.edit.emptiness
 
 local type Scope = lexicalscope.Scope
-local type FrameSpan = {
-    data: integer,
-    length: integer,
-    element: string,
-    exclusive: boolean
-}
+local type FrameSpan = sourceoperands.HeldSpan
 const fork = lexicalscope.fork
 
 export function lower(
@@ -47,8 +45,11 @@ export function lower(
     local kernel = d.kernel
     if kernel then
         local refusal = d.first + (d.text:find("assert", 1, true) or 1) - 1
-        local g = kernelnative.lower(kernel.lane, d.first, refusal)
+        local g = kernelnative.lower(kernel.lane, d.first, refusal, true)
         return assert(g)
+    end
+    if d.routine then
+        return kernelroutines.graph(assert(d.routine))
     end
     if d.ensures
         and (d.arrayResult or d.pairResult or d.nilResult or d.textSlice or d.resultType or d.boolResult or d.generic)
@@ -57,7 +58,7 @@ export function lower(
     end
     local g, lengthWord = graphbuilder.start(d)
     local actions, regions = d.actions, d.ranges
-    if d.textSlice then
+    if d.textSlice and not d.textJoin and not d.textPath then
         actions, regions = textslice.expand(d.source, actions, d.body[1], regions)
     end
     local b = g.body
@@ -184,6 +185,7 @@ export function lower(
     -- The typed span parameters, each as the two values read from the
     -- task frame on entry, and the two register parameters.
     local frameSpans: {[string]: FrameSpan} = {}
+    operandContext.spans = frameSpans
     -- The vector and matrix scalars, each as its type and the words of
     -- its lanes.
     local frameVectors: {[string]: {
@@ -613,11 +615,15 @@ export function lower(
                 local second = emit(flow.UNPACK, -1, -1, "", extra.at, ir.I64)
                 -- A map assignment discards both prior-value results. Keep
                 -- them out of subsequent joins and loop parameters.
-                if a.mapHelper and #a.args == 4 then
+                if a.mapHelper and (#a.args == 4 or a.discard) and not a.truth then
                     return
                 end
                 s.order[#s.order + 1], s.values[key] = key, first
                 s.order[#s.order + 1], s.values[extra.text] = extra.text, second
+                local truth = a.truth
+                if truth then
+                    s.order[#s.order + 1], s.values[truth.text] = truth.text, second
+                end
             elseif a.byteCall then
                 local target = assert(callee)
                 local arity = leaves and leaves[target.text]
@@ -691,36 +697,19 @@ export function lower(
                     tokens.reject(d.source, callee.at, "cannot call a local value")
                 end
                 local tag: tokens.Token = {text = a.nilArgument and "0" or "1", at = callee.at}
-                local value = e
-                if leaves[callee.text] == control.OPTIONAL_FLAG and not a.nilArgument then
-                    local literal = e.left.text
-                    if e.op ~= ""
-                        or e.left.index
-                        or e.left.infix
-                        or e.left.widenByte
-                        or literal ~= "true" and literal ~= "false"
-                    then
-                        tokens.reject(
-                            d.source,
-                            e.left.at,
-                            "pass true, false or nil to " .. callee.text .. ": it takes a boolean?"
-                        )
-                    end
-                    local word: tokens.Token = {text = literal == "true" and "1" or "0", at = e.left.at}
-                    value = {left = word, right = word, op = ""}
-                end
-                if leaves[callee.text] == control.OPTIONAL_INPUT
-                    and e.op == ""
-                    and (e.left.text == "true" or e.left.text == "false")
-                then
+                if leaves[callee.text] == control.OPTIONAL_FLAG and not a.nilArgument and not a.flagArgument then
                     tokens.reject(
                         d.source,
                         e.left.at,
-                        e.left.text .. " is not an i64: " .. callee.text .. " takes an i64?"
+                        "pass true, false or nil to " .. callee.text .. ": it takes a boolean?"
                     )
                 end
+                local literal = a.flagArgument
+                if literal and leaves[callee.text] == control.OPTIONAL_INPUT then
+                    tokens.reject(d.source, e.left.at, literal .. " is not an i64: " .. callee.text .. " takes an i64?")
+                end
                 local pair = table.clone(a)
-                pair.args = {value, {left = tag, right = tag, op = ""}}
+                pair.args = {e, {left = tag, right = tag, op = ""}}
                 local result = widecall.lower(g, d.source, constants, pair, 2, masks, readBoolean, function(
                     arg: infix.Expression
                 ): integer
@@ -770,6 +759,12 @@ export function lower(
                     item = callee and call(s, callee, x) or x
                 end
                 recordlower.access(b, d.source, #constants, flow.SETFIELD, field, item, a.key.at)
+            elseif bracket ~= nil and frameSpans[assert(a.key.index).path] then
+                if callee then
+                    tokens.reject(d.source, callee.at, "an element of a typed span takes a value, not a call")
+                end
+                local held = assert(frameSpans[assert(a.key.index).path])
+                sourceoperands.spanWrite(operandContext, at, s, held, a.key, a.args[1])
             elseif bracket ~= nil then
                 local owner, index = sourceoperands.subscript(operandContext, at, s, a.key)
                 if byteArrays[owner] and callee then
@@ -1257,7 +1252,7 @@ export function lower(
     if not emptiness.none(arrayFields) then
         g.arrayFields, g.arrayParams = arrayFields, borrowed
     end
-    if d.textSlice then
+    if d.textSlice and not d.textJoin and not d.textPath then
         statement(scope, textslice.output(d.body[1].left.at), true)
     end
     local done = sequence(scope, 1, #actions + 1, true)
@@ -1328,7 +1323,14 @@ export function lower(
         local opAt = d.edges.operators[id]
         at = ret.left.at
         if d.textField then
-            emit(flow.TEXT_RECORD, 2, 1, assert(d.recordResult), ret.left.at, -1)
+            local storage = d.textLayout
+            local name = assert(d.recordResult) .. (storage and textlayout.key(storage) or "")
+            emit(flow.TEXT_RECORD, storage and -1 or 2, 1, name, ret.left.at, -1)
+            b.numbers[#b.operations] = 1
+            hasForward = true
+        elseif ret.op == "textJoin" or ret.op == "textPath" then
+            local path = ret.op == "textPath"
+            emit(path and flow.TEXT_PATH or flow.TEXT_JOIN, -1, 1, path and "string" or "..", ret.left.at, -1)
             b.numbers[#b.operations] = 1
             hasForward = true
         elseif ret.op == "slice" then

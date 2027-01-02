@@ -6,6 +6,7 @@ import compiler.edit.link
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.task
+import compiler.edit.arenafactory
 import compiler.edit.tokenarena
 import compiler.edit.modules
 import compiler.edit.session
@@ -68,7 +69,7 @@ end
 const SCANNER = "src/compiler/edit/lexeme.nupp"
 
 local function tokenCount(): integer
-    local arena = tokenarena.new(link.read(SCANNER))
+    local arena = arenafactory.new(link.read(SCANNER))
     tokenarena.read(arena, #arena.text + 1)
 
     return #arena.rows.kinds - 1

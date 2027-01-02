@@ -207,6 +207,10 @@ export function length(arm: boolean, slot: integer, borrowed: boolean, reg: inte
     return descriptor(arm, slot, true, scratch(arm)) .. descriptorLength(arm, reg)
 end
 
+export function ownedView(arm: boolean, slot: integer, data: integer, size: integer): string
+    return length(arm, slot, false, size) .. stack(arm, slot + arrayabi.DATA, data, true)
+end
+
 -- Span<u8> receives data and length, leaving x2/rdx for the task frame.
 -- An earlier mutation through an alias may have replaced both fields.
 export function view(arm: boolean, slot: integer, borrowed: boolean, growing: boolean): string
@@ -219,9 +223,11 @@ export function view(arm: boolean, slot: integer, borrowed: boolean, growing: bo
             scratch(arm)
         ) .. descriptorLength(arm, size) .. descriptorField(arm, data, arrayabi.DATA)
     end
-    local pointer = growing and stack(arm, slot + arrayabi.DATA, data, true) or address(arm, slot + 1, data)
+    if growing then
+        return ownedView(arm, slot, data, size)
+    end
 
-    return length(arm, slot, false, size) .. pointer
+    return length(arm, slot, false, size) .. address(arm, slot + 1, data)
 end
 
 -- A discarded pop changes only the descriptor length. Both inline
@@ -340,8 +346,20 @@ export function firstElement(arm: boolean, slot: integer, packed: boolean): stri
     return readElement(arm, slot, read)
 end
 
+-- An absent result skips the entire read. An empty copied string
+-- has zero length, so do not dereference its one-past-end data.
+export function recordByte(arm: boolean, slot: integer, offset: integer): string
+    assert(offset >= 0 and offset < 24)
+    local addressWord = recordWord(arm, true, 0, 0, offset)
+    local read = recordWord(arm, true, 0, 0, arrayabi.DATA) .. (arm and word(0x39400000) or byte(0x0f, 0xb6, 0x00))
+    local check = arm and words({0xf9400009, 0xb5000049, 0xaa1f03e0}) or byte(0x48, 0x83, 0x38, 0, 0x75, 2, 0x31, 0xc0)
+    local skip = arm and word(0xb4000000 | ((1 + #read // 4) << 5)) or byte(0x48, 0x85, 0xc0, 0x74, #read)
+
+    return readElement(arm, slot, addressWord .. check .. skip .. read)
+end
+
 export function recordScalar(arm: boolean, slot: integer, offset: integer): string
-    assert(offset >= 0 and offset <= 2)
+    assert(offset >= 0 and offset <= 24)
     return readElement(arm, slot, recordWord(arm, true, 0, 0, offset))
 end
 

@@ -1,5 +1,6 @@
 import compiler.edit.arguments
 import compiler.edit.bindingreads
+import compiler.edit.emptyfields
 import compiler.edit.constantbindings
 import compiler.edit.digitspan
 import compiler.edit.localmaps
@@ -9,6 +10,8 @@ import compiler.edit.predicates
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.infix
+import compiler.edit.textjoin
+import compiler.edit.textpath
 import compiler.edit.tokens
 import compiler.edit.postorder
 import compiler.edit.tokenvalue
@@ -25,6 +28,7 @@ export function bind(
     d.name = path .. "." .. raw.name
     d.inputs = table.clone(raw.inputs)
     bindingreads.signature(reads, names, raw)
+    emptyfields.bind(d, names, reads)
     local aggregates = arguments.expand(d, names.types)
     local actions = raw.actions
     if d.recordMaps then
@@ -121,6 +125,10 @@ export function bind(
             return t.text
         end
         local length = t.text:sub(1, 1) == "#" and t.text:sub(2) or nil
+        -- The hidden array of an Array<i64?> has no source name.
+        if length and length:sub(1, 1) == "$" and locals[length] == "array" then
+            return t.text
+        end
         if length and nameguards.qualified(length) then
             local prefix = nametext.head(length)
             local literal = names.strings[length]
@@ -172,6 +180,10 @@ export function bind(
             tokens.reject(d.source, t.at, "expected a borrowed record field, got " .. t.text)
         end
         if locals[root] or parameters[t.text] or digitspan.decimal(t.text, 0) >= 0 then
+            return t.text
+        end
+        -- A literal with a fraction is an f32 and names nothing.
+        if t.text:match("^%-?%d+%.%d") then
             return t.text
         end
         local head = nametext.head(t.text)
@@ -404,7 +416,8 @@ export function bind(
         if record then
             local managed = record.managed
             local empty = managed and managed.child == 0
-            if not action
+            if record.singleText
+                or not action
                 or action.kind ~= (empty and "arrayCall" or "bind")
                 or empty and action.byteArray ~= nil
                 or action.scalar
@@ -460,7 +473,7 @@ export function bind(
             end
             action.kind, action.byteArray, action.immutable = "arrayCall", true, true
         elseif action and action.kind == "arrayCall" and #action.args == 0 then
-            if result ~= "u8" and result ~= "i64"
+            if result ~= "u8" and result ~= "i64" and result ~= "empty-i64"
                 or action.byteArray ~= nil and action.byteArray ~= (result == "u8")
             then
                 tokens.reject(d.source, t.at, "expected a nullary producer of the declared array type")
@@ -690,6 +703,11 @@ export function bind(
                 bindLocal(action, added)
                 if extra and not miss then
                     bindExtra(extra)
+                    -- A bare `if v then` reads one more hidden name.
+                    local truth = action.truth
+                    if truth then
+                        bindExtra(truth)
+                    end
                 end
                 i += 1
             end
@@ -735,6 +753,12 @@ export function bind(
             end
         elseif s.structItems then
             s.structItems = bindStructItems(s.structItems, s.left.at)
+        elseif s.op == "textPath" then
+            d.textPath = textpath.copy(assert(raw.textPath), 0, function(t: tokens.Token): tokens.Token
+                return call(t)
+            end)
+        elseif s.op == "textJoin" then
+            d.textJoin, d.joinMask = textjoin.bind(d.source, s, d.parameters, bindText)
         elseif s.op == "slice" then
             s.arguments = {resolve(s.arguments[1]), resolve(s.arguments[2])}
         elseif s.op == "return" and s.left.internal and s.left.text == "$bytes" then
