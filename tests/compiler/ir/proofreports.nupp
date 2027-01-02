@@ -7,8 +7,10 @@ import compiler.edit.graphinputs
 import compiler.edit.ir
 import compiler.edit.proofreport
 import compiler.edit.resultrange
+import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.sourcegraph
+import compiler.edit.store
 
 const TEXT = [[
 @requires(i >= 0 and i < #xs)
@@ -131,4 +133,24 @@ export function run(): nil
         and reasons:find("\"reason\":\"the call does not", 1, true) ~= nil
     )
     assert(proofreport.json({}) == "{\"version\":1,\"obligations\":[]}")
+
+    -- A compiled module gives the same records, and those of the copy
+    -- that proved calls reach: its entry tests are proved at each call.
+    local declarations = source.parse(TEXT)
+    local revision = session.compileDeclarations(declarations, "arm64", store.new(), nil, true, 1)
+    local all = session.obligations(revision, declarations)
+    local by: {[string]: {proofreport.Record}} = {}
+    for _, r in ipairs(all) do
+        local list = by[r.name] or {}
+        list[#list + 1], by[r.name] = r, list
+    end
+    assert(#all == 11 and #assert(by.at) == 3 and #assert(by.total) == 2 and #assert(by.pick) == 3)
+    local copy = assert(by["at@proved"])
+    assert(#copy == 3)
+    for _, r in ipairs(copy) do
+        assert(r.state == proofreport.PROVED)
+    end
+    assert(find(assert(by.total), "call").state == proofreport.PROVED)
+    assert(find(assert(by.pick), "call").state == proofreport.ENFORCED)
+    assert(find(assert(by.at), "requires").state == proofreport.ENFORCED)
 end
