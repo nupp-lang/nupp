@@ -13,6 +13,7 @@
 import tests.triage
 
 import assert
+import tests.helpers.chunks
 
 local suite = {}
 
@@ -186,7 +187,7 @@ local function suitePaths(): {[string]: string}
 end
 
 local function processPolicy(): any
-    local chunk = loadfile("tests/groups.nupp")
+    local chunk = chunks.file("tests/groups.nupp")
     assert(chunk ~= nil, "tests/groups.nupp does not load")
     local _, policy = (chunk as function(): (any, any))()
 

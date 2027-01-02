@@ -12,6 +12,7 @@
 -- module missing from the list can fail its own check, and then everything it exports
 -- is unknown, down to which of its values need closing.
 import tests.helpers.byname
+import tests.helpers.chunks
 local loader: any = byname.load
 local lexer: any = loader("nupp.compiler.syntax.lexer")
 local namedmodules: any = loader("nupp.compiler.syntax.namedmodules")
@@ -37,7 +38,7 @@ local function literal(token: any): any
     if not token or token.kind ~= "string" then
         return nil
     end
-    local chunk = loadstring("return " .. token.text)
+    local chunk = chunks.load("return " .. token.text)
     local ok, value = pcall(chunk)
 
     return ok and type(value) == "string" and value or nil
@@ -50,7 +51,7 @@ local function standardLists(root: any): any
     for name in mapText:gmatch("%[\"([%w_%.]+)\"%]%s*=%s*\"/") do
         pathMap[name] = true
     end
-    local manifest = assert(loadfile(root .. "/nupp.lua"))()
+    local manifest = assert(chunks.file(root .. "/nupp.lua"))()
     local pack = {}
     for _, resource in ipairs(manifest.build.targets.dist.resources) do
         if type(resource) == "table" and type(resource.source) == "string" then

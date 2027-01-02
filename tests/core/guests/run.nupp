@@ -1574,6 +1574,7 @@ local function prepareSourceLoads(): nil
         modules .. "/loadsourcecheck.nupp",
         [[
 import nupp.core.catalogloadsource const fixture = catalogloadsource
+import nupp.internal.loading
 assert(fixture.result == 0xFFFFFF, tostring(fixture.result))
 ]]
     )
@@ -1587,7 +1588,7 @@ assert(fixture.result == 0xFFFFFF, tostring(fixture.result))
     )
     assert(status == 0, "source loader checks failed: " .. output)
 
-    local sources: any = assert(dofile(TESTS .. "/catalog-load-source.lua"))
+    local sources: any = assert(assert(loading.file(TESTS .. "/catalog-load-source.lua"))())
     local compiler: any = loader("nupp.compiler.vm.corechunk")
     for name, source in pairs(sources) do
         local chunk: any, problem: any = compiler.compile(source.text, name, "=" .. name, source.sandboxed == true)

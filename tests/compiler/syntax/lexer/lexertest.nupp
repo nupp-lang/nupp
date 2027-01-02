@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
@@ -467,7 +468,7 @@ newline"]],
         if literal:sub(1, 1) == "`" and #literal >= 2 and literal:sub(-1) == "`" then
             lua = lexer.quoteBacktickBody(literal:sub(2, -2))
         end
-        local chunk = loadstring("return " .. lua)
+        local chunk = chunks.load("return " .. lua)
         local want: any = nil
         if chunk then
             local ok, value = pcall(chunk)

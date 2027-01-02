@@ -416,8 +416,8 @@ local function busiest(modules: any, place: any, lanes: any): any
         loads[lane] = loads[lane] + module.cost * (lane == module.owner and 1 or 1.5)
     end
     local most = 0
-    for _, load in ipairs(loads) do
-        most = math.max(most, load)
+    for _, chunks.load in ipairs(loads) do
+        most = math.max(most, chunks.load)
     end
 
     return most
@@ -1721,6 +1721,7 @@ end
         directory .. "/src/split/caller.nupp",
         [[
 import split.counter
+import tests.helpers.chunks
 
 export function step(of: counter.Counter): integer
     return of:step() + of:step(2)

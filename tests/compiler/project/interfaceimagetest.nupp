@@ -1132,6 +1132,7 @@ end
         consumerPath,
         [[
 import producer
+import tests.helpers.chunks
 local type Cell = {n: integer}
 export function relay(value: Cell): (Cell, Cell)
     return producer.pair(value)
@@ -1204,7 +1205,7 @@ function M.vmMetadataLiteralsPreserveBinaryIdentity(): nil
     local metadata = loader("nupp.compiler.vm.metadata")
     for _, value in ipairs({"module\0runtime\0" .. "1", "\1" .. "23", "\255\0\"\\"}) do
         local literal = metadata.literal(value)
-        assert.eq(assert(loadstring("return " .. literal.token.text))(), value)
+        assert.eq(assert(chunks.load("return " .. literal.token.text))(), value)
     end
 end
 

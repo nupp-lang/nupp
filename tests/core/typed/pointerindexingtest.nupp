@@ -34,7 +34,7 @@ local function run(source: any, typed: any): (any, any)
     assert(bytes, problem)
 
     return pcall(function()
-        local value, failure = load(bytes, "@" .. display, "b")
+        local value, failure = chunks.load(bytes, "@" .. display, "b")
         if failure ~= nil then
             error(failure, 0)
         end
@@ -393,6 +393,7 @@ end
 function M.aSliceOfElementsOfUnknownSizeStops(): nil
     const WRAPPED = [[
 import bytes.span
+import tests.helpers.chunks
 ]]
         .. MEMORY
         .. [[

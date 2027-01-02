@@ -154,7 +154,7 @@ local function program(source: string): any
     ).compileProgram(source, "cstructs.nupp", "@cstructs.nupp", "cstructs", nil, nil, true)
     assert(chunk, problem)
     -- Loading a program's chunk runs it.
-    local answer, failure = load(chunk as string, "@cstructs.nupp", "b")
+    local answer, failure = chunks.load(chunk as string, "@cstructs.nupp", "b")
     assert(failure == nil, failure)
 
     return answer
@@ -213,6 +213,7 @@ function M.aCStructsUntypedPointerIsRefusedUnlessNull(): nil
     local problem = program(
         [[
 import nupp.snapshot
+import tests.helpers.chunks
 cdef struct Holder
     opaque: voidptr
 end

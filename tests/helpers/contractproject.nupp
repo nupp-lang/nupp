@@ -3,6 +3,7 @@ Execute contract fixtures against one real project environment. The compiler
 and its library modules stay warm; project modules keep a per-case lifetime.
 ]]
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local globals: any = _G
@@ -123,13 +124,13 @@ export function open(root: any): ...any
                 end
                 -- On the core, loading a program chunk is running it.
                 chunk = function()
-                    local _, failure = load(bytes, "@" .. path, "b")
+                    local _, failure = chunks.load(bytes, "@" .. path, "b")
                     if failure ~= nil then
                         error(failure, 0)
                     end
                 end
             else
-                chunk = assert(loadfile(path))
+                chunk = assert(chunks.file(path))
             end
             chunk()
         end

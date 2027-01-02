@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -418,7 +419,7 @@ function M.onlyTheFinalMathSurfaceIsInstalled(): nil
     local prior = legacy.rawget(_G, "nupp")
     local ok, problem = pcall(function()
         legacy.rawset(_G, "nupp", {})
-        assert(loadstring(stdlib.bootstrap({["stdlib.math"] = true})))()
+        assert(chunks.load(stdlib.bootstrap({["stdlib.math"] = true})))()
         assert.eq(legacy.rawget(nupp, "math"), nil, "the old public math table is not installed")
         assert.eq(legacy.rawget(math, "wrapAngle"), nil)
         assert.eq(legacy.rawget(math, "deltaAngle"), nil)

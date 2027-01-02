@@ -12,6 +12,7 @@
 -- NUPP_S0_MEASURE=1 also times the cases that ask to be (`measure`), and
 -- prints the nanoseconds each takes per element (perl's Time::HiRes).
 import tests.helpers.byname
+import nupp.internal.loading
 local loader: any = byname.load
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io
@@ -82,7 +83,7 @@ local selector: any = loader("nupp.s0lab.arm64.select")
 local json: any = loader("serde.json")
 local arm: any = loader("nupp.s0lab.arm64.encode")
 local transport: any = loader("nupp.core.transportbundle")
-local cases: any = dofile(ROOT .. "/tests/core/s0/cases.nupp")
+local cases: any = assert(loading.file(ROOT .. "/tests/core/s0/cases.nupp"))()
 
 -- The bridge's scratch: the arena the code spills into starts past SPILL.
 local SCRATCH: any = 1048576

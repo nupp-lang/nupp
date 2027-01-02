@@ -381,6 +381,7 @@ end
 ]]
 const REPLACED = [[
 import sums
+import tests.helpers.chunks
 const open: any = sums
 local seen: {string} = {}
 local function climbs(times: integer): string
@@ -398,7 +399,7 @@ local function replacing(rest: string, typed: boolean): (any, any)
     assert.eq(count, typed and 2 or 0, "a version for integers and one for floats, or none")
 
     return pcall(function(): any
-        local made: any, problem = load(writer.chunk(code), "@app", "b")
+        local made: any, problem = chunks.load(writer.chunk(code), "@app", "b")
         assert(made, problem)
 
         return type(made) == "function" and made() or made
@@ -534,7 +535,7 @@ return tostring(whole) .. " " .. tostring(part)
     end
     assert.eq(#records, 4, "a version of each generic for each kind")
     -- The altered words belong to records that the chunk loads with as they were.
-    assert(load(chunk, "@" .. name, "b"))
+    assert(chunks.load(chunk, "@" .. name, "b"))
     local made = typedchunks.word(chunk, typedchunks.HEADER + 2 * 8)
     for index, record in ipairs(records) do
         local parent = typedchunks.word(chunk, record + PARENT_WORD * 8)

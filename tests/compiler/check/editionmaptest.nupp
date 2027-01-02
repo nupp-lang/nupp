@@ -33,7 +33,7 @@ local function run(source: string, typed: boolean): any
     elseif bytes == nil then
         error("does not compile: " .. tostring(problem), 0)
     end
-    local value, failure = load(bytes as string, "@maps.nupp", "b")
+    local value, failure = chunks.load(bytes as string, "@maps.nupp", "b")
     if failure ~= nil then
         error(failure, 0)
     end
@@ -412,6 +412,7 @@ function M.mapsAndSetsKeepTheirOrderInASnapshot(): nil
     answers(
         [[
 import nupp.snapshot
+import tests.helpers.chunks
 local record Held
     numbers: HashMap<i64, string>
     names: HashSet<string>

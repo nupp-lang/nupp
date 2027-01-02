@@ -4,6 +4,7 @@
 -- that one runs on any arm64 machine.
 import nupp.compiler.backend.backend.{Options}
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local suite: any = (byname.load as any)("assert").suite
 -- The backend's modules come from the compiler running this, which holds them
@@ -168,7 +169,7 @@ local type Library = {
 
     --- The bits of `value` as a float of `bytes`.
     bits: function(value: number, bytes: integer): integer,
-    load: function(code: string): integer,
+    chunks.load: function(code: string): integer,
     enter: function(code: integer): integer
 }
 
@@ -385,7 +386,7 @@ local function build(compiler: string, flags: string): Library?
         return nil
     end
 
-    return assert(load((DECLARATIONS:gsub("LIBRARY", output)), "foreigncalls.nupp"))() as Library
+    return assert(chunks.load((DECLARATIONS:gsub("LIBRARY", output)), "foreigncalls.nupp"))() as Library
 end
 
 local function runs(library: Library, options: Options): nil

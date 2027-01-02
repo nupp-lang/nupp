@@ -6,11 +6,12 @@
 import tests.triage
 
 import assert
+import tests.helpers.chunks
 
 local suite = {}
 
 local function budgets(): any
-    local chunk = loadfile("tests/budgets.nupp")
+    local chunk = chunks.file("tests/budgets.nupp")
     assert(chunk ~= nil, "tests/budgets.nupp does not load")
 
     return (chunk as function(): any)()

@@ -4,6 +4,7 @@ literal, indexed from 0, bounded, looped over, and grown only by its methods.
 ]]
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 
@@ -32,7 +33,7 @@ local function run(source: string, typed: boolean): any
     elseif bytes == nil then
         error("does not compile: " .. tostring(problem), 0)
     end
-    local value, failure = load(bytes as string, "@arrays.nupp", "b")
+    local value, failure = chunks.load(bytes as string, "@arrays.nupp", "b")
     if failure ~= nil then
         error(failure, 0)
     end
@@ -476,7 +477,8 @@ return a[0].x .. " " .. #a
     )
 end
 
-const SPANS = "import bytes.span.{Span}\n" .. POINT
+const SPANS = "import bytes.span.{Span}\n"
+    .. POINT
     .. [[
 local function first(borrows view: Span<f64>): f64
     return view[0]
@@ -627,7 +629,8 @@ local held = Held(
 
 function M.arraysComeBackFromASnapshot(): nil
     answers(
-        "import nupp.snapshot\n" .. KEPT
+        "import nupp.snapshot\n"
+        .. KEPT
         .. [[
 local restored = snapshot.load(snapshot.save(held as any)) as Held
 held.points[0].x = 70

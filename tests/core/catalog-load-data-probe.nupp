@@ -5,6 +5,7 @@
 -- byte would read as a table's kind in the slot's header, and a GetIdx on
 -- the reference it answers. The chunk loads, and its call ends the program
 -- as invalid (STATUS) before the probe reserves anything.
+import nupp.internal.loading
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-load-data-arrays-chunk.chunk"
 
 -- The chunk's header of three words, its artifact's words (guestcatalog):
@@ -94,7 +95,7 @@ local function replaced(code: {string}): any
     )
 
     local made: any = assert(
-        load(put(wide, HEADER + word(recordAt(entry, RECORD.code)), table.concat(code)), "=probe", "b")
+        loading.chunk(put(wide, HEADER + word(recordAt(entry, RECORD.code)), table.concat(code)), "=probe", "b")
     )
 
     return made

@@ -3,6 +3,7 @@
 -- (nupp.core.optimize.construct): one builder call for each instruction.
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 -- The compiler's own modules are internal to the `nupp` namespace, so the
 -- suite reaches them by name when it runs.
@@ -62,7 +63,7 @@ local function built(): any
             "src/nupp/core/optimize/builders.nupp"
         )
         assert(bytes ~= nil, problem)
-        local module, failure = load(bytes, "@builders.nupp", "b")
+        local module, failure = chunks.load(bytes, "@builders.nupp", "b")
         assert(failure == nil, failure)
         builders = (type(module) == "function" and (module as any)() or module as any).BY_NAME
     end

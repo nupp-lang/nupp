@@ -4,6 +4,7 @@
 -- arity, an unknown name, an untrusted module or a same-named ordinary value
 -- acquires no such authority.
 import tests.helpers.byname
+import tests.helpers.chunks
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -294,7 +295,7 @@ function M.missingRequiredArgumentsRaiseAsLuaDoes(): nil
     test.eq(ok, false)
     test.contains(tostring(problem), "value expected")
     -- A chunk compiled here makes the call directly.
-    local chunk = assert(load("return tonumber()"))
+    local chunk = assert(chunks.load("return tonumber()"))
     ok, problem = pcall(chunk)
     test.eq(ok, false)
     test.contains(tostring(problem), "bad argument #1 to 'tonumber' (value expected)")

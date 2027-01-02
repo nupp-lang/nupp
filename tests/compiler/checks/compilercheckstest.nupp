@@ -5,15 +5,16 @@
 import tests.compiler.checks.budget
 
 import assert
+import tests.helpers.chunks
 
 local M = {}
 
 local function runner(): any
-    return dofile(".github/scripts/run-compiler-check.nupp")
+    return chunks.run(".github/scripts/run-compiler-check.nupp")
 end
 
 local function classifier(): any
-    return dofile(".github/scripts/classify-changes.nupp")
+    return chunks.run(".github/scripts/classify-changes.nupp")
 end
 
 --- A budget on a clock that moves `step` milliseconds each time it is read,

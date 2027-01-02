@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local ir: any = loader("nupp.compiler.comptime.materialize.ir")
@@ -62,7 +63,7 @@ function M.renderedDataIsClosedAndStaysOnOneLine(): nil
     local rendered, failure = codec.render({line = "first\nsecond"})
     assert.eq(failure, nil, "a newline string renders")
     assert.eq(rendered:find("\n", 1, true), nil, "rendered data occupies one logical line")
-    local value = assert(loadstring("return " .. rendered))()
+    local value = assert(chunks.load("return " .. rendered))()
     assert.eq(value.line, "first\nsecond", "one-line quoting preserves the value")
 
     local unsupported, unsupportedFailure = codec.render({[false] = 1})
@@ -89,7 +90,7 @@ function M.rejectsMalformedCollectionsAndInvalidLuaForms(): nil
     local newline, newlineFailure = ir.render({tag = "literal", value = "first\nsecond"})
     assert.eq(newlineFailure, nil, "newline literal renders")
     assert.eq(newline:find("\n", 1, true), nil, "IR output occupies one logical line")
-    assert.eq(assert(loadstring("return " .. newline))(), "first\nsecond", "IR quoting preserves the value")
+    assert.eq(assert(chunks.load("return " .. newline))(), "first\nsecond", "IR quoting preserves the value")
 
     local _, afterReturn = ir.render({
         tag = "function",
@@ -165,7 +166,7 @@ function M.numericRenderersPreserveExactLiterals(): nil
         assert.eq(expression, source, "IR preserves numeric literal")
         assert.eq(metadata.literal(value).token.text, source, "metadata preserves numeric token")
         for _, rendered in ipairs({data, expression}) do
-            local decoded = assert(loadstring("return " .. rendered))()
+            local decoded = assert(chunks.load("return " .. rendered))()
             assert.eq(math.type(decoded), math.type(value), "rendering preserves numeric subtype")
             assert.eq(decoded, value, "rendering preserves numeric value")
             if value == 0 then

@@ -5,6 +5,7 @@ edition 1 grows, shrinks and walks a table, on an array or a map.
 ]]
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 
@@ -36,7 +37,7 @@ local function run(source: string, typed: boolean): any
     elseif bytes == nil then
         error("does not compile: " .. tostring(problem) .. "\n" .. source, 0)
     end
-    local value, failure = load(bytes as string, "@lists.nupp", "b")
+    local value, failure = chunks.load(bytes as string, "@lists.nupp", "b")
     if failure ~= nil then
         error(failure, 0)
     end

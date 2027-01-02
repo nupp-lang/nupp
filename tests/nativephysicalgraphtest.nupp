@@ -1,4 +1,5 @@
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 
@@ -384,7 +385,7 @@ end
     local _, _, store = operation(g, "NativeStore")
     local _, _, load = operation(g, "NativeFieldLoad")
     local field, contract = store[4].field, store[4]
-    mutation(g, contract, "field", load[2], "physical store receiver identity differs")
+    mutation(g, contract, "field", chunks.load[2], "physical store receiver identity differs")
     mutation(g, contract, "width", 8, "physical store layout differs")
     mutation(g, contract, "signed", true, "physical store layout differs")
     mutation(g, store, 2, 2, "physical store offset differs")
@@ -434,7 +435,7 @@ end
     assert(tonumber(values[stores[1][3]]) == 22 and tonumber(values[stores[2][3]]) == 11)
     assert(stores[1][1] == stores[2][1], "both LHS addresses retain the original a")
     local _, _, load = operation(g, "NativeFieldLoad")
-    assert(load[1] ~= stores[1][1], "the post-assignment read uses rebound a")
+    assert(chunks.load[1] ~= stores[1][1], "the post-assignment read uses rebound a")
     local _, _, sum = operation(g, "IAdd")
     assert(tonumber(values[sum[2]]) == 33, "duplicate local retains its leftmost RHS")
 end
@@ -601,7 +602,7 @@ end
 ]]
     )
     local _, _, _, load = operation(g, "NativeFieldLoad")
-    mutation(g, g.exactTypes, load, "uint64", "physical field load changes projected result type")
+    mutation(g, g.exactTypes, chunks.load, "uint64", "physical field load changes projected result type")
     local found = false
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
