@@ -1438,6 +1438,7 @@ M.infixConstants = infixcases.constants
 M.kernelMapsAndGathers = kernelnativecases.mapsAndGathers
 M.kernelIntegerBodies = kernelnativecases.integerBodies
 M.kernelBooleanSpans = kernelnativecases.booleanSpans
+M.kernelFloatBodies = kernelnativecases.floatBodies
 M.kernelEntryChecks = kernelnativecases.entryChecks
 M.kernelEncoded = kernelnativecases.encoded
 M.floatPatterns = floatcases.patterns
