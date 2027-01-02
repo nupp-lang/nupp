@@ -1,0 +1,188 @@
+-- A moved declaration keeps its immutable structure. Only file positions
+-- and the payloads that carry them belong to the new snapshot.
+import compiler.edit.infix
+import compiler.edit.positionrows
+import compiler.edit.statements
+import compiler.edit.tokens
+import compiler.edit.tokenvalue
+
+export type Shift = {
+    delta: integer,
+    original: tokens.Syntax?,
+    moved: tokens.Syntax?
+}
+
+local function subscript(item: tokens.Index, delta: integer): tokens.Index
+    local result: tokens.Index = table.clone(item)
+    result.left = tokenvalue.new(item.left.text, item.left.at + delta)
+    local right = item.right
+    if right then
+        result.right = tokenvalue.new(right.text, right.at + delta)
+    end
+    if item.operatorAt then
+        result.operatorAt = item.operatorAt + delta
+    end
+
+    return result
+end
+
+local function terms(items: {[integer]: tokens.Term}, delta: integer): {[integer]: tokens.Term}
+    local result: {[integer]: tokens.Term} = {}
+    for id, item in pairs(items) do
+        local value: tokens.Term = table.clone(item)
+        value.at = item.at + delta
+        if item.bracket then
+            value.bracket = item.bracket + delta
+        end
+        if item.index then
+            value.index = subscript(item.index, delta)
+        end
+        result[id] = value
+    end
+
+    return result
+end
+
+-- All ranges of a declaration share one set of postorder columns.
+local function syntax(s: Shift, old: tokens.Syntax): tokens.Syntax
+    if s.original == old then
+        return assert(s.moved)
+    end
+    local nodes = old.nodes
+    local result = tokens.Syntax(
+        text = old.text,
+        base = old.base + s.delta,
+        nodes = {tokens = positionrows.shift(nodes.tokens, s.delta), shapes = nodes.shapes, first = nodes.first},
+        operands = terms(old.operands, s.delta),
+        guards = old.guards
+    )
+    s.original, s.moved = old, result
+
+    return result
+end
+
+export function token(s: Shift, item: tokens.Token): tokens.Token
+    local result: tokens.Token = table.clone(item)
+    if item.at ~= 0 then
+        result.at = item.at + s.delta
+    end
+    if item.bracket then
+        result.bracket = item.bracket + s.delta
+    end
+    if item.index then
+        result.index = subscript(item.index, s.delta)
+    end
+    local range = item.infix
+    if range then
+        result.infix = tokens.Range(
+            syntax = syntax(s, range.syntax),
+            first = range.first,
+            last = range.last,
+            overrides = range.overrides and terms(range.overrides, s.delta) or nil
+        )
+    end
+
+    return result
+end
+
+local function optional(s: Shift, item: tokens.Token?): tokens.Token?
+    return item and token(s, item) or nil
+end
+
+local function arguments(s: Shift, items: {tokens.Token}): {tokens.Token}
+    local result: {tokens.Token} = {}
+    for i, item in ipairs(items) do
+        result[i] = token(s, item)
+    end
+
+    return result
+end
+
+local function fields(s: Shift, items: {tokens.StructItem}): {tokens.StructItem}
+    local result: {tokens.StructItem} = {}
+    for i, item in ipairs(items) do
+        result[i] = {key = token(s, item.key), value = token(s, item.value)}
+    end
+
+    return result
+end
+
+local function expression(s: Shift, item: infix.Expression): infix.Expression
+    local left = token(s, item.left)
+    return {
+        op = item.op,
+        left = left,
+        right = item.right == item.left and left or token(s, item.right),
+        operatorAt = item.operatorAt and item.operatorAt + s.delta or nil,
+        narrowAt = item.narrowAt and item.narrowAt + s.delta or nil
+    }
+end
+
+export function expressions(s: Shift, items: {infix.Expression}): {infix.Expression}
+    local result: {infix.Expression} = {}
+    for i, item in ipairs(items) do
+        result[i] = expression(s, item)
+    end
+
+    return result
+end
+
+export function body(s: Shift, items: {tokens.Statement}): {tokens.Statement}
+    local result: {tokens.Statement} = {}
+    for i, item in ipairs(items) do
+        local left = token(s, item.left)
+        result[
+            i
+        ] = {
+            left = left,
+            right = item.left == item.right and left or token(s, item.right),
+            op = item.op,
+            arguments = arguments(s, item.arguments),
+            second = optional(s, item.second),
+            tail = item.tail and item.tail + s.delta or nil,
+            structItems = item.structItems and fields(s, item.structItems) or nil
+        }
+    end
+
+    return result
+end
+
+export function actions(s: Shift, items: {statements.Action}): {statements.Action}
+    local result: {statements.Action} = {}
+    for i, item in ipairs(items) do
+        local a: statements.Action = table.clone(item)
+        a.key = token(s, item.key)
+        a.args = expressions(s, item.args)
+        a.iterator = optional(s, item.iterator)
+        a.iterated = optional(s, item.iterated)
+        a.second = optional(s, item.second)
+        a.unpack = optional(s, item.unpack)
+        a.arrayType = optional(s, item.arrayType)
+        a.constructor = optional(s, item.constructor)
+        a.callee = optional(s, item.callee)
+        a.callTypes = item.callTypes and arguments(s, item.callTypes) or nil
+        a.structItems = item.structItems and fields(s, item.structItems) or nil
+        a.sliceAt = item.sliceAt and item.sliceAt + s.delta or nil
+        a.methodAt = item.methodAt and item.methodAt + s.delta or nil
+        local miss = item.scanMiss
+        if miss then
+            a.scanMiss = {
+                at = miss.at + s.delta,
+                first = miss.first and expression(s, miss.first) or nil,
+                second = optional(s, miss.second)
+            }
+        end
+        local region = item.region
+        if region then
+            a.region = {
+                id = region.id,
+                test = expression(s, region.test),
+                tail = region.tail and expressions(s, region.tail) or nil,
+                paths = region.paths
+            }
+        end
+        result[i] = a
+    end
+
+    return result
+end

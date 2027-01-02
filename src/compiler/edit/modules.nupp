@@ -138,9 +138,10 @@ local function bindModule(
     for i, raw in ipairs(syntax.functions) do
         constantsBefore(raw.first)
         local d: source.Declaration
-        if reuse and old and raw.body == old.syntax.functions[i].body then
-            d = table.clone(old.declarations[i])
-            d.source = text
+        -- Even an empty body owns its own edge columns. Sharing the
+        -- successors records an exact syntax hit across a byte shift.
+        if reuse and old and raw.edges.yes == old.syntax.functions[i].edges.yes then
+            d = source.relocate(old.declarations[i], text, raw.first)
         else
             d = declarationbinding.bind(raw, scope, path, requests)
             -- Callers can observe the implementation of a byte conversion,

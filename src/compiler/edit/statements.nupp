@@ -236,7 +236,9 @@ local function callOperand(c: Cursor): Expression
     return expression(c)
 end
 
-local function callArguments(c: Cursor, action: Action): nil
+-- Hidden payload and tag names are local to the function. The action
+-- number stays stable when an earlier declaration changes token count.
+local function callArguments(c: Cursor, action: Action, id: integer): nil
     local argument = callOperand(c)
     action.args[1] = argument
     local span = not argument.left.index and not argument.left.widenByte and arrayName(argument)
@@ -304,7 +306,7 @@ local function callArguments(c: Cursor, action: Action): nil
                 reject(c.source, at, "cannot use an absent result")
             end
             expect(c, "end")
-            action.unpack = {text = "$present" .. c.ordinal, at = at}
+            action.unpack = {text = "$present" .. id, at = at}
             action.optionalCall = true
             action.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, at = at}
             return
@@ -316,7 +318,7 @@ local function callArguments(c: Cursor, action: Action): nil
         if take(look, "if") and take(look, key.text) then
             local tested = look.text == "then" or take(look, "~=") and take(look, "nil") and look.text == "then"
             if tested then
-                local payload, present = "$payload" .. c.ordinal, "$present" .. c.ordinal
+                local payload, present = "$payload" .. id, "$present" .. id
                 c.optionalArm = {name = key, payload = payload, present = present}
                 action.key = {text = payload, at = key.at}
                 action.unpack = {text = present, at = key.at}
@@ -470,7 +472,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             end
             expect(c, "(")
             local result: Action = {kind = "bind", key = key, unpack = second, callee = callee, fields = {}, args = {}}
-            callArguments(c, result)
+            callArguments(c, result, #actions + 1)
             return result
         end
         local annotated = take(c, ":")
@@ -663,7 +665,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             result.kind = "arrayCall"
             result.args = {}
         else
-            callArguments(c, result)
+            callArguments(c, result, #actions + 1)
         end
     end
 
