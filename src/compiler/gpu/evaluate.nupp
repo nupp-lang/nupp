@@ -399,7 +399,10 @@ local function body(k: lane.Lane, values: Values, data: Data): integer
                 else
                     local span = assert(data.integers[position])
                     assert(at >= 0 and at < #span, "a span index is out of bounds")
-                    if kind == lane.LOAD then
+                    if kind == lane.LOAD and p.type == lane.BOOL then
+                        -- Any byte but zero is true.
+                        ints[to] = span[at + 1] ~= 0 and 1 or 0
+                    elseif kind == lane.LOAD then
                         ints[to] = span[at + 1]
                     else
                         assert(kind == lane.STORE)

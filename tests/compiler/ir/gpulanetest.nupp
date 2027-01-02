@@ -556,6 +556,27 @@ function M.aTestOnThePathProvesARead(): nil
     assert.eq(ok, false)
 end
 
+function M.aSpanOfBooleansTakesAByteAnElement(): nil
+    local k = gpulanes.flip()
+    assert.eq(lane.verify(k), nil)
+    local text = wgsl.emit(k).text
+    has(text, "var<storage, read> storage_2: array<u32>;\n")
+    has(text, "var<storage, read_write> storage_1: array<atomic<u32>>;\n")
+    has(
+        text,
+        "  v2 = ((storage_2[(uniforms.offset_2 + v0) / 4u] >> (((uniforms.offset_2 + v0) % 4u) * 8u)) & 0xffu) != 0u;\n"
+    )
+    has(
+        text,
+        "  atomicAnd(&storage_1[(uniforms.offset_1 + v0) / 4u], ~(0xffu << (((uniforms.offset_1 + v0) % 4u) * 8u)));\n"
+        .. "  atomicOr(&storage_1[(uniforms.offset_1 + v0) / 4u], u32(v6) << (((uniforms.offset_1 + v0) % 4u) * 8u));\n"
+    )
+    -- Any byte but zero is true, and a stored boolean is 0 or 1.
+    local out: {integer} = {7, 7, 7, 7, 7}
+    run(k, {10}, {[1] = out, [2] = {0, 1, 255, 1, 0}, [3] = {50, 50, 3, 9, 10}})
+    assert.eq(table.concat(out), "10111")
+end
+
 function M.theVerifierRefusesAStageItCannotPrint(): nil
     local flat = gpulanes.project()
     flat.outputs[1].builtin = ""
