@@ -197,8 +197,50 @@ export function current(c: Cursor): Token
     return {text = c.text, at = c.at, literal = c.literal}
 end
 
+-- Whether the current token touches the token before it.
+export function attached(c: Cursor): boolean
+    return c.ordinal > 0 and tokenarena.touches(c.arena, c.ordinal)
+end
+
+-- Whether a line break, in a comment or outside one, precedes the
+-- current token.
+export function startsLine(c: Cursor): boolean
+    return c.ordinal > 0 and tokenarena.breaks(c.arena, c.ordinal)
+end
+
+local function closesBlock(text: string): boolean
+    return text == "end" or text == "else" or text == "elseif" or text == ""
+end
+
+-- Whether an argument list could follow a token: a name or a closing
+-- bracket.
+local function endsCallee(text: string, literal: string?): boolean
+    if text == ")" or text == "]" then
+        return true
+    end
+
+    return literal == nil and text ~= "" and nameguards.start(text) and not keywords.reserved(text)
+end
+
+-- Two forms end at a line break. A returned value starts on the line of
+-- its `return`, so a `return` that ends a line returns nothing whatever
+-- the next line holds. An argument list opens on the line its callee or
+-- annotation name ends on, so a `(` that starts a line never continues
+-- the line above. No statement starts with `(` yet, so both are refused.
 export function skip(c: Cursor): nil
+    local before, quoted = c.text, c.literal
     position(c, c.ordinal, 1)
+    if before == "return" and quoted == nil then
+        if not closesBlock(c.text) and startsLine(c) then
+            reject(
+                c.source,
+                c.at,
+                "a returned value starts on the line of its `return`: move it up, or open `(` on that line"
+            )
+        end
+    elseif c.text == "(" and endsCallee(before, quoted) and startsLine(c) then
+        reject(c.source, c.at, "an argument list opens on the line of its callee: move `(` up to that line")
+    end
 end
 
 export function advance(c: Cursor): Token
