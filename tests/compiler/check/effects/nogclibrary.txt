@@ -91,6 +91,7 @@ compiler.edit.machine scalarCall
 compiler.edit.machine stagedCall
 compiler.edit.macho wideArray
 compiler.edit.modules equal
+compiler.edit.names confirm grows 1
 compiler.edit.native branchSpace
 compiler.edit.native compareImmediate
 compiler.edit.native parameterRegister

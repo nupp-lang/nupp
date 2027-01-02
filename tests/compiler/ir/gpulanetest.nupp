@@ -262,10 +262,7 @@ function M.aVertexFunctionPlacesAPoint(): nil
     has(text, "struct Uniforms {\n  param_1: mat4x4<f32>,\n}\n@group(0) @binding(0) var<uniform> uniforms: Uniforms;\n")
     has(text, "struct Inputs {\n  @location(0) position: vec3<f32>,\n  @location(1) uv: vec2<f32>,\n}\n")
     has(text, "struct Outputs {\n  @builtin(position) position: vec4<f32>,\n  @location(0) uv: vec2<f32>,\n}\n")
-    has(
-        text,
-        "@vertex\nfn project(input: Inputs) -> Outputs {\n  let v0 = input.position;\n  let v1 = input.uv;\n"
-    )
+    has(text, "@vertex\nfn project(input: Inputs) -> Outputs {\n  let v0 = input.position;\n  let v1 = input.uv;\n")
     has(text, "  let v2 = uniforms.param_1;\n")
     has(text, "  v7 = vec4<f32>(v3, v4, v5, v6);\n  v8 = v2 * v7;\n  return Outputs(v8, v1);\n}\n")
     assert.eq(module.uniformWords, 16)
@@ -287,10 +284,7 @@ function M.aFragmentFunctionSamplesAndBlends(): nil
     has(text, "struct Uniforms {\n  param_1: vec4<f32>,\n}\n@group(1) @binding(0) var<uniform> uniforms: Uniforms;\n")
     has(text, "@group(1) @binding(1) var texture_2: texture_2d<f32>;\n@group(1) @binding(2) var sampler_3: sampler;\n")
     has(text, "struct Outputs {\n  @location(0) color: vec4<f32>,\n}\n")
-    has(
-        text,
-        "@fragment\nfn paint(input: Inputs) -> Outputs {\n  let v0 = input.uv;\n  let v1 = uniforms.param_1;\n"
-    )
+    has(text, "@fragment\nfn paint(input: Inputs) -> Outputs {\n  let v0 = input.uv;\n  let v1 = uniforms.param_1;\n")
     has(text, "  v2 = textureSampleLevel(texture_2, sampler_3, v0, 0.0f);\n  v3 = v2 * v1;\n")
     has(text, "  v6 = mix(v3, v1, v5);\n  return Outputs(v6);\n}\n")
     assert.eq(module.group, 1)
@@ -355,9 +349,210 @@ function M.aGatherReadNeedsAProofOfItsOwn(): nil
         assert.eq((lane.verify(k)), case[3] as string)
     end
 
-    -- A proof does not make a false claim true: the CPU route still fails.
+    -- The proof rests on a table of 256 classes, and the CPU route holds
+    -- the spans it is given to that.
     local out: {integer} = {0}
     local ok = pcall(run, gpulanes.classify(true), {}, {[1] = out, [2] = {0x41}, [3] = {0, 0}})
+    assert.eq(ok, false)
+end
+
+-- out[i] = table[index], where `index` is made from the element index,
+-- the length of the table and a scalar by `make`.
+local type Make = function(k: lane.Lane, length: integer, scalar: integer): integer
+
+local function lookup(make: Make, least: integer): lane.Lane
+    local k = build.start(
+        "lookup",
+        {build.span("out", lane.U32, true), build.span("table", lane.U32, false), build.scalar("n", lane.U32)},
+        true
+    )
+    build.atLeast(k, 2, least)
+    build.open(k, {})
+    local length = build.access(k, lane.LENGTH, 2, lane.U32, 0, 0)
+    build.access(k, lane.STORE, 1, lane.U32, 0, build.read(k, 2, lane.U32, make(k, length, 1)))
+    build.leave(k, lane.RETURN, 0)
+
+    return k
+end
+
+function M.aReadProofIsWorkedOutAgain(): nil
+    local U32 = lane.U32
+    local refused = "the read proof does not hold: nothing on this path puts the index below the span's length"
+    local cases: {{any}} = {
+        -- The scalar says nothing about the table.
+        {
+            "bare",
+            0,
+            refused,
+            function(k: lane.Lane, length: integer, n: integer): integer
+                return n
+            end
+        },
+        -- The element index is below the output's length, not the table's.
+        {
+            "element",
+            0,
+            refused,
+            function(k: lane.Lane, length: integer, n: integer): integer
+                return build.emit(k, lane.BAND, U32, 0, 0)
+            end
+        },
+        {
+            "tested",
+            1,
+            "",
+            function(k: lane.Lane, length: integer, n: integer): integer
+                return build.select(k, U32, build.compare(k, "lt", n, length), n, build.constant(k, U32, 0))
+            end
+        },
+        -- The other side of the test reads element 0 of a table that may
+        -- have none.
+        {
+            "empty",
+            0,
+            refused,
+            function(k: lane.Lane, length: integer, n: integer): integer
+                return build.select(k, U32, build.compare(k, "lt", n, length), n, build.constant(k, U32, 0))
+            end
+        },
+        -- The test is the wrong way round.
+        {
+            "swapped",
+            1,
+            refused,
+            function(k: lane.Lane, length: integer, n: integer): integer
+                return build.select(k, U32, build.compare(k, "lt", n, length), build.constant(k, U32, 0), n)
+            end
+        },
+        {
+            "not at or past",
+            1,
+            "",
+            function(k: lane.Lane, length: integer, n: integer): integer
+                local past = build.compare(k, "le", length, n)
+
+                return build.select(k, U32, past, build.constant(k, U32, 0), n)
+            end
+        },
+        {
+            "masked",
+            8,
+            "",
+            function(k: lane.Lane, length: integer, n: integer): integer
+                return build.emit(k, lane.BAND, U32, n, build.constant(k, U32, 7))
+            end
+        },
+        {
+            "masked too wide",
+            8,
+            refused,
+            function(k: lane.Lane, length: integer, n: integer): integer
+                return build.emit(k, lane.BAND, U32, n, build.constant(k, U32, 8))
+            end
+        },
+        {
+            "constant",
+            8,
+            "",
+            function(k: lane.Lane, length: integer, n: integer): integer
+                return build.constant(k, U32, 7)
+            end
+        },
+        {
+            "last",
+            1,
+            "",
+            function(k: lane.Lane, length: integer, n: integer): integer
+                return build.emit(k, lane.WRAPSUB, U32, length, build.constant(k, U32, 1))
+            end
+        },
+        {
+            "last of none",
+            0,
+            refused,
+            function(k: lane.Lane, length: integer, n: integer): integer
+                return build.emit(k, lane.WRAPSUB, U32, length, build.constant(k, U32, 1))
+            end
+        },
+        {
+            "earlier",
+            1,
+            "",
+            function(k: lane.Lane, length: integer, n: integer): integer
+                local last = build.emit(k, lane.WRAPSUB, U32, length, build.constant(k, U32, 1))
+                local back = build.emit(k, lane.WRAPSUB, U32, last, n)
+
+                return build.select(k, U32, build.compare(k, "le", n, last), back, last)
+            end
+        },
+        -- Nothing says the scalar is at most the last index, so this wraps.
+        {
+            "earlier unguarded",
+            1,
+            refused,
+            function(k: lane.Lane, length: integer, n: integer): integer
+                local last = build.emit(k, lane.WRAPSUB, U32, length, build.constant(k, U32, 1))
+
+                return build.emit(k, lane.WRAPSUB, U32, last, n)
+            end
+        },
+        {
+            "halved",
+            1,
+            "",
+            function(k: lane.Lane, length: integer, n: integer): integer
+                local last = build.emit(k, lane.WRAPSUB, U32, length, build.constant(k, U32, 1))
+
+                return build.emit(k, lane.SHR, U32, last, n)
+            end
+        }
+    }
+    for _, case in ipairs(cases) do
+        local k = lookup(case[4] as Make, case[2] as integer)
+        assert.eq(lane.verify(k) or "", case[3] as string, case[1] as string)
+    end
+end
+
+function M.aTestOnThePathProvesARead(): nil
+    local U32 = lane.U32
+    -- if n < #table then out[i] = table[n] else out[i] = table[n] end
+    local k = build.start(
+        "guarded",
+        {build.span("out", U32, true), build.span("table", U32, false), build.scalar("n", U32)},
+        true
+    )
+    build.open(k, {})
+    local test = build.leave(k, lane.BRANCH, build.compare(k, "lt", 1, build.access(k, lane.LENGTH, 2, U32, 0, 0)))
+    local yes = build.open(k, {})
+    build.access(k, lane.STORE, 1, U32, 0, build.read(k, 2, U32, 1))
+    local toJoin = build.leave(k, lane.JUMP, 0)
+    local no = build.open(k, {})
+    local other = build.leave(k, lane.JUMP, 0)
+    local join = build.open(k, {})
+    build.leave(k, lane.RETURN, 0)
+    build.connect(k, test + 1, yes, {})
+    build.connect(k, test + 2, no, {})
+    build.connect(k, toJoin + 1, join, {})
+    build.connect(k, other + 1, join, {})
+    k.regions[1] = {kind = lane.IF, header = 1, alternate = 3, finish = 4}
+    assert.eq(lane.verify(k), nil)
+
+    -- The same read on the side where the test failed.
+    k.regions[1] = {kind = lane.IF, header = 1, alternate = 2, finish = 4}
+    assert.eq(
+        (lane.verify(k)),
+        "the read proof does not hold: nothing on this path puts the index below the span's length"
+    )
+
+    -- A span read at the element index shares the output's length.
+    local apart = gpulanes.brighten(lane.WRAPADD)
+    apart.classes = {}
+    assert.eq(
+        (lane.verify(apart)),
+        "a span read at the element index has the output's length: put it in the output's length class"
+    )
+    local out: {integer} = {0, 0}
+    local ok = pcall(run, gpulanes.brighten(lane.WRAPADD), {}, {[1] = out, [2] = {1}})
     assert.eq(ok, false)
 end
 
@@ -385,7 +580,9 @@ function M.theLexingSpikeKernelsMatchThePlainLoop(): nil
     assert.eq(table.concat(kinds), table.concat(lexkernels.reference(text)))
     -- local x1 = a_b + 42
     assert.eq(table.concat(kinds, "", 1, 19), "1000001003010003020")
-    has(wgsl.emit(lexkernels.classify()).text, "  v8 = select(0u, v3 >> (v6 & 31u), v6 < 32u);\n  v9 = v8 & v7;\n")
+    local text1 = wgsl.emit(lexkernels.classify()).text
+    has(text1, "  v6 = select(v2, v3, v5);\n")
+    has(text1, "  v12 = select(0u, v7 >> (v10 & 31u), v10 < 32u);\n  v13 = v12 & v11;\n")
     local text2 = wgsl.emit(lexkernels.starts()).text
     has(text2, "  if (v2) {\n    v6 = v1;\n  } else {\n")
     has(text2, "    v4 = v0 - v3;\n    v5 = storage_2[uniforms.offset_2 + v4];\n    v6 = v5;\n  }\n")

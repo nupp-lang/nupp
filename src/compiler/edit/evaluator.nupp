@@ -4,6 +4,7 @@ import compiler.edit.arrayabi
 import compiler.edit.bitwise
 import compiler.edit.control
 import compiler.edit.graphinputs
+import compiler.edit.floatbits
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.storage
@@ -242,6 +243,14 @@ local function interpret(
                     -- would already have stopped.
                     case "//" -> (c == 0 and 0) or (c == -1 and 0 - a) or a // c
                     case "%" -> (c == 0 or c == -1) and 0 or a % c
+                    case "f+" -> floatbits.encode(floatbits.decode(a) + floatbits.decode(c))
+                    case "f-" -> floatbits.encode(floatbits.decode(a) - floatbits.decode(c))
+                    case "f*" -> floatbits.encode(floatbits.decode(a) * floatbits.decode(c))
+                    case "/" -> floatbits.encode(floatbits.decode(a) / floatbits.decode(c))
+                    case "f<" -> floatbits.decode(a) < floatbits.decode(c) and 1 or 0
+                    case "f<=" -> floatbits.decode(a) <= floatbits.decode(c) and 1 or 0
+                    case "f==" -> floatbits.decode(a) == floatbits.decode(c) and 1 or 0
+                    case "f32" -> floatbits.encode(a + 0.0)
                     else -> error("invalid bit operation")
                 end
             elseif k >= arithmetic.ADD and k <= arithmetic.MUL then

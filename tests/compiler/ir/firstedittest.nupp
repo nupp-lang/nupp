@@ -87,6 +87,7 @@ import tests.compiler.ir.fieldcases
 import tests.compiler.ir.bitops
 import tests.compiler.ir.infixcases
 import tests.compiler.ir.divisioncases
+import tests.compiler.ir.floatcases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
@@ -1403,6 +1404,12 @@ M.assertReasons = assertreasons.run
 M.requiresCases = requirescases.run
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
+M.floatPatterns = floatcases.patterns
+M.floatArithmetic = floatcases.arithmetic
+M.floatComparisons = floatcases.comparisons
+M.floatConversions = floatcases.conversions
+M.floatRefusals = floatcases.refusals
+M.floatEncoded = floatcases.encoded
 M.divisionValues = divisioncases.values
 M.divisionTyped = divisioncases.typed
 M.divisionTraps = divisioncases.traps

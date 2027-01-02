@@ -381,6 +381,14 @@ export function listing(f: Function): string
                     or ins.kind == bitwise.SAR and "sar"
                     or ins.kind == bitwise.DIV and "div"
                     or ins.kind == bitwise.MOD and "mod"
+                    or ins.kind == bitwise.FADD and "fadd"
+                    or ins.kind == bitwise.FSUB and "fsub"
+                    or ins.kind == bitwise.FMUL and "fmul"
+                    or ins.kind == bitwise.FDIV and "fdiv"
+                    or ins.kind == bitwise.FLT and "flt"
+                    or ins.kind == bitwise.FLE and "fle"
+                    or ins.kind == bitwise.FEQ and "feq"
+                    or ins.kind == bitwise.ITOF and "itof"
                     or "shr"
                 s ..= operation .. " " .. x .. ", " .. y
             elseif ins.kind == flow.BOUNDS then

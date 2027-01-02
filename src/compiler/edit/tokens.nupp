@@ -3,6 +3,8 @@
 import compiler.edit.declarationprefix
 import compiler.edit.digitspan
 import compiler.edit.importrows
+import compiler.edit.names
+import compiler.edit.valuepredicates
 import compiler.edit.nameguards
 import compiler.edit.nametext
 import compiler.edit.locations
@@ -265,15 +267,11 @@ export function name(c: Cursor): Token
         reject(c.source, c.at, "expected an identifier")
     end
 
-    -- Word IDs belong to this arena. An edit can renumber names, so
-    -- only this source snapshot owns the cached classification.
-    local accepted = a.identifiers[id]
-    if accepted == nil then
-        accepted = nameguards.start(c.text) and not keywords.reserved(c.text)
-        a.identifiers[id] = accepted
-    end
-    if not accepted then
-        reject(c.source, c.at, "expected an identifier")
+    if not valuepredicates.has(a.identifiers, id - 1) then
+        if not nameguards.start(c.text) or keywords.reserved(c.text) then
+            reject(c.source, c.at, "expected an identifier")
+        end
+        names.confirm(a.identifiers, id)
     end
 
     return advance(c)
@@ -465,8 +463,21 @@ local function scalarOperand(c: Cursor): Token
     local negative = take(c, "-")
     if c.arena.rows.kinds[c.ordinal] == tokenrows.NUMBER then
         local digits = c.text
+        local numberAt = c.at
         skip(c)
         local value = (negative and "-" or "") .. digits
+        if c.text == "." and c.at == numberAt + #digits then
+            -- Digits, a point and digits with nothing between are one f32.
+            local look = lookahead(c)
+            skip(look)
+            if look.arena.rows.kinds[look.ordinal] == tokenrows.NUMBER and look.at == c.at + 1 then
+                value ..= "." .. look.text
+                skip(look)
+                accept(c, look)
+                c.typedScalars = true
+                return {text = value, at = at}
+            end
+        end
         if digitspan.hexPrefix(digits, 0) >= 0 then
             local n = literals.integer(value)
             if n == nil then

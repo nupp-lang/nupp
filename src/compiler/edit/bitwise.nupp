@@ -12,17 +12,48 @@ export const SAR: integer = 15
 -- either runs, so neither has a failure site of its own.
 export const DIV: integer = 16
 export const MOD: integer = 17
+-- f32 arithmetic on the bits of each operand, which is how an f32 rides
+-- in a word. A comparison gives 1 or 0, and ITOF the bits of the f32
+-- nearest a signed word. None can fail.
+export const FADD: integer = 18
+export const FSUB: integer = 19
+export const FMUL: integer = 20
+export const FDIV: integer = 21
+export const FLT: integer = 22
+export const FLE: integer = 23
+export const FEQ: integer = 24
+export const ITOF: integer = 25
 
-export const operators: {
-    [string]: integer
-} = {["&"] = BAND, ["|"] = BOR, ["~"] = BXOR, ["<<"] = SHL, [">>"] = SHR, ["~>>"] = SAR, ["//"] = DIV, ["%"] = MOD}
+export const operators: {[string]: integer} = {
+    ["&"] = BAND,
+    ["|"] = BOR,
+    ["~"] = BXOR,
+    ["<<"] = SHL,
+    [">>"] = SHR,
+    ["~>>"] = SAR,
+    ["//"] = DIV,
+    ["%"] = MOD,
+    -- Only `/` is written in source. The rest are the graph's names.
+    ["/"] = FDIV,
+    ["f+"] = FADD,
+    ["f-"] = FSUB,
+    ["f*"] = FMUL,
+    ["f<"] = FLT,
+    ["f<="] = FLE,
+    ["f=="] = FEQ,
+    ["f32"] = ITOF
+}
 
 export function contains(kind: integer): boolean
-    return kind >= BAND and kind <= MOD
+    return kind >= BAND and kind <= ITOF
 end
 
 export function shifts(kind: integer): boolean
     return kind >= SHL and kind <= SAR
+end
+
+export function floats(kind: integer): boolean
+    return kind >= FADD and kind <= ITOF
 end
 
 export function divides(kind: integer): boolean

@@ -19,6 +19,56 @@ local function graph(d: source.Declaration): control.Graph
     return g
 end
 
+local function choices(): nil
+    local text = [[export function pick(arm: boolean, x: i64): i64
+    return arm and x + 1 or x - 1
+end]]
+    local g = graph(source.parse(text)[1])
+
+    local function check(arm: integer, x: integer, expected: integer, marker: string?): nil
+        local value, site = evaluator.evaluate(g, arm, x, unexpected)
+        assert(site == (marker and assert(text:find(marker, 1, true)) or 0) and value == expected)
+    end
+
+    check(1, -1, 0)
+    check(0, math.maxinteger, math.maxinteger - 1)
+    check(1, math.mininteger, math.mininteger + 1)
+    check(1, math.maxinteger, 0, "+")
+    check(0, math.mininteger, 0, "-")
+
+    local limit = "export function limit(kind: i64): i64 return kind == 6 and 2147483648 or 4294967296 end"
+    local read = "export function read(xs: Array<i64>, i: i64): i64 return i < #xs and xs[i] or 0 end"
+    local indexed = graph(source.parse(read)[1])
+    local _, negative = evaluator.evaluate(indexed, 0, -1, unexpected, {{}})
+    assert(negative == assert(read:find("[i]", 1, true)))
+    local empty, site = evaluator.evaluate(indexed, 0, 0, unexpected, {{}})
+    assert(empty == 0 and site == 0)
+    local first, ok = evaluator.evaluate(indexed, 0, 0, unexpected, {{9}})
+    assert(first == 9 and ok == 0)
+
+    for _, arch in ipairs({"arm64", "x86_64"}) do
+        local target = arch as native.Target
+        local cache = store.new()
+        local compact = session.compile(limit, target, cache, nil, true)
+        local expanded = limit:gsub("return kind == 6 and", "if kind == 6 then return"):gsub(" or ", " else return ")
+            .. " end"
+        local explicit = session.compile(expanded, target, cache, compact, true)
+        assert(explicit.entries[1].code == compact.entries[1].code)
+        local undo = session.compile(limit, target, cache, explicit, true)
+        assert(#undo.selected == 0)
+        assert(session.compile(text, target, store.new(), nil, true))
+        assert(session.compile(read, target, store.new(), nil, true))
+    end
+
+    for _, middle in ipairs({"false", "true", "nil", "arm"}) do
+        local bad = text:gsub("x %+ 1", middle)
+        local diagnostic = assert.raises(function()
+            source.parse(bad)
+        end)
+        assert(tostring(diagnostic):find("use an if", 1, true))
+    end
+end
+
 local function precedence(): nil
     local text = [[export function choose(a: boolean, b: i64, c: boolean): i64
     local result = 0
@@ -249,6 +299,7 @@ local function limits(): nil
 end
 
 export function adoption(): nil
+    choices()
     precedence()
     groups()
     groupedChecks()

@@ -6,12 +6,17 @@
 export const I64: integer = 0
 export const I32: integer = 6
 export const U32: integer = 7
+-- An f32 rides as its 32 bits, zero-extended. Its arithmetic and its
+-- comparisons are operations of their own.
+export const F32: integer = 8
 
 export function named(word: string): integer?
     if word == "i32" then
         return I32
     elseif word == "u32" then
         return U32
+    elseif word == "f32" then
+        return F32
     end
 
     return nil
@@ -22,6 +27,8 @@ export function name(kind: integer): string
         return "i32"
     elseif kind == U32 then
         return "u32"
+    elseif kind == F32 then
+        return "f32"
     end
 
     return "i64"
@@ -37,12 +44,12 @@ export function limit(kind: integer): integer
 end
 
 export function fits(kind: integer, n: integer): boolean
-    return kind == I64 or n >= low(kind) and n < limit(kind)
+    return kind == I64 or kind == F32 or n >= low(kind) and n < limit(kind)
 end
 
 -- Two bits for each of five parameters, then two for the result.
 export function code(kind: integer?): integer
-    return kind == I32 and 1 or kind == U32 and 2 or 0
+    return kind == I32 and 1 or kind == U32 and 2 or kind == F32 and 3 or 0
 end
 
 export function signature(parameters: {[integer]: integer}?, result: integer?): integer
