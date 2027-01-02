@@ -284,7 +284,7 @@ export type Range = {
     lo: integer,
     hi: integer,
     -- In a demand: the parameter, an array, whose length the argument has
-    -- to be below.
+    -- to be below. In a result: the one whose length the result is below.
     below: integer?
 }
 
@@ -547,16 +547,62 @@ local function step(
     end
 end
 
-local function outgoing(g: graphinputs.Graph, input: State, last: integer, n: integer): (integer, State)
+-- The call whose optional result the branch at `last` tests, when edge `n`
+-- is the one where the result is a value: the tag is compared with zero,
+-- and zero says nil.
+local function presentCall(b: rows.Body, s: State, last: integer, n: integer): integer?
+    local test, name = b.operations[last - 1], b.names[last - 1]
+    if test.kind ~= ir.COMPARE
+        or name ~= "eq" and name ~= "ne"
+        or (name == "eq") == (n == 1)
+        or s.lo[test.y] ~= 0
+        or s.hi[test.y] ~= 0
+    then
+        return nil
+    end
+    for i = last - 2, math.max(2, last - 8), -1 do
+        if b.operations[i].result == test.x then
+            local call = b.operations[i - 1]
+            if b.operations[i].kind == flow.PRESENCE and call.kind == flow.WORD_VALUE and call.result >= 0 then
+                return i - 1
+            end
+
+            return nil
+        end
+    end
+
+    return nil
+end
+
+local function outgoing(
+    g: graphinputs.Graph,
+    input: State,
+    last: integer,
+    n: integer,
+    kept: {[string]: boolean}?,
+    results: {[string]: Range}?
+): (integer, State)
     local b = g.body
     local tail = b.operations[last]
     local s = copy(input, g)
     if tail.kind == ir.BRANCH then
         local test, name = b.operations[last - 1], b.names[last - 1]
+        -- Read before the edge narrows the tag.
+        local call = results and presentCall(b, s, last, n)
         if n == 2 then
             name = name == "lt" and "ge" or "ne"
         end
         refine(s, name, test.x, test.y)
+        local range = call and results and results[b.names[call]]
+        if call and range then
+            -- The callee tests or proves its postcondition where it
+            -- returns a value, and this is the edge where it did.
+            local v = b.operations[call].result
+            s.lo[v], s.hi[v] = math.max(s.lo[v] or MIN, range.lo), math.min(s.hi[v] or MAX, range.hi)
+            if range.below == 1 and kept and kept[b.names[call]] then
+                s.below[v] = (s.below[v] or 0) | (1 << (b.numbers[call] - 1))
+            end
+        end
     end
     local e = tail.y + n
     local dest = b.edges[e] + 1
@@ -602,7 +648,7 @@ local function solve(
                     if not cons.charge(budget) then
                         return nil
                     end
-                    local dest, edge = outgoing(g, s, last, n)
+                    local dest, edge = outgoing(g, s, last, n, kept, results)
                     local prior = entries[dest]
                     if not prior then
                         entries[dest] = edge

@@ -423,6 +423,85 @@ local function ensured(name: string, callees: Graphs?): (integer?, integer?)
     return lo, hi
 end
 
+-- Read a callee's body for what it tests or proves of a value it returns
+-- as an optional result: at every such return, assertions that compare the
+-- value with a constant or put it below the length of its first parameter.
+local function presentResult(name: string, callees: Graphs?): bounds.Range?
+    local g = callees and callees[name]
+    if not g or g.waits then
+        return nil
+    end
+    local body = g.body
+    local defined: {[integer]: integer} = {}
+    local first: integer? = nil
+    for at, op in ipairs(body.operations) do
+        if op.result >= 0 then
+            defined[op.result] = at
+        end
+        if op.kind == flow.ARGARRAY and op.x == g.parameters[1][1] then
+            first = body.numbers[at]
+        end
+    end
+    local lo, hi, below, returns = MAX, MIN, true, 0
+    for at, op in ipairs(body.operations) do
+        if op.kind == ir.RETURN and op.y == ir.PRESENT then
+            local low, high, under = MIN, MAX, false
+            local j = at - 1
+            while j >= 1 do
+                local test = body.operations[j]
+                if test.kind == flow.ASSERT then
+                    local kind = body.names[j]
+                    local other = defined[test.y]
+                    local right = other and body.operations[other]
+                    if test.x ~= op.x or not right or not other then
+                        break
+                    elseif right.kind == ir.CONSTANT then
+                        local value = body.numbers[other]
+                        if kind == "lt" and value > MIN then
+                            high = math.min(high, value - 1)
+                        elseif kind == "ge" then
+                            low = math.max(low, value)
+                        end
+                    elseif right.kind == flow.LENGTH and kind == "lt" and body.numbers[other] == first then
+                        under = true
+                    end
+                elseif test.kind ~= ir.CONSTANT and test.kind ~= flow.LENGTH then
+                    break
+                end
+                j -= 1
+            end
+            lo, hi, below, returns = math.min(lo, low), math.max(hi, high), below and under, returns + 1
+        end
+    end
+    if returns == 0 then
+        return nil
+    end
+
+    return {lo = lo, hi = hi, below = below and 1 or nil}
+end
+
+-- The call whose optional result the branch at `at` tests, when edge `n`
+-- is the one where the tag is not zero.
+local function presentCall(b: rows.Body, s: State, at: integer, n: integer): integer?
+    local test, name = b.operations[at - 1], b.names[at - 1]
+    local zl, zh = range(s, test.y)
+    if name ~= "eq" and name ~= "ne" or (name == "eq") == (n == 1) or zl ~= 0 or zh ~= 0 then
+        return nil
+    end
+    for i = at - 2, 2, -1 do
+        if b.operations[i].result == test.x then
+            local call = b.operations[i - 1]
+            if b.operations[i].kind == flow.PRESENCE and call.kind == flow.WORD_VALUE and call.result >= 0 then
+                return i - 1
+            end
+
+            return nil
+        end
+    end
+
+    return nil
+end
+
 -- Read a callee's body for the range its entry tests each argument
 -- against: the assertions that open the first block and compare one
 -- parameter with a constant. Any other assertion there, a branch after
@@ -749,7 +828,14 @@ local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: 
     end
 end
 
-local function checkEdge(g: graphinputs.Graph, entries: {bounds.State}, before: State, at: integer, n: integer): nil
+local function checkEdge(
+    g: graphinputs.Graph,
+    entries: {bounds.State},
+    before: State,
+    at: integer,
+    n: integer,
+    callees: Graphs?
+): nil
     local b = g.body
     local op = b.operations[at]
     local out = copy(before)
@@ -757,10 +843,20 @@ local function checkEdge(g: graphinputs.Graph, entries: {bounds.State}, before: 
         local test = b.operations[at - 1]
         assert(test.kind == ir.COMPARE and test.result == op.x)
         local name = b.names[at - 1]
+        local call = presentCall(b, out, at, n)
         if n == 2 then
             name = name == "lt" and "ge" or "ne"
         end
         compare(out, name, test.x, test.y)
+        local stated = call and presentResult(b.names[call], callees)
+        if call and stated and stated.lo <= stated.hi then
+            -- On this edge the callee returned a value, past its tests.
+            local v = b.operations[call].result
+            constrain(out, v, stated.lo, stated.hi)
+            if stated.below == 1 and quiet(b.names[call], callees, {}) then
+                recordBelow(out, v, b.numbers[call])
+            end
+        end
     end
     local edge = op.y + n
     local target = b.edges[edge] + 1
@@ -795,7 +891,8 @@ export function check(g: graphinputs.Graph, facts: bounds.Facts, signatures: ir.
         if op.kind == ir.CALL then
             leaves[b.names[at]] = 1
         elseif op.kind == flow.WORD_VALUE then
-            leaves[b.names[at]] = control.WORD_VALUE
+            local tagged = b.operations[at + 1] and b.operations[at + 1].kind == flow.PRESENCE
+            leaves[b.names[at]] = tagged and control.OPTIONAL_WORD or control.WORD_VALUE
         elseif op.kind == flow.RECORD_CALL or op.kind == flow.OWNED_RECORD_CALL then
             leaves[b.names[at]] = op.kind == flow.OWNED_RECORD_CALL
                 and b.numbers[at] > 0
@@ -874,10 +971,10 @@ export function check(g: graphinputs.Graph, facts: bounds.Facts, signatures: ir.
         end
         local k = b.operations[last].kind
         if k == ir.BRANCH or k == control.JUMP then
-            checkEdge(g, facts.entries, s, last, 1)
+            checkEdge(g, facts.entries, s, last, 1, callees)
         end
         if k == ir.BRANCH then
-            checkEdge(g, facts.entries, s, last, 2)
+            checkEdge(g, facts.entries, s, last, 2, callees)
         end
     end
 end

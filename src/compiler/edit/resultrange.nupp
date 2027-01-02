@@ -67,6 +67,32 @@ export function of(ensures: {infix.Expression}?): bounds.Range?
     return {lo = lo, hi = hi}
 end
 
+--- What `@ensures(result == nil or ...)` states of a value a function
+--- returns: its range, and the array parameter whose length it is below
+--- (`result < #xs`). Nil when it states neither.
+export function present(ensures: {infix.Expression}?, parameters: {string}): bounds.Range?
+    local lo, hi = narrow(ensures or {}, "result")
+    local below: integer? = nil
+    for _, test in ipairs(ensures or {}) do
+        local small, large = test.left, test.right
+        if test.op == ">" then
+            small, large = large, small
+        end
+        if (test.op == "<" or test.op == ">") and plain(small, "result") then
+            for n, parameter in ipairs(parameters) do
+                if plain(large, "#" .. parameter) then
+                    below = below or n
+                end
+            end
+        end
+    end
+    if lo == MIN and hi == MAX and not below then
+        return nil
+    end
+
+    return {lo = lo, hi = hi, below = below}
+end
+
 --- The range of `subject` that is the whole of a precondition: every
 --- comparison bounds it by a literal. Nil when one does not, since an
 --- argument inside the range would then not prove the precondition.
@@ -143,5 +169,7 @@ end
 
 --- The text a caller's key holds for a callee's range.
 export function key(range: bounds.Range?): string
-    return range and tostring(range.lo) .. ".." .. tostring(range.hi) or ""
+    return range
+        and tostring(range.lo) .. ".." .. tostring(range.hi) .. (range.below and "<#" .. tostring(range.below) or "")
+        or ""
 end

@@ -501,6 +501,103 @@ local function lengths(): nil
     )
 end
 
+const FIND = [[
+export function find(xs: Array<i64>, value: i64): i64?
+    local i = 0
+    while i < #xs do
+        if xs[i] == value then return i end
+        i += 1
+    end
+    return nil
+end
+]]
+const IN_RANGE = "@ensures(result == nil or (result >= 0 and result < #xs))"
+
+const FOUND = [[
+export function found(xs: Array<i64>, v: i64): i64
+    local at = find(xs, v)
+    if at ~= nil then
+        return xs[at]
+    end
+    return -1
+end]]
+
+const EARLY = [[
+export function early(xs: Array<i64>, v: i64): i64
+    local at = find(xs, v)
+    if at == nil then return -1 end
+    return xs[at]
+end]]
+
+const MISSED = [[
+export function missed(xs: Array<i64>, v: i64): i64
+    local t = 0
+    local at = find(xs, v)
+    if at then
+        t = xs[at]
+    else
+        t = -7
+    end
+    return t
+end]]
+
+-- The spec's `find`: where the caller has seen that the result is not nil
+-- it is an index of the array, and the read at it has no check.
+local function optionals(): nil
+    local parsed = source.parse(IN_RANGE .. FIND .. FOUND .. "\n" .. EARLY .. "\n" .. MISSED)
+    local stated = assert(resultrange.present(parsed[1].ensures, parsed[1].parameters))
+    assert(stated.lo == 0 and stated.hi == math.maxinteger and stated.below == 1)
+    assert(resultrange.key(stated):find("<#1", 1, true) ~= nil)
+
+    local function reads(line: string): bounds.Range?
+        local d = source.parse(line .. FIND)[1]
+        return resultrange.present(d.ensures, d.parameters)
+    end
+
+    assert(assert(reads("@ensures(result == nil or #xs > result)")).below == 1)
+    assert(assert(reads("@ensures(result == nil or result >= 0)")).below == nil)
+    assert(reads("@ensures(result == nil or result <= #xs)") == nil)
+    assert(reads("") == nil)
+
+    local leaves: ir.Signatures = {find = control.OPTIONAL_WORD}
+    local results: {[string]: bounds.Range} = {find = stated}
+    local kept: {[string]: boolean} = {find = true}
+    local graphs: Graphs = {}
+    for n, d in ipairs(parsed) do
+        local graph = sourcegraph.lower(d, n > 1 and leaves or {})
+        control.verify(graph, n > 1 and leaves or {})
+        graphs[d.name] = graph
+    end
+    local bare: Graphs = {find = sourcegraph.lower(source.parse(FIND)[1], {})}
+    for _, name in ipairs({"found", "early", "missed"}) do
+        local graph = assert(graphs[name])
+        local facts = bounds.analyze(graph, 8192, kept, results)
+        assert(size(facts.removed) == 1, name .. ": " .. size(facts.removed))
+        assert(bounds.failure(graph, facts, {find = true}) == nil, name)
+        boundscheck.check(graph, facts, nil, graphs)
+        -- Against a `find` that states nothing, the same facts are refused.
+        assert.raises(function()
+            boundscheck.check(graph, facts, nil, bare)
+        end)
+        -- Without the statement, or without knowing that `find` keeps the
+        -- length, the read keeps its check.
+        assert(size(bounds.analyze(graph, 8192, kept).removed) == 0, name)
+        assert(size(bounds.analyze(graph, 8192, nil, results).removed) == 0, name)
+    end
+
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local text = IN_RANGE .. FIND .. "@noraise\n" .. FOUND .. "\n" .. EARLY
+        local revision = session.compile(text, name as any, store.new(), nil, true, 1)
+        assert(assert(revision.effects.found) & session.FAILS == 0)
+        assert(assert(revision.effects.early) & session.FAILS == 0)
+        assert(size(assert(revision.proofs.found).removed) == 1)
+        local plain = session.compile(FIND .. FOUND, name as any, store.new(), nil, true, 1)
+        assert(assert(plain.effects.found) & session.FAILS ~= 0)
+        assert(#entry(revision, "found").code < #entry(plain, "found").code)
+    end
+    refused(FIND .. "@noraise\n" .. FOUND, "possible failure in @noraise function found")
+end
+
 -- The copy follows its function through edits of another module.
 local function edited(): nil
     local client = "import " .. HELP .. "\n@noraise\n" .. INSIDE:gsub("scaled%(x, y%)", HELP .. ".scaled(x, y)")
@@ -555,5 +652,6 @@ export function run(): nil
     wide()
     noraise()
     lengths()
+    optionals()
     edited()
 end
