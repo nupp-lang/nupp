@@ -1,0 +1,34 @@
+-- The native form of `@gpu`, `@vertex` and `@fragment` functions.
+-- `firstedittest` runs these; a group keeps that suite under the limit on
+-- a module's top-level locals.
+import tests.compiler.ir.kernelnativecases
+import tests.compiler.ir.kernelroutinecases
+import tests.compiler.ir.kernelstagecases
+
+-- Adds each case to the suite under the name it runs by.
+export function register(suite: {[string]: any}): nil
+    suite.kernelMapsAndGathers = kernelnativecases.mapsAndGathers
+    suite.kernelIntegerBodies = kernelnativecases.integerBodies
+    suite.kernelBooleanSpans = kernelnativecases.booleanSpans
+    suite.kernelFloatBodies = kernelnativecases.floatBodies
+    suite.kernelVectorsAndStructs = kernelnativecases.vectorsAndStructs
+    suite.kernelFloatsToIntegers = kernelnativecases.floatsToIntegers
+    suite.kernelMathCalls = kernelnativecases.mathCalls
+    suite.kernelEdgesAndCountedLoops = kernelnativecases.edgesAndCountedLoops
+    suite.kernelEntryChecks = kernelnativecases.entryChecks
+    suite.kernelEncoded = kernelnativecases.encoded
+    suite.kernelBoundInASession = kernelnativecases.boundInASession
+    suite.kernelExportedFromASession = kernelnativecases.exportedFromASession
+    suite.kernelFrameSlots = kernelnativecases.frameSlots
+    suite.kernelCalledFromOrdinaryCode = kernelnativecases.calledFromOrdinaryCode
+    suite.routinesMatchTheirDefinitions = kernelroutinecases.routinesMatchTheirDefinitions
+    suite.routinesKernelsCallRoutines = kernelroutinecases.kernelsCallRoutines
+    suite.routinesStagesCallRoutines = kernelroutinecases.stagesCallRoutines
+    suite.routinesEncoded = kernelroutinecases.encoded
+    suite.stageAQuad = kernelstagecases.aQuad
+    suite.stageEveryChannelByte = kernelstagecases.everyChannelByte
+    suite.stageSpansOfAStage = kernelstagecases.spansOfAStage
+    suite.stageEarlyReturns = kernelstagecases.earlyReturns
+    suite.stageRefusals = kernelstagecases.refusals
+    suite.stageEncoded = kernelstagecases.encoded
+end

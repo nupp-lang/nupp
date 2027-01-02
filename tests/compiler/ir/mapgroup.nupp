@@ -1,0 +1,58 @@
+-- Maps, word keys and optional values.
+-- `firstedittest` runs these; a group keeps that suite under the limit on
+-- a module's top-level locals.
+import tests.compiler.ir.bucketcalls
+import tests.compiler.ir.lookupcalls
+import tests.compiler.ir.mapfields
+import tests.compiler.ir.mapinputs
+import tests.compiler.ir.mapiteration
+import tests.compiler.ir.maplocals
+import tests.compiler.ir.mappredicates
+import tests.compiler.ir.mapremoval
+import tests.compiler.ir.optionalarrays
+import tests.compiler.ir.optionalcalls
+import tests.compiler.ir.optionalcases
+import tests.compiler.ir.optionalelements
+import tests.compiler.ir.optionalflagresults
+import tests.compiler.ir.optionalflags
+import tests.compiler.ir.optionalinputs
+import tests.compiler.ir.optionalwords
+import tests.compiler.ir.setsharing
+import tests.compiler.ir.symbolkeys
+import tests.compiler.ir.wordclients
+import tests.compiler.ir.wordguards
+import tests.compiler.ir.wordmapcases
+import tests.compiler.ir.wordpredicates
+import tests.compiler.ir.wordvalues
+
+-- Adds each case to the suite under the name it runs by.
+export function register(suite: {[string]: any}): nil
+    suite.mapFields = mapfields.adoption
+    suite.wordClients = wordclients.adoption
+    suite.wordValueCalls = wordvalues.calls
+    suite.bucketCalls = bucketcalls.adoption
+    suite.orderedWordMaps = wordmapcases.adoption
+    suite.localMaps = maplocals.adoption
+    suite.mapRemoval = mapremoval.adoption
+    suite.optionalElements = optionalelements.adoption
+    suite.borrowedMaps = mapinputs.adoption
+    suite.mapIteration = mapiteration.adoption
+    suite.mapPredicates = mappredicates.adoption
+    suite.wordPredicates = wordpredicates.adoption
+    suite.wordGuards = wordguards.adoption
+    suite.setSharing = setsharing.adoption
+    suite.optionalCalls = optionalcalls.guarded
+    suite.optionalArms = optionalcalls.arms
+    suite.optionalArrayResults = optionalarrays.results
+    suite.lookupPresence = lookupcalls.adoption
+    suite.symbolKeys = symbolkeys.adoption
+    suite.optionalMapLookup = optionalcases.mapLookup
+    suite.optionalDecisions = optionalcases.decisions
+    suite.optionalDependencies = optionalcases.dependencies
+    suite.optionalBooleanResults = optionalflagresults.results
+    suite.optionalBooleanConditions = optionalflags.conditions
+    suite.optionalModuleBuild = optionalflags.modules
+    suite.optionalParameters = optionalinputs.parameters
+    suite.optionalArguments = optionalinputs.arguments
+    suite.optionalWordCalls = optionalwords.calls
+end

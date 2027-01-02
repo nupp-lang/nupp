@@ -1,0 +1,53 @@
+-- The number types: widths, floats, division, operators and what a body calls each
+-- value. `firstedittest` runs these; a group keeps that suite under the limit on a
+-- module's top-level locals.
+import tests.compiler.ir.bitops
+import tests.compiler.ir.divisioncases
+import tests.compiler.ir.floatcases
+import tests.compiler.ir.infixcases
+import tests.compiler.ir.spanelementcases
+import tests.compiler.ir.valuetypecases
+import tests.compiler.ir.widthcases
+
+-- Adds each case to the suite under the name it runs by.
+export function register(suite: {[string]: any}): nil
+    suite.scalarBits = bitops.scalarValues
+    suite.valueWords = bitops.valueWords
+    suite.shiftChecks = bitops.invalidShiftsAndMetadata
+    suite.dynamicShiftCounts = bitops.dynamicShiftCounts
+    suite.bitSelection = bitops.nativeSelection
+    suite.wideScalarInputs = bitops.wideInputs
+    suite.infixPrecedence = infixcases.precedence
+    suite.infixFailures = infixcases.failureOrder
+    suite.infixConstants = infixcases.constants
+    suite.divisionValues = divisioncases.values
+    suite.divisionTyped = divisioncases.typed
+    suite.divisionTraps = divisioncases.traps
+    suite.divisionEncoded = divisioncases.encoded
+    suite.floatPatterns = floatcases.patterns
+    suite.floatArithmetic = floatcases.arithmetic
+    suite.floatComparisons = floatcases.comparisons
+    suite.floatConversions = floatcases.conversions
+    suite.floatRefusals = floatcases.refusals
+    suite.floatSaturating = floatcases.saturating
+    suite.floatLiteralsInAModule = floatcases.literalsInAModule
+    suite.floatEncoded = floatcases.encoded
+    suite.widthSigned = widthcases.signed
+    suite.widthUnsigned = widthcases.unsigned
+    suite.widthShifts = widthcases.shifts
+    suite.widthBits = widthcases.bits
+    suite.widthArithmeticShifts = widthcases.arithmeticShifts
+    suite.widthWrapping = widthcases.wrapping
+    suite.widthUnfailingConversions = widthcases.unfailingConversions
+    suite.widthConversions = widthcases.conversions
+    suite.widthLocals = widthcases.locals
+    suite.widthRefusals = widthcases.refusals
+    suite.widthCalls = widthcases.calls
+    suite.spanElementLoops = spanelementcases.loops
+    suite.spanElements = spanelementcases.elements
+    suite.spanElementRefusals = spanelementcases.refusals
+    suite.valueTypesParameters = valuetypecases.parametersAreNamed
+    suite.valueTypesLocals = valuetypecases.localsAreNamed
+    suite.valueTypesReduced = valuetypecases.reducingKeepsTheNames
+    suite.valueTypesRefusals = valuetypecases.wrongNamesAreRefused
+end
