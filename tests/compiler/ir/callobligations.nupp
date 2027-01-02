@@ -501,6 +501,197 @@ local function lengths(): nil
     )
 end
 
+const FIND = [[
+export function find(xs: Array<i64>, value: i64): i64?
+    local i = 0
+    while i < #xs do
+        if xs[i] == value then return i end
+        i += 1
+    end
+    return nil
+end
+]]
+const IN_RANGE = "@ensures(result == nil or (result >= 0 and result < #xs))"
+
+const FOUND = [[
+export function found(xs: Array<i64>, v: i64): i64
+    local at = find(xs, v)
+    if at ~= nil then
+        return xs[at]
+    end
+    return -1
+end]]
+
+const EARLY = [[
+export function early(xs: Array<i64>, v: i64): i64
+    local at = find(xs, v)
+    if at == nil then return -1 end
+    return xs[at]
+end]]
+
+const MISSED = [[
+export function missed(xs: Array<i64>, v: i64): i64
+    local t = 0
+    local at = find(xs, v)
+    if at then
+        t = xs[at]
+    else
+        t = -7
+    end
+    return t
+end]]
+
+-- The spec's `find`: where the caller has seen that the result is not nil
+-- it is an index of the array, and the read at it has no check.
+local function optionals(): nil
+    local parsed = source.parse(IN_RANGE .. FIND .. FOUND .. "\n" .. EARLY .. "\n" .. MISSED)
+    local stated = assert(resultrange.present(parsed[1].ensures, parsed[1].parameters))
+    assert(stated.lo == 0 and stated.hi == math.maxinteger and stated.below == 1)
+    assert(resultrange.key(stated):find("<#1", 1, true) ~= nil)
+
+    local function reads(line: string): bounds.Range?
+        local d = source.parse(line .. FIND)[1]
+        return resultrange.present(d.ensures, d.parameters)
+    end
+
+    assert(assert(reads("@ensures(result == nil or #xs > result)")).below == 1)
+    assert(assert(reads("@ensures(result == nil or result >= 0)")).below == nil)
+    assert(reads("@ensures(result == nil or result <= #xs)") == nil)
+    assert(reads("") == nil)
+
+    local leaves: ir.Signatures = {find = control.OPTIONAL_WORD}
+    local results: {[string]: bounds.Range} = {find = stated}
+    local kept: {[string]: boolean} = {find = true}
+    local graphs: Graphs = {}
+    for n, d in ipairs(parsed) do
+        local graph = sourcegraph.lower(d, n > 1 and leaves or {})
+        control.verify(graph, n > 1 and leaves or {})
+        graphs[d.name] = graph
+    end
+    local bare: Graphs = {find = sourcegraph.lower(source.parse(FIND)[1], {})}
+    for _, name in ipairs({"found", "early", "missed"}) do
+        local graph = assert(graphs[name])
+        local facts = bounds.analyze(graph, 8192, kept, results)
+        assert(size(facts.removed) == 1, name .. ": " .. size(facts.removed))
+        assert(bounds.failure(graph, facts, {find = true}) == nil, name)
+        boundscheck.check(graph, facts, nil, graphs)
+        -- Against a `find` that states nothing, the same facts are refused.
+        assert.raises(function()
+            boundscheck.check(graph, facts, nil, bare)
+        end)
+        -- Without the statement, or without knowing that `find` keeps the
+        -- length, the read keeps its check.
+        assert(size(bounds.analyze(graph, 8192, kept).removed) == 0, name)
+        assert(size(bounds.analyze(graph, 8192, nil, results).removed) == 0, name)
+    end
+
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local text = IN_RANGE .. FIND .. "@noraise\n" .. FOUND .. "\n" .. EARLY
+        local revision = session.compile(text, name as any, store.new(), nil, true, 1)
+        assert(assert(revision.effects.found) & session.FAILS == 0)
+        assert(assert(revision.effects.early) & session.FAILS == 0)
+        assert(size(assert(revision.proofs.found).removed) == 1)
+        local plain = session.compile(FIND .. FOUND, name as any, store.new(), nil, true, 1)
+        assert(assert(plain.effects.found) & session.FAILS ~= 0)
+        assert(#entry(revision, "found").code < #entry(plain, "found").code)
+    end
+    refused(FIND .. "@noraise\n" .. FOUND, "possible failure in @noraise function found")
+end
+
+const HALF = [[
+@requires(x >= 0 and x < 100)
+export function half(x: i64): i64
+    return x + 1
+end
+
+@requires(x >= 0)
+export function bump(x: i64): i64
+    return x + 1
+end
+
+export function framed(x: i64): i64
+    local y = x
+    return y
+end
+]]
+
+const PLAIN = [[
+export function plain(x: i64): i64
+    local y = half(x)
+    return y
+end]]
+
+const GUARDED = [[
+export function guarded(x: i64): i64
+    local t = 0
+    if x >= 0 then
+        if x < 100 then
+            local y = half(x)
+            t = y
+        end
+    end
+    return t
+end]]
+
+-- A plain call to a function of one argument that can fail: the caller
+-- tests the callee's status, and a call that proves the precondition goes
+-- to the copy.
+local function unary(): nil
+    local d = source.parse(PLAIN)[1]
+    local failing: ir.Signatures = {half = control.FAILING_UNARY}
+    local graph = sourcegraph.lower(d, failing)
+    control.verify(graph, failing)
+    assert(assert(graph.failing).half)
+    assert.raises(function()
+        control.verify(graph, {half = 1})
+    end)
+    local leaf = sourcegraph.lower(d, {half = 1})
+    assert(leaf.failing == nil)
+    assert.raises(function()
+        control.verify(leaf, failing)
+    end)
+    local facts = bounds.analyze(graph, 8192)
+    assert(bounds.failure(graph, facts) == call(graph))
+    assert(bounds.failure(graph, facts, {half = true}) == nil)
+    assert(bounds.failure(leaf, bounds.analyze(leaf, 8192)) == nil)
+    assert(assert(bounds.reduce(graph, facts).failing).half)
+    boundscheck.check(graph, facts)
+
+    local why = "possible failure in @noraise function "
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local revision = session.compile(HALF .. PLAIN .. "\n" .. GUARDED, name as any, store.new(), nil, true, 1)
+        assert(assert(revision.effects.half) & session.FAILS ~= 0)
+        assert(assert(revision.effects["half@proved"]) & session.FAILS == 0)
+        assert(assert(revision.effects["bump@proved"]) & session.FAILS ~= 0)
+        assert(assert(revision.effects.plain) & session.FAILS ~= 0)
+        assert(assert(revision.effects.guarded) & session.FAILS == 0)
+        assert(size(assert(revision.proofs.guarded).met) == 1)
+
+        -- The status test costs code: the same caller of a function that
+        -- cannot fail is smaller.
+        local calm = PLAIN:gsub("half%(x%)", "framed(x)")
+        local quiet = session.compile(HALF .. calm, name as any, store.new(), nil, true, 1)
+        assert(assert(quiet.effects.plain) & session.FAILS == 0)
+        assert(#entry(quiet, "plain").code < #entry(revision, "plain").code)
+
+        assert(session.compile(HALF .. "@noraise\n" .. GUARDED, name as any, store.new(), nil, true, 1))
+        -- A proved call to a copy that can still fail is tested too.
+        local bumped = GUARDED:gsub("half%(x%)", "bump(x)")
+        local risky = session.compile(HALF .. bumped, name as any, store.new(), nil, true, 1)
+        assert(assert(risky.effects.guarded) & session.FAILS ~= 0)
+        assert(size(assert(risky.proofs.guarded).met) == 1)
+    end
+    refused(
+        HALF .. "@noraise\n" .. PLAIN,
+        why .. "plain: the call does not prove the @requires of half: argument 1 has no known bound"
+    )
+    local bumped = GUARDED:gsub("half%(x%)", "bump(x)")
+    refused(
+        HALF .. "@noraise\n" .. bumped,
+        why .. "guarded: the call proves the @requires of bump, and bump can fail after its entry tests"
+    )
+end
+
 -- The copy follows its function through edits of another module.
 local function edited(): nil
     local client = "import " .. HELP .. "\n@noraise\n" .. INSIDE:gsub("scaled%(x, y%)", HELP .. ".scaled(x, y)")
@@ -555,5 +746,7 @@ export function run(): nil
     wide()
     noraise()
     lengths()
+    optionals()
+    unary()
     edited()
 end

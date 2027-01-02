@@ -730,7 +730,10 @@ now unpacks that pair and appends the bytes to a
   three set predicates and the budgeted bucket update compile with the
   adopted array syntax. Both [immediate encoders](unified-backend.md#emitting-a-load-for-the-next-image)
   now publish a register load from two integer inputs. A second signed
-  image executes that instruction sequence. The five [branch writers](unified-backend.md#milestone-16-compile-the-branch-encoders)
+  image executes that instruction sequence. The
+  [stack and task frame encoders](unified-backend.md#returning-instruction-bytes)
+  return the memory encoder's immutable bytes directly.
+  The five [branch writers](unified-backend.md#milestone-16-compile-the-branch-encoders)
   publish complete instructions. The next executable uses their bytes
   to transfer control to the displacement encoder. The [x64 layout
   pass](unified-backend.md#choosing-short-x64-branches) settles local
@@ -776,8 +779,9 @@ now unpacks that pair and appends the bytes to a
   [native scanner](../../../../src/compiler/edit/sourcetokens.nupp)
   reads a source snapshot and writes token kinds, byte ranges,
   interned name IDs and shared, decoded literals. It borrows each
-  identifier directly from the snapshot during lookup. Only quoted
-  tokens need a scratch buffer for decoding. The
+  identifier directly from the snapshot during lookup. Both scanners
+  use [byte tests generated from ABNF](unified-backend.md#generating-the-byte-scanner).
+  Only quoted tokens need a scratch buffer for decoding. The
   [column builder](unified-backend.md#importing-packed-tokens)
   compiles for both targets. It tells the seed which rows need text.
   The parser can reuse the resulting arena for the next edit.
@@ -796,6 +800,11 @@ now unpacks that pair and appends the bytes to a
   [Function rows](incremental-compiler.md#reusing-function-bodies)
   now track token intervals and signature boundaries. Edits can share
   unchanged syntax and bindings without retaining the old source.
+  When a body edit moves later declarations, the parser and binder
+  reuse their structure and shift the byte positions. The
+  [position loop](../../../../src/compiler/edit/positionrows.nupp)
+  compiles for both targets. Move the remaining position fields out
+  of individual syntax objects and into per-declaration columns.
   Final statements now keep branch edges and operator positions in
   [columns](../../../../src/compiler/edit/statementrows.nupp) shared by
   both lowering paths. [Structured regions](unified-backend.md#structured-regions)

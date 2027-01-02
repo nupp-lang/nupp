@@ -1,0 +1,701 @@
+-- Generate only the productions the edit compiler consumes directly.
+-- scripts/seed-run scripts/grammar/generate.nupp [--write]
+import grammar
+import grammar.abnf
+import grammar.automaton
+
+local function read(path: string): string
+    local f = assert(io.open(path, "rb"))
+    local text = assert(f:read("*a"))
+    f:close()
+    return text
+end
+
+local errors: {string} = {}
+local language = read("docs/grammar.abnf")
+local rules = abnf.grammar(language, "docs/grammar.abnf", errors)
+assert(#errors == 0, table.concat(errors, "\n"))
+local header = "-- Generated from docs/grammar.abnf by scripts/grammar/generate.nupp.\n"
+local write = (...) == "--write"
+
+local function publish(name: string, text: string): nil
+    local path = "src/compiler/edit/" .. name .. ".nupp"
+    if write then
+        local f = assert(io.open(path, "wb"))
+        f:write(text)
+        f:close()
+    else
+        assert(read(path) == text, "stale grammar output " .. path)
+    end
+end
+
+-- Assign the existing tape's role numbers to the states reached after
+-- consuming each terminal. Reject a grammar that needs a new tape role.
+local function imports(): string
+    local graph = automaton.build(rules, {
+        root = "import-stmt",
+        symbols = {name = 1, spacing = 0, gap = 0},
+        literals = {["import"] = 2}
+    })
+    local roles: {[integer]: string} = {[1] = "0"}
+    local punct: {[integer]: string} = {[2] = "START", [46] = "DOT", [123] = "OPEN", [125] = "CLOSE", [44] = "COMMA"}
+    local bodies: {[string]: string} = {}
+    local order: {string} = {}
+    for i, row in ipairs(graph) do
+        local role = assert(roles[i])
+        local choices: {integer} = {}
+        for token in pairs(row.edges) do
+            choices[#choices + 1] = token
+        end
+        table.sort(choices)
+        local lines: {string} = {}
+        for _, token in ipairs(choices) do
+            local id = assert(row.edges[token])
+            local label = token == 1 and (role == "START" and "ROOT" or role == "DOT" and "PART" or "TYPE")
+                or assert(punct[token])
+            assert(not roles[id] or roles[id] == label, "incompatible import roles")
+            roles[id] = label
+            local condition = token == 1 and "token == WORD or token == IMPORT"
+                or token == 2 and "token == IMPORT"
+                or "token == " .. token
+            lines[#lines + 1] = "        if " .. condition .. " then\n            return " .. label .. "\n        end"
+        end
+        if row.accept then
+            lines[#lines + 1] = "        if token == IMPORT then\n            return START\n        end"
+        end
+        local fallback = (i == 1 or row.accept) and "0" or row.edges[1] and "NEED_NAME" or "NEED_SEPARATOR"
+        lines[#lines + 1] = "        return " .. fallback
+        local body = table.concat(lines, "\n")
+        if not bodies[role] then
+            order[#order + 1] = role
+        end
+        assert(not bodies[role] or bodies[role] == body, "ambiguous import continuation")
+        bodies[role] = body
+    end
+    local lines = {header .. "export function transition(state: integer, token: integer): integer"}
+    for i, role in ipairs(order) do
+        lines[#lines + 1] = (i == 1 and "    if" or "    elseif") .. " state == " .. role .. " then"
+        lines[#lines + 1] = assert(bodies[role])
+    end
+    lines[#lines + 1] = "    end\n\n    return 0\nend"
+
+    return table.concat(lines, "\n")
+end
+
+local function literals(node: abnf.Node, result: {string}): nil
+    if node.kind == "str" then
+        local chars: {string} = {}
+        for _, byte in ipairs(assert(node.points)) do
+            chars[#chars + 1] = string.char(byte)
+        end
+        result[#result + 1] = table.concat(chars)
+    elseif node.kind == "ref" then
+        local name = assert(node.name)
+        if name == "minus" or name == "mul-op" or name == "div-op" then
+            literals(assert(rules[name]), result)
+        end
+    elseif node.kind == "rep" then
+        literals(assert(node.body), result)
+    else
+        for _, child in ipairs(assert(node.items)) do
+            literals(child, result)
+        end
+    end
+end
+
+-- The bit-tail sequence lists precedence from tight to loose. Concatenation
+-- and casts are outside the integer subset. Unary minus supplies the minus
+-- token to sum-tail.
+local function operators(): string
+    local levels = assert(assert(rules["bit-tail"]).items)
+    local ops: {string}, comparisons: {string} = {}, {}
+    local level: integer = 0
+    for i = #levels, 1, -1 do
+        local name = assert(levels[i].name)
+        if name ~= "concat-tail" then
+            level += 1
+            local names: {string} = {}
+            literals(assert(rules[name]), names)
+            assert(#names > 0, name)
+            for _, op in ipairs(names) do
+                ops[#ops + 1] = "    [\"" .. op .. "\"] = " .. level
+            end
+        end
+    end
+    local rel: {string} = {}
+    literals(assert(rules.relop), rel)
+    for _, op in ipairs(rel) do
+        comparisons[#comparisons + 1] = "text == \"" .. op .. "\""
+    end
+
+    return header .. "const PRECEDENCE = {\n" .. table.concat(
+        ops,
+        ",\n"
+    )
+        .. [[
+
+}
+
+export function precedence(text: string): integer?
+    return PRECEDENCE[text]
+end
+
+export function comparison(text: string): boolean
+    return ]]
+        .. table.concat(
+            comparisons,
+            " or "
+        ) .. "\nend\n"
+end
+
+local importText = read("src/compiler/edit/importrows.nupp")
+local start = assert(importText:find("-- A path may continue", 1, true) or importText:find(header, 1, true))
+local stop = assert(importText:find("-- Keep the first token", 1, true))
+publish("importrows", importText:sub(1, start - 1) .. imports() .. "\n\n" .. importText:sub(stop))
+publish("operatorclass", operators())
+
+-- Project each byte class once. The host scans runs with string.find,
+-- while the native reader has only byte loads and integer comparisons.
+local type Range = {
+    first: integer,
+    last: integer
+}
+
+local function ranges(root: string): {Range}
+    local graph = automaton.build(rules, {root = root, symbols = {}, literals = {}})
+    local edges = graph[1].edges
+    local result: {Range} = {}
+    assert(not graph[1].accept)
+    for b = 0, 255 do
+        local id = edges[b]
+        if id then
+            local state = graph[id]
+            assert(state.accept and next(state.edges) == nil, "expected a single byte for " .. root)
+            -- These ASCII ranges also have to be safe in a pattern class.
+            assert(string.char(b):match("^[%w_]$"), "unsafe byte in scanner class " .. root)
+            local prev = result[#result]
+            if prev and prev.last + 1 == b then
+                prev.last = b
+            else
+                result[#result + 1] = {first = b, last = b}
+            end
+        end
+    end
+    assert(#result > 0)
+
+    return result
+end
+
+local function charset(group: {Range}): string
+    local pieces: {string} = {}
+    for i, r in ipairs(group) do
+        pieces[i] = string.char(r.first) .. (r.first == r.last and "" or "-" .. string.char(r.last))
+    end
+
+    return table.concat(pieces)
+end
+
+local function test(group: {Range}, name: string): string
+    local pieces: {string} = {}
+    for i, r in ipairs(group) do
+        if r.first == r.last then
+            pieces[i] = name .. " == " .. r.first
+        else
+            pieces[i] = name .. " >= " .. r.first .. " and " .. name .. " <= " .. r.last
+        end
+    end
+
+    return table.concat(pieces, " or ")
+end
+
+local names, digits = ranges("name-char"), ranges("digit")
+local heads: {Range} = {}
+for _, r in ipairs(names) do
+    if r.first ~= digits[1].first or r.last ~= digits[1].last then
+        heads[#heads + 1] = r
+    end
+end
+assert(#digits == 1 and #heads == #names - 1, "digits must be one distinct range in name-char")
+
+local function compounds(): {integer}
+    local ids: {integer} = {}
+    local ops: {string} = {}
+    for _, name in ipairs({"shift-tail", "relop", "compound-op"}) do
+        literals(assert(rules[name]), ops)
+    end
+    for _, op in ipairs(ops) do
+        -- Keep the two-token representation of // and ~>>. Only += and
+        -- -= from compound-op are implemented by the native reader.
+        if #op == 2 and (op == "+=" or op == "-=" or op:find("^[<>=~]")) then
+            ids[#ids + 1] = assert(op:byte(1)) * 256 + assert(op:byte(2))
+        end
+    end
+
+    return ids
+end
+
+local pairsList = compounds()
+
+-- Keep the classifier a scalar leaf. Falling through one range proves
+-- the lower bound of the next gap, so each boundary needs one test.
+local function classifier(): string
+    local lines: {string} = {}
+
+    local function branch(condition: string, value: integer): nil
+        local keyword = #lines == 0 and "if" or "elseif"
+        lines[#lines + 1] = "    " .. keyword .. " byte " .. condition .. " then\n        return " .. value
+    end
+
+    for _, r in ipairs(names) do
+        local kind = r.first == digits[1].first and 2 or 1
+        if r.first == r.last then
+            branch("== " .. r.first, kind)
+        else
+            branch("< " .. r.first, 0)
+            branch("<= " .. r.last, kind)
+        end
+    end
+
+    return table.concat(lines, "\n")
+end
+
+local function scalar(): string
+    local tests: {string} = {}
+    for i, id in ipairs(pairsList) do
+        tests[i] = "pair == " .. id
+    end
+
+    local template = [[-- A name byte starts an identifier. Digits only continue one.
+export function wordClass(byte: integer): integer
+%s
+    end
+
+    return 0
+end
+
+-- Keep malformed hexadecimal tails together for integer diagnostics.
+export function tokenEnd(text: string, at: integer): integer
+    assert(at >= 0)
+    local size = #text
+    if at >= size then
+        return at
+    end
+    local byte = assert(text:byte(at + 1))
+    local nextAt = at + 1
+    local kind = wordClass(byte)
+    if kind == 0 then
+        if nextAt < size then
+            local second = assert(text:byte(nextAt + 1))
+            local pair = (byte << 8) | second
+            if %s
+            then
+                return nextAt + 1
+            end
+        end
+        return nextAt
+    elseif kind == 2 then
+        if byte == 48 and nextAt < size and (assert(text:byte(nextAt + 1)) | 32) == 120 then
+            nextAt += 1
+        else
+            while nextAt < size do
+                local part = assert(text:byte(nextAt + 1))
+                if %s then
+                    nextAt += 1
+                else
+                    return nextAt
+                end
+            end
+            return nextAt
+        end
+    end
+    while nextAt < size do
+        local part = assert(text:byte(nextAt + 1))
+        if %s then
+            nextAt += 1
+        else
+            return nextAt
+        end
+    end
+
+    return nextAt
+end
+]]
+
+    return header .. string.format(
+        template,
+        classifier(),
+        table.concat(tests, "\n                or "),
+        test(digits, "part"),
+        test(names, "part")
+    )
+end
+
+local lexeme = read("src/compiler/edit/lexeme.nupp")
+local first = assert(lexeme:find(header, 1, true))
+local last = assert(lexeme:find("-- For a quote", 1, true))
+publish("lexeme", lexeme:sub(1, first - 1) .. scalar() .. "\n" .. lexeme:sub(last))
+
+local function scanner(): string
+    local entries: {string} = {}
+    for i, id in ipairs(pairsList) do
+        entries[i] = "    [" .. id .. "] = true"
+    end
+
+    local template = [[import compiler.edit.tokenrows
+
+const COMPOUND = {
+%s
+}
+
+-- Zero delegates a special token to the diagnostic and literal reader.
+export function scan(text: string, at: integer): (integer, integer, integer)
+    local pos = at + 1
+    local lead = text:byte(pos)
+    if lead and (lead == 32 or lead >= 9 and lead <= 13) then
+        pos = text:find("[^ \t\r\n\v\f]", pos + 1) or #text + 1
+        lead = text:byte(pos)
+    end
+    if not lead then
+        return tokenrows.EOF, #text, #text
+    end
+    local first = pos - 1
+    if %s then
+        local stop = text:find("[^%s]", pos + 1)
+        return tokenrows.WORD, first, stop and stop - 1 or #text
+    end
+    local nextByte = text:byte(pos + 1) or 0
+    if lead == 34 or lead == 45 and nextByte == 45 or lead == 48 and (nextByte | 32) == 120 then
+        return 0, first, first
+    elseif %s then
+        local stop = text:find("[^%s]", pos + 1)
+        return tokenrows.NUMBER, first, stop and stop - 1 or #text
+    end
+
+    return tokenrows.PUNCTUATION, first, COMPOUND[lead * 256 + nextByte] and pos + 1 or pos
+end
+]]
+
+    return header .. string.format(
+        template,
+        table.concat(entries, ",\n"),
+        test(heads, "lead"),
+        charset(names),
+        test(digits, "lead"),
+        charset(digits)
+    )
+end
+
+publish("grammarlex", scanner())
+
+-- The name grammar omits exactly the reserved words. Check each possible
+-- terminal prefix with the public parser, including contextual keywords.
+local function keywords(): string
+    local parser = grammar.compile(language, {root = "name"})
+    local storage = grammar.buffer(0, 4096)
+    local found: {string} = {}
+    for name, node in pairs(rules) do
+        local prefix = name:match("^plain%-name%-(%a+)$")
+        if prefix then
+            for _, branch in ipairs(assert(node.items)) do
+                local first = assert(branch.items)[1]
+                if first.kind == "str" then
+                    local word = prefix .. string.char(assert(first.points)[1])
+                    local count, fail = parser:parseinto(word, storage)
+                    if not count then
+                        assert(fail == "syntax")
+                        found[#found + 1] = "word == \"" .. word .. "\""
+                    end
+                end
+            end
+        end
+    end
+    table.sort(found)
+
+    return header .. "export function reserved(word: string): boolean\n    return " .. table.concat(
+        found,
+        "\n        or "
+    ) .. "\nend\n"
+end
+
+publish("keywords", keywords())
+
+-- Project the compiler's supported syntax onto semantic actions. Symbols
+-- mapped to 0 are supplied by the scanner. No action matches OMIT, so an
+-- unsupported alternative never becomes an empty production.
+const OMIT = 999
+const IMPORTS = 256
+const DECLARATION = 257
+
+local function project(root: string, symbols: {[string]: integer}): {automaton.State}
+    symbols.gap, symbols.inline, symbols.spacing, symbols.separation = 0, 0, 0, 0
+    return automaton.build(rules, {root = root, symbols = symbols, literals = {}})
+end
+
+-- Only fold a whole run into one action when the action loops and has
+-- exactly the same continuations after every iteration.
+local function run(graph: {automaton.State}, start: integer, action: integer): integer
+    local first = assert(graph[start].edges[action])
+    local more = assert(graph[first].edges[action])
+    assert(graph[first].accept == graph[more].accept, "repetition changes acceptance")
+    for label, to in pairs(graph[first].edges) do
+        assert(graph[more].edges[label] == to, "repetition changes continuation")
+    end
+    for label in pairs(graph[more].edges) do
+        assert(graph[first].edges[label], "new continuation in repetition")
+    end
+
+    return first
+end
+
+local function fileDriver(): string
+    local graph = project("file", {
+        bom = OMIT,
+        shebang = OMIT,
+        ["tail-comment"] = OMIT,
+        ["inner-annotation"] = OMIT,
+        ["publish-stmt"] = OMIT,
+        ["import-stmt"] = IMPORTS,
+        sep = 0,
+        stmt = DECLARATION,
+        ["final-stmt"] = OMIT
+    })
+    local after = run(graph, 1, IMPORTS)
+    local first = run(graph, after, DECLARATION)
+    assert(graph[1].accept and graph[after].accept and graph[first].accept, "expected optional header and block")
+    assert(run(graph, 1, DECLARATION) > 0 and not graph[first].edges[IMPORTS], "expected imports before declarations")
+    local kinds: {string} = {}
+    -- Stop at the name. Only the layout action consumes the opening word
+    -- itself, since the representation depends on which alternative won.
+    for _, rule in ipairs({"alias-decl", "record-decl"}) do
+        local heads = project(rule, {
+            ["decl-name"] = DECLARATION,
+            generics = OMIT,
+            contracts = OMIT,
+            refinement = OMIT,
+            entries = OMIT,
+            ["type"] = OMIT
+        })
+
+        local function visit(id: integer, word: string): nil
+            local row = heads[id]
+            if row.edges[DECLARATION] then
+                kinds[#kinds + 1] = "c.text == \"" .. word .. "\""
+                return
+            end
+            assert(#word < 32, "unbounded type keyword")
+            for label, to in pairs(row.edges) do
+                assert(label >= 97 and label <= 122, "expected lowercase type keyword")
+                visit(to, word .. string.char(label))
+            end
+        end
+
+        visit(1, "")
+    end
+    table.sort(kinds)
+    local words: {string} = {}
+    literals(assert(rules["local-function"]), words)
+    assert(#words == 2, "expected function and closing keywords")
+
+    return header
+        .. [[import compiler.edit.tokens
+import compiler.edit.kernelsource
+
+local type Cursor = tokens.Cursor
+
+-- file / file-rest / block. Import rows can be shared with a prior edit.
+export function file(
+    c: Cursor,
+    known: {[string]: boolean},
+    prior: {tokens.Import}?,
+    body: integer?,
+    kernel: function(): nil,
+    prefix: function(): (boolean, boolean, boolean),
+    constant: function(integer, boolean, boolean): nil,
+    layout: function(integer, boolean, boolean): nil,
+    routine: function(integer, integer, boolean, boolean, tokens.Token): nil
+): ({tokens.Import}, integer)
+    local imports = tokens.readImports(c, known, prior, body)
+    local start = c.ordinal
+    while c.text ~= "" do
+        if c.text == "@" and kernelsource.starts(c) then
+            kernel()
+        else
+            local first, ordinal = c.at, c.ordinal
+            local noraise, public, binding = prefix()
+            if binding then
+                constant(first, noraise, public)
+            elseif ]]
+        .. table.concat(
+            kinds,
+            " or "
+        )
+        .. [[ then
+                layout(first, noraise, public)
+            else
+                tokens.expect(c, "]]
+        .. words[
+            1
+        ]
+        .. [[")
+                routine(first, ordinal, noraise, public, tokens.name(c))
+            end
+        end
+    end
+
+    return imports, start
+end
+
+export function finish(c: Cursor): integer
+    local last = c.at + ]]
+        .. (
+            #words[2] - 1
+        ) .. [[
+
+    tokens.expect(c, "]] .. words[2] .. [[")
+
+    return last
+end
+]]
+end
+
+-- Lower the parameter list and the empty yields/resumes protocol into
+-- direct calls. A result annotation is mandatory for this target.
+local function signatureDriver(): string
+    local brackets: {string}, params: {string}, protocol: {string}, pack: {string} = {}, {}, {}, {}
+    literals(assert(rules.signature), brackets)
+    literals(assert(rules.params), params)
+    literals(assert(rules.protocol), protocol)
+    literals(assert(rules["pack-arm"]), pack)
+    assert(#brackets == 3 and #params == 2 and params[1] == params[2], "expected a delimited parameter list")
+    assert(#protocol == 2 and #pack >= 2, "expected two protocol arms")
+    local open, close, colon = brackets[1], brackets[2], brackets[3]
+    local sep = params[1]
+    local code: {string} = {}
+    for i, keyword in ipairs(protocol) do
+        if i > 1 then
+            code[#code + 1] = "        tokens.expect(c, \"" .. keyword .. "\")"
+        end
+        for _, bracket in ipairs({pack[1], pack[#pack]}) do
+            code[#code + 1] = "        tokens.expect(c, \"" .. bracket .. "\")"
+        end
+    end
+
+    return [[
+-- signature / params / protocol
+export function parameter(c: Cursor, first: boolean, generic: boolean): boolean
+    if first then
+        tokens.expect(c, "]]
+        .. open
+        .. [[")
+        return c.text ~= "]]
+        .. close
+        .. [["
+    end
+    if generic or not tokens.take(c, "]]
+        .. sep
+        .. [[") then
+        return false
+    end
+    if c.text == "]]
+        .. close
+        .. [[" then
+        tokens.reject(c.source, c.at, "expected a parameter")
+    end
+
+    return true
+end
+
+export function result(c: Cursor, generic: boolean, bytes: integer, at: integer): boolean
+    tokens.expect(c, "]]
+        .. close
+        .. [[")
+    local suspended = not generic and tokens.take(c, "]]
+        .. protocol[
+            1
+        ]
+        .. [[")
+    if suspended then
+        if bytes ~= 0 then
+            tokens.reject(c.source, at, "Array<u8> parameters require a synchronous function")
+        end
+]]
+        .. table.concat(
+            code,
+            "\n"
+        ) .. [[
+
+    end
+    tokens.expect(c, "]] .. colon .. [[")
+
+    return suspended
+end
+]]
+end
+
+-- Compile sequences with disjoint literal lookahead to direct calls. The
+-- condition action consumes its opening keyword for the source position.
+-- A body action emits IR in place and tells us whether every path exits.
+local function branchDriver(rule: string, name: string): string
+    local lines: {
+        string
+    } = {
+        "export function "
+        .. name
+        .. "(c: Cursor, test: function(tokens.Token): nil, body: function(boolean): nil): boolean"
+    }
+    lines[#lines + 1] = "    local fallback = false"
+
+    local function emit(node: abnf.Node, indent: string, optional: boolean): nil
+        if node.kind == "rep" then
+            local child = assert(node.body)
+            local first = assert(child.items)[1]
+            assert(node.lo == 0 and (not node.hi or node.hi == 1) and first.kind == "str", rule)
+            local words: {string} = {}
+            literals(first, words)
+            local single = node.hi == 1
+            lines[
+                #lines + 1
+            ] = indent .. (
+                single and "if" or "while"
+            ) .. " c.text == \"" .. words[1] .. "\" " .. (single and "then" or "do")
+            emit(child, indent .. "    ", single)
+            if single then
+                lines[#lines + 1] = indent .. "    fallback = true"
+            end
+            lines[#lines + 1] = indent .. "end"
+            return
+        end
+        assert(node.kind == "seq", rule)
+        local items = assert(node.items)
+        for i, item in ipairs(items) do
+            if item.kind == "rep" then
+                emit(item, indent, false)
+            elseif item.kind == "str" then
+                local words: {string} = {}
+                literals(item, words)
+                if i == 1 and not optional then
+                    lines[#lines + 1] = indent .. "test(tokens.advance(c))"
+                else
+                    lines[#lines + 1] = indent .. "tokens.expect(c, \"" .. words[1] .. "\")"
+                end
+            elseif item.name == "body" then
+                lines[#lines + 1] = indent .. "body(" .. tostring(optional) .. ")"
+            else
+                assert(item.name == "expr" or item.name == "separation", rule)
+            end
+        end
+    end
+
+    emit(assert(rules[rule]), "    ", false)
+    lines[#lines + 1] = "\n    return fallback\nend\n"
+
+    return table.concat(lines, "\n")
+end
+
+publish(
+    "grammarparser",
+    table.concat(
+        {fileDriver(), signatureDriver(), branchDriver("if-stmt", "conditional"), branchDriver("while-stmt", "loop")},
+        "\n"
+    )
+)

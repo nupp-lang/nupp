@@ -117,6 +117,10 @@ export function classify(d: source.Declaration): (integer, boolean)
         assert(d.wordMapMask == 1 and d.arrayMask == 1 and (#d.parameters == 1 or #d.parameters == 2))
         return #d.parameters == 1 and control.WORD_MAP or control.WORD_MAP_KEY, true
     end
+    if d.optionalInput then
+        -- Its two words are not two i64 arguments of a caller.
+        return control.OPTIONAL_INPUT, true
+    end
     local unaryPair = d.pairResult and not d.byteSpan and not d.arrayMask and #d.parameters == 1
     local unaryOptional = d.optionalResult
         and not d.pairResult

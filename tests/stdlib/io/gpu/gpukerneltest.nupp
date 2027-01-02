@@ -7,12 +7,15 @@
 import assert
 import compiler.edit.kernelsource
 import compiler.edit.kernelvalue
+import compiler.edit.session
+import compiler.edit.store
 import compiler.gpu.evaluate
 import compiler.gpu.lane
 import compiler.gpu.routines
 import compiler.gpu.wgsl
 import tests.compiler.ir.gpusourcecases
 import tests.helpers.gpulanes
+import tests.helpers.gpulargecases
 import tests.stdlib.io.gpu.gpusupport
 
 local loader: any = require
@@ -380,14 +383,22 @@ end
 
 -- Runs a plan a dispatch at a time on the device, and again on the CPU,
 -- and compares the buffers named.
-local function plansAgree(context: any, plan: routines.Plan, contents: {[integer]: {integer}}, results: {integer}): nil
+-- Runs a plan on the device with its buffers resident and gives what
+-- each named result holds. A plan of no elements still binds and
+-- dispatches: a device has no empty buffer, so each holds one spare word.
+local function plansRun(
+    context: any,
+    plan: routines.Plan,
+    contents: {[integer]: {integer}},
+    results: {integer}
+): {[integer]: {integer}}
     local count = plan.count
-    local bytes = count * 4
+    local bytes = math.max(count, 1) * 4
     local buffers: {any} = {}
     for id = 1, plan.buffers do
         buffers[id] = check(device.createbuffer(context, bytes))
         local filled = contents[id]
-        if filled ~= nil then
+        if filled ~= nil and count > 0 then
             local staged: any = memory.new("uint32_t[?]", count)
             for i, word in ipairs(filled) do
                 staged[i - 1] = word
@@ -424,25 +435,19 @@ local function plansAgree(context: any, plan: routines.Plan, contents: {[integer
         check(device.synchronize(context))
         held[#held + 1] = {bindings, compiled}
     end)
-    local twin: {[integer]: {integer}} = {}
-    for id, list in pairs(contents) do
-        twin[id] = table.clone(list)
-    end
-    routines.run(plan, twin)
+    local got: {[integer]: {integer}} = {}
     for _, id in ipairs(results) do
-        check(device.queuedownload(context, buffers[id], 0, bytes))
-        check(device.synchronize(context))
-        local read: any = memory.new("uint32_t[?]", count)
-        check(device.readdownload(context, buffers[id], 0, bytes, memory.raw(read)))
-        local want = assert(twin[id])
-        for i = 1, count do
-            assert(
-                read[i - 1] == want[i],
-                (
-                    "buffer %d of %d elements, element %d: the device gives %d, the CPU evaluator %d"
-                ):format(id, count, i - 1, read[i - 1], want[i])
-            )
+        local list: {integer} = {}
+        if count > 0 then
+            check(device.queuedownload(context, buffers[id], 0, bytes))
+            check(device.synchronize(context))
+            local read: any = memory.new("uint32_t[?]", count)
+            check(device.readdownload(context, buffers[id], 0, bytes, memory.raw(read)))
+            for i = 1, count do
+                list[i] = read[i - 1]
+            end
         end
+        got[id] = list
     end
     for _, pair in ipairs(held) do
         check(device.releasebindings(context, pair[1]))
@@ -450,6 +455,30 @@ local function plansAgree(context: any, plan: routines.Plan, contents: {[integer
     end
     for _, buffer in ipairs(buffers) do
         check(device.releasebuffer(context, buffer))
+    end
+
+    return got
+end
+
+-- The first place two lists differ, so a million elements are one test.
+local function same(got: {integer}, want: {integer}, what: string): nil
+    assert.eq(#got, #want)
+    for i, n in ipairs(want) do
+        if got[i] ~= n then
+            error(("%s, element %d of %d: the device gives %d, the CPU %d"):format(what, i - 1, #want, got[i], n))
+        end
+    end
+end
+
+local function plansAgree(context: any, plan: routines.Plan, contents: {[integer]: {integer}}, results: {integer}): nil
+    local got = plansRun(context, plan, contents, results)
+    local twin: {[integer]: {integer}} = {}
+    for id, list in pairs(contents) do
+        twin[id] = table.clone(list)
+    end
+    routines.run(plan, twin)
+    for _, id in ipairs(results) do
+        same(assert(got[id]), assert(twin[id]), ("buffer %d"):format(id))
     end
 end
 
@@ -501,6 +530,99 @@ function M.sortRunsOnTheDevice(): nil
         plansAgree(context, plan, {[keys] = sample(count, 8), [values] = order}, {sortedKeys, sortedValues, keys})
     end
     check(device.close(context))
+end
+
+-- No elements and a million of them. The CPU evaluator is too slow for
+-- a million, so each result is held to a plain loop, and the routines
+-- suite holds those loops to the evaluator at small sizes.
+function M.routinesRunOnNothingAndOnAMillion(): nil
+    local context = gpusupport.open()
+    for _, count in ipairs({0, 1000000}) do
+        local input = gpulargecases.sample(count, 0x7fffffff, 7)
+        for _, inclusive in ipairs({true, false}) do
+            local plan = routines.new(count)
+            local from = routines.buffer(plan)
+            local result = routines.scan(plan, from, lane.WRAPADD, 0, inclusive)
+            local got = plansRun(context, plan, {[from] = input}, {result})
+            same(assert(got[result]), gpulargecases.sums(input, inclusive), "scan")
+        end
+
+        local flags: {integer} = {}
+        for i, pick in ipairs(gpulargecases.sample(count, 3, 11)) do
+            flags[i] = pick == 1 and 1 or 0
+        end
+        local compacting = routines.new(count)
+        local values, marks = routines.buffer(compacting), routines.buffer(compacting)
+        local out = routines.compact(compacting, values, marks)
+        local packed = plansRun(context, compacting, {[values] = input, [marks] = flags}, {out})
+        same(assert(packed[out]), (gpulargecases.kept(input, flags)), "compact")
+
+        local keys = gpulargecases.sample(count, 8, 13)
+        local sorting = routines.new(count)
+        local keyed, carried = routines.buffer(sorting), routines.buffer(sorting)
+        local sortedKeys, sortedValues = routines.sort(sorting, keyed, carried, 3)
+        local sorted = plansRun(context, sorting, {[keyed] = keys, [carried] = input}, {sortedKeys, sortedValues})
+        local wantKeys, wantValues = gpulargecases.ordered(keys, input, 3)
+        same(assert(sorted[sortedKeys]), wantKeys, "sorted keys")
+        same(assert(sorted[sortedValues]), wantValues, "sorted values")
+    end
+    check(device.close(context))
+end
+
+-- A tree of a million nodes, each walked twenty parents up, against a
+-- plain loop.
+function M.aMillionNodeTreeWalkRunsOnTheDevice(): nil
+    local context = gpusupport.open()
+    local count: integer = 1000000
+    local k = kernelsource.parseAll(gpusourcecases.ROOTS)[1].lane
+    local parents = gpulargecases.parents(count)
+    for _, hops in ipairs({1, 20}) do
+        local got = onDevice(context, k, {
+            integers = {[1] = zeros(count), [2] = parents},
+            floats = {},
+            scalars = {[3] = hops},
+            reals = {}
+        })
+        same(got, gpulargecases.roots(parents, count, hops), ("roots after %d hops"):format(hops))
+    end
+    check(device.close(context))
+end
+
+-- A kernel that gathers may not read the buffer it writes: one
+-- allocation bound to both is refused when it is bound.
+function M.oneBufferForReadingAndWritingIsRefused(): nil
+    check(device.close(gpusupport.open()))
+    local gpu: any = loader("io.gpu.device")
+    local array: any = loader("nupp.array")
+    local generated: any = loader("nupp.gpu.internal").generated
+    for _, text in ipairs({gpusourcecases.ROOTS, gpusourcecases.BRIGHTEN}) do
+        local s = assert(kernelvalue.specify(kernelsource.parseAll(text)[1]))
+        local context: any = gpu.open()
+        local kernel: any = generated(
+            s.shader,
+            s.entrypoint,
+            s.readonly,
+            s.writable,
+            s.countSource,
+            s.uniformBytes,
+            s.threads,
+            s.uniforms,
+            s.classes,
+            s.least
+        )
+            :compile(context)
+        local nodes: any = context:buffer(array.uint32, 64)
+        local other: any = context:buffer(array.uint32, 64)
+        kernel:bind(nodes, other):close()
+        gpusupport.fails(
+            function(): nil
+                kernel:bind(nodes, nodes)
+            end,
+            "GPU bindings overlap writable storage"
+        )
+        kernel:close()
+        context:close()
+    end
 end
 
 -- The calling side a program writes: the kernel value from the build
@@ -617,6 +739,70 @@ function M.aKernelValueCompilesBindsAndDispatches(): nil
             {-12}
         )
     end
+end
+
+-- A module compiled by a session exports its kernels, and the calling
+-- side the guide shows runs one: open a device, upload, compile the
+-- module's kernel on the context, bind in span order, dispatch with the
+-- scalar, and download.
+function M.aCompiledModuleExportsItsKernels(): nil
+    -- A skip when the machine has no adapter.
+    check(device.close(gpusupport.open()))
+    local gpu: any = loader("io.gpu.device")
+    local array: any = loader("nupp.array")
+    local revision = session.compile(
+        "export function twice(x: i64): i64\n    return x + x\nend\n"
+        .. gpusourcecases.BRIGHTEN
+        .. gpusourcecases.ROOTS,
+        "arm64",
+        store.new(),
+        nil,
+        true,
+        1
+    )
+    local kernels: any = kernelvalue.installed(assert(revision.kernels), loader("nupp.gpu.internal").generated)
+
+    local context: any = gpu.open()
+    local input: any = context:buffer(array.uint32, 1024)
+    local output: any = context:buffer(array.uint32, 1024)
+    local source: any = array.scalar(array.uint32, 1024)
+    local result: any = array.scalar(array.uint32, 1024)
+    local filled: any = source:write()
+    for i = 1, 1024 do
+        filled:set(i, (i * 2654435761) & 0xffffffff)
+    end
+    context:upload(input, source:read())
+    local kernel: any = kernels.brighten:compile(context)
+    local binding: any = kernel:bind(output, input)
+    binding:dispatch(5)
+    context:download(output, result:write())
+    local read: any = result:read()
+    for i = 1, 1024 do
+        local got: integer = read:get(i)
+        local want = ((i * 2654435761) + 5) & 0xffffffff
+        assert(got == want, ("element %d: %d, not %d"):format(i, got, want))
+    end
+
+    -- The second kernel of the same module, on the same context: a
+    -- chain of 1024 nodes, each the parent of the next, walked 3 hops.
+    for i = 1, 1024 do
+        filled:set(i, math.max(i - 2, 0))
+    end
+    context:upload(input, source:read())
+    local walk: any = kernels.roots:compile(context)
+    local walked: any = walk:bind(output, input)
+    walked:dispatch(3)
+    context:download(output, result:write())
+    read = result:read()
+    for i = 1, 1024 do
+        local got: integer = read:get(i)
+        assert(got == math.max(i - 4, 0), ("node %d: %d"):format(i, got))
+    end
+    walked:close()
+    walk:close()
+    binding:close()
+    kernel:close()
+    context:close()
 end
 
 -- `bind` refuses buffers the kernel's reads were not proved for.

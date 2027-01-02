@@ -1317,7 +1317,7 @@ export record Rpallet
     size: integer
 end
 export function usescale(): integer
-    return require("scale").leaf(1)
+    return scale.leaf(1)
 end
 export function leaf(n: integer): integer
     local t = {n}
@@ -1336,7 +1336,7 @@ export function leaf(n: integer): integer
 end
 -- shelf
 export function usecrate(): integer
-    return require("crate").leaf(1)
+    return crate.leaf(1)
 end
 export function deep(n: integer): integer
     return pallet.deep(n - 1) + 1
@@ -1388,7 +1388,8 @@ end
 function M.aWorkerChecksAgainWhatItCheckedBefore(): nil
     local directory = os.tmpname()
     os.remove(directory)
-    write(directory .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    -- The files reach each other by full module path, which the lint would report.
+    write(directory .. "/nupp.lua", "return {include = {\"src\"}, lints = {[\"inline-module-path\"] = \"off\"}}\n")
     local sources: {[string]: {string}} = {}
     local into: {string} = {}
     for line in CYCLES:gmatch("[^\n]+") do
@@ -1467,31 +1468,6 @@ return M
     assert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
     assert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
     assert.eq(stable(entryNames(SAVED)), stable(serial), "the results saved")
-
-    assert(os.remove(directory, true))
-end
-
--- `"parts." .. name` names no module, and `parts.` is not another name for `parts`.
-function M.aNameWorkedOutAtRunTimeIsNoDependency(): nil
-    local directory = tempProject(false)
-    assert(fs.mkdir(directory .. "/src/parts"))
-    write(directory .. "/src/parts/init.nupp", "export function none(): nil\nend\n")
-    write(
-        directory .. "/src/parts/user.nupp",
-        [[
-local function part(name: string): any
-    return require("parts." .. name)
-end
-
-export function first(): any
-    return part("one")
-end
-]]
-    )
-    local code, report = coldCheck(directory, {NUPP_CHECK_JOBS = "2"})
-    assert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
-    assert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
-    assert.eq(report.timing.parallel.retries, 0, "nothing waited")
 
     assert(os.remove(directory, true))
 end

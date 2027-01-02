@@ -1,6 +1,7 @@
 -- The caller key tracks signatures, frame requirements, logical failure distances
 -- and any constructor contract used to initialize local storage.
 import compiler.edit.kernelentries
+import compiler.edit.kernelvalue
 import compiler.gpu.lane
 import compiler.edit.transfers
 import compiler.edit.localrecords
@@ -89,6 +90,8 @@ local type Index = {
     structures: {[string]: {string}},
     aggregates: {[string]: boolean},
     safeCalls: {[string]: boolean},
+    -- The functions that can fail.
+    failing: {[string]: boolean},
     -- The range each callee's `@requires` lines demand of its arguments.
     demands: bounds.Demands,
     -- The callees that can fail in their `@requires` tests and nowhere else.
@@ -105,6 +108,11 @@ local type Index = {
 
 export type Revision = {
     index: Index?,
+    -- What a device runs for each exported `@gpu` function of the module, by
+    -- its name: the value `io.gpu` compiles and binds.
+    kernels: {[string]: kernelvalue.Specification}?,
+    -- Why the runtime cannot take an exported `@gpu` function, by its name.
+    undispatched: {[string]: string}?,
     keyCount: integer?,
     relocations: integer?,
     tasks: integer?,
@@ -415,10 +423,15 @@ local function retarget(g: graphinputs.Graph, facts: bounds.Facts, index: Index)
         local name = b.names[i]
         local copy = name .. PROVED
         local k = b.operations[i].kind
-        if (k == flow.SCALAR_CALL or k == flow.WORD_VALUE) and index.known[copy] then
+        local moves = k == flow.SCALAR_CALL or k == flow.WORD_VALUE or k == ir.CALL
+        if moves and index.known[copy] then
             if k == flow.SCALAR_CALL then
                 local masks = assert(g.callMasks)
                 masks[copy] = assert(masks[name])
+            elseif k == ir.CALL and index.failing[copy] then
+                local failing: {[string]: boolean} = g.failing or {}
+                failing[copy] = true
+                g.failing = failing
             end
             b.names[i] = copy
             moved = true
@@ -462,10 +475,31 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                     "a call to a function with i32 or u32 in its signature is not supported yet"
                 )
             end
+            local takesOptional = signature == control.OPTIONAL_INPUT
+            if takesOptional
+                and (
+                    action.kind ~= "bind"
+                    or #action.args ~= 1
+                    or action.unpack
+                    or action.scan
+                    or action.byteView
+                    or action.region
+                )
+            then
+                tokens.reject(
+                    d.source,
+                    callee.at,
+                    "pass an i64 or nil to " .. callee.text .. " in a local binding: local r = " .. callee.text .. "(v)"
+                )
+            end
             local mask = index.masks[callee.text]
             local binary = action.byteCall and signature == 2
             leaves[callee.text] = binary and mask == callabi.FIRST_BYTE_ARRAY and control.BYTE_CALL
                 or binary and mask == 1 and control.WORD_VALUE
+                or signature == 1
+                and not action.byteCall
+                and index.failing[callee.text] == true
+                and control.FAILING_UNARY
                 or action.byteCall
                 and action.optionalCall
                 and signature == control.OPTIONAL_ARRAYS
@@ -474,7 +508,13 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                 or signature
             -- A proved call goes to the copy without the entry tests.
             if known[callee.text .. PROVED] then
-                leaves[callee.text .. PROVED] = assert(leaves[callee.text])
+                -- The copy of a one-argument function fails only if it can
+                -- fail after its entry tests.
+                local copy = assert(leaves[callee.text])
+                if copy == control.FAILING_UNARY and not index.failing[callee.text .. PROVED] then
+                    copy = 1
+                end
+                leaves[callee.text .. PROVED] = copy
             end
         end
     end
@@ -625,6 +665,7 @@ local function newIndex(): Index
         structures = {},
         aggregates = {},
         safeCalls = {},
+        failing = {},
         demands = {},
         entryOnly = {},
         keptLengths = {},
@@ -673,6 +714,9 @@ local function rememberContract(
         index.keptLengths[d.name] = true
     end
     effects[d.name] = flags
+    if flags & FAILS ~= 0 then
+        index.failing[d.name] = true
+    end
     if trackFailure or signature >= 2 and assert(index.masks[d.name]) & 255 == 0 then
         index.safeCalls[d.name] = flags & FAILS == 0
     end
@@ -865,8 +909,15 @@ local function compileBodies(
             flags |= FAILS | FRAMED
         end
         -- A range is a fact about an i64. A narrower or float result has none.
-        -- Nor has an optional one, whose caller has to see the value first.
+        -- An optional one has it where the caller has seen a value, and
+        -- only the call that passes an array and an i64 tells it so.
         local ensured = not d.scalarResult and not d.optionalResult and resultrange.of(d.ensures) or nil
+        if d.optionalResult and not d.scalarResult and d.arrayMask == 1 and #d.parameters == 2 and not d.byteMask then
+            ensured = resultrange.present(d.ensures, d.parameters)
+            if ensured and ensured.below and ensured.below ~= 1 then
+                ensured.below = nil
+            end
+        end
         if reuse and resultrange.key(index.resultRanges[d.name]) ~= resultrange.key(ensured) then
             -- Callers outside this batch read the range.
             return nil
@@ -1180,9 +1231,12 @@ export function compile(
 ): Revision
     local start = os.monotonic()
     local declarations: {source.Declaration}
+    local kernels: {[string]: kernelvalue.Specification}? = nil
+    local undispatched: {[string]: string}? = nil
     if text:find("@gpu", 1, true) then
         -- A module may hold kernels and no ordinary function.
         local unit = source.parseModule(text)
+        kernels, undispatched = kernelvalue.exported(unit.kernels)
         declarations = kernelentries.bind(text, unit, #unit.functions > 0 and source.parse(text) or {})
     else
         declarations = source.parse(text)
@@ -1194,6 +1248,7 @@ export function compile(
     local parsed = os.monotonic()
     local revision = compileDeclarations(declarations, target, cache, previous, share, workers)
     revision.parseMs = parsed - start
+    revision.kernels, revision.undispatched = kernels, undispatched
 
     return revision
 end

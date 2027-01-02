@@ -349,23 +349,42 @@ store the first token, last token and exclusive signature end in bytes.
 A single-buffer edit parses the name and checks for duplicates before
 it can skip the rest of a function. Earlier names and the bytes between
 functions must still match, including imports, constants and layouts.
-Reuse requires an unchanged starting byte and identical function text.
-The old token count must also land at the same end byte in the new
-token stream. Otherwise a longer identifier like `endx` could pass
-a byte comparison ending at `end`.
+The function text must match exactly. The previous token count must
+reach the end of that text in the new token stream. This catches a
+longer identifier such as `endx` even when its first three bytes match
+the old `end`.
 
-A changed body can have a different token count without moving later
-functions in bytes. In that case the later functions get new token
-intervals but keep their expressions. A shift in bytes requires parsing
-again. Each reused declaration gets the current source for diagnostics.
+Changing a function can shift the token numbers and byte positions of
+all later functions. Each reused function gets its current token interval,
+signature end and source snapshot. If the starting byte stays the same,
+the parser shares the whole body. If it moves, the
+[relocation code](../../../../src/compiler/edit/syntaxshift.nupp) shares
+expression shapes, subtree boundaries, branch destinations and region
+indices. It copies the fields that carry byte positions, including
+contracts, parameter names and the brackets in indexed operands. All
+expression ranges in the declaration use one relocated set of syntax
+columns. The [column loop](../../../../src/compiler/edit/positionrows.nupp)
+leaves zero in place for implicit operators. A previous revision still
+reports failures against its own source.
 
-The [binder](../../../../src/compiler/edit/modules.nupp) also reuses
-the bound body when the full outline matches, imports are unchanged
-and the old module made no generic requests. It still rebuilds the
-scope in declaration order. Changing an array or record producer forces
-later bindings to run again because a caller can depend on a byte
-conversion or a field's ownership. A changed dependency takes the
-ordinary module binding path.
+The [binder](../../../../src/compiler/edit/modules.nupp) recognizes the
+shared successor column even when the positions moved. It can relocate a
+bound declaration if the full outline matches, imports are unchanged and
+the old module made no generic requests. It still rebuilds scope in
+declaration order. Changing an array or record producer or a boolean
+predicate forces later bindings to run again. A changed dependency takes
+the ordinary module binding path. Hidden names for the payload and tag
+of an optional call use the action number within its function, so an
+earlier edit cannot change them.
+
+On the M5 Pro, changing the first `91` to `101` in the lexer shifted
+five unchanged functions. Reuse rose from zero to five and median parse
+time fell from 4.11 to 1.45 ms. Changing the same literal to `90` kept
+all five on both paths and took 1.06 and 1.05 ms. In the token column
+module, changing the first `return 0` to `return 0 + 0` raised reuse
+from one function to six and cut the median from 2.85 to 0.89 ms.
+Each comparison alternated twelve pairs in one seed process, including
+token reuse and excluding binding and code generation.
 
 [Final statements](../../../../src/compiler/edit/statementrows.nupp)
 keep three columns per function. The first identifies the operator's

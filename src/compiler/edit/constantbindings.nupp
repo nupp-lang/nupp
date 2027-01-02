@@ -32,15 +32,28 @@ export type Scope = {
     generics: {[string]: string}
 }
 
+export function sameProducer(a: RecordProducer?, b: RecordProducer?): boolean
+    if a == b then
+        return true
+    end
+    if not a or not b or a.key ~= b.key or a.width ~= b.width or a.textField ~= b.textField then
+        return false
+    end
+    local left, right = a.managed, b.managed
+    if not left or not right then
+        return left == right
+    end
+
+    return left.child == right.child
+        and left.key == right.key
+        and left.arrays == right.arrays
+        and left.maps == right.maps
+        and left.flags == right.flags
+end
+
 export function sameRecordProducers(a: Scope, b: Scope): boolean
     for name, layout in pairs(a.recordProducers) do
-        local other = b.recordProducers[name]
-        if not other
-            or other.key ~= layout.key
-            or other.width ~= layout.width
-            or other.textField ~= layout.textField
-            or (other.managed == nil) ~= (layout.managed == nil)
-        then
+        if not sameProducer(layout, b.recordProducers[name]) then
             return false
         end
     end
@@ -88,6 +101,10 @@ export function include(names: Scope, api: Scope, prefix: string): nil
     end
     for name, fn in pairs(api.functions) do
         names.functions[prefix .. name] = fn
+        local decision = api.predicateKeys[name]
+        if decision then
+            names.predicateKeys[fn] = decision
+        end
     end
     for fn, result in pairs(api.arrayProducers) do
         names.arrayProducers[fn] = result
@@ -136,16 +153,26 @@ local function evaluateConstant(text: string, code: {tokens.Token}, names: Scope
     return values[1]
 end
 
-export function sameMaps(a: Scope, b: Scope): boolean
-    for key, data in pairs(a.maps) do
-        local other = b.maps[key]
-        if not other or data.stringValues ~= other.stringValues or #data.keys ~= #other.keys then
+export function sameMap(a: mapliteral.ConstantMap?, b: mapliteral.ConstantMap?): boolean
+    if a == b then
+        return true
+    end
+    if not a or not b or a.stringValues ~= b.stringValues or #a.keys ~= #b.keys then
+        return false
+    end
+    for i, name in ipairs(a.keys) do
+        if name ~= b.keys[i] or a.values[name] ~= b.values[name] then
             return false
         end
-        for i, name in ipairs(data.keys) do
-            if name ~= other.keys[i] or data.values[name] ~= other.values[name] then
-                return false
-            end
+    end
+
+    return true
+end
+
+export function sameMaps(a: Scope, b: Scope): boolean
+    for key, data in pairs(a.maps) do
+        if not sameMap(data, b.maps[key]) then
+            return false
         end
     end
     for key in pairs(b.maps) do

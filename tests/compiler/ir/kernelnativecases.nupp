@@ -15,6 +15,7 @@ import compiler.edit.flow
 import compiler.edit.frame
 import compiler.edit.kernelnative
 import compiler.edit.kernelsource
+import compiler.edit.kernelvalue
 import compiler.edit.locationcheck
 import compiler.edit.machine
 import compiler.edit.native
@@ -409,6 +410,62 @@ export function floatBodies(): nil
     end
 end
 
+-- The integer edges, the counted loops and the projection the source
+-- suite holds to a plain loop, with an empty output and one a workgroup
+-- does not divide.
+export function edgesAndCountedLoops(): nil
+    local xs: {integer}, counts: {integer} = {}, {}
+    for _, x in ipairs({-2147483648, 2147483647, -1, 0, 1, 46341, -98765}) do
+        for _, n in ipairs({0, 1, 31, 32, 33, 4294967295}) do
+            xs[#xs + 1], counts[#counts + 1] = x, n
+        end
+    end
+    local sevens = filled(#xs, function(_: integer): integer
+        return 7
+    end)
+    assert.eq(
+        agrees(gpusourcecases.EDGES, {
+            integers = {sevens, xs, counts},
+            floats = {},
+            scalars = {},
+            reals = {}
+        }),
+        3 * #xs
+    )
+    assert.eq(agrees(gpusourcecases.EDGES, {integers = {{}, {}, {}}, floats = {}, scalars = {}, reals = {}}), 0)
+
+    for _, bounds in ipairs({{0, 0}, {5, 3}, {2, 7}, {4294967290, 4294967295}, {4294967295, 4294967295}}) do
+        local out: {integer}, values: {integer} = {1, 1, 1}, {0, 9, 4294967290}
+        assert.eq(
+            agrees(gpusourcecases.COUNTED, {
+                integers = {out, values},
+                floats = {},
+                scalars = {[3] = bounds[1], [4] = bounds[2]},
+                reals = {}
+            }),
+            6
+        )
+    end
+
+    local count: integer = 65
+    local x: {integer}, y: {integer}, z: {integer} = {}, {}, {}
+    for i = 1, count do
+        x[i], y[i], z[i] = i - 100, i % 13 - 6, 99 - i % 201
+    end
+    local out = filled(count, function(_: integer): integer
+        return 2147483647
+    end)
+    assert.eq(
+        agrees(gpusourcecases.PROJECT, {
+            integers = {out, x, y, z},
+            floats = {},
+            scalars = {},
+            reals = {}
+        }),
+        4 * count
+    )
+end
+
 -- Vector and matrix arithmetic with no math call.
 export const TURN = [[
 @gpu
@@ -476,7 +533,16 @@ end
 -- Every math call with a native form, at the values where a careless
 -- form goes wrong: zeros of both signs, halves, the last f32 with a
 -- fraction, infinities and a NaN.
-export function mathCalls(): nil
+export type Case = {
+    text: string,
+    data: evaluate.Data,
+    words: integer
+}
+
+-- Each kernel with its spans and the elements a run compares. A bench
+-- script runs the same cases as machine code.
+export function mathCases(): {Case}
+    local list: {Case} = {}
     local nan = 0.0 / 0.0
     local edges: {
         number
@@ -520,15 +586,13 @@ export function mathCalls(): nil
         calls("sqrt(x)", "inversesqrt(x)", "min(x, y)", "max(x, y)"),
         calls("clamp(x, y, z)", "step(x, y)", "mix(x, y, z)", "smoothstep(x, y, z)")
     }) do
-        assert.eq(
-            agrees(text, {
-                integers = {},
-                floats = {table.clone(out), a, b, c},
-                scalars = {},
-                reals = {}
-            }),
-            4 * count
-        )
+        list[
+            #list + 1
+        ] = {
+            text = text,
+            data = {integers = {}, floats = {table.clone(out), a, b, c}, scalars = {}, reals = {}},
+            words = 4 * count
+        }
     end
 
     local points: {number}, walls: {number}, blank: {number} = {}, {}, {}
@@ -538,26 +602,30 @@ export function mathCalls(): nil
         blank[i] = 7.0
     end
     for _, far in ipairs({0.0, 2.5, math.huge}) do
-        assert.eq(
-            agrees(BOUNCE, {
-                integers = {},
-                floats = {table.clone(blank), points, walls},
-                scalars = {},
-                reals = {[4] = far}
-            }),
-            3 * 41
-        )
+        list[
+            #list + 1
+        ] = {
+            text = BOUNCE,
+            data = {integers = {}, floats = {table.clone(blank), points, walls}, scalars = {}, reals = {[4] = far}},
+            words = 3 * 41
+        }
     end
     local shade: {number}, light: {number} = {7.0, 7.0, 7.0, 7.0, 7.0}, {0.25, -3.0, 4.0, 0.0, nan}
-    assert.eq(
-        agrees(gpusourcecases.SHADE, {
-            integers = {},
-            floats = {shade, light},
-            scalars = {[4] = 3},
-            reals = {[3] = 0.5}
-        }),
-        10
-    )
+    list[
+        #list + 1
+    ] = {
+        text = gpusourcecases.SHADE,
+        data = {integers = {}, floats = {shade, light}, scalars = {[4] = 3}, reals = {[3] = 0.5}},
+        words = 10
+    }
+
+    return list
+end
+
+export function mathCalls(): nil
+    for _, case in ipairs(mathCases()) do
+        assert.eq(agrees(case.text, case.data), case.words)
+    end
 end
 
 -- Vectors and a matrix lane by lane, and a span of structs at the
@@ -716,6 +784,62 @@ export function boundInASession(): nil
     local alone = session.compile(gpusourcecases.ROOTS, "arm64", store.new(), nil, true, 1)
     assert.eq(#alone.entries, 1)
     assert.eq(alone.entries[1].name, "roots")
+end
+
+-- A compiled module exports what a device runs: the `io.gpu` value of
+-- each exported kernel, under its name, is in the revision.
+export function exportedFromASession(): nil
+    local hidden = gpusourcecases.BRIGHTEN:gsub("export function brighten", "local function dim")
+    local text = "export function twice(x: i64): i64\n    return x + x\nend\n"
+        .. gpusourcecases.BRIGHTEN
+        .. gpusourcecases.QUAD
+        .. gpusourcecases.ROOTS
+        .. hidden
+        .. gpusourcecases.STEP
+        .. gpusourcecases.ORBIT
+    local revision = session.compile(text, "arm64", store.new(), nil, true, 1)
+    local kernels = assert(revision.kernels)
+    local names: {string} = {}
+    for name in pairs(kernels) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    -- Not the vertex and fragment pair, and not the function the module keeps.
+    assert.eq(table.concat(names, " "), "brighten roots step")
+    local refused: {string} = {}
+    for name, why in pairs(assert(revision.undispatched)) do
+        refused[#refused + 1] = name .. ": " .. why
+    end
+    assert.eq(table.concat(refused, "; "), "orbit: dispatch cannot pass turn")
+    for _, case in ipairs({gpusourcecases.BRIGHTEN, gpusourcecases.ROOTS}) do
+        local kernel = kernelsource.parseAll(case)[1]
+        local alone = assert(kernelvalue.specify(kernel))
+        local held = assert(kernels[kernel.name])
+        assert.eq(held.shader, alone.shader)
+        assert.eq(held.entrypoint, kernel.name)
+        assert.eq(table.concat(held.readonly, " "), table.concat(alone.readonly, " "))
+        assert.eq(table.concat(held.writable, " "), table.concat(alone.writable, " "))
+        assert.eq(held.uniformBytes, alone.uniformBytes)
+    end
+    -- The constructor a runtime gives makes each value, under its name.
+    local made: {string} = {}
+    local module = kernelvalue.installed(kernels, function(shader: string, entry: string): string
+        made[#made + 1] = entry
+        return shader
+    end)
+    assert.eq(#made, 3)
+    assert.eq(module["roots"], assert(kernels["roots"]).shader)
+    assert(module["dim"] == nil and module["project"] == nil)
+
+    local plain = session.compile(
+        "export function twice(x: i64): i64\n    return x + x\nend\n",
+        "arm64",
+        store.new(),
+        nil,
+        true,
+        1
+    )
+    assert(plain.kernels == nil and plain.undispatched == nil)
 end
 
 const CALLER = [[
@@ -890,6 +1014,9 @@ export function encoded(): nil
         gpusourcecases.ROOTS,
         gpusourcecases.MIX,
         gpusourcecases.MARK,
+        gpusourcecases.EDGES,
+        gpusourcecases.COUNTED,
+        gpusourcecases.PROJECT,
         gpusourcecases.STEP,
         TONE,
         TURN,

@@ -1,0 +1,149 @@
+import grammar.abnf
+
+-- Nullability and the leading byte set drive branch selection. Keep every
+-- overlapping alternative. ABNF can need a shorter match to finish a rule.
+export type First = {
+    empty: boolean,
+    single: boolean,
+    bytes: {[integer]: boolean}
+}
+export type Index = {[abnf.Node]: First}
+
+local function include(set: First, other: First): nil
+    for byte in pairs(other.bytes) do
+        set.bytes[byte] = true
+    end
+end
+
+export function analyze(rules: abnf.Rules, root: string, emit: {[string]: integer}): Index
+    local index: Index = {}
+    local active: {[abnf.Node]: boolean} = {}
+    local pending: {abnf.Node} = {(assert(rules[root], "unknown root " .. root))}
+
+    local function visit(n: abnf.Node): First
+        local known = index[n]
+        if known then
+            return known
+        end
+        assert(not active[n], "left recursion in grammar")
+        active[n] = true
+        local result: First = {empty = false, single = false, bytes = {}}
+        if n.kind == "ref" then
+            local name = assert(n.name)
+            result = visit((assert(rules[name], "undefined rule " .. name)))
+            if emit[name] then
+                result = {empty = result.empty, single = false, bytes = result.bytes}
+            end
+        elseif n.kind == "range" or n.kind == "str" then
+            local points = n.points
+            if points and #points == 0 then
+                result.empty = true
+            else
+                local first = points and points[1] or assert(n.first)
+                local last = points and points[1] or assert(n.last)
+                result.single = last < 128 and (not points or #points == 1)
+                for i = first, math.min(127, last) do
+                    result.bytes[i] = true
+                    if points and not n.exact and (i | 32) >= 97 and (i | 32) <= 122 then
+                        result.bytes[i ~ 32] = true
+                    end
+                end
+                if last >= 128 then
+                    for i = 194, 244 do
+                        result.bytes[i] = true
+                    end
+                end
+            end
+        elseif n.kind == "rep" then
+            local child = visit(assert(n.body))
+            assert(n.hi or not child.empty, "unbounded repetition of a nullable rule")
+            assert((n.hi or n.lo or 0) <= 65535, "excessive repetition")
+            result.empty = n.lo == 0 or child.empty
+            include(result, child)
+        else
+            local sequence = n.kind == "seq"
+            result.single = not sequence
+            result.empty = sequence
+            for _, item in ipairs(assert(n.items)) do
+                if sequence and not result.empty then
+                    pending[#pending + 1] = item
+                else
+                    local child = visit(item)
+                    result.single = result.single and child.single
+                    include(result, child)
+                    if sequence then
+                        result.empty = child.empty
+                    elseif child.empty then
+                        result.empty = true
+                    end
+                end
+            end
+        end
+        index[n], active[n] = result, false
+
+        return result
+    end
+
+    local i: integer = 1
+    while i <= #pending do
+        visit(pending[i])
+        i += 1
+    end
+
+    return index
+end
+
+-- A restart rule must end in one delimiter which its prefix cannot read.
+-- A change can then affect only the records between intact delimiters.
+export function boundary(rules: abnf.Rules, root: string, item: string): integer
+    local list = assert(rules[root])
+    assert(
+        list.kind == "rep" and list.lo == 0 and not list.hi and assert(list.body).name == item,
+        "restart requires root = *item"
+    )
+    local recordRule = assert(rules[item])
+    assert(recordRule.kind == "seq", "expected a delimited record")
+    local parts = assert(recordRule.items)
+    local last = parts[#parts]
+    while last.kind == "ref" do
+        last = assert(rules[assert(last.name)])
+    end
+    local b: integer
+    if last.kind == "range" and last.first == last.last then
+        b = assert(last.first)
+    else
+        local points = assert(last.points, "expected one trailing delimiter")
+        assert(#points == 1)
+        b = points[1]
+    end
+    assert(b < 128 and ((b | 32) < 97 or (b | 32) > 122), "expected an ASCII separator")
+    local seen: {[abnf.Node]: boolean} = {}
+
+    local function check(n: abnf.Node): nil
+        if seen[n] then
+            return
+        end
+        seen[n] = true
+        if n.kind == "ref" then
+            check(assert(rules[assert(n.name)]))
+        elseif n.kind == "range" then
+            assert(b < assert(n.first) or b > assert(n.last), "delimiter inside record")
+        elseif n.kind == "str" then
+            for _, point in ipairs(assert(n.points)) do
+                assert(point ~= b, "delimiter inside record")
+            end
+        elseif n.kind == "rep" then
+            check(assert(n.body))
+        else
+            for _, child in ipairs(assert(n.items)) do
+                check(child)
+            end
+        end
+    end
+
+    for i = 1, #parts - 1 do
+        check(parts[i])
+    end
+
+    return b
+end

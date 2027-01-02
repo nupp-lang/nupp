@@ -149,7 +149,10 @@ export function other(x: i64): i64 return x end]]
     assert(before == w.units.app and #same.checked == 0)
     local unused = assert(workspace.edit(w, "model", recordText .. "\nexport struct Extra x: i64 end"))
     assert(#unused.selected == 0)
+    assert(assert(w.units.app).declarations[1] == before.declarations[1])
     local changed = assert(workspace.edit(w, "model", "export struct Entry value: i64 end"))
+    local bound = assert(w.units.app).declarations
+    assert(bound[1] ~= before.declarations[1] and bound[2] == before.declarations[2])
     assert(table.concat(changed.selected) == "app.run")
     assert(changed.entries[1].key ~= original.entries[1].key)
     assert(changed.entries[1].code ~= original.entries[1].code)

@@ -626,14 +626,16 @@ Two steps add checking on top of it:
    one interface at a time, so a module that declares nothing keeps working
    as hand-written WGSL.
 2. **Shader entry points as checked Nupp functions.** A vertex, fragment or
-   compute entry point is a checked Nupp function lowered to WGSL from the
-   evaluator's graph. This is its own phase after `gpu-map-kernels`.
+   compute entry point is a checked Nupp function lowered to WGSL from a
+   lane parsed from its source.
 
-The shared emitter is the one the compiler plan's
-[`gpu-map-kernels`](../../../done/compiler/gpu-kernels.md#tasks)
-task builds. It emits compute entry points first. Vertex and fragment entry
-points are the follow-on phase this section names, and they reuse that
-emitter and its verifier profile.
+The shared emitter is the one
+[GPU lowering](../../../todo/compiler/gpu-lowering.md) builds, in
+`src/compiler/gpu/`. Its `gpu-shader-entry-points` phase emits the vertex
+and fragment entry points this section names, with the stage structs,
+the bind group layout entries and the host-side packer from one struct
+declaration. Compute entry points come from the same emitter and the
+same verifier.
 
 ### The packet format
 

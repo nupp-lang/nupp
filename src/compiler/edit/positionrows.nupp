@@ -1,0 +1,17 @@
+-- Shift a file-relative byte column without changing the older revision.
+-- Zero denotes an implicit operator with no source position.
+export function shift(input: {integer}, delta: integer): {integer}
+    local output: {integer} = {}
+    local i: integer = 0
+    while i < #input do
+        local at = input[i + 1]
+        if at ~= 0 then
+            at += delta
+            assert(at > 0)
+        end
+        output[#output + 1] = at
+        i += 1
+    end
+
+    return output
+end

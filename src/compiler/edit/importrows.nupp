@@ -16,8 +16,8 @@ export const NEED_SEPARATOR: integer = -2
 
 -- Punctuation carries its ASCII byte. A word is either an ordinary
 -- identifier or the contextual keyword "import".
-const WORD = 1
-const IMPORT = 2
+export const WORD: integer = 1
+export const IMPORT: integer = 2
 
 local function classify(text: string, first: integer, stop: integer): integer
     if first == stop then
@@ -48,45 +48,68 @@ local function classify(text: string, first: integer, stop: integer): integer
     return WORD
 end
 
--- A path may continue with another segment or with a list of types.
--- A closing brace after a comma permits a final trailing comma.
-local function transition(state: integer, token: integer): integer
-    if state == START or state == DOT then
-        if state == DOT and token == 123 then
-            return OPEN
+-- Generated from docs/grammar.abnf by scripts/grammar/generate.nupp.
+export function transition(state: integer, token: integer): integer
+    if state == 0 then
+        if token == IMPORT then
+            return START
         end
-        if token ~= WORD and token ~= IMPORT then
-            return NEED_NAME
-        end
-        if state == START then
+        return 0
+    elseif state == START then
+        if token == WORD or token == IMPORT then
             return ROOT
         end
-        return PART
-    end
-    if state == OPEN or state == COMMA then
-        if state == COMMA and token == 125 then
-            return CLOSE
+        return NEED_NAME
+    elseif state == ROOT then
+        if token == 46 then
+            return DOT
         end
+        if token == IMPORT then
+            return START
+        end
+        return 0
+    elseif state == DOT then
+        if token == WORD or token == IMPORT then
+            return PART
+        end
+        if token == 123 then
+            return OPEN
+        end
+        return NEED_NAME
+    elseif state == PART then
+        if token == 46 then
+            return DOT
+        end
+        if token == IMPORT then
+            return START
+        end
+        return 0
+    elseif state == OPEN then
         if token == WORD or token == IMPORT then
             return TYPE
         end
         return NEED_NAME
-    end
-    if state == TYPE then
+    elseif state == TYPE then
         if token == 44 then
             return COMMA
-        elseif token == 125 then
+        end
+        if token == 125 then
             return CLOSE
         end
         return NEED_SEPARATOR
-    end
-    if state == ROOT or state == PART then
-        if token == 46 then
-            return DOT
+    elseif state == COMMA then
+        if token == WORD or token == IMPORT then
+            return TYPE
         end
-    end
-    if token == IMPORT then
-        return START
+        if token == 125 then
+            return CLOSE
+        end
+        return NEED_NAME
+    elseif state == CLOSE then
+        if token == IMPORT then
+            return START
+        end
+        return 0
     end
 
     return 0

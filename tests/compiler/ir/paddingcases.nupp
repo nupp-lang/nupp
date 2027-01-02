@@ -7,6 +7,7 @@ import compiler.edit.modules
 import compiler.edit.sourcegraph
 import compiler.edit.storage
 import compiler.edit.workspace
+import tests.compiler.ir.instructiongraphs
 
 export const ROOT = "compiler.edit.padding"
 export const PAD = ROOT .. ".pad"
@@ -63,15 +64,15 @@ end]]
     local different: Array<u8> = {}
     return bytes(different)
 end]]
-    -- The replacement is a valid producer in isolation.
-    local other = workspace.open("octets", "arm64", 1)
-    assert(workspace.refresh(other, {octets = replacement}))
-    workspace.close(other)
-    local problem = assert.raises(function()
-        workspace.edit(work, "octets", replacement)
-    end)
-    assert(tostring(problem):find("expected a direct Array<u8> to bytes constructor", 1, true))
-    assert(work.current == original and work.files.octets == constructor)
+    -- A nontrivial producer must actually run. Changing only its body
+    -- invalidates the former conversion in the unchanged caller.
+    local updated = assert(workspace.edit(work, "octets", replacement))
+    assert(updated.entries[2].code ~= original.entries[2].code)
+    local graphs = instructiongraphs.lower("client", {octets = replacement, client = client})
+    local output, failure = evaluator.evaluateArray(assert(graphs["client.make"]), 0, 0, unreachable, nil, graphs)
+    assert(failure == 0 and #output == 0)
+    original = assert(workspace.edit(work, "octets", constructor))
+    assert(original.entries[2].code ~= updated.entries[2].code)
     for _, wrong in ipairs({
         client:gsub("make%(n:", "make(octets:"),
         client:gsub("output:push%(17%)", "local octets = n"),

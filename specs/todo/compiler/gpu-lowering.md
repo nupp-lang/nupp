@@ -279,6 +279,12 @@ order, one word for each lane. A call carries at most 27 words; a kernel
 that needs more has no native loop and is refused with the count. A
 function that can suspend cannot call an `@gpu` function.
 
+A function that takes a typed span takes its arguments as an `@gpu`
+function does, in the task frame, and must be synchronous. Only such a
+function can call an `@gpu` function. The span a kernel writes must be
+an `exclusive` parameter of the caller and cannot be passed for another
+parameter of the same call.
+
 The native loop holds an `f32` as its bits and rounds each operation
 once, as the evaluator does. The square root is one machine operation,
 and `abs`, `floor`, `ceil`, `fract`, `inversesqrt`, `min`, `max`,
@@ -356,15 +362,15 @@ Each of the old emitter's device cases has this answer.
 | Old case | On the new emitter |
 |---|---|
 | Counted maps agree with the CPU | Loops in a lane, on the CPU in `gpulanetest` and from source on a device in `gpukerneltest`. The counted-loop cases of `bench/wgpu-spike/typed/counted.nupp` are `gpusourcecases.COUNTED`: a literal count, bounds read once, an empty range, a range that ends at the top of `u32`, and loops inside loops. Dropped from them, because the language or a kernel does not have the form: `int32` bounds (a range counts in `u32`), `break` and `continue` (refused in a kernel), an assignment to the loop's index (refused) and bounds written as blocks |
-| Unsupported operations are refused at the source | `lanecheck.verify` and the source lowering's refusals, in `gpulanetest` and `gpusourcetest` |
+| Unsupported operations are refused at the source | `lanecheck.verify` and the source lowering's refusals, in `gpulanetest` and `gpusourcetest`. `gpusourcetest/theEarlierRefusalsStillRefuse` holds the old list: a 64-bit integer or float parameter, a union, a math function on an integer, a raise, a table, a range with a step and an `i32` bound. Dropped from it, because the language changed under them: the two refusals of `f32` arithmetic and literals, which are `f32` here, and the refusals of a `u32` bound, a span's length as a bound and a bound past the top of `i32`, which a range that counts in `u32` accepts |
 | Scalar and vector elements round trip | `i32`, `u32`, `f32` and the float vectors, in `gpulanetest`. A span of booleans is one byte an element, as the old emitter kept it, with an atomic word under an output, in `gpulanetest`, from source in `gpusourcetest` and on a device in `gpukerneltest` |
-| A geometry projection agrees with the CPU | Vector arithmetic and `dot`, in `gpulanetest` |
+| A geometry projection agrees with the CPU | `gpusourcecases.PROJECT`, the same kernel with the wrapping forms written out, against a plain loop over the same 65 points in `gpusourcetest/aProjectionMatchesAPlainLoop` and through the native loop in `firstedittest`. It has not run on a device |
 | A generated spec compiles, binds and dispatches through the public context | `kernelvalue.specify` makes the kernel value `io.gpu` binds from a lane, and `gpukerneltest` compiles, binds and dispatches one. A compiled module does not hold that value yet, so the old path stays until one does |
 
 ### Where this stands
 
 Read on 2 January 2027, with spans of structs counted. No phase below has every one of its conditions
-met, so none is ticked. Of the 37 conditions, 18 are met as written.
+met, so none is ticked. Of the 37 conditions, 21 are met as written.
 
 A `@gpu`, `@vertex`
 or `@fragment` function is parsed from source straight into a lane
@@ -379,11 +385,11 @@ only and import nothing from the old compiler.
 |---|---|---|---|
 | `gpu-number-types` | 2 of 7 | `i32`, `u32` and `f32` scalars, `//`, `%` and `~>>` in the new compiler's native functions. Every type in the table inside a kernel or shader function, with mixing refused at the operator. The shared layout of each type and of a struct, held to the earlier emitter's table (`gpulanetest/sharedLayoutsKeepTheEarlierTable`). Shader functions recorded by a module apart from its ordinary ones (`gpusourcetest/aModuleHoldsShaderFunctionsBesideOrdinaryOnes`) | Vectors, the matrix and the math functions outside a kernel. The types as `Array` elements and struct fields in native code. The edge tests on both targets. The portable IR naming each type |
 | `gpu-wgsl-emitter` | 6 of 7 | A lane parsed from source that keeps its regions, in a module of its own. The verifier holds the regions to the edges before it trusts a read proof (`gpulanetest/regionsAgreeWithTheEdges`). Positioned refusals with a test each, explicit bind groups, one named loop depth limit, and 13 device cases in `gpukerneltest`, which is in the `gpu` test group | A compiled module that exports its kernels: `kernelvalue.specify` makes the value `io.gpu` binds, and nothing installs it in a module |
-| `gpu-cpu-route` | 2 of 6 | The evaluator against a plain loop for every case in `gpusourcecases`, in `gpusourcetest`. A refusal that names the wrapping or saturating form for each trapping operation. A device compared with the evaluator, element by element, in `gpukerneltest` | The native call of a `@gpu` function. The edge cases (`EDGES`) and the counted loops (`COUNTED`) through the device harness: both run on the evaluator only |
+| `gpu-cpu-route` | 4 of 6 | The evaluator against a plain loop for every case in `gpusourcecases`, in `gpusourcetest`. A refusal that names the wrapping or saturating form for each trapping operation. A device compared with the evaluator, element by element, in `gpukerneltest`, with the edge cases (`EDGES`) at lengths 1, 257 and 294, an empty output, and the counted loops (`COUNTED`). A native loop for every compute kernel in `gpusourcecases`, compared with the evaluator word for word in `firstedittest`; `bench/first-edit/kernelcalls.nupp` runs the machine code of some of them on both targets. A call from a function that takes typed spans of `i32`, `u32` or `f32` | A kernel that takes a boolean, a vector or a struct is not callable from ordinary code, and a kernel that uses `sin`, `cos`, `tan`, `exp`, `log`, `atan` or `^` has no native loop. A module's resolver does not bind a kernel's name. No one harness runs the device and the native call together |
 | `gpu-gather-kernels` | 2 of 4 | Reads by a computed index with a proof the verifier re-derives, an unproved read refused at the index, lengths in the uniform block and checked at bind | The million-node tree test: the device case walks 5,300 nodes. A test in the new path that one allocation bound for reading and writing is refused |
 | `gpu-routines` | 3 of 4 | `scan` (wrapping add, exclusive or, or a caller's `@gpu` function of two values, over `u32` and `i32`; `gpuroutinestest/scanAppliesACallersFunctionInOrder`), `compact` and a stable `sort` on a `u32` key as plans of dispatches, on the evaluator and on a device, with buffers resident and only the results read back. A tokenizer of two gather kernels and `compact`, against one pass over the bytes (`gpuroutinestest/aTokenizerIsKernelsAndCompact`) | Length 0 on a device and a million anywhere |
 | `gpu-shader-entry-points` | 3 of 6 | `@vertex` and `@fragment` from source in an ordinary module, with stage structs, built-ins, `@location(n)`, a uniform block, textures, samplers, `sample` and `load`, and every math function in the list above by name, with a name outside it refused where it stands (`gpusourcetest/everyNamedMathFunctionLowers`). Read-only storage spans, of structs too, with their counts and offsets ahead of the uniforms (`gpusourcetest/aShaderFunctionReadsSpans`). `lanecheck.joined` refuses a pair whose fields differ, naming the field | A device test in the repository of the packer: `binding.entries`, `binding.packed` and `binding.uniforms` give the layout entries and the words from one struct declaration, held to written-out words in `gpusourcetest`, and a software adapter has drawn from them outside the repository. The render test on a device in the repository: it has run only on a software adapter from outside it. The CPU call |
-| `gpu-retire-old-emitter` | 0 of 3 | The list of what goes, above | The deletion, which waits for a compiled module to hold its kernels, buffer views with an offset, the browser provider, vector arguments at dispatch and the CPU call |
+| `gpu-retire-old-emitter` | 1 of 3 | The list of what goes, above. The earlier GPU spec and the graphics design's Shaders section name this emitter | The deletion, which waits for a compiled module to hold its kernels, buffer views with an offset, the browser provider, vector arguments at dispatch and the CPU call. Two of the old emitter's device cases have no device run here: the projection, and a generated spec through the public context |
 
 What has run on hardware: the 13 cases of `gpukerneltest` on an Apple GPU
 through Metal, which cover integer and float kernels from source, the

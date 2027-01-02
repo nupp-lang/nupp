@@ -60,6 +60,12 @@ export type ConstantMap = {
     keys: {string},
     values: {[string]: string}
 }
+-- One comparison per key, one exit per distinct result and one miss.
+-- Keep the worst case of 32 distinct pairs while rewarding shared exits.
+const MAX_BLOCKS: integer = 65
+const MAX_KEY_BYTES: integer = 512
+const MAX_VALUE_BYTES: integer = 512
+
 export function expand(
     text: string,
     map: ConstantMap,
@@ -71,22 +77,28 @@ export function expand(
     -- Keep all tests ahead of their exits. Equal values then share one
     -- forward target even when the decision planner has no budget left.
     local count = #map.keys
-    local remainingKeys, remainingValues = 512, 512
+    if count > MAX_BLOCKS - 2 then
+        reject(text, at, "map lookup exceeds 65 blocks")
+    end
+    local remainingKeys, remainingValues = MAX_KEY_BYTES, MAX_VALUE_BYTES
     local outcomes = names.new()
     local parts = {map.stringValues and "string-map:" or "map:", path, ":"}
     local last = count
     for i, key in ipairs(map.keys) do
         local value = assert(map.values[key])
         remainingKeys -= #key
-        if count > 32 or remainingKeys < 0 then
-            tokens.reject(text, at, "map lookup exceeds 32 entries or 512 key bytes")
+        if remainingKeys < 0 then
+            tokens.reject(text, at, "map lookup exceeds 512 key bytes")
         end
-        if map.stringValues and #value > 512 then
+        if map.stringValues and #value > MAX_VALUE_BYTES then
             tokens.reject(text, at, "map lookup exceeds 512 distinct value bytes")
         end
         local target = count + names.intern(value, outcomes)
         assert(target > count and target <= last + 1)
         if target > last then
+            if target >= MAX_BLOCKS then
+                reject(text, at, "map lookup exceeds 65 blocks")
+            end
             last = target
             local hit: tokens.Token = {text = value, at = at}
             if map.stringValues then

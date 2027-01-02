@@ -3,6 +3,7 @@ import bench.realmodules
 import compiler.edit.bounds
 import compiler.edit.session
 import tests.compiler.ir.boundscheck
+import tests.compiler.ir.instructiongraphs
 import compiler.edit.control
 import compiler.edit.graphinputs
 import compiler.edit.evaluator
@@ -197,9 +198,20 @@ end]]
     local data: bytes = storage.pack(output)
     return data
 end]]
+    assert(workspace.edit(client, clientRoot, forwarded))
+    local changed = table.clone(edition)
+    changed[clientRoot] = forwarded
+    local helpers = instructiongraphs.lower(clientRoot, changed)
+    local relay = assert(helpers[clientRoot .. ".relay"])
+    local buffer: {integer} = {0, 255}
+    local snapshot, failure = evaluator.evaluateArray(relay, 0, 0, unreachable, {buffer}, helpers)
+    buffer[1] = 42
+    assert(failure == 0 and storage.pack(snapshot) == string.char(0, 255))
+    relay.arrayResult = "u8"
     assert.raises(function()
-        workspace.edit(client, clientRoot, forwarded)
+        control.verify(relay, leaves)
     end)
+    baseline = assert(workspace.edit(client, clientRoot, assert(edition[clientRoot])))
     local wrong = imports
         .. [[export function run(output: Array<i64>): i64
     local data: bytes = storage.pack(output)

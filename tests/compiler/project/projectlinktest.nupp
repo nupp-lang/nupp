@@ -837,9 +837,7 @@ local function exportedSignatureDoesNotFreezeAnAliasItNames(): any
             [
                 "src/holder.nupp"
             ] = [[
-const tasks = require("coroutine")
-
-export type Handle = tasks.Task<function(): integer>
+export type Handle = coroutine.Task<function(): integer>
 
 export function uses(value: Handle): nil
     print(value:isdone())

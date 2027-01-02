@@ -1,5 +1,6 @@
 -- Resolve a closed set of source buffers. Names in IR and native slots
 -- are package qualified. Only referenced constant values enter body keys.
+import compiler.edit.bindingreads
 import compiler.edit.declarationbinding
 import compiler.edit.constantbindings
 import compiler.edit.layouts
@@ -19,6 +20,7 @@ export record Unit
     syntax: source.Module
     public: Scope
     requests: {[string]: boolean}
+    reads: {bindingreads.Set}
     declarations: {source.Declaration}
 end
 export type Cache = {[string]: Unit}
@@ -119,6 +121,7 @@ local function bindModule(
     layouts.resolve(path, text, syntax.layouts, scope.types, public.types)
     local declarations: {source.Declaration} = {}
     local requests: {[string]: boolean} = {}
+    local reads: {bindingreads.Set} = {}
     local nextConstant: integer = 1
 
     local function constantsBefore(at: integer): nil
@@ -132,36 +135,45 @@ local function bindModule(
         end
     end
 
-    -- Only the single-buffer edit path has checked the entire outline
-    -- against unchanged imports. Generic requests are collected by binding.
-    local reuse = sameScope == true and old ~= nil and emptiness.none(old.requests)
+    -- An unchanged importer can keep individual bindings even if another
+    -- declaration used a changed export. Check after constantsBefore so a
+    -- private alias sees its newly resolved value.
+    local reuse = old ~= nil and (old.syntax == syntax or sameScope == true)
     for i, raw in ipairs(syntax.functions) do
         constantsBefore(raw.first)
         local d: source.Declaration
-        if reuse and old and raw.body == old.syntax.functions[i].body then
-            d = table.clone(old.declarations[i])
-            d.source = text
+        -- A shared successor column identifies even an empty body after
+        -- a byte shift. Its bindings also depend on the names it read.
+        if reuse
+            and old
+            and raw.edges.yes == old.syntax.functions[i].edges.yes
+            and bindingreads.matches(old.reads[i], scope)
+        then
+            d = old.declarations[i]
+            reads[i] = old.reads[i]
+            if d.source ~= text or d.first ~= raw.first then
+                d = source.relocate(d, text, raw.first)
+            end
         else
-            d = declarationbinding.bind(raw, scope, path, requests)
-            -- Callers can observe the implementation of a byte conversion,
-            -- the ownership of a record field or the rows of a predicate
-            -- even with the same type.
-            if reuse and old then
-                local before = old.declarations[i]
-                if before.arrayResult
-                    or d.arrayResult
-                    or before.recordResult
-                    or d.recordResult
-                    or before.boolResult
-                    or d.boolResult
-                then
-                    reuse = false
-                end
+            local inputs: bindingreads.Set = {}
+            d = declarationbinding.bind(raw, scope, path, inputs)
+            reads[i] = inputs
+        end
+        -- Specialization demand belongs to the selected binding, even when
+        -- this revision did not visit its generic calls.
+        local demand = reads[i].requests
+        if demand then
+            for target in pairs(demand) do
+                requests[target] = true
             end
         end
-        if predicatecalls.bind(d, scope.predicates) and raw.public then
-            public.predicates[d.name] = assert(scope.predicates[d.name])
-            public.predicateKeys[raw.name] = predicatecalls.key(d)
+        if predicatecalls.bind(d, scope.predicates) then
+            local key = predicatecalls.key(d)
+            scope.predicateKeys[d.name] = key
+            if raw.public then
+                public.predicates[d.name] = assert(scope.predicates[d.name])
+                public.predicateKeys[raw.name] = key
+            end
         end
         declarations[i] = d
         local visible = raw.generic and scope.generics or scope.functions
@@ -237,6 +249,7 @@ local function bindModule(
         public = public,
         declarations = declarations,
         requests = requests,
+        reads = reads,
         helpers = mapruntime.uses(declarations)
     )
 end

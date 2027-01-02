@@ -1622,19 +1622,22 @@ A change to an unrelated table leaves the caller's code intact.
 Only literal maps with no writable alias qualify. A private, nonempty
 literal can infer its value type from the first constant. The remaining
 values must agree. An empty map and an exported map need a declared type.
-Expansion stops at 32 entries, 512 key bytes or 512 distinct string
-result bytes. Each target still checks its final slot size.
+Expansion counts one block per key, one per distinct result and one
+for the miss. The 65-block budget fits 32 keys with distinct results
+or 63 keys with one shared result. Keys and distinct string results
+each have a separate 512-byte budget. Each target still checks its
+final slot size.
 
 The [diagnostic dictionary](../../../../src/compiler/edit/removedhints.nupp)
-compiles directly from the file the seed reads. Its 30 keys share 16
+compiles directly from the file the seed reads. Its 35 keys share 19
 returns through the same interning code as identifiers. A separate
 return for a miss keeps an absent name distinct from an empty hint.
-The result strings occupy 386 bytes before alignment, down from 701
+The result strings occupy 438 bytes before alignment, down from 801
 when counted once per key.
 
 Both encoders check length first, compare complete four-byte words and
 test the last zero to three bytes individually. No read crosses the
-end of the input. On the same dictionary graph this reduced the
+end of the input. On the original 30-key dictionary this reduced the
 comparison count from 264 to 123. The fragment shrank from 3,724 to
 2,408 bytes on ARM64 and from 2,209 to 1,489 on x64. The keyword
 classifier went from 2,064 to 1,392 bytes and from 1,144 to 778,
@@ -2073,12 +2076,48 @@ leaves the bucket and entry count unchanged. The signed probes cover a
 key equal to a stored ID, exact and insufficient budgets, and growth
 when the new pair exceeds the allocation.
 
+### Generating the byte scanner
+
+The [generator](../../../../scripts/grammar/generate.nupp) projects
+`name-char`, `DIGIT` and the supported two-byte operators from
+[the grammar](../../../../docs/grammar.abnf). The seed searches for
+the first byte outside each run with a string pattern. The native
+reader compares bytes directly inside the loop. Both readers keep
+the same token boundaries. The parser still handles operators such
+as `//` that occupy two tokens.
+
+The [scanner test](../../../../tests/compiler/ir/grammarcases.nupp)
+tries every two-byte input. It compares the token kind and both byte
+offsets whenever the seed takes its fast path. Quotes, comments and
+hexadecimal prefixes delegate to the same reader. The
+[boundary cases](../../../../tests/compiler/ir/lexemes.nupp) exercise
+that reader directly and through the IR evaluator.
+
+| Scanner module on the MBP | ARM64 | x64 under Rosetta |
+| --- | ---: | ---: |
+| Emitted bytes | 1,608 → 1,580 | 1,635 → 1,499 |
+| Fresh compile, ms | 26.31 → 28.29 | 27.16 → 29.36 |
+| Edit, ms | 5.86 → 6.33 | 6.47 → 6.25 |
+| Two long tokens, 8,000 pairs, ms | 8.70 → 5.73 | 15.18 → 12.58 |
+
+The left value uses the handwritten reader. The right value uses the
+generated reader. Each compile used a fresh workspace with the same
+compiler. Each edit changed one comment delimiter and selected only
+`commentEnd`. Undo reused every function and restored the original
+bytes. The compile and edit timings are single observations.
+
+The signed executables scanned a 192-byte identifier and a 192-byte
+decimal integer, checking both end offsets. Times include launch and
+give the median of five alternating pairs after one warmup. Long runs
+isolate the cost of calling a classifier on every byte. Typical source
+contains many shorter tokens.
+
 ### Lexer offsets and larger functions
 
 The [byte scanner](../../../../src/compiler/edit/lexeme.nupp) skips
 whitespace, line comments and block comments, then finds the end of
-a name, number or operator. The compiler now uses those byte offsets
-in place of pattern matches in the token loop. The scanner leaves
+a name, number or operator. The native token loop uses
+those byte offsets. The scanner leaves
 malformed hexadecimal digits with the prefix so the integer parser
 can point at the error. An unterminated block comment reports its
 opening delimiter.
@@ -3403,6 +3442,39 @@ The name client's 22 functions occupied 9,280 bytes on ARM64 and
 2.6 ms. Undo selected none in 1.2 ms on either target. These are
 individual workspace measurements on the MacBook Pro. They exclude
 capture, linking and execution.
+
+### Returning instruction bytes
+
+The [stack and task frame encoders](../../../../src/compiler/edit/framebytes.nupp)
+choose a base register and pass four arguments to the memory encoder.
+The x64 calls also set the bit that requires an explicit displacement.
+Capture changes the seed's binary string result to `bytes`.
+
+```nupp
+export function x64Stack(slot: i64, reg: i64, op: i64): bytes
+    return memorybytes.x64(slot, 4, reg, memoryfields.EXPLICIT | op)
+end
+```
+
+The final call binds an immutable local and returns its owner. A named
+local follows the same rule. The verifier rejects a borrowed descriptor
+or a mutable array in its place. A call that only freezes a buffer keeps
+the conversion shortcut. Changing that helper's body can revoke the
+shortcut and restore the call in an unchanged client.
+
+A single block with one owned result can leave the producer's descriptor
+in the task frame. The encoder checks that the scalar call is immediately
+followed by the length of that owner and a return of that length. It
+keeps the failure branch and adjusts the site to identify the operation
+in the callee. If another owner needs cleanup, the usual return path
+moves the result and releases the other owner.
+
+On the MacBook Pro, those four functions compiled to 552 ARM64 bytes
+and 526 x64 bytes. Moving the result into a local slot and back took
+1,080 and 1,138 bytes. Both builds used the same four functions and
+the same 14 dependencies. The
+[return tests](../../../../tests/compiler/ir/bytecallcases.nupp)
+also exercise an intervening assertion and a failing byte conversion.
 
 ### Emitting a load for the next image
 

@@ -66,12 +66,12 @@ end
             [
                 "src/d.nupp"
             ] = [[
+import u
 export function one(): integer
     return 1
 end
 export function late(): integer
-    const u: any = require("u")
-    return u.g() as integer
+    return u.g()
 end
 ]],
             ["src/u.nupp"] = [[

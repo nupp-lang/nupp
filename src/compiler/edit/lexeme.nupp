@@ -72,6 +72,7 @@ export function triviaEnd(text: string, at: integer): integer
     return at
 end
 
+-- Generated from docs/grammar.abnf by scripts/grammar/generate.nupp.
 -- A name byte starts an identifier. Digits only continue one.
 export function wordClass(byte: integer): integer
     if byte < 48 then
@@ -93,26 +94,7 @@ export function wordClass(byte: integer): integer
     return 0
 end
 
-local function equalLead(byte: integer): integer
-    if byte == 43 then
-        return 1
-    elseif byte == 45 then
-        return 1
-    elseif byte == 60 then
-        return 1
-    elseif byte == 61 then
-        return 1
-    elseif byte == 62 then
-        return 1
-    elseif byte == 126 then
-        return 1
-    end
-
-    return 0
-end
-
--- Scan a nonquoted token. Keep the whole alphanumeric suffix after a
--- hexadecimal prefix so the integer parser can report invalid digits.
+-- Keep malformed hexadecimal tails together for integer diagnostics.
 export function tokenEnd(text: string, at: integer): integer
     assert(at >= 0)
     local size = #text
@@ -122,44 +104,44 @@ export function tokenEnd(text: string, at: integer): integer
     local byte = assert(text:byte(at + 1))
     local nextAt = at + 1
     local kind = wordClass(byte)
-    if kind ~= 0 then
-        if byte == 48 then
-            if nextAt < size then
-                local prefix = assert(text:byte(nextAt + 1))
-                if (prefix | 32) == 120 then
-                    kind = 1
-                    nextAt += 1
-                end
+    if kind == 0 then
+        if nextAt < size then
+            local second = assert(text:byte(nextAt + 1))
+            local pair = (byte << 8) | second
+            if pair == 15420
+                or pair == 15934
+                or pair == 15421
+                or pair == 15933
+                or pair == 15677
+                or pair == 32317
+                or pair == 11069
+                or pair == 11581
+            then
+                return nextAt + 1
             end
         end
-        while nextAt < size do
-            local part = wordClass(assert(text:byte(nextAt + 1)))
-            if part == 0 then
-                return nextAt
-            end
-            if kind == 2 then
-                if part ~= 2 then
+        return nextAt
+    elseif kind == 2 then
+        if byte == 48 and nextAt < size and (assert(text:byte(nextAt + 1)) | 32) == 120 then
+            nextAt += 1
+        else
+            while nextAt < size do
+                local part = assert(text:byte(nextAt + 1))
+                if part >= 48 and part <= 57 then
+                    nextAt += 1
+                else
                     return nextAt
                 end
             end
-            nextAt += 1
+            return nextAt
         end
-        return nextAt
     end
-    if nextAt < size then
-        local second = assert(text:byte(nextAt + 1))
-        if second == byte then
-            if byte == 60 then
-                return nextAt + 1
-            elseif byte == 62 then
-                return nextAt + 1
-            end
-        end
-        if second == 61 then
-            local compound = equalLead(byte)
-            if compound == 1 then
-                return nextAt + 1
-            end
+    while nextAt < size do
+        local part = assert(text:byte(nextAt + 1))
+        if part >= 48 and part <= 57 or part >= 65 and part <= 90 or part == 95 or part >= 97 and part <= 122 then
+            nextAt += 1
+        else
+            return nextAt
         end
     end
 

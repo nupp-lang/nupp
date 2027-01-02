@@ -1,0 +1,181 @@
+import assert
+import compiler.edit.grammarlex
+import compiler.edit.source
+import compiler.edit.tokenstep
+import compiler.edit.sourcetokens
+import grammar
+import grammar.abnf
+import grammar.automaton
+
+const LINES = [[file = *row
+row = key "=" value LF
+key = 1*ALPHA
+value = 1*DIGIT]]
+
+local function api(): nil
+    local parser = grammar.compile(LINES, {root = "FILE", emit = {key = 1, value = 2, row = 3}})
+    local input = "id=42\n"
+    local tape = parser:parse(input)
+    assert.deepeq(tape.words, {1, 1, 2, 2, 4, 2, 3, 1, 6})
+    local c = tape:cursor()
+    local count: integer = 0
+    for opcode in c do
+        count += 1
+        assert(opcode == count)
+        if opcode == 2 then
+            assert(c:start() == 4 and c:length() == 2 and c:lexeme() == "42")
+        end
+    end
+    assert(count == 3 and c:next() == nil)
+    local sum: integer = 0
+    for tag in tape do
+        sum += tag
+    end
+    assert(sum == 6)
+    local b = grammar.buffer(3, 256)
+    assert(parser:parseinto(input, b) == 3)
+    assert.deepeq(b.words, tape.words)
+    local n, err, pos = parser:parseinto("id=x\n", b)
+    assert(not n and err == "syntax" and pos == 4 and b.count == 0)
+    assert(parser:parseinto("x=1\n", b) == 3)
+    assert(parser:parseinto("", b) == 0)
+    local _, full = parser:parseinto(input, grammar.buffer(2, 256))
+    local _, space = parser:parseinto(input, grammar.buffer(3, 1))
+    assert(full == "tape full" and space == "scratch full")
+    local limited = grammar.compile(LINES, {root = "file", budget = 2})
+    local _, why = limited:parseinto(input, b)
+    assert(why == "work limit")
+end
+
+local function alternatives(): nil
+    local p = grammar.compile(
+        [[entry = part "b" / "n" "(" entry ")"
+part = %s"ab" / "a"
+part =/ %d233 / %b1111000 / %x79.7A]],
+        {root = "entry", emit = {part = 1, entry = 2}}
+    )
+    -- First alternative succeeds locally but cannot finish the parent.
+    assert.deepeq(p:parse("n(Ab)").words, {1, 3, 1, 2, 3, 2, 2, 1, 5})
+    assert.deepeq(p:parse("ab").words, {1, 1, 1, 2, 1, 2})
+    assert.deepeq(p:parse("éb").words, {1, 1, 2, 2, 1, 3})
+    assert(p:parse("xb").count == 2 and p:parse("yzb").count == 2)
+    local greedy = grammar.compile([[x = digits "789"
+digits = 1*DIGIT]], {root = "x", emit = {digits = 3}})
+    assert.deepeq(greedy:parse("12789").words, {3, 1, 2})
+    local literal = grammar.compile([[x = %s"abc"]], {root = "x"})
+    assert(not literal:parseinto("ABC", grammar.buffer(0, 64)))
+    for _, spec in ipairs({
+        "x = x / DIGIT",
+        "x = [x]",
+        "x = *[DIGIT]",
+        "x = missing",
+        "x = 2*1DIGIT",
+        "x = %x42-41",
+        "x = %x110000",
+        "x = %x10000000000000000",
+        "x = DIGIT\nX = ALPHA"
+    }) do
+        assert.raises(function()
+            grammar.compile(spec, {root = "x"})
+        end)
+    end
+end
+
+local function edits(): nil
+    local parser = grammar.compile(LINES, {root = "file", restart = "row", emit = {key = 1, value = 2, row = 3}})
+    local d = parser:document("x=1\ny=2\nz=3\n")
+    local original = d.tape
+    local change = d:edit(7, 1, "200")
+    assert(change.first == 4 and change.parsed == 6 and change.inserted == 3 and change.removed == 3)
+    assert.deepeq(d.tape.words, parser:parse("x=1\ny=200\nz=3\n").words)
+    assert(original.text == "x=1\ny=2\nz=3\n")
+    local prior = d.tape
+    assert.raises(function()
+        d:edit(4, 1, "")
+    end)
+    assert(d.tape == prior)
+    d:edit(1, 4, "")
+    d:edit(#d.tape.text + 1, 0, "end=4\n")
+    assert.deepeq(d.tape.words, parser:parse("y=200\nz=3\nend=4\n").words)
+    assert.raises(function()
+        grammar.compile("file = *row\nrow = *OCTET LF", {root = "file", restart = "row"})
+    end)
+end
+
+local function projection(): nil
+    local errors: {string} = {}
+    local rules = abnf.grammar("x = %s\"ab\" / %s\"abc\"", "test", errors)
+    local graph = automaton.build(rules, {root = "x", symbols = {}, literals = {}})
+    local a = graph[assert(graph[1].edges[97])]
+    local b = graph[assert(a.edges[98])]
+    assert(not a.accept and b.accept and graph[assert(b.edges[99])].accept)
+end
+
+-- Exercise every byte at a token boundary and as its continuation.
+-- A zero result delegates to tokenstep itself, including malformed input.
+local function bytePairs(): nil
+    local output: {integer} = {}
+    for a = 0, 255 do
+        for b = 0, 255 do
+            local text = string.char(a, b)
+            local kind, first, stop = grammarlex.scan(text, 0)
+            if kind ~= 0 then
+                local start, after = tokenstep.scan(text, output, 0)
+                assert(start == first and after == stop and tokenstep.kind(text, first, stop) == kind, a .. "," .. b)
+            end
+        end
+    end
+end
+
+-- Both input paths build the same semantic rows. A contract or a reused
+-- prefix must not leak into the next declaration.
+local function compiler(): nil
+    local text = [[import mathops
+local type Index = i64
+const LIMIT = 3
+@requires(x >= 0)
+local function checked(x: i64): i64
+    return x + LIMIT
+end
+export function count(x: i64, y: i64): i64
+    local i = x
+    while i < y do
+        if i < 0 then
+            i = 0
+        elseif i == 0 then
+            i = 1
+        else
+            i = i + 1
+        end
+    end
+    return i
+end]]
+    local words: {integer} = {17}
+    local count = sourcetokens.scan(text, words)
+    assert(count > 0)
+    local scanned = source.parseScanned(text, words, 1, count)
+    local unit = source.parseModule(text)
+    assert.deepeq(unit.functions, scanned.functions)
+    assert.deepeq(unit.rows, scanned.rows)
+    assert(#unit.constants == 1 and #unit.layouts == 1 and #unit.imports == 1)
+    assert(unit.functions[1].requires and not unit.functions[2].requires)
+    local edit = text:gsub("i = i %+ 1", "i = i + 2")
+    local changed = source.parseModule(edit, unit)
+    assert(changed.functions[1].body == unit.functions[1].body)
+    assert.deepeq(changed.functions, source.parseModule(edit).functions)
+    assert.raises(
+        function()
+            source.parseModule((text:gsub("y: i64%)", "y: i64,)")), unit)
+        end,
+        "expected a parameter"
+    )
+end
+
+export function run(): nil
+    compiler()
+    api()
+    alternatives()
+    edits()
+    projection()
+    bytePairs()
+end

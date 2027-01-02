@@ -1,0 +1,466 @@
+@!internal
+
+--[[
+One draw to an offscreen target on a compute provider's device context, read
+back as words.
+
+A draw is described whole: the WGSL of its vertex and fragment functions, the
+bind groups in group order, one vertex buffer, and the target. A uniform
+block, the vertices and a texture's texels are given as 32-bit words and are
+buffers and textures the draw makes and releases. A storage entry names a
+resident buffer of the context, so what a kernel wrote is what a draw reads.
+
+This module loads the render bindings. The compute provider does not import
+it, so a compute-only program never loads them.
+]]
+import nupp.runtime.provider.gpudevice
+import nupp.runtime.provider.wgpu
+import nupp.runtime.provider.wgpumemory
+import nupp.runtime.provider.wgpurender
+
+-- The render calls take handles this module holds as dynamic values.
+local render: any = wgpurender
+
+const BUFFER_USAGE_VERTEX = 0x20
+const SHADER_STAGE_VERTEX = 0x1
+const SHADER_STAGE_FRAGMENT = 0x2
+const TEXTURE_USAGE_COPY_SRC = 0x1
+const TEXTURE_USAGE_COPY_DST = 0x2
+const TEXTURE_USAGE_BINDING = 0x4
+const TEXTURE_USAGE_RENDER_ATTACHMENT = 0x10
+const TEXTURE_DIMENSION_2D = 2
+const TEXTURE_VIEW_DIMENSION_2D = 2
+const TEXTURE_SAMPLE_FLOAT = 2
+const TEXTURE_ASPECT_ALL = 1
+const FORMAT_RGBA8_UNORM = 0x16
+const FORMAT_RGBA32_FLOAT = 0x29
+const SAMPLER_FILTERING = 2
+const ADDRESS_CLAMP_TO_EDGE = 1
+const FILTER_NEAREST = 1
+const FILTER_LINEAR = 2
+const TOPOLOGY_POINTS = 1
+const TOPOLOGY_TRIANGLES = 4
+const FRONT_FACE_CCW = 1
+const CULL_NONE = 1
+const STEP_VERTEX = 1
+const LOAD_CLEAR = 2
+const STORE = 1
+const DEPTH_SLICE_UNDEFINED = 0xffffffff
+const COLOR_WRITE_ALL = 0xf
+-- A copy from a texture gives each row a multiple of this many bytes.
+const ROW_ALIGNMENT = 256
+
+-- The vertex formats a draw takes, by the name of the type a shader reads.
+const FORMATS: {[string]: integer} = {f32 = 0x1c, f32x2 = 0x1d, f32x3 = 0x1e, f32x4 = 0x1f, u32 = 0x20, i32 = 0x24,}
+
+-- Zeroed storage of at least `count` words that starts with `list`.
+local function staged(list: {integer}, count: integer): any
+    local words: any = wgpumemory.new("uint32_t[?]", math.max(count, 1))
+    for i, word in ipairs(list) do
+        words[i - 1] = word
+    end
+
+    return words
+end
+
+-- A buffer that holds `list`, padded with zero words to a multiple of four.
+local function filled(context: any, held: {any}, label: string, list: {integer}, usage: integer): (any, integer)
+    local size = math.max((#list + 3) // 4, 1) * 16
+    local descriptor: wgpumemory.BufferDescriptor = wgpumemory.new("WGPUBufferDescriptor")
+    descriptor.label = wgpu.view(label)
+    descriptor.size = size
+    descriptor.usage = usage | wgpu.BUFFER_USAGE_COPY_DST
+    local buffer = context.lib.wgpuDeviceCreateBuffer(context.device, descriptor)
+    held[#held + 1] = function(): nil
+        context.lib.wgpuBufferRelease(buffer)
+    end
+    context.lib.wgpuQueueWriteBuffer(context.queue, buffer, 0, wgpumemory.raw(staged(list, size // 4)), size)
+
+    return buffer, size
+end
+
+-- A validation scope is open from `watch` to `settle`, which fails with
+-- what the device caught. `scope.open` says whether one is, so a draw that
+-- fails partway pops the one it left and no other.
+local function watch(context: any, scope: any): nil
+    context.lib.wgpuDevicePushErrorScope(context.device, wgpu.ERROR_FILTER_VALIDATION)
+    scope.open = true
+end
+
+local function settle(context: any, scope: any): nil
+    scope.open = false
+    gpudevice.finishscope(context)
+end
+
+local function shader(context: any, held: {any}, stage: any, label: string): any
+    local source: wgpumemory.ShaderSourceWGSL = wgpumemory.new("WGPUShaderSourceWGSL")
+    source.chain.sType = wgpu.STYPE_SHADER_SOURCE_WGSL
+    source.code = wgpu.view(stage.wgsl)
+    local descriptor: wgpumemory.ShaderModuleDescriptor = wgpumemory.new("WGPUShaderModuleDescriptor")
+    descriptor.nextInChain = wgpumemory.cast("WGPUChainedStruct *", source)
+    descriptor.label = wgpu.view(label)
+    local module = context.lib.wgpuDeviceCreateShaderModule(context.device, descriptor)
+    held[#held + 1] = function(): nil
+        context.lib.wgpuShaderModuleRelease(module)
+    end
+
+    return module
+end
+
+-- A texture of one level and a view of it.
+local function texture(
+    context: any,
+    held: {any},
+    label: string,
+    width: integer,
+    height: integer,
+    format: integer,
+    usage: integer
+): (any, any)
+    local descriptor: wgpumemory.TextureDescriptor = wgpumemory.new("WGPUTextureDescriptor")
+    descriptor.label = wgpu.view(label)
+    descriptor.usage = usage
+    descriptor.dimension = TEXTURE_DIMENSION_2D
+    descriptor.size.width = width
+    descriptor.size.height = height
+    descriptor.size.depthOrArrayLayers = 1
+    descriptor.format = format
+    descriptor.mipLevelCount = 1
+    descriptor.sampleCount = 1
+    local made = render.createtexture(context.device, descriptor)
+    held[#held + 1] = function(): nil
+        render.releasetexture(made)
+    end
+    local view = render.createtextureview(made, nil)
+    held[#held + 1] = function(): nil
+        render.releasetextureview(view)
+    end
+
+    return made, view
+end
+
+local function extent(width: integer, height: integer): wgpumemory.Extent3D
+    local size: wgpumemory.Extent3D = wgpumemory.new("WGPUExtent3D")
+    size.width = width
+    size.height = height
+    size.depthOrArrayLayers = 1
+
+    return size
+end
+
+local function copied(made: any): wgpumemory.TexelCopyTextureInfo
+    local info: wgpumemory.TexelCopyTextureInfo = wgpumemory.new("WGPUTexelCopyTextureInfo")
+    info.texture = made
+    info.aspect = TEXTURE_ASPECT_ALL
+
+    return info
+end
+
+-- An RGBA8 texture that holds `entry.words`, a word a texel, row by row.
+local function image(context: any, held: {any}, entry: any): any
+    local width, height = entry.width as integer, entry.height as integer
+    if width < 1 or height < 1 or #entry.words ~= width * height then
+        gpudevice.refuse(("a %d by %d texture takes %d words"):format(width, height, width * height))
+    end
+    local made, view = texture(
+        context,
+        held,
+        "Nupp drawn texture",
+        width,
+        height,
+        FORMAT_RGBA8_UNORM,
+        TEXTURE_USAGE_BINDING | TEXTURE_USAGE_COPY_DST
+    )
+    local layout: wgpumemory.TexelCopyBufferLayout = wgpumemory.new("WGPUTexelCopyBufferLayout")
+    layout.bytesPerRow = width * 4
+    layout.rowsPerImage = height
+    render.writetexture(
+        context.queue,
+        copied(made),
+        wgpumemory.raw(staged(entry.words, width * height)),
+        width * height * 4,
+        layout,
+        extent(width, height)
+    )
+
+    return view
+end
+
+local function sampler(context: any, held: {any}, entry: any): any
+    local filter = entry.linear and FILTER_LINEAR or FILTER_NEAREST
+    local descriptor: wgpumemory.SamplerDescriptor = wgpumemory.new("WGPUSamplerDescriptor")
+    descriptor.label = wgpu.view("Nupp drawn sampler")
+    descriptor.addressModeU = ADDRESS_CLAMP_TO_EDGE
+    descriptor.addressModeV = ADDRESS_CLAMP_TO_EDGE
+    descriptor.addressModeW = ADDRESS_CLAMP_TO_EDGE
+    descriptor.magFilter = filter
+    descriptor.minFilter = filter
+    descriptor.mipmapFilter = FILTER_NEAREST
+    descriptor.lodMaxClamp = 32
+    descriptor.maxAnisotropy = 1
+    local made = render.createsampler(context.device, descriptor)
+    held[#held + 1] = function(): nil
+        render.releasesampler(made)
+    end
+
+    return made
+end
+
+-- One bind group and its layout from the entries a draw gave for it.
+local function group(context: any, held: {any}, entries: {any}): (any, any)
+    local library = context.lib
+    local layouts: {any} = {}
+    local bound: {any} = {}
+    for i, entry in ipairs(entries) do
+        local layout: any = {binding = entry.binding, visibility = SHADER_STAGE_VERTEX | SHADER_STAGE_FRAGMENT}
+        local value: any = {binding = entry.binding}
+        if entry.kind == "uniform" then
+            layout.buffer = wgpu.BUFFER_BINDING_UNIFORM
+            value.buffer, value.size = filled(
+                context,
+                held,
+                "Nupp drawn uniforms",
+                entry.words,
+                wgpu.BUFFER_USAGE_UNIFORM
+            )
+        elseif entry.kind == "storage" then
+            local resident = gpudevice.lookup(context.resources, entry.buffer, "buffer")
+            gpudevice.checkedrange("draw", entry.offset, entry.size, resident.size)
+            layout.buffer = wgpu.BUFFER_BINDING_READ_ONLY_STORAGE
+            value.buffer, value.offset, value.size = resident.buffer, entry.offset, entry.size
+        elseif entry.kind == "texture" then
+            layout.texture, layout.dimension = TEXTURE_SAMPLE_FLOAT, TEXTURE_VIEW_DIMENSION_2D
+            value.view = image(context, held, entry)
+        elseif entry.kind == "sampler" then
+            layout.sampler = SAMPLER_FILTERING
+            value.sampler = sampler(context, held, entry)
+        else
+            gpudevice.refuse(
+                ("a draw binds a uniform, storage, texture or sampler, not %s"):format(tostring(entry.kind))
+            )
+        end
+        layouts[i], bound[i] = layout, value
+    end
+    local layoutDescriptor: wgpumemory.BindGroupLayoutDescriptor = wgpumemory.new("WGPUBindGroupLayoutDescriptor")
+    layoutDescriptor.label = wgpu.view("Nupp draw layout")
+    layoutDescriptor.entryCount = #layouts
+    layoutDescriptor.entries = wgpumemory.drawlayoutentries(layouts)
+    local layout = library.wgpuDeviceCreateBindGroupLayout(context.device, layoutDescriptor)
+    held[#held + 1] = function(): nil
+        library.wgpuBindGroupLayoutRelease(layout)
+    end
+    local descriptor: wgpumemory.BindGroupDescriptor = wgpumemory.new("WGPUBindGroupDescriptor")
+    descriptor.label = wgpu.view("Nupp draw bind group")
+    descriptor.layout = layout
+    descriptor.entryCount = #bound
+    descriptor.entries = wgpumemory.drawgroupentries(bound)
+    local made = library.wgpuDeviceCreateBindGroup(context.device, descriptor)
+    held[#held + 1] = function(): nil
+        library.wgpuBindGroupRelease(made)
+    end
+
+    return layout, made
+end
+
+local function pipeline(context: any, held: {any}, scope: any, draw: any, layouts: {any}, format: integer): any
+    local library = context.lib
+    local vertex = shader(context, held, draw.vertex, "Nupp vertex module")
+    local fragment = shader(context, held, draw.fragment, "Nupp fragment module")
+    -- A module naga refuses comes back with no shader inside, and wgpu-native
+    -- panics creating a pipeline from one, so its error is read first.
+    settle(context, scope)
+    watch(context, scope)
+
+    local groups: any = wgpumemory.new(("WGPUBindGroupLayout[%d]"):format(math.max(#layouts, 1)))
+    for i, layout in ipairs(layouts) do
+        groups[i - 1] = layout
+    end
+    local layoutDescriptor: wgpumemory.PipelineLayoutDescriptor = wgpumemory.new("WGPUPipelineLayoutDescriptor")
+    layoutDescriptor.label = wgpu.view("Nupp draw pipeline layout")
+    layoutDescriptor.bindGroupLayoutCount = #layouts
+    layoutDescriptor.bindGroupLayouts = wgpumemory.raw(groups)
+    local pipelineLayout = library.wgpuDeviceCreatePipelineLayout(context.device, layoutDescriptor)
+    held[#held + 1] = function(): nil
+        library.wgpuPipelineLayoutRelease(pipelineLayout)
+    end
+
+    local attributes: {any} = {}
+    for i, attribute in ipairs(draw.attributes) do
+        local known = FORMATS[attribute.format]
+        if known == nil then
+            gpudevice.refuse(
+                (
+                    "a vertex attribute is an f32, a vector of them, a u32 or an i32, not %s"
+                ):format(tostring(attribute.format))
+            )
+        end
+        attributes[i] = {format = known, offset = attribute.offset}
+    end
+    local buffer: wgpumemory.VertexBufferLayout = wgpumemory.new("WGPUVertexBufferLayout")
+    buffer.stepMode = STEP_VERTEX
+    buffer.arrayStride = draw.stride
+    buffer.attributeCount = #attributes
+    buffer.attributes = wgpumemory.vertexattributes(attributes)
+    local target: wgpumemory.ColorTargetState = wgpumemory.new("WGPUColorTargetState")
+    target.format = format
+    target.writeMask = COLOR_WRITE_ALL
+    local shaded: wgpumemory.FragmentState = wgpumemory.new("WGPUFragmentState")
+    shaded.module = fragment
+    shaded.entryPoint = wgpu.view(draw.fragment.entryPoint)
+    shaded.targetCount = 1
+    shaded.targets = wgpumemory.raw(target)
+
+    local descriptor: wgpumemory.RenderPipelineDescriptor = wgpumemory.new("WGPURenderPipelineDescriptor")
+    descriptor.label = wgpu.view("Nupp draw pipeline")
+    descriptor.layout = pipelineLayout
+    descriptor.vertex.module = vertex
+    descriptor.vertex.entryPoint = wgpu.view(draw.vertex.entryPoint)
+    descriptor.vertex.bufferCount = 1
+    descriptor.vertex.buffers = wgpumemory.raw(buffer)
+    descriptor.primitive.topology = draw.points and TOPOLOGY_POINTS or TOPOLOGY_TRIANGLES
+    descriptor.primitive.frontFace = FRONT_FACE_CCW
+    descriptor.primitive.cullMode = CULL_NONE
+    descriptor.multisample.count = 1
+    descriptor.multisample.mask = 0xffffffff
+    descriptor.fragment = wgpumemory.raw(shaded)
+    local made = render.createpipeline(context.device, descriptor)
+    held[#held + 1] = function(): nil
+        if made ~= nil then
+            render.releasepipeline(made)
+        end
+    end
+    settle(context, scope)
+    watch(context, scope)
+
+    return made
+end
+
+local function rendered(context: any, draw: any, held: {any}): {integer}
+    local library = context.lib
+    render.open()
+    local width, height = draw.width as integer, draw.height as integer
+    if width < 1 or height < 1 then
+        gpudevice.refuse("a draw's target is at least one texel each way")
+    end
+    local format = draw.float and FORMAT_RGBA32_FLOAT or FORMAT_RGBA8_UNORM
+    local texelWords: integer = draw.float and 4 or 1
+    if draw.stride < 4 or draw.stride % 4 ~= 0 or #draw.vertices * 4 < draw.count * draw.stride then
+        gpudevice.refuse(
+            ("%d vertices of %d bytes do not fit in %d words"):format(draw.count, draw.stride, #draw.vertices)
+        )
+    end
+
+    local scope: any = {open = false}
+    watch(context, scope)
+    held[#held + 1] = function(): nil
+        if scope.open then
+            pcall(settle, context, scope)
+        end
+    end
+    local layouts: {any} = {}
+    local groups: {any} = {}
+    for i, entries in ipairs(draw.groups) do
+        layouts[i], groups[i] = group(context, held, entries)
+    end
+    local made = pipeline(context, held, scope, draw, layouts, format)
+    local vertices, vertexBytes = filled(context, held, "Nupp drawn vertices", draw.vertices, BUFFER_USAGE_VERTEX)
+    local drawn, view = texture(
+        context,
+        held,
+        "Nupp draw target",
+        width,
+        height,
+        format,
+        TEXTURE_USAGE_RENDER_ATTACHMENT | TEXTURE_USAGE_COPY_SRC
+    )
+    local rowBytes: integer = (width * texelWords * 4 + ROW_ALIGNMENT - 1) // ROW_ALIGNMENT * ROW_ALIGNMENT
+    local stagingDescriptor: wgpumemory.BufferDescriptor = wgpumemory.new("WGPUBufferDescriptor")
+    stagingDescriptor.label = wgpu.view("Nupp draw readback")
+    stagingDescriptor.size = rowBytes * height
+    stagingDescriptor.usage = wgpu.BUFFER_USAGE_MAP_READ | wgpu.BUFFER_USAGE_COPY_DST
+    local staging = library.wgpuDeviceCreateBuffer(context.device, stagingDescriptor)
+    held[#held + 1] = function(): nil
+        library.wgpuBufferRelease(staging)
+    end
+
+    local encoderDescriptor: wgpumemory.CommandEncoderDescriptor = wgpumemory.new("WGPUCommandEncoderDescriptor")
+    encoderDescriptor.label = wgpu.view("Nupp draw")
+    local encoder = library.wgpuDeviceCreateCommandEncoder(context.device, encoderDescriptor)
+    local attachment: wgpumemory.RenderPassColorAttachment = wgpumemory.new("WGPURenderPassColorAttachment")
+    attachment.view = view
+    attachment.depthSlice = DEPTH_SLICE_UNDEFINED
+    attachment.loadOp = LOAD_CLEAR
+    attachment.storeOp = STORE
+    local clear: {number} = draw.clear or {0, 0, 0, 0}
+    attachment.clearValue.r = clear[1]
+    attachment.clearValue.g = clear[2]
+    attachment.clearValue.b = clear[3]
+    attachment.clearValue.a = clear[4]
+    local passDescriptor: wgpumemory.RenderPassDescriptor = wgpumemory.new("WGPURenderPassDescriptor")
+    passDescriptor.label = wgpu.view("Nupp draw pass")
+    passDescriptor.colorAttachmentCount = 1
+    passDescriptor.colorAttachments = wgpumemory.raw(attachment)
+    local pass = render.beginpass(encoder, passDescriptor)
+    render.setpipeline(pass, made)
+    for i, bound in ipairs(groups) do
+        render.setbindgroup(pass, i - 1, bound, 0, nil)
+    end
+    render.setvertexbuffer(pass, 0, vertices, 0, vertexBytes)
+    render.draw(pass, draw.count, 1, 0, 0)
+    render.endpass(pass)
+    render.releasepass(pass)
+    local destination: wgpumemory.TexelCopyBufferInfo = wgpumemory.new("WGPUTexelCopyBufferInfo")
+    destination.layout.bytesPerRow = rowBytes
+    destination.layout.rowsPerImage = height
+    destination.buffer = staging
+    render.copytexturetobuffer(encoder, copied(drawn), destination, extent(width, height))
+    local commands: any = wgpumemory.new("WGPUCommandBuffer[1]")
+    commands[0] = library.wgpuCommandEncoderFinish(encoder, nil)
+    library.wgpuQueueSubmit(context.queue, 1, wgpumemory.raw(commands))
+    library.wgpuCommandBufferRelease(commands[0])
+    library.wgpuCommandEncoderRelease(encoder)
+    settle(context, scope)
+
+    local bytes = gpudevice.mapstaging(context, staging, rowBytes * height)
+    local read: any = wgpumemory.new("uint32_t[?]", rowBytes * height // 4)
+    wgpumemory.copy(read, bytes, rowBytes * height)
+    local texels: {integer} = {}
+    for row = 0, height - 1 do
+        for word = 0, width * texelWords - 1 do
+            texels[#texels + 1] = read[row * (rowBytes // 4) + word]
+        end
+    end
+
+    return texels
+end
+
+local function run(context: any, draw: any): {integer}
+    local held: {any} = {}
+    local ok, result = pcall(rendered, context, draw, held)
+    for i = #held, 1, -1 do
+        held[i]()
+    end
+    if not ok then
+        error(result, 0)
+    end
+
+    return result
+end
+
+--- Draws once to an offscreen target and answers its texels, top row first:
+--- four words of f32 bits a texel where `float` is set, and otherwise one
+--- word of RGBA8, red in the low byte.
+---
+--- `draw` holds `vertex` and `fragment`, each `{wgsl = text, entryPoint =
+--- name}`; `groups`, the entries of each bind group from group zero, each
+--- entry its `binding` and a `kind`: `"uniform"` with `words`, `"storage"`
+--- with a resident `buffer`, `offset` and `size`, `"texture"` with `width`,
+--- `height` and a word of RGBA8 a texel in `words`, or `"sampler"`, which is
+--- nearest unless `linear` is set; `vertices`, the words of one vertex
+--- buffer of `count` vertices `stride` bytes apart, and `attributes`, each
+--- `{format = "f32x3", offset = n}` in location order; `points` for a point
+--- a vertex instead of a triangle each three; and `width`, `height`, `float`
+--- and `clear`, the target's size, format and starting color.
+export function draw(context: any, draw: any): (any, string?)
+    return gpudevice.guarded(run, context, draw)
+end
