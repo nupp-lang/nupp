@@ -11,7 +11,8 @@
 -- nothing. The modules the compiler carries are held to the same: one that requires a
 -- module missing from the list can fail its own check, and then everything it exports
 -- is unknown, down to which of its values need closing.
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 local lexer: any = loader("nupp.compiler.syntax.lexer")
 local namedmodules: any = loader("nupp.compiler.syntax.namedmodules")
 local fs: any = loader("nupp.compiler.fs")
@@ -388,8 +389,8 @@ function M.theScanReportsEachWayOfReachingABuiltin(): nil
     local found = scan(SEEDED, FIXTURES .. "/src")
     local text = table.concat(found, "\n")
     local expected = {
-        "src/facade/init.nupp:1 requires seededbuiltin, which is builtin seeded's",
-        "src/facade/init.nupp:2 requires seededbuiltin.reader, which is builtin seeded's",
+        "src/facade/init.nupp:1 reaches seededbuiltin, which is builtin seeded's",
+        "src/facade/init.nupp:2 reaches seededbuiltin, which is builtin seeded's",
         "src/facade/init.nupp:5 reaches seededbuiltin, which is builtin seeded's",
         "src/facade/init.nupp:8 requires nupp.runtime.provider.seeded dynamically, which is builtin seeded's",
         "src/facade/init.nupp:11 binds nuppseeded, which is builtin seeded's",

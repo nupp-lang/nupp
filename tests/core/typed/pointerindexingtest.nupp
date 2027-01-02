@@ -3,8 +3,9 @@
 -- lowering off and on, and run in this process. A pointer is an address C
 -- gave, or the storage of a struct or C array the program passed as one.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 

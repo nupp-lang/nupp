@@ -4,8 +4,9 @@ for each rule, the same plan with one change that breaks it, and random plans ru
 counted objects, where one that passes must never read, free or keep a wrong one.
 ]]
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local ownership: any = loader("nupp.core.bytecode.ownership")
 
 local M = {}

@@ -13,6 +13,8 @@ import compiler.edit.capacity
 import compiler.edit.native
 import compiler.edit.frame
 import compiler.edit.expressions
+import compiler.edit.membership
+import compiler.edit.membershipcode
 
 export type Job = {
     -- Ephemeral verifier output for the exact, unreduced graph in this job.
@@ -167,6 +169,25 @@ export function selectBody(job: Job): Result
         local baseline = native.encode(job.target, original, job.base, job.slots, job.template)
         if #baseline.code <= #fragment.code then
             fragment = baseline
+        end
+    end
+
+    -- Use the source order to recognize a chain regardless of BDD order.
+    -- Keep the winning branch layout on a tie.
+    if job.share then
+        local pattern = membership.recognize(original or plan)
+        if pattern then
+            local code = membershipcode.encode(job.target, pattern.position, pattern.low, pattern.mask)
+            if #code < #fragment.code then
+                fragment = {
+                    code = code,
+                    nodes = 1,
+                    tests = 1,
+                    comparisons = 1,
+                    branches = job.target == "arm64" and 0 or 1,
+                    exhausted = false
+                }
+            end
         end
     end
 

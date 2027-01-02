@@ -4,8 +4,9 @@ words are read back as they were written and in no other form, and a function's
 instructions are held to them. Each refused case is an accepted one with one change.
 ]]
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local plans: any = loader("nupp.core.bytecode.ownershipplan")
 local opcodes: any = loader("nupp.core.bytecode.opcodes")
 

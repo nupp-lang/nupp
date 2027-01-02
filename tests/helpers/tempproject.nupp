@@ -4,8 +4,9 @@ directory, so even a single shell command per file adds up on Windows.
 ]]
 
 import compiler.filepath
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local fs: any = loader("nupp.compiler.fs")
 
 export function write(path: any, text: any): nil

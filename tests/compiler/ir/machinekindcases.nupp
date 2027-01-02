@@ -1,0 +1,42 @@
+import bench.realmodules
+import compiler.edit.ir
+import compiler.edit.machinekinds
+import compiler.edit.modules
+import compiler.edit.rows
+
+const ROOT = "compiler.edit.machinekinds"
+
+export function run(): nil
+    local program: {[string]: rows.Body} = {}
+    for _, declaration in ipairs(modules.resolve(ROOT, realmodules.capture(ROOT))) do
+        if declaration.boolResult then
+            local body = ir.check(declaration.source, declaration, {})
+            ir.verify(body, {})
+            program[declaration.name] = body
+        end
+    end
+
+    local predicates: {
+        [string]: function(integer): boolean
+    } = {
+        stagedCall = machinekinds.stagedCall,
+        scalarCall = machinekinds.scalarCall,
+        arrayProducer = machinekinds.arrayProducer,
+        resultCall = machinekinds.resultCall,
+        arrayTest = machinekinds.arrayTest,
+        forwardWords = machinekinds.forwardWords,
+        ownedField = machinekinds.ownedField,
+        arrayCall = machinekinds.arrayCall,
+        frameRead = machinekinds.frameRead,
+        clobbers = machinekinds.clobbers,
+        twoAddress = machinekinds.twoAddress
+    }
+    for name, production in pairs(predicates) do
+        local entry = ROOT .. "." .. name
+        assert(program[entry], entry)
+        for kind = -1, machinekinds.EMPTY_COLUMNS + 1 do
+            local expected = production(kind) and 1 or 0
+            assert(ir.evaluate(program, entry, kind, 0) == expected, entry .. " for opcode " .. tostring(kind))
+        end
+    end
+end

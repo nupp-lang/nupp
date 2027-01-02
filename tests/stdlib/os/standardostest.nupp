@@ -1,7 +1,8 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local providerstate: any = loader("tests.helpers.providerstate")
 local M = {}
 local sharedEnv
@@ -343,7 +344,6 @@ function M.temporaryNamesAreNotDeprecated(): nil
         {
             "return os.tmpname()",
             "local system = os\nreturn system.tmpname()",
-            "local system = require(\"os\")\nreturn system.tmpname()",
             "const {tmpname} = os\nreturn tmpname()",
         } as any
     ) do

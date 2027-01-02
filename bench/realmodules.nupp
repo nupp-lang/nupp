@@ -737,13 +737,13 @@ export function read(path: string): string
         local fields, count = migrate(text):gsub("export record Position", "export struct Position")
         assert(count == 1)
         return buffers(fields, true, nil)
-    elseif path == "compiler.edit.sourcetokens" then
+    elseif path == "compiler.edit.sourcetokens" or path == "compiler.edit.tokenstep" then
         -- The seed packs its byte tables into strings. The scanner lends
         -- the scratch buffer directly to both readers for one call.
         local direct, imports = text:gsub("import compiler%.edit%.storage\n", "")
         local cleared, calls = direct:gsub("table%.clear%(output%)", "output:clear()")
         local borrowed, views = cleared:gsub("storage%.pack%(output%)", "output")
-        assert(imports == 1 and calls == 2 and views == 3)
+        assert(imports == 1 and calls == 1 and views == (path == "compiler.edit.tokenstep" and 1 or 2))
         return buffers(borrowed, false, "output", true)
     elseif path == "compiler.edit.sourceinput" then
         local unbound, count = text:gsub("import compiler%.edit%.seedfile%s+const sourcefile = seedfile%.provider", "")

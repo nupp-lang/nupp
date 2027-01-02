@@ -1,4 +1,5 @@
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 local fixture: any = loader("tests.helpers.bundlefixture")
 local NUPP: any = fixture.NUPP
 local tempProject: any = fixture.tempProject
@@ -22,7 +23,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/servicejobs.nupp"
         ] = [[
-local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
+import nupp.workers.internal.channeltypes.{Sender, Receiver}
 const heap = table.Array
 
 export function bounceArray(
@@ -76,10 +77,10 @@ end
             "src/nupp/internal/serviceapp.nupp"
         ] = [[
 import nupp.internal.servicejobs
+import nupp.runtime.provider.channels
 import nupp.vm.clock
-local channels = require("nupp.runtime.provider.channels") as any
-local provider = require("nupp.runtime.workersprovider").provider as any
-local native = require("nupp.workers.native") as any
+import nupp.workers.native local bridge = native as any local provider = require("nupp.runtime.workersprovider").provider as any
+
 local time = require("coroutine")
 
 -- The public API preserves both endpoint owners and the child's scope loan.
@@ -159,7 +160,7 @@ do
     local output, events = channels.create(services, 1, 64)
     local child = services:worker(servicejobs.produce, output)
     local deadline = os.monotonic() + 1000
-    while native.endpointReady(events._state.handle, 0) ~= 0 do
+    while bridge.endpointReady(events._state.handle, 0) ~= 0 do
         assert(os.monotonic() < deadline)
         time.sleep(1)
     end
@@ -261,8 +262,8 @@ do
     local services = provider.openscope(nil, nil)
     local fork = services.raw.fork
     services.raw.fork = function(_: any, _: any, value: any): never
-        local pending = native.messagePrepare(value)
-        native.messageClose(pending)
+        local pending = bridge.messagePrepare(value)
+        bridge.messageClose(pending)
         error("refused transfer")
     end
     local values = table.Array.alloc(ffi.typeof<int32>(), 4)
@@ -307,8 +308,8 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/checkpointjobs.nupp"
         ] = [[
+import nupp.workers.internal.channeltypes.{Sender, Receiver}
 import nupp.vm.clock
-local {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
 
 export function waiter(
     takes inbound: Receiver<integer>,
@@ -415,7 +416,7 @@ import nupp.vm.snapshot
 import nupp.runtime.snapshotchain
 import nupp.runtime.workerlanes
 import nupp.vm.clock
-local cancellation = require("nupp.suspension.cancellation") as any
+import nupp.suspension.cancellation
 
 local progress: any = {ready = false}
 
@@ -530,7 +531,7 @@ local function main(): string
         -- told once it is taken. A restore must ask its own worker.
         local held = (spinning as any).task
         held.requested = true
-        held.cancelled = cancellation.create("worker task", "checkpoint test")
+        held.cancelled = (cancellation as any).create("worker task", "checkpoint test")
         progress.spinning = held
         progress.ready = true
         local spin = settle()

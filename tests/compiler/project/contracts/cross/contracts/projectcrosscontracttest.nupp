@@ -3,8 +3,9 @@
 -- rather than stamped from a stub, and an unconfigured one is refused as a
 -- target error.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local fixture: any = loader("tests.helpers.projectfixture")
 local cross: any = loader("tests.helpers.crossproject")
 local M = {}

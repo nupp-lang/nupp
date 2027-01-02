@@ -9,9 +9,10 @@ import tests.compiler.checks.passobjects
 import tests.compiler.checks.passobjects.{Checked, Instruction}
 
 import assert
+import tests.helpers.byname
 
 -- The compiler is internal to the `nupp` namespace, so it is reached by name.
-local loader: any = require
+local loader: any = byname.load
 local liveness: any = loader("nupp.core.optimize.liveness")
 
 local M = {}

@@ -1,7 +1,8 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local byteapi: any = loader("bytes")
 
 local M = {}
@@ -39,7 +40,7 @@ end
 function M.nativeAndFallbackBuffersKeepTheSameStorageSemantics(): nil
     local isolated = loader("tests.helpers.providerstate").instance
     local fallback = isolated({["nupp.io.internal.bytes"] = true, ["nupp.io.internal.bufferstate"] = true}, {
-        ["nupp.io.internal.nativebuffer"] = {},
+        ["nupp.runtime.provider.bufferfallback"] = {},
     })("nupp.io.internal.bytes").Buffer
     for _, Buffer in ipairs({loader("bytes").Buffer, fallback}) do
         local b = Buffer.create("head")
@@ -82,7 +83,7 @@ end
 function M.nativeAndFallbackAgreeOnRandomFifoSequences(): nil
     local isolated = loader("tests.helpers.providerstate").instance
     local fallback = isolated({["nupp.io.internal.bytes"] = true, ["nupp.io.internal.bufferstate"] = true}, {
-        ["nupp.io.internal.nativebuffer"] = {},
+        ["nupp.runtime.provider.bufferfallback"] = {},
     })("nupp.io.internal.bytes").Buffer
     local word: any = math.u32
     local state: any = 20260928
@@ -163,7 +164,7 @@ end
 local function admittedBuffer()
     local instance = loader("tests.helpers.providerstate").instance
     local default = instance({["nupp.io.internal.bufferstate"] = true}, {
-        ["nupp.io.internal.nativebuffer"] = {},
+        ["nupp.runtime.provider.bufferfallback"] = {},
     })("nupp.io.internal.bufferstate")
     local adapter, control = {}, {active = 0, next = 0, zeroDrops = 0}
     for name, value in pairs(default) do

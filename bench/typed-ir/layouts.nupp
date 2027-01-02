@@ -11,7 +11,9 @@ string with bytes as \ddd, `y` and `z` true and false, and `t` a table with how 
 and other keys it has. TURNS is how often each is timed, 3 unless it is set, and the least
 time counts.
 ]]
-local loader: any = require
+import tests.helpers.byname
+
+local loader: any = byname.load
 local admit: any = loader("nupp.core.ir.admit")
 local graphs: any = loader("nupp.core.ir.graph")
 local layout: any = loader("nupp.core.ir.layout")

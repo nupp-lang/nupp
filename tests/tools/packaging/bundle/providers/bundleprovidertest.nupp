@@ -4,8 +4,9 @@
 -- remain the one selected provider for the whole native closure. Building and
 -- running the binary is the subject, so both are processes.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local fixture: any = loader("tests.helpers.bundlefixture")
 local M = {}
 

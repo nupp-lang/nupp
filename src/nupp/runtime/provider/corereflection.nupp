@@ -1,6 +1,8 @@
 @!internal
 
 import nupp.internal.loading
+import nupp.internal.metatable
+import nupp.runtime.storagecalls
 
 const _LOADEDNAMESPACES_REQUIRES = "@requires-dynamically nupp.runtime.provider.corenamespace"
 local type LoadedNamespaces = {get: function(): any}
@@ -18,8 +20,21 @@ local function loadedReflect(): LoadedReflect
     return loading.image("nupp.compiler.runtime.reflect") as LoadedReflect
 end
 
-local metatable = require("nupp.internal.metatable")
-const storage = require("nupp.runtime.storagecalls")
+const _LOADEDTYPEWITNESS_REQUIRES = "@requires-dynamically nupp.compiler.runtime.typewitness"
+local type LoadedTypeWitness = {install: function(namespace: any, reflection: (function(any): any)?): nil}
+
+-- `nupp.compiler.runtime.typewitness`, loaded when first wanted.
+local function loadedTypeWitness(): LoadedTypeWitness
+    return loading.image("nupp.compiler.runtime.typewitness") as LoadedTypeWitness
+end
+
+const _LOADEDPLAINCODEC_REQUIRES = "@requires-dynamically nupp.compiler.project.plaincodec"
+local type LoadedPlainCodec = {decode: function(bytes: string): any}
+
+-- `nupp.compiler.project.plaincodec`, loaded when first wanted.
+local function loadedPlainCodec(): LoadedPlainCodec
+    return loading.image("nupp.compiler.project.plaincodec") as LoadedPlainCodec
+end
 
 -- Reflection on a declaration the core builds a table for, a record's
 -- (corerecord) or a struct's (corestructs), from what its factory spec
@@ -279,7 +294,7 @@ export function declareLayout(key: string, layout: any): nil
             error("nupp: field " .. tostring(name) .. " of a C struct is read only through its type", 2)
         end
     }
-    storage.declare(key, instances)
+    storagecalls.declare(key, instances)
     declareStruct(class, key, instances)
 end
 
@@ -314,8 +329,7 @@ end
 export function attach(owner: any, spec: any, space: function(): any): nil
     local blueprint = spec.blueprint
     if spec.blueprintChunks ~= nil then
-        local codec = require("nupp.compiler.project.plaincodec")
-        blueprint = codec.decode(table.concat(spec.blueprintChunks))
+        blueprint = loadedPlainCodec().decode(table.concat(spec.blueprintChunks))
     end
     if blueprint ~= nil then
         owner["\0nupp:reflection"] = {blueprint = blueprint, references = spec.references}
@@ -324,7 +338,7 @@ export function attach(owner: any, spec: any, space: function(): any): nil
             local declared = metatable.reference(owner)
             rawset(owner, "reflect", function(): any
                 local found = space()
-                require("nupp.compiler.runtime.typewitness").install(found)
+                loadedTypeWitness().install(found)
                 if found.__reflect.get == nil then
                     loadedReflect().install(found)
                 end
@@ -335,7 +349,7 @@ export function attach(owner: any, spec: any, space: function(): any): nil
     end
     if spec.declarationKey ~= nil then
         local found = space()
-        require("nupp.compiler.runtime.typewitness").install(found)
+        loadedTypeWitness().install(found)
         local reflect: any = found.__reflect
         local children: {any} = {}
         for _, target in ipairs(spec.targets or {}) do

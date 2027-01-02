@@ -199,6 +199,13 @@ the same subset. It differs only in its interface.
 - A texture and a sampler are opaque parameter types. The only operations
   on them are the sampling and load functions, which the emitter knows by
   name as it knows the math functions.
+  `sample(texture, sampler, uv)` reads at an `f32x2`, and
+  `load(texture, x, y)` reads the texel at whole `u32` coordinates, each
+  held to the texture's last column and row, so a load has one answer on
+  every device and on the CPU.
+- A field is printed under its own name with an underscore after it. WGSL
+  reserves words Nupp does not, and stages are joined by location, so the
+  printed name is free to differ.
 - The fields a vertex stage returns and a fragment stage takes are checked
   against each other when a pipeline is built from the pair, by name and
   type.
@@ -223,7 +230,11 @@ device between steps.
 The library gives `scan` (an inclusive or exclusive prefix combination),
 `compact` (keep the flagged elements, in order) and `sort` (by a `u32`
 key, stable), each written as kernels and a driver, each with the same CPU
-definition rule as any kernel. They are what a parallel lexer or a
+definition rule as any kernel. A `@gpu` function that takes values and
+gives one is a helper: a lane of its own, which a kernel that applies it
+carries and the emitter prints as a function beside the entry point.
+`scan` applies one to each element and the one a distance before it, the
+earlier value first. They are what a parallel lexer or a
 parallel tree pass is built from.
 
 ### Buffers, dispatch and readback
@@ -318,8 +329,8 @@ Each of the old emitter's device cases has this answer.
 
 | Old case | On the new emitter |
 |---|---|
-| Counted maps agree with the CPU | Loops in a lane, on the CPU in `gpulanetest` and from source on a device in `gpukerneltest` |
-| Unsupported operations are refused at the source | `lane.verify` and the source lowering's refusals, in `gpulanetest` and `gpusourcetest` |
+| Counted maps agree with the CPU | Loops in a lane, on the CPU in `gpulanetest` and from source on a device in `gpukerneltest`. The counted-loop cases of `bench/wgpu-spike/typed/counted.nupp` are `gpusourcecases.COUNTED`: a literal count, bounds read once, an empty range, a range that ends at the top of `u32`, and loops inside loops. Dropped from them, because the language or a kernel does not have the form: `int32` bounds (a range counts in `u32`), `break` and `continue` (refused in a kernel), an assignment to the loop's index (refused) and bounds written as blocks |
+| Unsupported operations are refused at the source | `lanecheck.verify` and the source lowering's refusals, in `gpulanetest` and `gpusourcetest` |
 | Scalar and vector elements round trip | `i32`, `u32`, `f32` and the float vectors, in `gpulanetest`. A span of booleans is one byte an element, as the old emitter kept it, with an atomic word under an output, in `gpulanetest`, from source in `gpusourcetest` and on a device in `gpukerneltest` |
 | A geometry projection agrees with the CPU | Vector arithmetic and `dot`, in `gpulanetest` |
 | A generated spec compiles, binds and dispatches through the public context | `kernelvalue.specify` makes the kernel value `io.gpu` binds from a lane, and `gpukerneltest` compiles, binds and dispatches one. A compiled module does not hold that value yet, so the old path stays until one does |
@@ -327,7 +338,7 @@ Each of the old emitter's device cases has this answer.
 ### Where this stands
 
 Read on 2 January 2027, with spans of structs counted. No phase below has every one of its conditions
-met, so none is ticked. Of the 37 conditions, 9 are met as written.
+met, so none is ticked. Of the 37 conditions, 18 are met as written.
 
 A `@gpu`, `@vertex`
 or `@fragment` function is parsed from source straight into a lane
@@ -340,12 +351,12 @@ only and import nothing from the old compiler.
 
 | Phase | Met | What works | What is missing |
 |---|---|---|---|
-| `gpu-number-types` | 0 of 7 | `i32`, `u32` and `f32` scalars, `//`, `%` and `~>>` in the new compiler's native functions. Every type in the table inside a kernel or shader function, with mixing refused at the operator. `lane.offsets` gives a struct's shared layout, pinned for one struct | Vectors, the matrix and the math functions outside a kernel. The types as `Array` elements and struct fields in native code. The edge tests on both targets. The layout comparison with the old `gpu/profile.nupp` table |
-| `gpu-wgsl-emitter` | 5 of 7 | A lane parsed from source that keeps its regions, in a module of its own. Positioned refusals with a test each, explicit bind groups, one named loop depth limit, and 13 device cases in `gpukerneltest`, which is in the `gpu` test group | The verifier's check of regions against edges: the emitter prints the regions it is given. A compiled module that exports its kernels: `kernelvalue.specify` makes the value `io.gpu` binds, and nothing installs it in a module |
-| `gpu-cpu-route` | 1 of 6 | A refusal that names the wrapping or saturating form for each trapping operation. The lane evaluator, compared with plain loops in `gpusourcetest` and with a device, element by element, in `gpukerneltest` | The native call of a `@gpu` function. Every bindable case of `gpusourcecases` through the one harness, and each case against a plain loop. The edge cases listed. The old emitter's counted-loop cases |
+| `gpu-number-types` | 2 of 7 | `i32`, `u32` and `f32` scalars, `//`, `%` and `~>>` in the new compiler's native functions. Every type in the table inside a kernel or shader function, with mixing refused at the operator. The shared layout of each type and of a struct, held to the earlier emitter's table (`gpulanetest/sharedLayoutsKeepTheEarlierTable`). Shader functions recorded by a module apart from its ordinary ones (`gpusourcetest/aModuleHoldsShaderFunctionsBesideOrdinaryOnes`) | Vectors, the matrix and the math functions outside a kernel. The types as `Array` elements and struct fields in native code. The edge tests on both targets. The portable IR naming each type |
+| `gpu-wgsl-emitter` | 6 of 7 | A lane parsed from source that keeps its regions, in a module of its own. The verifier holds the regions to the edges before it trusts a read proof (`gpulanetest/regionsAgreeWithTheEdges`). Positioned refusals with a test each, explicit bind groups, one named loop depth limit, and 13 device cases in `gpukerneltest`, which is in the `gpu` test group | A compiled module that exports its kernels: `kernelvalue.specify` makes the value `io.gpu` binds, and nothing installs it in a module |
+| `gpu-cpu-route` | 2 of 6 | The evaluator against a plain loop for every case in `gpusourcecases`, in `gpusourcetest`. A refusal that names the wrapping or saturating form for each trapping operation. A device compared with the evaluator, element by element, in `gpukerneltest` | The native call of a `@gpu` function. The edge cases (`EDGES`) and the counted loops (`COUNTED`) through the device harness: both run on the evaluator only |
 | `gpu-gather-kernels` | 2 of 4 | Reads by a computed index with a proof the verifier re-derives, an unproved read refused at the index, lengths in the uniform block and checked at bind | The million-node tree test: the device case walks 5,300 nodes. A test in the new path that one allocation bound for reading and writing is refused |
-| `gpu-routines` | 0 of 4 | `scan` (addition over `u32` and `i32`), `compact` and a stable `sort` on a `u32` key as plans of dispatches, on the evaluator and on a device. A spike that finds byte classes and token starts with gather kernels | `scan` over a caller's associative `@gpu` function. The routines written as Nupp source: they are built as lanes in code. In-repo runs at a million elements. The tokenizer example built on the routines |
-| `gpu-shader-entry-points` | 1 of 6 | `@vertex` and `@fragment` from source in an ordinary module, with stage structs, built-ins, `@location(n)`, a uniform block, textures, samplers and `sample`, and the math functions by name. `lane.joined` refuses a pair whose fields differ, naming the field | Read-only storage spans in a shader function. The host-side packer and bind group layout from a struct, with its device test. A texel load. The render test on a device in the repository: it has run only on a software adapter from outside it. The CPU call |
+| `gpu-routines` | 3 of 4 | `scan` (wrapping add, exclusive or, or a caller's `@gpu` function of two values, over `u32` and `i32`; `gpuroutinestest/scanAppliesACallersFunctionInOrder`), `compact` and a stable `sort` on a `u32` key as plans of dispatches, on the evaluator and on a device, with buffers resident and only the results read back. A tokenizer of two gather kernels and `compact`, against one pass over the bytes (`gpuroutinestest/aTokenizerIsKernelsAndCompact`) | Length 0 on a device and a million anywhere |
+| `gpu-shader-entry-points` | 3 of 6 | `@vertex` and `@fragment` from source in an ordinary module, with stage structs, built-ins, `@location(n)`, a uniform block, textures, samplers, `sample` and `load`, and every math function in the list above by name, with a name outside it refused where it stands (`gpusourcetest/everyNamedMathFunctionLowers`). Read-only storage spans, of structs too, with their counts and offsets ahead of the uniforms (`gpusourcetest/aShaderFunctionReadsSpans`). `lanecheck.joined` refuses a pair whose fields differ, naming the field | A device test in the repository of the packer: `binding.entries`, `binding.packed` and `binding.uniforms` give the layout entries and the words from one struct declaration, held to written-out words in `gpusourcetest`, and a software adapter has drawn from them outside the repository. The render test on a device in the repository: it has run only on a software adapter from outside it. The CPU call |
 | `gpu-retire-old-emitter` | 0 of 3 | The list of what goes, above | The deletion, which waits for a compiled module to hold its kernels, buffer views with an offset, the browser provider, vector arguments at dispatch and the CPU call |
 
 What has run on hardware: the 13 cases of `gpukerneltest` on an Apple GPU
@@ -406,7 +417,7 @@ graph TD
   - Mixing two of these types without a conversion is a diagnostic at the operator.
   - A struct of these fields has WGSL's host-shareable size and alignment, and a test compares each layout with the table in the old `gpu/profile.nupp`.
   - The portable IR names each of these types, so a body says which a value has without reading the source.
-  - `@gpu`, `@vertex` and `@fragment` are accepted on a function and recorded on its declaration. They change nothing about how the CPU backends compile it.
+  - `@gpu`, `@vertex` and `@fragment` are accepted on a function in an ordinary module. The module records each as a kernel, apart from the functions its CPU backends compile, which are compiled as they were.
   - The math functions the section lists exist as ordinary Nupp functions with tests of their own.
 - [ ] `gpu-wgsl-emitter` Emit WGSL for map kernels from a verified lane (**PHASE**)
   - A `@gpu` function outside the subset in [Kernels](#kernels) is refused with a diagnostic at the source position of the offending operation. A test covers each refusal listed there.
@@ -429,8 +440,8 @@ graph TD
   - A test kernel walks parent links in a flat tree for a bounded number of steps and agrees with the CPU on a tree of a million nodes.
   - Binding one allocation for reading and writing in a dispatch stays refused, as it is today.
 - [ ] `gpu-routines` Add `scan`, `compact` and `sort` (**PHASE**)
-  - Each routine is written in Nupp as kernels and a driver loop, keeps its buffers resident between dispatches, and reads back only what its caller asks for.
-  - `scan` takes an associative `@gpu` function and is refused for one the compiler cannot call as a kernel function. `compact` keeps order. `sort` is stable on a `u32` key.
+  - Each routine is written in Nupp as lanes and a driver loop, keeps its buffers resident between dispatches, and reads back only what its caller asks for.
+  - `scan` takes a wrapping add, an exclusive or, or a caller's `@gpu` function of two values that returns one, which is compiled to a lane and placed in the scan's kernels. The caller owes that the function is associative: nothing proves it, and the CPU applies it in the same tree order as the device, so the two agree whether it is or not. A function the compiler cannot place in a kernel is refused. `compact` keeps order. `sort` is stable on a `u32` key.
   - Each has a CPU definition and goes through the differential harness at lengths 0, 1, one workgroup, one more than a workgroup, and a million.
   - A worked example tokenizes a byte buffer widened to `u32` into token starts and kinds with these routines and agrees with a plain loop. It is a test of the subset, not a replacement for the compiler's lexer.
 - [ ] `gpu-shader-entry-points` Emit vertex and fragment entry points (**PHASE**)

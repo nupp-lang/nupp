@@ -2,9 +2,10 @@
 -- terminal helpers off the `io` facade, shares the application colour policy,
 -- and leaves no bare `arg` global.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local globals: any = _G
 local M = {}
 

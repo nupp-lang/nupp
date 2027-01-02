@@ -5,6 +5,7 @@ import compiler.edit.nametext
 import compiler.edit.statements
 import compiler.edit.regionrows
 import compiler.edit.tokens
+import compiler.edit.postorder
 
 local type MapBinding = {
     storage: tokens.Token,
@@ -28,7 +29,7 @@ local function check(text: string, maps: Maps, token: tokens.Token?): nil
     local terms = token.infix
     if terms then
         for id = terms.first, terms.last do
-            if terms.syntax.nodes.children[id] == 0 then
+            if postorder.arity(terms.syntax.nodes.shapes[id]) == 0 then
                 check(text, maps, tokens.term(terms, id))
             end
         end

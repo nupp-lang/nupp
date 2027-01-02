@@ -1,8 +1,9 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
-local legacy: any = require("tests.helpers.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local cst: any = loader("nupp.compiler.syntax.cst")
 local check: any = loader("tests.helpers.fragment")
@@ -927,7 +928,7 @@ function M.privateParentFilesKeepPublicChildrenAndCanonicalTypeOwners(): nil
             [
                 "src/library/facade.nupp"
             ] = [[
-local implementation = require("library.model")
+import library.model local implementation = model
 export type Token = implementation.Token
 export const Token = implementation.Token
 ]],
@@ -950,7 +951,7 @@ export const token: facade.Token = facade.Token(value = child.answer)
             assert.eq(facade.types.Token, origin.types.Token)
             assert.eq(origin.types.Token.moduleName, "library.model")
             for _, source in ipairs({
-                "local old = require(\"library.model\")\n",
+                "import library.model local old = model\n",
                 "local old = library.model.Token\n",
             }) do
                 local parsed = parser.parse(source, dir .. "/src/app.nupp")
@@ -1044,7 +1045,7 @@ function M.generatedImportPermissionDoesNotSurviveAnOrdinaryOverlay(): nil
         function(dir)
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local app = dir .. "/src/app.nupp"
-            local text = "local implementation = require(\"library.internal\")\nexport const value: integer = implementation.value\n"
+            local text = "import library.internal local implementation = internal\nexport const value: integer = implementation.value\n"
             inc.openGeneratedDocument(app, text)
             assert.eq(#inc.checkFile(app).diags, 0, "compiler-owned replacement")
             inc.openDocument(app, text)
@@ -1135,22 +1136,22 @@ function M.nestedTypesKeepTheirIdentityAcrossACircularRequire(): nil
             [
                 "src/first.nupp"
             ] = [[
-export record Holder
+import second export record Holder
     record Kind
         tag: string
     end
 end
 
 export function callOut(kind: Holder.Kind): string
-    import second
+
     return second.take(kind) .. second.takeAgain(kind)
 end
 ]],
             [
                 "src/second.nupp"
             ] = [[
-const one = require("first")
-const other = require("first")
+import first
+import first const one = first const other = first
 
 export function take(kind: one.Holder.Kind): string
     return kind.tag
@@ -1177,7 +1178,7 @@ function M.aCallableModuleForwardsTheBuiltinAssertContract(): nil
             [
                 "src/callableprobe.nupp"
             ] = [[
-local type BuiltinAssert = function<A...>(A...): A...
+import assert local type BuiltinAssert = function<A...>(A...): A...
 local original = assert as BuiltinAssert
 local record Callable
     equal: function(any, any, string?): any
@@ -1192,7 +1193,7 @@ function Callable.__call<A...>(self, ...: A...): A...
     return original(...)
 end
 
-local helper = require("assert")
+local helper = assert
 
 return Callable(
     equal = helper.eq,
@@ -1202,7 +1203,7 @@ return Callable(
             [
                 "src/callableconsumer.nupp"
             ] = [[
-local callable = require("callableprobe")
+import callableprobe local callable = callableprobe
 local first: string, second: nil, third: integer = callable("truthy", nil, 42)
 callable.equal(first, "truthy")
 assert(second == nil)
@@ -1281,8 +1282,8 @@ return setmetatable(argv, {__index = methods})
             [
                 "src/nupp/fixtures/argvconsumer.nupp"
             ] = [[
-local argv = require("nupp.fixtures.argvprobe")
-const {type TokenKind, type Candidate} = require("nupp.fixtures.argvprobe")
+import nupp.fixtures.argvprobe
+import nupp.fixtures.argvprobe.{TokenKind, Candidate} local argv = argvprobe
 local chosen: Candidate = argv.Candidate(value = "choice")
 assert(chosen.value == "choice")
 local count: integer = #argv
@@ -1349,8 +1350,8 @@ function M.anArrayExportPublishesItsMethodTableProviders(): nil
             [
                 "src/nupp/fixtures/arrayconsumer.nupp"
             ] = [[
-local api = require("nupp.fixtures.arrayprovider")
-const {type Named} = require("nupp.fixtures.arrayprovider")
+import nupp.fixtures.arrayprovider
+import nupp.fixtures.arrayprovider.{Named} local api = arrayprovider
 @derive(api.NamedRecord)
 local record Value
     text: string
@@ -1427,7 +1428,7 @@ function M.arbitraryMetatablesDoNotPublishAnotherLocalNamespace(): nil
         end
         withProject({["src/arrayprovider.nupp"] = source}, function(dir)
             local parsedConsumer = parser.parse(
-                [[local api = require("arrayprovider")
+                [[import arrayprovider local api = arrayprovider
 @derive(api.NamedRecord)
 local record Value end
 ]],

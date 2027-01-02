@@ -9,8 +9,9 @@
 -- watcher event, as an editor that missed one, or a CLI agent, would leave
 -- them.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local fs: any = loader("nupp.compiler.fs")
 local text: any = loader("nupp.tools.lsp.text")
 local shared: any = loader("tests.helpers.sharedclient")
@@ -154,7 +155,7 @@ function M.addedDeletedAndRenamedFilesMatchAFreshRun(): nil
     os.remove(dir .. "/extra.nupp")
     assert(codes(agrees(dir, cli, "user.nupp", nil, nil, "renamed")) ~= "", "a renamed-away module is missing")
 
-    write(dir, "user.nupp", "local extra = require(\"other\")\nprint(extra.value)\n")
+    write(dir, "user.nupp", "import other local extra = other\nprint(extra.value)\n")
     assert.eq(codes(agrees(dir, cli, "user.nupp", nil, nil, "followed")), "", "and found by its new name")
 
     os.remove(dir .. "/other.nupp")

@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 -- S0: the suspension effect, transported across a module boundary.
 --
 -- The fact rides on the function type rather than beside it, so an alias carries it
@@ -77,7 +78,7 @@ local function localType(result: any, name: any): any
     return found
 end
 
-local FIXTURE = "local B = require(\"fixtures.effects\")\n"
+local FIXTURE = "import fixtures.effects local B = effects\n"
 
 local M = {}
 

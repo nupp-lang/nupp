@@ -18,10 +18,12 @@ const CLIENT = [[import compiler.edit.postorder
 
 export function parse(token: i64): i64
     local nodes = postorder.new()
-    local first = postorder.append(nodes, token, 0)
-    postorder.append(nodes, token + 1, 1)
+    local first = postorder.append(nodes, token, 0, 5)
+    postorder.append(nodes, token + 1, 1, -7)
+    assert(nodes.shapes[0] == 1280)
+    assert(nodes.shapes[1] == -1791)
     postorder.truncate(nodes, first)
-    local last = postorder.append(nodes, token, 0)
+    local last = postorder.append(nodes, token, 0, 5)
     return last
 end
 
@@ -34,7 +36,7 @@ export function trim(nodes: postorder.Nodes, keep: i64): i64
 end
 
 export function mix(nodes: postorder.Nodes, a: i64, b: i64, c: i64): i64
-    local row = postorder.append(nodes, a, b)
+    local row = postorder.append(nodes, a, b, c)
     return row + c
 end
 
@@ -51,7 +53,8 @@ export function sources(): modules.Sources
 end
 
 export function boundsSite(): integer
-    return assert(CLIENT:find("[0]", 1, true)) - assert(CLIENT:find("export function trim", 1, true)) + 1
+    local first = assert(CLIENT:find("export function trim", 1, true))
+    return assert(CLIENT:find("[0]", first, true)) - first + 1
 end
 
 local function unused(name: string, _: integer): integer

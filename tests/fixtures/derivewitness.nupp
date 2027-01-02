@@ -1,7 +1,6 @@
--- This module hands itself to `types.derive.helper`. A module does not import itself,
--- and one written with `export` has no other name for itself yet.
-import tests.fixtures.derivewitness
-const derive2 = require("types.derive")
+-- A module does not import itself, so the helper the derive calls is in another.
+import tests.fixtures.derivewitnesshelper
+import types
 
 @annotation(targets = {"field", "record"})
 export record inspectWitness
@@ -15,10 +14,6 @@ end
 export record CompletionProvider
 end
 
-export function returnWitness(witness: any): any
-    return witness
-end
-
 @comptime
 export function derive(info: types.derive.Info): types.derive.Result<HasWitness>
     local annotations = info.annotations
@@ -30,16 +25,16 @@ export function derive(info: types.derive.Info): types.derive.Result<HasWitness>
     end
     for _, applied in ipairs(annotations) do
         if applied.name == "inspectWitness" then
-            return derive2.implement({
+            return types.derive.implement({
                 methods = {
-                    witness = derive2.forward({
-                        helper = derive2.helper(derivewitness, "returnWitness"),
-                        arguments = {derive2.witness(derive2.annotationtype(applied.arguments[1]))},
+                    witness = types.derive.forward({
+                        helper = types.derive.helper(derivewitnesshelper, "returnWitness"),
+                        arguments = {types.derive.witness(types.derive.annotationtype(applied.arguments[1]))},
                     }),
                 },
             })
         end
     end
 
-    return derive2.error("derive needs @inspectWitness", info.reference)
+    return types.derive.error("derive needs @inspectWitness", info.reference)
 end

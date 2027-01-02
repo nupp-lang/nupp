@@ -1,7 +1,8 @@
 -- The derived command registry and shared terminal policy.
 import compiler.filepath
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
 const terminal = loader("io.cli")
@@ -577,7 +578,7 @@ local record Value
 end
 return serde.of(Value)
 ]]
-    write("local invalid: integer = \"wrong\"\n" .. source)
+    write((source:gsub("import serde\n", "%0local invalid: integer = \"wrong\"\n", 1)))
     local original = read()
     local report = json.decode(captureJsonAt(dir, "migrate --json legacy.nupp"))
     assert(not report.ok and not report.migrations[1].written)
@@ -603,7 +604,7 @@ end
 return serde.of(Value)
 ]]
     local bad = assert(io.open(dir .. "/bad.nupp", "wb"))
-    bad:write("local invalid: integer = \"wrong\"\n" .. source)
+    bad:write((source:gsub("import serde\n", "%0local invalid: integer = \"wrong\"\n", 1)))
     bad:close()
     local waiting = assert(io.open(dir .. "/waiting.nupp", "wb"))
     waiting:write(source)
@@ -878,10 +879,9 @@ function M.runGivesTheProgramItsOwnArgTable(): nil
         ["nupp.lua"] = "return {include = {\".\"}}\n",
         [
             "v.nupp"
-        ] = "local args = io.cli.args\n"
-        .. "local library = require(\"io.cli\")\n"
+        ] = "import io.cli\nimport later\n"
+        .. "local args = io.cli.args\nlocal library = cli\n"
         .. "assert(library.args == args and library ~= args)\n"
-        .. "import later\n"
         .. "assert(require(\"io.cli\").args == args)\n"
         .. "print(args[0], args[1], args[2], #args, later)\n",
         ["later.nupp"] = "local answer = comptime do\n    return 6 * 7\nend\n\nreturn answer\n",

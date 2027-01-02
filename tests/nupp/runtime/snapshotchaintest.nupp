@@ -2,7 +2,8 @@
 -- runtime that records them: each case takes a whole checkpoint apart into the captures
 -- a recording would have made of it, its objects under other numbers, and the chain has
 -- to give back the checkpoint's bytes.
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 local coresnapshot = loader("nupp.runtime.provider.coresnapshot")
 local chains = loader("nupp.runtime.snapshotchain")
 local yield = coroutine.yield

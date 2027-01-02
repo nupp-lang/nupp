@@ -1,8 +1,9 @@
 import nupp.snapshot
 
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local operations: any = loader("nupp.runtime.operations")
 local scheduler: any = loader("nupp.runtime.scheduler")
 local taskqueue: any = loader("nupp.runtime.taskqueue")

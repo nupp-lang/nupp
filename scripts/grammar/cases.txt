@@ -399,7 +399,21 @@ accept file: --[==[ a ]] b ]==] local x = 1\n
 accept file: #!/usr/bin/env nupp\nlocal x = 1\n
 accept file: \u{FEFF}local x = 1\r\nlocal y = 2\r\n
 accept file: local x = 1; local y = 2;\n
-accept file: local x=1 local y=2\n
+reject file: a = 1 b = 2\n
+reject file: a = 1 --[[ between ]] b = 2\n
+reject file: a = 1 --[[ one\ntwo ]] b = 2\n
+accept file: a = 1 -- first\nb = 2\n
+accept file: a = 1 --[[ first ]]\nb = 2\n
+accept file: a = 1\n;b = 2\n
+accept file: if x then a = 1; b = 2 end\n
+accept file: if x then return end\n
+one file: local type Alias = First\n
+one file: local type Color = "red" | "green"\nlocal c: Color = "red"\n
+one file: x = a is (T)\n
+one file: x = new T()\n
+one file: local t = comptime do\n    return {1}\nend\n
+reject file: local type Alias\n= First Other = 2\n
+reject file: local x=1 local y=2\n
 accept file: f --[[ same line ]] (x)\n
 accept file: f--[[c]](x)\n
 accept file: local y = f\rg(x)\r

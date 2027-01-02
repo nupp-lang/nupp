@@ -1,4 +1,5 @@
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 local fixture: any = loader("tests.helpers.buildprogressfixture")
 local terminal: any = fixture.terminal
 local testAssert: any = fixture.testAssert
@@ -10,7 +11,7 @@ local M = {}
 
 function M.theHostWallClockReportsEpochMilliseconds(): nil
     local wallclock = loader("nupp.runtime.provider.wallclock")
-    local available, clock = pcall(require, "nupp.vm.clock")
+    local available, clock = pcall(byname.load, "nupp.vm.clock")
     -- On the core both are the shared timer provider, whose `now` is
     -- monotonic: only the difference between two readings means anything.
     if not available or clock == wallclock then

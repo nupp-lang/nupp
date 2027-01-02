@@ -87,7 +87,8 @@ to the turn.
 import nupp.tasks
 
 import nupp.runtime.coroutineconstructors
-import nupp.suspension.contracts
+import nupp.suspension.contracts.{Create, Provider}
+import nupp.workers.contracts
 import nupp.workers.internal.channeltypes
 import nupp.runtime.timeprovider
 import nupp.suspension
@@ -99,8 +100,6 @@ import nupp.runtime
 local source1 = tasks
 
 local constructors = coroutineconstructors
-local suspensionContract = contracts
-local workerContract = require("nupp.workers.contracts")
 local channelTypes = channeltypes
 local clockContract = runtime.contracts
 local selectedTime = timeprovider.provider
@@ -112,23 +111,23 @@ end
 --- Describes a sendable function accepted by [](coroutine.Scope.work) and
 --- [](coroutine.Scope.worker).
 --- The returned [](coroutine.Task) represents its running job.
-export type Worker = workerContract.Worker
+export type Worker = contracts.Worker
 
 --- Describes a task body that takes no arguments.
 export type Nullary = source1.Nullary
 
 --- Returns a child task's argument pack after validating ownership modes.
-export const Parameters = workerContract.Parameters
+export const Parameters = contracts.Parameters
 
 --- Returns a worker function's argument pack after validating transfers.
-export const Submitted = workerContract.Submitted
+export const Submitted = contracts.Submitted
 
 --- Returns two integer capacity arguments for a channel's message type.
 ---
 --- `ChannelLimits(T)` checks that `T` can cross a channel. The resulting
 --- arguments are the message count and retained-byte limits of
 --- [](coroutine.Scope.channel).
-export const ChannelLimits = workerContract.ChannelLimits
+export const ChannelLimits = contracts.ChannelLimits
 
 --- Returns a channel's one-message argument pack with its ownership mode.
 ---
@@ -136,7 +135,7 @@ export const ChannelLimits = workerContract.ChannelLimits
 --- `T` argument with `takes` mode, so an owned payload transfers to the send.
 --- For `any`, the argument is plain and its value is copied instead.
 --- [](coroutine.Sender.send) and [](coroutine.Sender.trysend) use this pack.
-export const MessageArguments = workerContract.MessageArguments
+export const MessageArguments = contracts.MessageArguments
 
 export type Cancellation = source1.Cancellation
 export type Scope = source1.Scope
@@ -171,19 +170,19 @@ export function iscancelled(value: any): boolean
 end
 
 --- Describes the readiness sources associated with a subscription.
-export type Context = suspensionContract.Context
+export type Context = suspension.Context
 
 --- Owns a registered readiness source.
-export type Source = suspensionContract.Source
+export type Source = suspension.Source
 
 export const Context = suspension.Context
 export const Source = suspension.Source
 
 --- Registers a readiness source that the runtime drives while work waits.
-export const source: suspensionContract.Provider.["source"] = suspension.source
+export const source: Provider.["source"] = suspension.source
 
 --- Reports whether the active handler permits suspension here.
-export const cansuspend: suspensionContract.Provider.["cansuspend"] = suspension.canSuspend
+export const cansuspend: Provider.["cansuspend"] = suspension.canSuspend
 
 --- Creates a cancellation value shared by suspension, tasks and worker lanes.
 export const newcancellation: function(operation: string, reason: string?): any = cancellation.create
@@ -196,7 +195,7 @@ export const iscancellation: function(value: any): boolean = cancellation.is
 --- Closing that handler's installation cancels its outstanding waits. A
 --- coroutine started after the installation closes uses the surviving outer
 --- handler. Use [](coroutine.scope) to own a child's result and lifetime.
-export const create: suspensionContract.Create = constructors.create
+export const create: Create = constructors.create
 
 --- Returns a callable coroutine inheriting the handler active at creation.
 ---
@@ -209,7 +208,7 @@ export const wrap = constructors.wrap
 --- A pending subscription returns cancellation cleanup. Sources registered
 --- through its context are released when the wait ends.
 --- Use [](coroutine.source) when readiness needs a pump.
-export const suspend: suspensionContract.Provider.["suspend"] = suspension.suspend
+export const suspend: Provider.["suspend"] = suspension.suspend
 
 export const sleep: clockContract.ClockProvider.["sleep"] = selectedTime and selectedTime.sleep or missingClock
 export const sleepuntil: clockContract.ClockProvider.["sleepuntil"] = selectedTime and selectedTime.sleepuntil

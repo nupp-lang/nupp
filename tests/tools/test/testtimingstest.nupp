@@ -3,8 +3,9 @@
 -- cases assert is what the file on disk says after a run, and running them here
 -- would mean rewriting the timings the rest of this run is packed from.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local M = {}
 
 -- Started as processes: the subject is the runner and its workers.

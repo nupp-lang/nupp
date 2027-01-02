@@ -122,9 +122,11 @@ Integer results are the same on the CPU and the device, bit for bit.
 `f32` results are held to a tolerance: a device may fuse a multiply and
 an add, and its math functions have error bounds.
 
-The math functions are `abs`, `floor`, `ceil`, `fract`, `sqrt`, `min`,
-`max`, `clamp` and `mix` on an `f32` or a vector, and `length`,
-`normalize`, `dot` and `cross` on vectors. A vector has `+`, `-`, `*` and
+The math functions are `abs`, `floor`, `ceil`, `fract`, `sqrt`,
+`inversesqrt`, `sin`, `cos`, `tan`, `exp`, `log`, `min`, `max`, `atan2`,
+`pow`, `step`, `clamp`, `mix` and `smoothstep` on an `f32` or a vector,
+and `length`, `normalize`, `dot`, `cross`, `distance` and `reflect` on
+vectors. A vector has `+`, `-`, `*` and
 `/` by lane, with another vector or an `f32`, and `==` and `~=` as a
 whole. `v.xy` and the like pick up to four lanes in any order. A matrix
 multiplies a matrix or an `f32x4`, and `m[0]` to `m[3]` are its columns.
@@ -175,7 +177,13 @@ end
 
 A struct parameter after the stage input is a block of uniforms. A
 `Texture2D` and a `Sampler` are bound in the order they are declared, and
-`sample(image, filter, uv)` reads a texel. A shader function can return
+`sample(image, filter, uv)` reads a texel, and `load(image, x, y)` reads
+the one at whole `u32` coordinates, held to the last column and row. A
+`Span` parameter is a buffer
+the function reads by index, under the same rule as a kernel: a read
+stands inside a test such as `if input.instance < #blobs then`. It holds
+what a kernel's span holds, a struct included, and a shader function
+writes none. A shader function can return
 early from an `if` outside a loop, hold a struct in a local and change
 its fields, and return it.
 
@@ -201,7 +209,7 @@ Each refusal is reported at the source position of what caused it.
 | A read by an index nothing shows is inside the span | A device does not check bounds as the CPU does |
 | A loop test with `and` or `or` | Move the second test into the body |
 | Loops nested more than four deep | A fixed limit, named in one place |
-| A span in a shader function | Not built yet |
+| An `exclusive` span, or a write to a span, in a shader function | A shader function only reads its spans |
 | A string, an array, a closure or an allocation | Only plain data crosses to a device |
 
 ## What does not work yet

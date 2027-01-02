@@ -1,7 +1,8 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
-local legacy: any = require("tests.helpers.legacymetatables")
+local loader: any = byname.load
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
 local json: any = loader("testjson")
@@ -17,7 +18,7 @@ local function fixture(run: any): any
     fs.mkdir(root .. "/tests/helpers")
     fs.writeFile(
         root .. "/tests/one/alphatest.lua",
-        "import helpers.helper\nreturn {passes = function() assert(helper) end}\n"
+        "return {passes = function() assert(require(\"helpers.helper\")) end}\n"
     )
     fs.writeFile(root .. "/tests/one/fixture", "first")
     fs.writeFile(root .. "/tests/helpers/helper.lua", "return true\n")

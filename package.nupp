@@ -79,6 +79,10 @@ const RESOURCES = {
     {source = "src/nupp/suspension/cancellation.nupp", output = "nupp/compiler/nupp/suspension/cancellation.nupp"},
     {source = "src/bytes/_representation.nupp", output = "nupp/compiler/bytes/_representation.nupp"},
     {source = "src/nupp/runtime/provider/workers.nupp", output = "nupp/compiler/nupp/runtime/provider/workers.nupp"},
+    {
+        source = "src/nupp/runtime/provider/bufferfallback.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/bufferfallback.nupp"
+    },
     {source = "src/nupp/runtime/provider/channels.nupp", output = "nupp/compiler/nupp/runtime/provider/channels.nupp"},
     {source = "src/nupp/runtime/browser/channels.nupp", output = "nupp/compiler/nupp/runtime/browser/channels.nupp"},
     {
@@ -249,9 +253,7 @@ const RESOURCES = {
     {source = "src/nupp/serde/internal/errors.nupp", output = "nupp/compiler/nupp/serde/internal/errors.nupp"},
     {source = "src/serde/adapters.nupp", output = "nupp/compiler/serde/adapters.nupp"},
     {source = "src/serde/codec.nupp", output = "nupp/compiler/serde/codec.nupp"},
-    {source = "src/nupp/serde/internal/identity.lua", output = "nupp/compiler/nupp/serde/internal/identity.lua"},
-    {source = "src/nupp/serde/internal/binarycodec.lua", output = "nupp/compiler/nupp/serde/internal/binarycodec.lua"},
-    {source = "src/nupp/io/internal/nativebuffer.lua", output = "nupp/compiler/nupp/io/internal/nativebuffer.lua"},
+    {source = "src/nupp/serde/internal/identity.nupp", output = "nupp/compiler/nupp/serde/internal/identity.nupp"},
     {source = "src/serde/document.nupp", output = "nupp/compiler/serde/document.nupp"},
     {source = "src/serde/json/init.nupp", output = "nupp/compiler/serde/json/init.nupp"},
     {source = "src/serde/xml/init.nupp", output = "nupp/compiler/serde/xml/init.nupp"},
@@ -340,11 +342,7 @@ const RESOURCES = {
         output = "nupp/compiler/nupp/runtime/provider/tablestruct.nupp",
     },
     {source = "src/nupp/array/internal/layout.nupp", output = "nupp/compiler/nupp/array/internal/layout.nupp"},
-    {source = "src/nupp/array/internal/storage.lua", output = "nupp/compiler/nupp/array/internal/storage.lua"},
-    {
-        source = "src/nupp/runtime/provider/arraystorage.lua",
-        output = "nupp/compiler/nupp/runtime/provider/arraystorage.lua"
-    },
+    {source = "src/nupp/array/internal/storage.nupp", output = "nupp/compiler/nupp/array/internal/storage.nupp"},
     {source = "src/nupp/array/internal/api.nupp", output = "nupp/compiler/nupp/array/internal/api.nupp"},
     {source = "src/nupp/init.nupp", output = "nupp/compiler/nupp/init.nupp"},
     {source = "src/nupp/array.nupp", output = "nupp/compiler/nupp/array.nupp"},

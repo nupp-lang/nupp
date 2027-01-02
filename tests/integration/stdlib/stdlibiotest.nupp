@@ -3,8 +3,9 @@
 import tests.helpers.stdlibcheck
 
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local byteapi: any = loader("bytes")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -30,19 +31,18 @@ function M.uriAndSubjectTypesResolveThroughIoAndImportedAliases(): nil
 
     assertClean(
         [=[
-const {type URI, type Error, type Process} = require("io")
-local components: URI.Components = io.URI.Components(scheme = "https", host = "example.com", path = "/status")
+local components: io.URI.Components = io.URI.Components(scheme = "https", host = "example.com", path = "/status")
 local address: io.URI = assert(io.URI.of(components))
 local valid, reason = io.validateuri("http://[")
-local kind: Error.Kind = "timeout"
-local mode: Error.Mode = "stdout"
-local options: Process.Options = {stderr = mode}
-local communication: Process.CommunicateOptions = {maxoutputbytes = 10}
-local stream: Process.StreamMode = "pipe"
-local function child(value: io.Process, result: Process.Result, exit: Process.Exit, provider: Process.Provider): nil
+local kind: io.Error.Kind = "timeout"
+local mode: io.Error.Mode = "stdout"
+local options: io.Process.Options = {stderr = mode}
+local communication: io.Process.CommunicateOptions = {maxoutputbytes = 10}
+local stream: io.Process.StreamMode = "pipe"
+local function child(value: io.Process, result: io.Process.Result, exit: io.Process.Exit, provider: io.Process.Provider): nil
     print(value.pid, result.output, exit.exitcode, provider.poll)
 end
-local function streams(borrows input: Process.Reader, borrows output: Process.Writer, interest: Process.Interest): nil
+local function streams(borrows input: io.Process.Reader, borrows output: io.Process.Writer, interest: io.Process.Interest): nil
     print(input:isended(), output:isreleased(), #interest.read)
 end
 print(address:host(), address is io.URI, valid, reason, kind, options.stderr, communication.maxoutputbytes, stream)
@@ -114,9 +114,7 @@ local path: io.Path = io.Path.of("src", "main.nupp")
 print(path:filename(), io.sep())
 ]=]
     )
-    assertClean(
-        "const {type Path} = require(\"io\")\nconst {Path} = require(\"io\")\nlocal path: Path = Path.of(\"src\")\nprint(path)"
-    )
+    assertClean("const Path = io.Path\nlocal path: io.Path = Path.of(\"src\")\nprint(path)")
     assert(
         #check.check(parser.parse("io.open({})", "bad-path.nupp"), "bad-path.nupp", envMod.new(HERE .. "/..")) > 0,
         "an unrelated table is not a path"
@@ -140,10 +138,10 @@ function M.nativeFeaturesAreResolvedEffects(): nil
     local json = effectsOf("import serde.json")
     assert(json["native.json"], "require(\"serde.json\") records its JSON effect")
 
-    local test = effectsOf("local test = require(\"assert\")")
+    local test = effectsOf("import assert local test = assert")
     assert(test["runtime.test"], "require(\"assert\") carries the assertion module")
 
-    local process = effectsOf("local process = require(\"io\")\nlocal child = process.popen({\"true\"})")
+    local process = effectsOf("local process = io\nlocal child = process.popen({\"true\"})")
     assert(process["runtime.process"], "structured popen records its process dependency")
     assert(not process["native.process"], "provider choice follows target catalog resolution")
     local workers = effectsOf("local scope = coroutine.scope()\nscope:work(function(): integer return 42 end)")
@@ -204,7 +202,6 @@ function M.nativeFeaturesAreResolvedEffects(): nil
     assertClean(
         table.concat(
             {
-                "const {type Path} = require(\"io\")",
                 "local source: io.Path = io.Path.of(\"src\", \"main.nupp\")",
                 "local components: io.URI.Components = nil as any",
                 "local URIOf: function(",
@@ -230,8 +227,7 @@ function M.nativeFeaturesAreResolvedEffects(): nil
     local typeOnly = effectsOf(
         table.concat(
             {
-                "const {type Path} = require(\"io\")",
-                "local function describe(p: Path?): string return p == nil and \"none\" or \"some\" end",
+                "local function describe(p: io.Path?): string return p == nil and \"none\" or \"some\" end",
                 "print(describe(nil))",
             },
             "\n"
@@ -246,7 +242,7 @@ function M.processViewsSatisfyTheSharedContracts(): nil
     assertClean(
         table.concat(
             {
-                "local process = require(\"io\")",
+                "local process = io",
                 "local child = assert(process.popen({\"true\"}))",
                 "local running = child",
                 "print(running.pid)",
@@ -257,8 +253,8 @@ function M.processViewsSatisfyTheSharedContracts(): nil
     assertClean(
         table.concat(
             {
-                "local process = require(\"io\")",
-                "local function useStreams(borrows child: process.Process): nil",
+                "local process = io",
+                "local function useStreams(borrows child: io.Process): nil",
                 "    local input = own.borrow(child.stdin)",
                 "    local output = own.borrow(child.stdout)",
                 "    assert(input ~= nil and output ~= nil)",
@@ -278,8 +274,8 @@ function M.processViewsSatisfyTheSharedContracts(): nil
             diagsOf(
                 table.concat(
                     {
-                        "local process = require(\"io\")",
-                        "local function leak(borrows child: process.Process): nil",
+                        "local process = io",
+                        "local function leak(borrows child: io.Process): nil",
                         "    local output = own.borrow(child.stdout)",
                         "    assert(output ~= nil)",
                         "    local leaked: io.Reader? = nil",
@@ -297,7 +293,7 @@ function M.processViewsSatisfyTheSharedContracts(): nil
         (
             diagsOf(
                 table.concat(
-                    {"local process = require(\"io\")", "local impossible: process.ReaderView = nil as any",},
+                    {"local process = io", "local impossible: io.ReaderView = nil as any",},
                     "\n"
                 )
             )
@@ -310,7 +306,6 @@ end
 function M.popenKeepsOneAcquisitionContractAndPublicProcessTypes(): nil
     assertClean(
         [[
-import io
 local function providerTypes(provider: io.Process.Provider, options: io.Process.Options,
     result: io.Process.Result, exit: io.Process.Exit, communication: io.Process.CommunicateOptions,
     input: io.Process.StreamMode, errors: io.Error.Mode): nil
@@ -395,8 +390,8 @@ end
         "generated GPU hooks must be inaccessible to application source: " .. diagnostics
     )
     diagnostics = diagsOf(
-        [[const process = require("io")
-local function expose(borrows child: process.Process): nil
+        [[const process = io
+local function expose(borrows child: io.Process): nil
     local state = child._state
 end
 ]]
@@ -411,7 +406,6 @@ function M.applicationProcessStreamsHideTransportMachinery(): nil
         local diagnostics = diagsOf(
             (
                 [[
-import io
 local function expose(borrows child: io.Process): nil
     if child.%s ~= nil then
         local hidden = child.%s.%s
@@ -505,7 +499,6 @@ end
 function M.ioFacadeKeepsRichContractsAndPrivateState(): nil
     assertClean(
         [[
-import io
 local function copy(borrows source: io.Reader, exclusive target: bytes.Buffer): nil
     source:readinto(target, 0, 16)
 end
@@ -517,7 +510,7 @@ end
     for _, example in ipairs({{"ScalarReader", "_pending"}, {"ScalarWriter", "_buffer"}} as any) do
         local diagnostics = diagsOf(
             (
-                "import io\nlocal function leak(borrows value: io.%s): nil\nlocal state = value.%s\nend"
+                "local function leak(borrows value: io.%s): nil\nlocal state = value.%s\nend"
             ):format(example[1], example[2])
         )
         assert(

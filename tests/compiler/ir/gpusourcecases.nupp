@@ -104,7 +104,81 @@ export function orbit(exclusive out: Span<f32x3>, points: Span<f32x3>, weights: 
 end
 ]]
 
+-- The integer edges: a square that wraps, and each shift by any count.
+export const EDGES = [[
+@gpu
+export function edges(exclusive out: Span<i32>, xs: Span<i32>, counts: Span<u32>): nil
+    assert(#xs == #out)
+    assert(#counts == #out)
+    for i in range(#out) do
+        local x = xs[i]
+        local n = counts[i]
+        local square = math.i32.wrapmul(x, x)
+        local up = x << n
+        local down = x >> n
+        local kept = x ~>> n
+        out[i] = math.i32.wrapadd(math.i32.wrapsub(square, up), math.i32.wrapadd(down, kept))
+    end
+end
+]]
+
+-- Counted loops, as the emitter before this one was tested: a literal
+-- count, bounds from parameters that are read once, a range that is
+-- empty or ends at the top of u32, and loops inside loops.
+export const COUNTED = [[
+@gpu
+export function counted(exclusive out: Span<u32>, xs: Span<u32>, first: u32, last: u32): nil
+    assert(#xs == #out)
+    for i in range(#out) do
+        local value = xs[i]
+        for turn in range(64) do
+            value = math.u32.wrapadd(value, 1)
+        end
+        local low = first
+        local high = last
+        for cursor in range(low, high) do
+            value = math.u32.wrapadd(value, 1)
+            if cursor == 4294967294 then
+                value = math.u32.wrapadd(value, 1000)
+            end
+            high = 0
+            low = 7
+            local inner: u32 = 0
+            while inner < 3 do
+                inner = math.u32.wrapadd(inner, 1)
+                for again in range(1, 3) do
+                    value = math.u32.wrapadd(value, 10)
+                end
+            end
+        end
+        out[i] = value
+    end
+end
+]]
+
 -- A span of structs: each particle moves, ages, and follows its leader.
+-- Functions of values, which a scan applies. Each is associative and
+-- neither gives the same answer with its values exchanged.
+export const LATEST = [[
+@gpu
+export function latest(a: u32, b: u32): u32
+    if b ~= 0 then
+        return b
+    end
+    return a
+end
+]]
+
+-- Two affine steps packed as a multiplier above an offset, composed.
+export const COMPOSE = [[
+@gpu
+export function compose(a: u32, b: u32): u32
+    local scale = math.u32.wrapmul(a >> 16, b >> 16) & 0xffff
+    local offset = math.u32.wrapadd(math.u32.wrapmul(a & 0xffff, b >> 16), b & 0xffff) & 0xffff
+    return (scale << 16) | offset
+end
+]]
+
 export const STEP = [[
 local struct Particle
     position: f32x3
@@ -170,5 +244,83 @@ export function paint(input: VertexOut, material: Material, image: Texture2D, fi
         color = -color
     end
     return math.mix(color, material.tint, input.uv.x)
+end
+]]
+
+-- A vertex function that reads spans: a place and a weight for each
+-- instance, by an index that arrives with the vertex.
+export const SCATTER = [[
+local struct Blob
+    center: f32x3
+    weight: f32
+    lit: boolean
+end
+
+local struct Corner
+    position: f32x3
+    instance: u32
+end
+
+local struct Placed
+    @position clip: f32x4
+    shade: f32
+end
+
+@vertex
+export function scatter(input: Corner, blobs: Span<Blob>, fades: Span<f32>, scale: f32): Placed
+    local at = input.position * scale
+    local shade = f32(0.25)
+    if input.instance < #blobs then
+        local blob = blobs[input.instance]
+        at = at + blob.center
+        if blob.lit then
+            shade = blob.weight
+        end
+    end
+    if input.instance < #fades then
+        shade = shade * fades[input.instance]
+    end
+    return Placed(clip = f32x4(at, 1.0), shade = shade)
+end
+]]
+
+-- A fragment function that loads texels by whole coordinates: the one
+-- under the fragment and the one to its right, which at the last column
+-- is the same texel again.
+export const BLUR = [[
+local struct Spot
+    @position at: f32x4
+    cell: u32
+    row: u32
+end
+
+@fragment
+export function blur(input: Spot, image: Texture2D, gain: f32): f32x4
+    local here = load(image, input.cell, input.row)
+    local beside = load(image, math.u32.wrapadd(input.cell, 1), input.row)
+    return (here + beside) * gain
+end
+]]
+
+-- Every math function a shader knows by name that the other cases do
+-- not call.
+export const WAVES = [[
+local struct Ray
+    @position at: f32x4
+    from: f32x3
+    toward: f32x3
+    phase: f32
+end
+
+@fragment
+export function waves(input: Ray, power: f32): f32x4
+    local normal = math.normalize(input.toward)
+    local bounced = math.reflect(input.from, normal)
+    local far = math.distance(input.from, input.toward)
+    local swing = math.sin(input.phase) + math.cos(input.phase) * math.tan(input.phase * 0.25)
+    local grown = math.exp(input.phase * 0.5) - math.log(far + 1.0)
+    local turned = math.atan2(bounced.y, bounced.x) + math.pow(far, power)
+    local edge = math.step(0.5, input.phase) + math.smoothstep(0.0, 2.0, far)
+    return f32x4(swing, grown, turned * math.inversesqrt(far + 1.0), edge)
 end
 ]]

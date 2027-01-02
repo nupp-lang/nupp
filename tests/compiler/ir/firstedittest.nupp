@@ -6,6 +6,9 @@ import tests.compiler.ir.arrayrecords
 -- The existing reader is an independent wire oracle only. No production
 -- compiler.edit module loads it or asks it to compile a rejected program.
 import tests.compiler.ir.predicatecases
+import tests.compiler.ir.predicatecallcases
+import tests.compiler.ir.machinekindcases
+import tests.compiler.ir.membershipcases
 import tests.compiler.ir.fragments
 import tests.compiler.ir.keywordcases
 import compiler.edit.nameguards
@@ -17,12 +20,14 @@ import tests.compiler.ir.filepublishcases
 import tests.compiler.ir.filewriters
 import tests.compiler.ir.sourcefilecases
 import tests.compiler.ir.sourcetokencases
+import tests.compiler.ir.tokenstepcases
 import tests.compiler.ir.importcases
 import tests.compiler.ir.scannercases
 import tests.compiler.ir.slicecases
 import tests.compiler.ir.lexemes
 import tests.compiler.ir.arenacases
 import tests.compiler.ir.spanwords
+import tests.compiler.ir.packcases
 import tests.compiler.ir.tailcases
 import tests.compiler.ir.textkeys
 import tests.compiler.ir.commandcases
@@ -81,6 +86,7 @@ import tests.compiler.ir.literalcases
 import tests.compiler.ir.rowlayouts
 import tests.compiler.ir.textcases
 import tests.compiler.ir.stringabi
+import tests.compiler.ir.optionalcalls
 import tests.compiler.ir.optionalcases
 import tests.compiler.ir.borrowcases
 import tests.compiler.ir.localedits
@@ -98,12 +104,14 @@ import tests.compiler.ir.guardedgecases
 import tests.compiler.ir.guardorder
 import tests.compiler.ir.ifvalues
 import tests.compiler.ir.ifpredicates
+import tests.compiler.ir.linefacts
 import tests.compiler.ir.assertionchains
 import tests.compiler.ir.keptlengths
 import tests.compiler.ir.assertreasons
 import tests.compiler.ir.requirescases
 import tests.compiler.ir.ensurescases
 import tests.compiler.ir.resultfacts
+import tests.compiler.ir.callobligations
 import tests.compiler.ir.moduleedits
 import tests.compiler.ir.iteration
 import tests.compiler.ir.bancases
@@ -152,6 +160,7 @@ import compiler.edit.source
 import compiler.edit.store
 import compiler.edit.task
 import compiler.edit.workspace
+import tests.helpers.byname
 
 local M = {}
 const PROGRAM = [[local function sign(x: i64): i64
@@ -187,7 +196,7 @@ function M.portableImageAndSignedBoundaries(): nil
         shuffled[key] = assert(program[key])
     end
     assert(image.write(shuffled) == data)
-    local loader: any = require
+    local loader: any = byname.load
     local reader: any = loader("nupp.core.ir.module")
     local memory: any = loader("nupp.core.ir.memory")
     local admit: any = loader("nupp.core.ir.admit")
@@ -1325,6 +1334,7 @@ M.zeroBasedIteration = iteration.adoption
 M.rangeLoops = iteration.ranges
 M.numericLoops = iteration.numeric
 M.removedNames = bancases.programs
+M.packRefusals = packcases.refusals
 M.tailMarks = tailcases.marks
 M.removedNamesInSource = bancases.sources
 M.sourceLoopValues = sourceloops.values
@@ -1351,6 +1361,9 @@ M.borrowProofs = borrowcases.borrowProofs
 M.noRaiseBorrow = borrowcases.noRaiseBorrow
 M.operatorMap = predicatecases.operatorMap
 M.compiledPredicates = predicatecases.predicates
+M.predicateCalls = predicatecallcases.run
+M.machineKinds = machinekindcases.run
+M.membership = membershipcases.run
 M.sharedPredicates = predicatecases.sharing
 M.predicateRejections = predicatecases.rejections
 M.utf8Validation = textcases.validation
@@ -1386,6 +1399,7 @@ M.realRowLayouts = rowlayouts.realRowLayouts
 M.optionalMapLookup = optionalcases.mapLookup
 M.optionalDecisions = optionalcases.decisions
 M.optionalDependencies = optionalcases.dependencies
+M.optionalCalls = optionalcalls.guarded
 M.stringResults = stringabi.results
 M.stringResultDependencies = stringabi.resultDependencies
 M.stringEscapes = stringabi.simpleEscapes
@@ -1413,17 +1427,20 @@ M.guardEdges = guardedgecases.run
 M.guardOrder = guardorder.run
 M.ifValues = ifvalues.run
 M.ifPredicates = ifpredicates.run
+M.lineFacts = linefacts.run
 M.assertionChains = assertionchains.adoption
 M.keptLengths = keptlengths.run
 M.assertReasons = assertreasons.run
 M.requiresCases = requirescases.run
 M.ensuresCases = ensurescases.run
 M.resultFacts = resultfacts.run
+M.callObligations = callobligations.run
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
 M.kernelMapsAndGathers = kernelnativecases.mapsAndGathers
 M.kernelIntegerBodies = kernelnativecases.integerBodies
 M.kernelBooleanSpans = kernelnativecases.booleanSpans
+M.kernelFloatBodies = kernelnativecases.floatBodies
 M.kernelEntryChecks = kernelnativecases.entryChecks
 M.kernelEncoded = kernelnativecases.encoded
 M.floatPatterns = floatcases.patterns
@@ -1529,6 +1546,7 @@ M.fileWriters = filewriters.adoption
 M.editionFileReader = sourcefilecases.adoption
 M.nativeImportHeaders = importcases.adoption
 M.nativeSourceTokens = sourcetokencases.adoption
+M.nativeTokenStep = tokenstepcases.run
 M.typedScanners = scannercases.adoption
 M.spanGuards = guardcases.adoption
 M.textSlices = slicecases.adoption

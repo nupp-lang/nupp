@@ -33,6 +33,8 @@ import nupp.compiler.coverage
 import nupp.core.bytecode.frozen
 import nupp.compiler.vm.frozenvalues
 import nupp.compiler.vm.corebytecode
+import nupp.internal.loading
+const _OWN_REQUIRES = "@requires-dynamically nupp.compiler.vm.taggedprofile"
 
 local binding = taggedvalues.binding
 local catalog = taggedvalues.catalog
@@ -1034,7 +1036,7 @@ end
 export function hooks(keepRecords: boolean?): any
     local profile = {}
     -- Every export of this module is a hook.
-    for name, member in pairs(require("nupp.compiler.vm.taggedprofile")) do
+    for name, member in pairs(loading.image("nupp.compiler.vm.taggedprofile") as {[string]: any}) do
         profile[name] = member
     end
     profile.erasedStatement = function(ctx: any, stat: any): nil

@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 -- Span checking: removed members, the trusted range, refused indexes, and the
 -- view facts the compiler infers for a function body.
 local parser: any = loader("nupp.compiler.syntax.parser")

@@ -14,9 +14,6 @@ import nupp.internal.loading
 local codec: any = rawget(_G, "__nupp_plain_codec")
 local hasCodec = codec ~= nil
 if not hasCodec then
-    hasCodec, codec = pcall(loading.program, "nupp.serde.internal.binarycodec")
-end
-if not hasCodec then
     hasCodec, codec = pcall(loading.program, "nupp.compiler.project.nativeplaincodec")
 end
 

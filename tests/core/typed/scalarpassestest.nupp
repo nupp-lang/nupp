@@ -7,10 +7,11 @@
 import assert
 import tests.compiler.checks.passgraphs
 import tests.compiler.checks.passspans
+import tests.helpers.byname
 
 -- The compiler's own modules are internal to the `nupp` namespace, so the
 -- suite reaches them by name when it runs.
-local loader: any = require
+local loader: any = byname.load
 local flat: any = loader("nupp.compiler.vm.graphflat")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local boundscheck: any = loader("nupp.core.optimize.boundscheck")

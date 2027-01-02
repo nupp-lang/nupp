@@ -21,8 +21,9 @@
 -- to the fewest statements that still fail and printed as a whole file, ready to be
 -- checked into `tests/tools/fmt/corpus/regressions/` as an ordinary case.
 import tests.compiler.checks.budget
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local fmt: any = loader("nupp.tools.fmt")
 local formatter = fmt.new()
 local cst: any = loader("nupp.compiler.syntax.cst")

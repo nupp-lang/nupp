@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local T: any = loader("nupp.compiler.types")
 local generics: any = loader("nupp.compiler.types.generics")
 local interfaceimage: any = loader("nupp.compiler.project.interfaceimage")
@@ -1047,6 +1048,11 @@ end
     local resolve = env.resolveModuleExports
     env.resolveModuleExports = function(self, name)
         return name == "producer" and decoded.exports or resolve(self, name)
+    end
+    -- An import asks whether there is such a module before it reads one.
+    local find = env.findModulePath
+    env.findModulePath = function(self, name)
+        return name == "producer" and path or find(self, name)
     end
     local consumer = parser.parse(
         [[

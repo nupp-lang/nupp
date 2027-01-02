@@ -4,8 +4,9 @@
 import tests.helpers.hotreload
 
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 
 local compiler: any = loader("nupp.compiler.vm.corechunk")
 
@@ -217,8 +218,8 @@ end
 function M.sessionRestartsBeforeAChangedSoALayoutCanReachLiveStorage(): nil
     local before = table.concat(
         {
-            "local soa = table.Array",
             "import ffi",
+            "local soa = table.Array",
             "local struct Particle",
             "   x: float",
             "   y: float",

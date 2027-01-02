@@ -5,8 +5,9 @@
 -- where a remainder of one or two bytes changes how many `=` follow, and the
 -- twelve-byte block the compiled entry reads as three words.
 import assert
+import tests.helpers.byname
 
-local byteapi = require("bytes")
+local byteapi = byname.load("bytes")
 
 local M = {}
 

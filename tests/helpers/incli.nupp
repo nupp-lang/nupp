@@ -19,8 +19,9 @@ that runs commands here needs a process of its own: the runner gives a suite
 that loads this helper, or one built on it, a process worker rather than the
 shared lane, whose workers share their process with other suites' threads.
 ]]
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 -- Files as Lua handles them, which this module opens and swaps freely.
 local io: any = io
 local fs: any = loader("nupp.compiler.fs")

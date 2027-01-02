@@ -11,6 +11,7 @@ import compiler.edit.flow
 import compiler.edit.graphinputs
 import compiler.edit.ir
 import compiler.edit.machine
+import compiler.edit.machinekinds
 import compiler.edit.recovery
 import compiler.edit.rows
 import compiler.edit.valuewords
@@ -157,15 +158,15 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
     local fieldIndex: integer, lastRecordUse = 0, 0
     if owned > 0 or g.byteSpan or f.facts.calls then
         for at, op in ipairs(g.body.operations) do
-            if machine.stagedCall(op.kind) or op.kind == flow.RECORD_CALL or op.kind == flow.SPAN_WRITE then
+            if machinekinds.stagedCall(op.kind) or op.kind == flow.RECORD_CALL or op.kind == flow.SPAN_WRITE then
                 checkedCalls[op.result] = at
-            elseif machine.ownedField(op.kind) then
+            elseif machinekinds.ownedField(op.kind) then
                 fields[#fields + 1] = at
             elseif op.kind == flow.DECODE then
                 spanPairs[g.body.operations[at + 1].result] = at
             elseif op.kind == flow.STRUCT_CALL then
                 spanPairs[op.result] = at
-            elseif machine.resultCall(op.kind) then
+            elseif machinekinds.resultCall(op.kind) then
                 local owner = g.body.numbers[at]
                 assert(not results[owner], "duplicate array result owner")
                 results[owner] = at
@@ -225,13 +226,13 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
         if constructor and constructor.child == 0 then
             -- LIST, one push per word, LENGTH and RETURN become four instructions.
             list = last - graphinputs.managedWidth(constructor, assert(g.recordSize)) - 2
-            assert(#block == 4 and block[2].kind == machine.EMPTY_COLUMNS)
+            assert(#block == 4 and block[2].kind == machinekinds.EMPTY_COLUMNS)
         end
         local terminator = g.body.operations[last]
         if terminator.kind == flow.TEXT_RECORD
             or terminator.kind == flow.SPAN_PROVIDER
             or terminator.kind == flow.FORWARD_BYTES
-            or machine.forwardWords(terminator.kind)
+            or machinekinds.forwardWords(terminator.kind)
         then
             assert(block[#block].kind == terminator.kind)
         end
@@ -243,7 +244,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
             if ins.x >= 0 then
                 assert(register(p, s.left) and state[s.left] == ins.x, "wrong left operand")
             end
-            if ins.kind == machine.EMPTY_COLUMNS then
+            if ins.kind == machinekinds.EMPTY_COLUMNS then
                 assert(list > 0 and j == 2)
                 assert(ins.owner == g.resultOwner and ins.x == -1 and ins.y == -1 and ins.result == -1)
                 assert(ins.site == flow.site(g.body, list + 1) and not ins.immediate and s.left == 0 and s.right == 0)
@@ -334,7 +335,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     end
                 end
             end
-            if machine.ownedField(ins.kind) then
+            if machinekinds.ownedField(ins.kind) then
                 fieldIndex += 1
                 local at = assert(fields[fieldIndex], "unexpected record field access")
                 assert(at > lastRecordUse and at > sourceBlock.first and at < last)
@@ -412,7 +413,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 assert(staged <= 3 and ins.argument == staged + 2 and j < #block)
                 assert(scalar(g, ins.x) and ins.y == -1 and ins.result == -1)
                 assert(ins.owner == 0 and ins.immediate == nil and s.right == 0 and s.dst == 0)
-            elseif machine.stagedCall(ins.kind) or ins.kind == flow.RECORD_CALL then
+            elseif machinekinds.stagedCall(ins.kind) or ins.kind == flow.RECORD_CALL then
                 local at = assert(checkedCalls[ins.result], "unexpected checked call")
                 checkedCalls[ins.result] = nil
                 local op = g.body.operations[at]
@@ -486,11 +487,11 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 else
                     assert(ins.y == -1 and s.right == 0 and ins.arity == nil and staged == 0)
                 end
-            elseif machine.frameRead(ins.kind) then
+            elseif machinekinds.frameRead(ins.kind) then
                 assert(j > 1)
                 local previous = block[j - 1].kind
                 if ins.kind == flow.PRESENCE then
-                    assert(previous == flow.SCAN or previous == flow.DECODE)
+                    assert(previous == flow.SCAN or previous == flow.DECODE or previous == flow.PAIR_CALL)
                 else
                     assert(
                         previous == flow.PAIR_CALL
@@ -502,7 +503,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 end
                 assert(ins.x == -1 and ins.y == -1 and ins.result >= 0 and g.body.types[ins.result + 1] == ir.I64)
             end
-            if machine.resultCall(ins.kind) then
+            if machinekinds.resultCall(ins.kind) then
                 local owner = ins.owner
                 assert(arrays[owner] == 0 and growing[owner] and not params[owner])
                 local range = ins.kind == flow.TEXT_RANGE
@@ -518,7 +519,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     checkCallInputs(g.body, block, at, j, staged, true)
                     staged = 0
                 end
-                local input = machine.arrayProducer(ins.kind) and assert(ins.secondOwner) or ins.x
+                local input = machinekinds.arrayProducer(ins.kind) and assert(ins.secondOwner) or ins.x
                 if range then
                     assert(g.textReader and input == 1 and block[j - 1].kind == machine.RANGE_OFFSET)
                     input = block[j - 1].x
@@ -551,10 +552,10 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 end
                 results[owner] = nil
             end
-            if machine.scalarCall(ins.kind) and ins.x >= 0 or ins.kind == ir.RETURN then
+            if machinekinds.scalarCall(ins.kind) and ins.x >= 0 or ins.kind == ir.RETURN then
                 assert(s.left == A)
             end
-            if machine.arrayCall(ins.kind) then
+            if machinekinds.arrayCall(ins.kind) then
                 assert(p.arrays[ins.owner] ~= nil, "borrow requires array storage")
                 if ins.kind == flow.SCAN
                     or ins.kind == flow.SCAN_RANGE
@@ -634,24 +635,24 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     else
                         assert(j < #block and ins.scanOptional == (block[j + 1].kind == flow.PRESENCE))
                     end
-                elseif not flow.spanProducer(ins.kind) and not machine.stagedCall(ins.kind) then
+                elseif not flow.spanProducer(ins.kind) and not machinekinds.stagedCall(ins.kind) then
                     assert(ins.y == -1 and s.right == 0)
                 end
                 if ins.kind == flow.TEXT_RECORD
                     or ins.kind == flow.SPAN_PROVIDER
                     or ins.kind == flow.FORWARD_BYTES
-                    or machine.forwardWords(ins.kind)
+                    or machinekinds.forwardWords(ins.kind)
                     or ins.kind == flow.DECODE and ins.result == -1
                 then
                     assert(s.dst == 0)
                 else
-                    local resultType = machine.arrayTest(ins.kind) and ir.BOOL or ir.I64
+                    local resultType = machinekinds.arrayTest(ins.kind) and ir.BOOL or ir.I64
                     assert(ins.result >= 0 and g.body.types[ins.result + 1] == resultType)
                 end
-                if machine.arrayTest(ins.kind) or machine.forwardWords(ins.kind) then
+                if machinekinds.arrayTest(ins.kind) or machinekinds.forwardWords(ins.kind) then
                     assert(not g.waits and not g.span and ins.immediate == nil)
                     local call = last
-                    if machine.forwardWords(ins.kind) then
+                    if machinekinds.forwardWords(ins.kind) then
                         assert(j == #block and ins.result == -1 and ins.edge == 0 and valueset.isEmpty(ins.after))
                         assert(g.arrayResult == "i64" and not g.resultOwner and not g.byteSpan and owned == 0)
                         assert(
@@ -714,7 +715,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         assert(ins.y == -1 and s.right == 0)
                     end
                     assert(ins.x >= 0 or ins.x == -1 and s.left == 0)
-                elseif machine.arrayProducer(ins.kind) then
+                elseif machinekinds.arrayProducer(ins.kind) then
                     local input = assert(ins.secondOwner)
                     assert(not g.waits and not g.span and ins.immediate == nil)
                     assert(input >= 1 and input < ins.owner and not (g.byteSpan and input == 1))
@@ -769,7 +770,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64)
                 end
             end
-            if machine.clobbers(ins.kind) then
+            if machinekinds.clobbers(ins.kind) then
                 assert(f.facts.calls and (ins.result < 0 or s.dst == A))
                 state[A], state[B] = nil, nil
                 for r = coloring.FIRST, coloring.PRESERVED - 1 do
@@ -778,7 +779,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
             end
             if ins.result >= 0 then
                 assert(register(p, s.dst))
-                if (f.target == "x86_64" or not p.homes) and machine.twoAddress(ins.kind) then
+                if (f.target == "x86_64" or not p.homes) and machinekinds.twoAddress(ins.kind) then
                     assert(s.dst == s.left, "illegal tied result")
                 end
                 state[s.dst] = ins.result

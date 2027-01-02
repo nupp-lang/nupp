@@ -1,8 +1,9 @@
 -- The regex parser: the IR it builds, the sets atoms resolve to, and the
 -- byte span of each refusal.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local parser: any = loader("regex.internal.parser")
 local scanner: any = loader("regex.internal.scanner")
 local syntax: any = loader("regex.internal.syntax")

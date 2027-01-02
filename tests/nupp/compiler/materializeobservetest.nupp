@@ -3,8 +3,9 @@
 -- leave the cache payloads out.
 import nupp.compiler.comptime.materialize.observe
 import assert
+import tests.helpers.byname
 
-local legacy: any = require("tests.helpers.legacymetatables")
+local legacy: any = byname.load("tests.helpers.legacymetatables")
 
 local M = {}
 

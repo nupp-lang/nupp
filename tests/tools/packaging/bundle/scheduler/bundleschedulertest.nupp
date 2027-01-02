@@ -1,4 +1,5 @@
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 local fixture: any = loader("tests.helpers.bundlefixture")
 local NUPP: any = fixture.NUPP
 local tempProject: any = fixture.tempProject
@@ -176,7 +177,7 @@ end
         [
             "src/nupp/internal/progressjobs.nupp"
         ] = [[
-const {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
+import nupp.workers.internal.channeltypes.{Sender, Receiver}
 
 export function collect(takes incoming: Receiver<boolean>, takes outgoing: Sender<boolean>): integer
     local commands = incoming
@@ -203,6 +204,7 @@ end
 import capture
 import jobs
 import nupp.internal.progressjobs
+import counter
 const tasks = require("coroutine")
 const sharedbytes = bytes.SharedBytes
 
@@ -303,7 +305,6 @@ do
     assert(not ok and tostring(problem):find("deliberate worker failure", 1, true) ~= nil)
 end
 
-import counter
 for index = 1, 100 do assert(counter.next() == index) end
 do local scope = tasks.scope() ;
     local independent = scope:work(jobs.nextCounter)
@@ -771,7 +772,7 @@ export const policy = snapshot.policy<Meter, MeterState>({
         ] = [[
 import nupp.vm.snapshot
 import nupp.internal.meters
-local net: any = require("nupp.io.net")
+import nupp.io.net
 
 local struct Node
     value: int64

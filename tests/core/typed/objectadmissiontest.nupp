@@ -4,10 +4,11 @@
 import tests.helpers.conformance
 import tests.helpers.typedchunks
 import assert
+import tests.helpers.byname
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
-local loader: any = require
+local loader: any = byname.load
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local coretarget: any = loader("nupp.compiler.vm.coretarget")
 local objectrules: any = loader("nupp.core.bytecode.objectrules")

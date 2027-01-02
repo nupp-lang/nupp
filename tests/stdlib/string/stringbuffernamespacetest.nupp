@@ -1,8 +1,9 @@
 -- `string.buffer` and `nupp.text` are retired: neither is declared, and the
 -- canonical `bytes.Buffer` works without a require.
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")
 local fragment: any = loader("tests.helpers.fragment")
 local program: any = loader("tests.program")

@@ -1,6 +1,7 @@
 import compiler.filepath
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local process: any = loader("nupp.compiler.process")

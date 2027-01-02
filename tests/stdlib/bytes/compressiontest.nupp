@@ -1,8 +1,9 @@
+import bytes
 import bytes.span
 import assert
 import bytes.{CompressionWriterOptions}
 
-local byteapi = require("bytes")
+local byteapi = bytes
 local M = {}
 
 local function writerOptions(name: string, workspace: integer?): CompressionWriterOptions
@@ -27,13 +28,13 @@ end
 
 function M.builtinFormatsRoundTripBinaryInput(): nil
     assert(table.concat(byteapi.formats("compression"), ",") == "deflate-raw,gzip,zlib,zstd")
-    local bytes = string.rep("abc\0\255", 2000)
+    local data = string.rep("abc\0\255", 2000)
     for _, name in ipairs(byteapi.formats("compression")) do
         local format = byteapi.compress(name)
         assert(format.name == name)
-        local compressed = format:compress(bytes, writerOptions(name, 17))
-        assert(#compressed < #bytes)
-        assert(format:decompress(compressed, {workspacebytes = 13}) == bytes)
+        local compressed = format:compress(data, writerOptions(name, 17))
+        assert(#compressed < #data)
+        assert(format:decompress(compressed, {workspacebytes = 13}) == data)
     end
 end
 

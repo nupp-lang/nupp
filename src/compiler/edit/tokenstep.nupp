@@ -1,0 +1,83 @@
+-- One token for both lazy parser lookahead and a complete source scan.
+-- Positions are zero-based byte offsets. Only a quoted token needs the
+-- caller's scratch space. The next quoted token replaces its contents.
+import compiler.edit.lexeme
+import compiler.edit.literaloffset
+import compiler.edit.quoted
+import compiler.edit.storage
+import compiler.edit.tokenrows
+import compiler.edit.utf8scan
+
+-- Successful ranges are half open, including the empty EOF range.
+-- A missing start distinguishes a fault from EOF. The second value
+-- then gives the byte offset of the first lexical error.
+export function scan(text: string, output: {integer}, at: integer): (integer?, integer)
+    local first, stop = lexeme.nextBounds(text, at)
+    if first == nil then
+        return nil, stop
+    end
+    if first ~= stop or first == #text then
+        return first, stop
+    end
+
+    table.clear(output)
+    local size, cursor = quoted.scan(text, output, first)
+    -- An invalid byte can precede a bad escape or a missing delimiter.
+    local invalid = utf8scan.invalidOffset(storage.pack(output))
+    if invalid < #output then
+        local fault = literaloffset.invalidSource(text, first + 1, invalid)
+        assert(fault >= 0)
+        return nil, fault
+    end
+    if size == nil then
+        return nil, cursor
+    end
+
+    return first, cursor
+end
+
+-- Only a failed scan needs the diagnostic category. Revisit the trivia
+-- on that cold path to keep all offsets unencoded, including byte zero.
+export function faultKind(text: string, at: integer): integer
+    local opening = lexeme.triviaEnd(text, at)
+    if opening < 0 then
+        return tokenrows.COMMENT_ERROR
+    end
+
+    return tokenrows.STRING_ERROR
+end
+
+export function kind(text: string, first: integer, stop: integer): integer
+    assert(first >= 0 and first <= stop and stop <= #text)
+    if first == stop then
+        assert(first == #text)
+        return tokenrows.EOF
+    end
+    local lead = assert(text:byte(first + 1))
+    if lead == 34 then
+        return tokenrows.QUOTED
+    end
+    local class = lexeme.wordClass(lead)
+    if class == 1 then
+        return tokenrows.WORD
+    elseif class == 2 then
+        return tokenrows.NUMBER
+    end
+
+    return tokenrows.PUNCTUATION
+end
+
+-- Scan only the gap. A newline inside a block comment counts.
+export function lineBreak(text: string, first: integer, stop: integer): integer
+    assert(first >= 0 and first <= stop and stop <= #text)
+    local at = first
+    while at < stop do
+        local byte = assert(text:byte(at + 1))
+        if byte == 10 or byte == 13 then
+            return 1
+        end
+        at += 1
+    end
+
+    return 0
+end

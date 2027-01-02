@@ -4,10 +4,11 @@
 -- number such an instruction leaves tagged is unboxed only once the check has passed.
 import tests.helpers.typedchunks
 import assert
+import tests.helpers.byname
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
-local loader: any = require
+local loader: any = byname.load
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 
 const {runtimeRunsTyped, same, typedChunk} = typedchunks

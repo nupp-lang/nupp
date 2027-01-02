@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local program: any = loader("tests.program")
@@ -251,8 +252,8 @@ end
 end
 
 local SPAN_SOURCE = [[
+import bytes.span
 local array = table.Array
-local span = require("bytes.span")
 local function fill(exclusive values: span.WriteSpan<float32>): nil
     for i = 1, #values do values[i] = 3.0 end
 end

@@ -1,4 +1,5 @@
-local loader: any = require
+import tests.helpers.byname
+local loader: any = byname.load
 local tonumber: any = tonumber
 local json: any = loader("serde.json")
 local diagnosticSchema: any = loader("nupp.tools.cli.report").DIAGNOSTICS

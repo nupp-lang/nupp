@@ -1,6 +1,7 @@
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 
 local HERE: any = loader("tests.helpers.paths").tests
 local currentDir = assert((assert(loader("io.internal.path").cwd()):tostring():gsub("\\", "/")))
@@ -170,7 +171,7 @@ function M.cliRunLoadsCrossModuleDeriveDependencies(): nil
             [
                 "main.nupp"
             ] = [[
-local models = require("runtime_derive_models")
+import runtime_derive_models local models = runtime_derive_models
 @derive(types.debug)
 local record Outer inner: models.Inner end
 local value = Outer(inner = models.Inner())

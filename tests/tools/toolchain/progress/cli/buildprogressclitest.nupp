@@ -1,6 +1,7 @@
 import testjson
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local fixture: any = loader("tests.helpers.buildprogressfixture")
 local testAssert: any = fixture.testAssert
 local tempProject: any = fixture.tempProject

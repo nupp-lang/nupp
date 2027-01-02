@@ -6,8 +6,9 @@ disjoint regions with shared inputs are admitted.
 The rules are specs/todo/runtime/parallel-game-storage.md, "Region authority".
 ]]
 import assert
+import tests.helpers.byname
 
-local loader: any = require
+local loader: any = byname.load
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local program: any = loader("tests.program")
@@ -21,8 +22,8 @@ local M = {}
 --- What every case starts from: a component column, its writer, and kernels
 --- that write one region and read shared ones.
 const PRELUDE = [[
-local spans = require("bytes.span")
-import coroutine.internal.jobs
+import bytes.span
+import coroutine.internal.jobs local spans = span
 cdef struct Body
     x: float
     y: float

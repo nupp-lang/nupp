@@ -241,25 +241,25 @@ graph TD
 ## Tasks
 
 - [ ] `syntax-boundaries-lines` Line breaks in the new compiler (**PHASE**)
-  - [ ] `syntax-boundaries-facts` Check source gaps against the ABNF (R3)
+  - [x] `syntax-boundaries-facts` Check source gaps against the ABNF (R3)
     - In-process tests distinguish `f(x)`, `f (x)` and `f` followed by
       `(x)` on the next line. The first two are calls. The third cannot
       be one call. Repeat with a long comment in place of the space,
       with and without a line break inside it.
-  - [ ] `syntax-boundaries-return` Start a returned value on its line (R5)
+  - [x] `syntax-boundaries-return` Start a returned value on its line (R5)
     - Door: one-way: refuses source that packages outside this repository can hold.
     - A `return` whose value starts on a later line is refused with a
       message that says to move the value up or open `(` on the line.
     - `return (` with its value on later lines compiles.
-  - [ ] `syntax-boundaries-arguments` Keep an argument list on its name's line (R4)
+  - [x] `syntax-boundaries-arguments` Keep an argument list on its name's line (R4)
     - Door: one-way: refuses source that packages outside this repository can hold.
     - A `(` that starts a line does not continue the call or the annotation
       above it.
-  - [ ] `syntax-boundaries-removed` Refuse `const...` (R7)
+  - [x] `syntax-boundaries-removed` Refuse `const...` (R7)
     - Door: one-way: refuses source that packages outside this repository can hold.
     - `const...` is refused by `src/compiler/edit` with a message that says
       it does not exist, and a check finds none in its own source.
-  - [ ] `syntax-boundaries-edits` Hold edits to the fresh parse (R8)
+  - [x] `syntax-boundaries-edits` Hold edits to the fresh parse (R8)
     - Inserting a line break after `return` or before the `(` in `f(x)`
       gives the tree and diagnostics of a fresh parse of the edited text.
       Removing the break restores the original result.
