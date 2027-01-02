@@ -2086,6 +2086,15 @@ reader compares bytes directly inside the loop. Both readers keep
 the same token boundaries. The parser still handles operators such
 as `//` that occupy two tokens.
 
+During [source capture](../../../../bench/realmodules.nupp) the token
+arena drops the seed shortcut and its import. The existing call to
+`tokenstep.scan` now starts at the supplied byte offset and reads the
+trivia itself. The seed keeps the shortcut. Reading every token in
+`lexeme`, `tokens` and `infix` through the seed took 66–87% longer
+without it on the MBP. These are medians of five alternating runs
+after warmup. The native reader compiles on both targets. The full
+arena still needs support for its other fields and operations.
+
 The [scanner test](../../../../tests/compiler/ir/grammarcases.nupp)
 tries every two-byte input. It compares the token kind and both byte
 offsets whenever the seed takes its fast path. Quotes, comments and

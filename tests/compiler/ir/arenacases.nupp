@@ -101,6 +101,43 @@ local function copies(g: graphinputs.Graph): nil
     end)
 end
 
+-- Every cursor position, including gaps, exact ends, and the EOF
+-- duplicate, must agree with a forward walk of the old token ends.
+local function convergence(g: graphinputs.Graph): nil
+    local rows = tokenrows.new()
+    for i = 1, 9 do
+        tokenrows.append(rows, tokenrows.NUMBER, 2 * i - 1, 2 * i, 0)
+    end
+    tokenrows.append(rows, tokenrows.EOF, 18, 18, 0)
+    local columns = {rows.kinds, rows.starts, rows.stops, rows.nameIds}
+    for candidate = 1, #rows.kinds do
+        for delta = -1, 1 do
+            for at = 0, 20 do
+                local i = candidate
+                while i < #rows.kinds and rows.stops[i] + delta < at do
+                    i += 1
+                end
+                local expected = i == #rows.kinds and 0 or (rows.stops[i] + delta == at and i or -i)
+                assert(tokenrows.converge(rows, candidate, at, delta) == expected)
+                local value, site = evaluator.evaluate(
+                    g,
+                    0,
+                    candidate,
+                    unexpected,
+                    {{0, 0, 0, 0}},
+                    nil,
+                    at,
+                    delta,
+                    nil,
+                    nil,
+                    {[1] = columns}
+                )
+                assert(value == expected and site == 0)
+            end
+        end
+    end
+end
+
 local function columns(): nil
     local rows = tokenrows.new()
     assert(tokenrows.position(rows, 0, 1) == 0)
@@ -119,10 +156,14 @@ local function columns(): nil
     end)
     assert(#rows.kinds == 2 and #rows.starts == 2 and #rows.stops == 2 and #rows.nameIds == 2)
 
+    local scanner = realmodules.read("compiler.edit.tokenarena")
+    assert(not scanner:find("grammarlex", 1, true))
+    assert(scanner:find("tokenstep.scan(a.text, a.scratch, start)", 1, true))
     local files = sources()
     local work = workspace.open(ROOT, "arm64", 1)
     local revision = assert(workspace.refresh(work, files))
     local graphs = mapgraphs.resolve(ROOT, files, revision)
+    convergence(assert(graphs["compiler.edit.tokenrows.converge"]))
     copies(assert(graphs["compiler.edit.tokenrows.copy"]))
     local caller = assert(graphs[LOOKAHEAD])
     local result, at = evaluator.evaluate(caller, 17, 0, unexpected, nil, graphs)
@@ -402,7 +443,7 @@ local function edits(): nil
 
     -- Turning a minus into a comment skips several old candidate
     -- boundaries before the first shared token end on the next line.
-    local line = " 1 + 2 + 3 + 4\n + b"
+    local line = string.rep(" 1 + 2 + 3 + 4", 32) .. "\n + b"
     local before = compare(tokenarena.new(""), "a -" .. line)
     local after = compare(before, "a --" .. line)
     assert(after.pool == before.pool and after.reused > after.prefix)
