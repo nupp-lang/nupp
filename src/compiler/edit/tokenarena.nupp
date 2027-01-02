@@ -319,6 +319,27 @@ export function edit(old: Arena, text: string): Arena
     return a
 end
 
+-- Whether no byte separates a scanned token from the one before it.
+-- The first token touches nothing.
+export function touches(a: Arena, ordinal: integer): boolean
+    local rows = a.rows
+    assert(ordinal >= 1 and ordinal <= #rows.kinds)
+
+    return ordinal > 1 and rows.starts[ordinal] == rows.stops[ordinal - 1]
+end
+
+-- Whether a line break lies between a scanned token and the one before
+-- it. Only spaces and comments lie there, so a break inside a comment
+-- counts. Both facts are read from the source and the token bounds, so
+-- an edited arena answers as a fresh scan of its text does.
+export function breaks(a: Arena, ordinal: integer): boolean
+    local rows = a.rows
+    assert(ordinal >= 1 and ordinal <= #rows.kinds)
+    local found = a.text:find("[\r\n]", tokenrows.stopAt(rows, ordinal - 1) + 1)
+
+    return found ~= nil and found <= rows.starts[ordinal]
+end
+
 -- Ordinal 1 is the first real token, with no row for the cursor's
 -- initial placeholder. Reads past EOF or a lexical error repeat that row.
 export function read(

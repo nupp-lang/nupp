@@ -93,6 +93,7 @@ import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
 import tests.compiler.ir.ifvalues
 import tests.compiler.ir.ifpredicates
+import tests.compiler.ir.linefacts
 import tests.compiler.ir.assertionchains
 import tests.compiler.ir.keptlengths
 import tests.compiler.ir.assertreasons
@@ -1403,6 +1404,7 @@ M.postorderExpressions = postordercases.adoption
 M.logicalGuards = logicalguards.adoption
 M.ifValues = ifvalues.run
 M.ifPredicates = ifpredicates.run
+M.lineFacts = linefacts.run
 M.assertionChains = assertionchains.adoption
 M.keptLengths = keptlengths.run
 M.assertReasons = assertreasons.run
