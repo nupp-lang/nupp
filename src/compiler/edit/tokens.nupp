@@ -15,6 +15,7 @@ import compiler.edit.removednames
 import compiler.edit.signaturetypes
 import compiler.edit.tokenrows
 import compiler.edit.literals
+import compiler.edit.arenafactory
 import compiler.edit.tokenarena
 import compiler.edit.tokenvalue
 import compiler.edit.postorder
@@ -136,6 +137,7 @@ export function hiddenFields(layout: Managed): integer
 end
 
 export type StructItem = {
+    factory: boolean?,
     key: Token,
     value: Token
 }
@@ -181,7 +183,7 @@ export type Cursor = {
     -- Set while an `@ensures` line is read: the operands of each `old(...)`.
     olds: {Token}?,
     source: string,
-    arena: tokenarena.Arena,
+    arena: arenafactory.Arena,
     syntax: Syntax,
     ordinal: integer,
     text: string,
@@ -205,13 +207,13 @@ export function expressions(text: string): Syntax
     return Syntax(text = text, base = 0, nodes = postorder.new(), operands = {})
 end
 
-export function fromArena(arena: tokenarena.Arena): Cursor
+export function fromArena(arena: arenafactory.Arena): Cursor
     local syntax = expressions(arena.text)
     return {source = arena.text, arena = arena, syntax = syntax, ordinal = 0, text = "", at = 1}
 end
 
-export function cursor(text: string, previous: tokenarena.Arena?): Cursor
-    local arena = previous and tokenarena.edit(previous, text) or tokenarena.new(text)
+export function cursor(text: string, previous: arenafactory.Arena?): Cursor
+    local arena = previous and tokenarena.edit(previous, text) or arenafactory.new(text)
     return fromArena(arena)
 end
 

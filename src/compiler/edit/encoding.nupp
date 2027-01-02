@@ -882,7 +882,14 @@ export function encode(
     end
     if f.graph.textField then
         assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.TEXT_RECORD)
-        return textrecord.encode(f.target, base, f.graph.textField, flow.site(f.graph.body, 2), fixups)
+        return textrecord.encode(
+            f.target,
+            base,
+            f.graph.textField,
+            flow.site(f.graph.body, 2),
+            fixups,
+            f.graph.textLayout
+        )
     end
     if f.graph.digest or f.graph.fileRead then
         -- The verifier proves a single tail transfer with the incoming

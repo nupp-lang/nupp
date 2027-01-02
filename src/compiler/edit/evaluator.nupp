@@ -399,8 +399,13 @@ local function interpret(
                 values[v] = flag
             elseif k == flow.TEXT_RECORD then
                 local out, field = assert(published), assert(g.textField)
-                local fields = {0, 0}
-                fields[3 - field] = values[op.x + 1]
+                local fields: {integer} = {}
+                for slot = 1, assert(g.recordSize) do
+                    fields[slot] = 0
+                end
+                if not g.textLayout then
+                    fields[3 - field] = values[op.x + 1]
+                end
                 out[1], out[2] = fields, table.clone(arrays[owner])
                 return #fields, 0, true, 0
             elseif k == flow.TEXT_PATH then
@@ -1134,8 +1139,19 @@ end
 export function evaluateTextRecord(g: Graph, input: {integer}, scalar: integer): ({integer}, {integer})
     assert(g.textField and g.recordResult and g.byteSpan)
     local output: {{integer}} = {}
-    local size, site = interpret(g, 0, 0, unexpectedLeaf, {input}, nil, scalar, nil, nil, output)
-    assert(site == 0 and size == 2 and #output == 2)
+    local size, site = interpret(
+        g,
+        0,
+        0,
+        unexpectedLeaf,
+        {input},
+        nil,
+        not g.textLayout and scalar or nil,
+        nil,
+        nil,
+        output
+    )
+    assert(site == 0 and size == g.recordSize and #output == 2)
 
     return output[1], output[2]
 end

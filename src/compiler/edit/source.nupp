@@ -10,6 +10,7 @@ import compiler.edit.nametext
 import compiler.edit.textjoin
 import compiler.edit.textpath
 import compiler.edit.textpathsyntax
+import compiler.edit.textlayout
 import compiler.edit.textslice
 import compiler.edit.bitwise
 import compiler.edit.consteval
@@ -21,6 +22,7 @@ import compiler.edit.literals
 import compiler.edit.mapliteral
 import compiler.edit.spanparameters
 import compiler.edit.statements
+import compiler.edit.arenafactory
 import compiler.edit.tokenarena
 import compiler.edit.tokens
 import compiler.edit.postorder
@@ -108,6 +110,7 @@ export type Declaration = {
     resultType: tokens.Token?,
     structInputs: boolean?,
     textField: integer?,
+    textLayout: textlayout.Plan?,
     recordResult: string?,
     recordSize: integer?,
     managedResult: tokens.Managed?,
@@ -158,7 +161,7 @@ export type Constant = {
 }
 export record Module
     rows: declarationrows.Columns
-    arena: tokenarena.Arena
+    arena: arenafactory.Arena
     layouts: {typesyntax.Layout}
     imports: {tokens.Import}
     bodyStart: integer

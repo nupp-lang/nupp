@@ -594,7 +594,7 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): (string, bo
         if p.recordResult then
             assert(
                 entry.arrayResult == "i64"
-                and entry.arity == (entry.textField and 2 or 1)
+                and entry.arity == (entry.textField and p.z ~= nil and 2 or 1)
                 and (entry.boolMask or 0) == 0
             )
             assert((entry.textField ~= nil) == (p.byteSpan ~= nil))

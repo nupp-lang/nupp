@@ -385,7 +385,13 @@ local function bindTextRecord(d: source.Declaration, layout: layouts.Layout, at:
     for _, item in ipairs(items) do
         local value = item.value
         local input = item.key.text == layout.fields[field] and 1 or 2
-        if value.infix or value.index or value.widenByte or value.literal or value.text ~= d.parameters[input] then
+        if item.factory
+            or value.infix
+            or value.index
+            or value.widenByte
+            or value.literal
+            or value.text ~= d.parameters[input]
+        then
             tokens.reject(d.source, value.at, "expected the corresponding constructor parameter")
         end
     end

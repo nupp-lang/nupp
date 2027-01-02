@@ -1,12 +1,16 @@
--- A record with two fields, one string and one word. The single owned
--- allocation holds the fields, a borrowed descriptor and the UTF-8 bytes.
+-- A single allocation holds the record, its inline descriptors, an
+-- optional child and the UTF-8 bytes. Only the root owns the allocation.
 -- The last possible failure precedes publication of any interior pointer.
 import compiler.edit.transfers
 import compiler.edit.runtimesymbols
 import compiler.edit.arrayabi
 import compiler.edit.arraycode
 import compiler.edit.frame
+import compiler.edit.memorybytes
+import compiler.edit.memoryfields
 import compiler.edit.native
+import compiler.edit.registerbytes
+import compiler.edit.textlayout
 import compiler.edit.packedfields
 import compiler.edit.taskabi
 
@@ -19,21 +23,34 @@ const DONE = 3
 const FINISH = 4
 const SMALL = 5
 const BLOCK = 6
-const WIDTH = 2
-const HEADER = (WIDTH + arrayabi.WORDS) * 8
+const CLEAR = 7
+const PAIR_WIDTH = 2
+
+-- Both the child and its descriptors are addressed from the root.
+local function interior(arm: boolean, offset: integer): string
+    if arm then
+        return memorybytes.arm(offset, 0, 6, memoryfields.ADDRESS)
+    end
+
+    return memorybytes.x64(offset, 0, 9, memoryfields.ADDRESS)
+end
 
 export function encode(
     target: native.Target,
     base: integer,
     field: integer,
     site: integer,
-    fixups: transfers.List?
+    fixups: transfers.List?,
+    plan: textlayout.Plan?
 ): native.Fragment
     local arm = target == "arm64"
     local parts: {string}, labels: {[integer]: integer}, patches: {native.Patch} = {}, {}, {}
     local status = arm and 1 or 6
     local result = frame.ARRAY_RESULT
-    assert(field == 1 or field == 2)
+    local width = plan and plan.width or PAIR_WIDTH
+    local headerWords = plan and textlayout.words(plan) or width + arrayabi.WORDS
+    local header = headerWords * 8
+    assert(header < 4096 and field >= 1 and field <= width)
 
     local function put(code: string): nil
         parts[#parts + 1] = code
@@ -54,31 +71,81 @@ export function encode(
         put(native.branchSpace(arm, call))
     end
 
-    -- Preserve the span, frame and scalar across realloc(NULL, header+n).
+    -- Clear the complete header before installing pointers. This leaves
+    -- each empty descriptor unowned and advances x7/rdi to the text bytes.
+    local function initialize(layout: textlayout.Plan): nil
+        if arm then
+            put(registerbytes.armMove(0, 7))
+            -- At least one field and one four-word string descriptor.
+            -- Clear four words per iteration, then only the exact tail.
+            assert(headerWords >= 5)
+            put(word(0x6f00e400)) -- movi v0.2d, #0
+            put(native.load(target, 5, headerWords // 4))
+            labels[CLEAR] = #parts + 1
+            -- stp q0, q0, [x7], #32 / subs x5, x5, #1
+            put(words({0xac8100e0, 0xf10004a5}))
+            branch(CLEAR, "ne")
+            if headerWords & 2 ~= 0 then
+                put(word(0xa8817cff)) -- stp xzr, xzr, [x7], #16
+            end
+            if headerWords & 1 ~= 0 then
+                put(word(0xf80084ff)) -- str xzr, [x7], #8
+            end
+        else
+            put(registerbytes.x64Move(0, 8))
+            put(registerbytes.x64Move(0, 7))
+            put(native.load(target, 1, headerWords))
+            put(byte(0x31, 0xc0, 0xf3, 0x48, 0xab)) -- xor eax,eax / rep stosq
+            put(registerbytes.x64Move(8, 0))
+        end
+        local pointers = textlayout.pointers(layout)
+        assert(#pointers == headerWords and pointers[field] == width)
+        for i, offset in ipairs(pointers) do
+            if offset >= 0 and i ~= field then
+                put(interior(arm, offset))
+                put(arraycode.recordWord(arm, false, 0, arm and 6 or 9, i - 1))
+            end
+        end
+    end
+
+    -- Preserve the span, frame and optional scalar across realloc(NULL, header+n).
     if arm then
-        put(words({0xa9bd7bfd, 0x910003fd, 0xa90107e0, 0xa9020fe2, 0xb1000021 | (HEADER << 10), 0xaa1f03e0}))
+        put(words({0xa9bd7bfd, 0x910003fd, 0xa90107e0, 0xa9020fe2, 0xb1000021 | (header << 10), 0xaa1f03e0}))
     else
-        put(byte(0x52, 0x51, 0x57, 0x56, 0x52, 0x31, 0xff, 0x48, 0x83, 0xc6, HEADER))
+        put(byte(0x52, 0x51, 0x57, 0x56, 0x52, 0x31, 0xff))
+        put(header < 128 and byte(0x48, 0x83, 0xc6, header) or byte(0x48, 0x81, 0xc6) .. word(header))
     end
     branch(FAILED, "overflow")
     branch(0, "")
     put(arm and words({0xa9420fe2, 0xf100001f}) or byte(0x48, 0x8b, 0x14, 0x24, 0x48, 0x85, 0xc0))
     branch(FAILED, "eq")
 
-    -- x3/r8 holds the scalar. x6/r9 points to the inline descriptor.
-    if arm then
-        put(words({0xa94117e4, 0x91004006, 0x91000007 | (HEADER << 10)}))
-    else
-        put(byte(0x4c, 0x8b, 0x44, 0x24, 24, 0x4c, 0x8d, 0x48, 16, 0x48, 0x8d, 0x78, HEADER))
+    if plan then
+        initialize(plan)
+    elseif not arm then
+        put(byte(0x4c, 0x8b, 0x44, 0x24, 24))
     end
-    put(arraycode.recordWord(arm, false, 0, arm and 3 or 8, WIDTH - field))
+    if arm then
+        put(word(0xa94117e4))
+    end
+    -- x6/r9 points to the string descriptor immediately after the root.
+    put(interior(arm, width))
+    if not plan then
+        put(arm and word(0x91000007 | (header << 10)) or byte(0x48, 0x8d, 0x78, header))
+        put(arraycode.recordWord(arm, false, 0, arm and 3 or 8, width - field))
+    end
     put(arraycode.recordWord(arm, false, 0, arm and 6 or 9, field - 1))
     if arm then
         put(words({0xa90014c5, 0xa9017cc7, 0xf10080bf}))
     else
         put(byte(0x48, 0x8b, 0x74, 0x24, 16, 0x48, 0x8b, 0x4c, 0x24, 8))
-        put(byte(0x48, 0x89, 0x48, 16, 0x48, 0x89, 0x48, 24, 0x48, 0x89, 0x78, 32))
-        put(byte(0x48, 0xc7, 0x40, 40) .. word(0) .. byte(0x48, 0x83, 0xf9, 32))
+        put(arraycode.recordWord(false, false, 0, 1, width + arrayabi.LENGTH))
+        put(arraycode.recordWord(false, false, 0, 1, width + arrayabi.CAPACITY))
+        put(arraycode.recordWord(false, false, 0, 7, width + arrayabi.DATA))
+        if not plan then
+            put(byte(0x48, 0xc7, 0x40, (width + arrayabi.HEAP) * 8) .. word(0))
+        end
+        put(byte(0x48, 0x83, 0xf9, 32))
     end
 
     -- Copy the final 32 bytes first. The last forward block may overlap
@@ -112,7 +179,7 @@ export function encode(
     put(arraycode.recordWord(arm, false, 2, 0, result + arrayabi.DATA))
     put(native.load(target, 0, 1))
     put(arraycode.recordWord(arm, false, 2, 0, result + arrayabi.HEAP))
-    put(native.load(target, 0, WIDTH))
+    put(native.load(target, 0, width))
     put(arraycode.recordWord(arm, false, 2, 0, result + arrayabi.LENGTH))
     put(arraycode.recordWord(arm, false, 2, 0, result + arrayabi.CAPACITY))
     put(native.load(target, status, taskabi.DONE))
@@ -136,7 +203,7 @@ export function encode(
         code = code,
         fixups = fixups,
         nodes = 1,
-        tests = arm and 6 or 4,
+        tests = arm and (plan and 7 or 6) or 4,
         comparisons = arm and 3 or 2,
         branches = #patches - 1,
         exhausted = false

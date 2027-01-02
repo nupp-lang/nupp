@@ -313,7 +313,7 @@ export function expression(c: Cursor): Expression
     return split(parse(c))
 end
 
-export function structLiteral(c: Cursor): {tokens.StructItem}
+export function structLiteral(c: Cursor, factories: boolean?): {tokens.StructItem}
     expect(c, "{")
     local items: {tokens.StructItem} = {}
     if not take(c, "}") then
@@ -333,7 +333,11 @@ export function structLiteral(c: Cursor): {tokens.StructItem}
             else
                 value = parse(c)
             end
-            items[#items + 1] = {key = key, value = value}
+            local factory = factories and take(c, "(")
+            if factory then
+                expect(c, ")")
+            end
+            items[#items + 1] = {key = key, value = value, factory = factory or nil}
         until not take(c, ",")
         expect(c, "}")
     end
@@ -728,7 +732,7 @@ tree = function(
     end
     if not branch and c.structReturn and c.text == "{" then
         local literal = tokens.current(c)
-        local items = structLiteral(c)
+        local items = structLiteral(c, parameter ~= nil)
         body[id] = {left = literal, right = literal, op = "structReturn", arguments = {}, structItems = items}
         return id
     end

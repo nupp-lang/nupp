@@ -1,6 +1,7 @@
 -- Resolve a closed set of source buffers. Names in IR and native slots
 -- are package qualified. Only referenced constant values enter body keys.
 import compiler.edit.bindingreads
+import compiler.edit.emptyfields
 import compiler.edit.declarationbinding
 import compiler.edit.constantbindings
 import compiler.edit.layouts
@@ -190,6 +191,7 @@ local function bindModule(
             and conversion.op == "publish"
             and conversion.arguments[1].text == d.parameters[1]
         local producer = copy and "byte-copy"
+            or emptyfields.emptyArray(d) and "empty-i64"
             or d.pairResult and not d.optionalResult and result == "bytes" and "bytes-pair"
             or #d.parameters == 0 and not d.recordResult and result
             or nil
@@ -203,6 +205,7 @@ local function bindModule(
         if record then
             local layout: constantbindings.RecordProducer = {
                 textField = d.textField,
+                singleText = d.textLayout ~= nil or nil,
                 key = record,
                 width = assert(d.recordSize),
                 fields = assert(d.structFields),
