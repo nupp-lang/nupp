@@ -218,7 +218,7 @@ export function writer(
     local target = assert(a.callee)
     local signature = ctx.leaves and ctx.leaves[target.text]
     local span = signature == control.SPAN_WRITE
-    local words = signature == control.WORD_VALUE
+    local words = signature == control.WORD_VALUE or signature == control.OPTIONAL_WORD
     if a.sliceAt and not span then
         tokens.reject(ctx.source, target.at, "expected a synchronous (Span<u8>, Array<i64>) helper")
     end
