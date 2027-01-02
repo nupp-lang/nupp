@@ -93,6 +93,13 @@ local type Index = {
     safeCalls: {[string]: boolean},
     -- The functions that can fail.
     failing: {[string]: boolean},
+    -- What a function that is not exported checks of its parameters on
+    -- entry, when it has no `@requires`: its callers may prove that.
+    inferred: bounds.Demands,
+    inferredFrom: {[string]: {
+        text: string,
+        ranges: {bounds.Range}?
+    }},
     -- The range each callee's `@requires` lines demand of its arguments.
     demands: bounds.Demands,
     -- The callees that can fail in their `@requires` tests and nowhere else.
@@ -364,7 +371,7 @@ end
 
 -- The ranges a call has to prove to meet the whole of `d`'s precondition.
 -- Only a function of i64 scalars has them.
-local function demanded(d: source.Declaration): {bounds.Range}?
+local function demanded(d: source.Declaration, index: Index): {bounds.Range}?
     -- With an array, only the shape a call passes as an array and an i64.
     local words = d.arrayMask == 1 and #d.parameters == 2 and not d.byteMask
     if d.provedEntry
@@ -381,7 +388,7 @@ local function demanded(d: source.Declaration): {bounds.Range}?
     then
         return nil
     end
-    local ranges = resultrange.demands(d.requires, d.parameters)
+    local ranges = index.inferred[d.name] or resultrange.demands(d.requires, d.parameters)
     for n, range in ipairs(ranges or {}) do
         -- A length is of the array, and the array itself has no range.
         if range.below and not (words and range.below == 1 and n == 2)
@@ -397,18 +404,54 @@ end
 -- A function whose precondition a call can prove has a second copy that
 -- only proved calls reach. Its entry tests are taken as proved, so they
 -- are not in its code.
-local function withProvedEntries(declarations: {source.Declaration}): {source.Declaration}
+-- What a function that is not exported checks of its parameters on entry:
+-- the bounds checks of `f(xs: Array<i64>, i: i64)` that come before
+-- anything else. Only for a function that calls nothing, which is lowered
+-- here alone, once for each text.
+local function inferredChecks(d: source.Declaration, index: Index): {bounds.Range}?
+    if d.public or d.requires or d.kernel or d.generic or d.arrayMask ~= 1 or #d.parameters ~= 2 or d.suspended then
+        return nil
+    end
+    local seen = index.inferredFrom[d.name]
+    if seen and seen.text == d.text then
+        return seen.ranges
+    end
+    local calls = false
+    calltargets.visit(d, function(_name: string): nil
+        calls = true
+    end)
+    local ranges: {bounds.Range}? = nil
+    if not calls then
+        local ok, graph = pcall(sourcegraph.lower, d, {})
+        if ok then
+            ranges = bounds.entryChecks(graph)
+        end
+    end
+    index.inferredFrom[d.name] = {text = d.text, ranges = ranges}
+
+    return ranges
+end
+
+local function withProvedEntries(declarations: {source.Declaration}, index: Index): {source.Declaration}
     local out: {source.Declaration}? = nil
     for i, d in ipairs(declarations) do
         if out then
             out[#out + 1] = d
         end
-        if demanded(d) then
+        index.inferred[d.name] = nil
+        local checks = inferredChecks(d, index)
+        if checks then
+            index.inferred[d.name] = checks
+            if not demanded(d, index) then
+                index.inferred[d.name] = nil
+            end
+        end
+        if demanded(d, index) then
             if not out then
                 out = table.move(declarations, 1, i, 1, {})
             end
             local copy: source.Declaration = table.clone(d)
-            copy.name, copy.provedEntry = d.name .. PROVED, #assert(d.requires)
+            copy.name, copy.provedEntry = d.name .. PROVED, index.inferred[d.name] and 0 or #assert(d.requires)
             out[#out + 1] = copy
         end
     end
@@ -570,6 +613,12 @@ local function prepare(
             local name = called:sub(1, -#PROVED - 1)
             why = "the call proves the @requires of " .. name .. ", and " .. name .. " can fail after its entry tests"
         end
+        -- A function that is not exported and states nothing: the test is
+        -- the bounds check its body opens with.
+        if why and index.inferred[called] then
+            local reworded = why:gsub("the @requires of ", "the bounds check that opens ", 1)
+            why = reworded
+        end
         tokens.reject(
             d.source,
             g.body.positions[failedAt],
@@ -581,8 +630,14 @@ local function prepare(
         fails = failedAt ~= nil,
         keeps = not d.suspended and bounds.keeps(g, index.keptLengths),
         entryOnly = failedAt ~= nil
-        and demanded(d) ~= nil
-        and bounds.failsAtEntryOnly(g, facts, #assert(d.requires), safeCalls, index.entryOnly),
+        and demanded(d, index) ~= nil
+        and bounds.failsAtEntryOnly(
+            g,
+            facts,
+            index.inferred[d.name] and 0 or #assert(d.requires),
+            safeCalls,
+            index.entryOnly
+        ),
         directRecord = localrecords.constructor(g) or nil
     }
     if key then
@@ -667,6 +722,8 @@ local function newIndex(): Index
         aggregates = {},
         safeCalls = {},
         failing = {},
+        inferred = {},
+        inferredFrom = {},
         demands = {},
         entryOnly = {},
         keptLengths = {},
@@ -768,7 +825,7 @@ local function compileBodies(
     local index = reuse or newIndex()
     if not plan then
         -- A closed plan chose its bodies already, and has no copy to call.
-        declarations = withProvedEntries(declarations)
+        declarations = withProvedEntries(declarations, index)
     end
     local bodies = plan and plan.bodies or declarations
     if plan then
@@ -935,7 +992,7 @@ local function compileBodies(
             -- Callers outside this batch read the range.
             return nil
         end
-        local demand = demanded(d)
+        local demand = demanded(d, index)
         if reuse and resultrange.keys(index.demands[d.name]) ~= resultrange.keys(demand) then
             return nil
         end

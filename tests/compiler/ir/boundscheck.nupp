@@ -520,6 +520,9 @@ local function demanded(name: string, callees: Graphs?): {bounds.Range}?
     end
     local block = body.blocks[1]
     local tests: integer = 0
+    -- With no assertion, the bounds checks that open the body stand for
+    -- the entry tests: the callee returns only when they pass.
+    local checks: integer = 0
     -- The parameter each array came in as, and the array each length is of.
     local arrayOf: {[integer]: integer} = {}
     local lengthOf: {[integer]: integer} = {}
@@ -529,6 +532,16 @@ local function demanded(name: string, callees: Graphs?): {bounds.Range}?
             arrayOf[body.numbers[at]] = assert(order[op.x])
         elseif op.kind == flow.LENGTH then
             lengthOf[op.result] = body.numbers[at]
+        elseif op.kind == flow.BOUNDS then
+            local n = order[op.x]
+            local owner = lengthOf[op.y]
+            if tests > 0 or not n or not owner or owner ~= body.numbers[at] or arrayOf[owner] ~= 1 or n == 1 then
+                break
+            end
+            ranges[n].lo, ranges[n].below = math.max(ranges[n].lo, 0), 1
+            checks += 1
+        elseif op.kind == flow.ASSERT and checks > 0 then
+            break
         elseif op.kind == flow.ASSERT then
             local kind = body.names[at]
             local right = order[op.x] and constantOf(g, op.y) or nil
@@ -575,7 +588,7 @@ local function demanded(name: string, callees: Graphs?): {bounds.Range}?
             break
         end
     end
-    if tests == 0 then
+    if tests == 0 and checks == 0 then
         return nil
     end
 
@@ -670,6 +683,46 @@ local function entryTest(g: graphinputs.Graph, facts: bounds.Facts, at: integer)
                 return true
             end
             left -= 1
+        end
+    end
+
+    return false
+end
+
+-- Whether a bounds check is one the facts may say every caller proved:
+-- in the first block, after nothing but constants, lengths and other such
+-- checks, and of a parameter against the length of the array that is the
+-- first parameter. Those are rechecked at each call that is sent here.
+local function entryBound(g: graphinputs.Graph, facts: bounds.Facts, at: integer): boolean
+    local assumed = facts.entryAssumed
+    if not assumed or not assumed[at] or facts.assumed ~= 0 then
+        return false
+    end
+    local body = g.body
+    local order: {[integer]: integer} = {}
+    for n, parameter in ipairs(g.parameters[1]) do
+        order[parameter] = n
+    end
+    local arrayOf: {[integer]: integer} = {}
+    local lengthOf: {[integer]: integer} = {}
+    local block = body.blocks[1]
+    for i = block.first + 1, math.min(at, block.first + block.count) do
+        local op = body.operations[i]
+        if op.kind == flow.ARGARRAY then
+            arrayOf[body.numbers[i]] = order[op.x] or 0
+        elseif op.kind == flow.LENGTH then
+            lengthOf[op.result] = body.numbers[i]
+        elseif op.kind == flow.BOUNDS then
+            local n = order[op.x]
+            local owner = lengthOf[op.y]
+            if not n or n == 1 or not owner or owner ~= body.numbers[i] or arrayOf[owner] ~= 1 then
+                return false
+            end
+            if i == at then
+                return true
+            end
+        elseif op.kind ~= ir.CONSTANT then
+            return false
         end
     end
 
@@ -808,7 +861,7 @@ local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: 
         end
     elseif k == flow.BOUNDS then
         local owner = b.numbers[at]
-        if proof then
+        if proof and not entryBound(g, facts, at) then
             checkRemoval(s, proof, at, x, y, owner)
         end
         local _, hi = range(s, y)

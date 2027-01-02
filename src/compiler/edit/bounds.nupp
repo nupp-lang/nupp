@@ -35,6 +35,9 @@ export type Facts = {
     met: {[integer]: boolean}?,
     -- The count of leading assertions that every caller proved.
     assumed: integer?,
+    -- The checks a function's entry block makes of its parameters, which
+    -- every caller of this copy proved: assertions and bounds checks.
+    entryAssumed: {[integer]: boolean}?,
     exhausted: boolean,
     work: integer
 }
@@ -910,7 +913,76 @@ end
 --- Take the first `tests` assertions of the body as proved: they are the
 --- `@requires` lines, and every caller of this copy proved them. False
 --- when the body has fewer.
+--- The bounds checks that open a function: those of its entry block that
+--- put a parameter below the length of the array that is its first
+--- parameter, before anything but constants and lengths. The ranges are by
+--- parameter, and the positions are of those checks. Nil when there is none.
+export function entryChecks(g: graphinputs.Graph): ({Range}?, {integer})
+    local b = g.body
+    local ranges: {Range} = {}
+    local order: {[integer]: integer} = {}
+    for n, parameter in ipairs(g.parameters[1]) do
+        ranges[n], order[parameter] = {lo = MIN, hi = MAX}, n
+    end
+    local lengths: {[integer]: integer} = {}
+    local arrays: {[integer]: integer} = {}
+    local at: {integer} = {}
+    local block = b.blocks[1]
+    for i = block.first + 1, block.first + block.count do
+        local op = b.operations[i]
+        local k = op.kind
+        if k == flow.ARGARRAY then
+            arrays[b.numbers[i]] = order[op.x] or 0
+        elseif k == flow.LENGTH then
+            lengths[op.result] = b.numbers[i]
+        elseif k == flow.BOUNDS then
+            local n = order[op.x]
+            local owner = lengths[op.y]
+            if not n or n == 1 or not owner or owner ~= b.numbers[i] or arrays[owner] ~= 1 then
+                break
+            end
+            ranges[n].lo, ranges[n].below = 0, 1
+            at[#at + 1] = i
+        elseif k ~= ir.CONSTANT then
+            break
+        end
+    end
+    if #at == 0 then
+        return nil, at
+    end
+
+    return ranges, at
+end
+
+--- Mark the checks every caller of this body proved. `tests` is the count
+--- of leading assertions, the `@requires` lines, or 0 for the bounds
+--- checks `entryChecks` reads from the entry block.
 export function assume(g: graphinputs.Graph, facts: Facts, tests: integer): boolean
+    if tests == 0 then
+        local _, at = entryChecks(g)
+        local assumed: {[integer]: boolean} = {}
+        for _, i in ipairs(at) do
+            local op = g.body.operations[i]
+            if not facts.removed[i] then
+                facts.removed[
+                    i
+                ] = {
+                    op = i,
+                    index = op.x,
+                    owner = g.body.numbers[i],
+                    lower = 0,
+                    upper = MAX,
+                    length = op.y,
+                    minimumLength = 0,
+                    relational = true
+                }
+            end
+            assumed[i] = true
+        end
+        facts.assumed, facts.entryAssumed = 0, assumed
+
+        return #at > 0
+    end
     local left = tests
     for i, op in ipairs(g.body.operations) do
         if left == 0 then
@@ -938,6 +1010,7 @@ export function failsAtEntryOnly(
 ): boolean
     local assumed: Facts = table.clone(facts)
     assumed.safe = table.clone(facts.safe)
+    assumed.removed = table.clone(facts.removed)
 
     return assume(g, assumed, tests) and failure(g, assumed, safeCalls, entryOnly) == nil
 end
