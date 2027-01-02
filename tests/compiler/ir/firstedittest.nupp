@@ -8,6 +8,7 @@ import tests.compiler.ir.arrayrecords
 import tests.compiler.ir.predicatecases
 import tests.compiler.ir.predicatecallcases
 import tests.compiler.ir.machinekindcases
+import tests.compiler.ir.membershipcases
 import tests.compiler.ir.fragments
 import tests.compiler.ir.keywordcases
 import compiler.edit.nameguards
@@ -1355,6 +1356,7 @@ M.operatorMap = predicatecases.operatorMap
 M.compiledPredicates = predicatecases.predicates
 M.predicateCalls = predicatecallcases.run
 M.machineKinds = machinekindcases.run
+M.membership = membershipcases.run
 M.sharedPredicates = predicatecases.sharing
 M.predicateRejections = predicatecases.rejections
 M.utf8Validation = textcases.validation

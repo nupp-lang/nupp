@@ -1,0 +1,41 @@
+-- Native membership in a 64-bit window. Unsigned subtraction rejects
+-- values on both sides of the window with one comparison.
+import compiler.edit.native
+import compiler.edit.packedfields
+import compiler.edit.registerbytes
+
+const word = packedfields.word
+const byte = string.char
+
+local function arm(input: integer, low: integer, mask: integer): string
+    -- sub x9, input, #low / cmp x9, #64
+    local delta = word(0xd1000009 | (low << 10) | (input << 5))
+    local range = registerbytes.armCompareImmediate(9, 64)
+    -- lsrv x10, x10, x9 / cset w0, lo / and x0, x0, x10 / ret
+    local result = packedfields.words({0x9ac9254a, 0x1a9f27e0, 0x8a0a0000, 0xd65f03c0})
+
+    return delta .. range .. native.load("arm64", 10, mask) .. result
+end
+
+local function x64(input: integer, low: integer, mask: integer): string
+    local delta = input == 1 and "" or registerbytes.x64Move(input, 1)
+    if low ~= 0 then
+        delta = byte(0x48, 0x8d, 0x48 | input, (-low) & 255) -- lea rcx, [input - low]
+    end
+    local range = registerbytes.x64CompareImmediate(1, 64)
+    -- bt rdx, rcx / setc al
+    local hit = native.load("x86_64", 2, mask) .. byte(0x48, 0x0f, 0xa3, 0xca, 0x0f, 0x92, 0xc0)
+    -- xor eax, eax / ... / jae done / ... / ret
+
+    return byte(0x31, 0xc0) .. delta .. range .. byte(0x73, #hit) .. hit .. byte(0xc3)
+end
+
+export function encode(target: native.Target, position: integer, low: integer, mask: integer): string
+    assert(low >= 0 and low <= 127)
+    local input = native.parameterRegister(target, position)
+    if target == "arm64" then
+        return arm(input, low, mask)
+    else
+        return x64(input, low, mask)
+    end
+end
