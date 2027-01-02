@@ -86,9 +86,9 @@ local function step(p: Plan, kernel: lane.Lane, buffers: {integer}, scalars: {in
 end
 
 -- out[i] = i >= distance ? input[i - distance] (+) input[i] : input[i]
-local function scanStep(combine: integer, t: integer): lane.Lane
+local function scanStep(combine: integer, t: integer, join: lane.Lane?): lane.Lane
     local k = build.start(
-        "scan" .. tostring(combine) .. (t == U32 and "" or "of" .. tostring(t)),
+        "scan" .. (join and join.name or tostring(combine)) .. (t == U32 and "" or "of" .. tostring(t)),
         {build.span("out", t, true), build.span("input", t, false), build.scalar("distance", U32)},
         true
     )
@@ -100,7 +100,7 @@ local function scanStep(combine: integer, t: integer): lane.Lane
     local back = build.emit(k, lane.WRAPSUB, U32, 0, 1)
     -- Inside: the index itself, or an earlier one when there is one.
     local other = build.read(k, 2, t, build.select(k, U32, far, back, 0))
-    local combined = build.emit(k, combine, t, other, own)
+    local combined = join and build.apply(k, join, {other, own}) or build.emit(k, combine, t, other, own)
     build.access(k, lane.STORE, 1, t, 0, build.select(k, t, far, combined, own))
     build.leave(k, lane.RETURN, 0)
 
@@ -244,10 +244,8 @@ end
 -- that holds the result, which is `input` itself when there was nothing to do. Each
 -- step doubles how far an element has reached, so a length takes about its logarithm in
 -- steps.
-export function scan(p: Plan, input: integer, combine: integer, identity: integer, inclusive: boolean): integer
+local function scanned(p: Plan, input: integer, kernel: lane.Lane, identity: integer, inclusive: boolean): integer
     local t = p.types[input]
-    assert(lane.integral(t), "a scan combines i32 or u32")
-    local kernel = scanStep(combine, t)
     local from = input
     local distance: integer = 1
     while distance < p.count do
@@ -269,6 +267,29 @@ export function scan(p: Plan, input: integer, combine: integer, identity: intege
     end
 
     return to
+end
+
+export function scan(p: Plan, input: integer, combine: integer, identity: integer, inclusive: boolean): integer
+    local t = p.types[input]
+    assert(lane.integral(t), "a scan combines i32 or u32")
+
+    return scanned(p, input, scanStep(combine, t, nil), identity, inclusive)
+end
+
+-- As `scan`, combining with a caller's function of two values: the one
+-- nearer the start, then the later one. The caller owes that it is
+-- associative, which nothing here can prove. The CPU and a device apply
+-- it to the same pairs in the same order, so they agree either way, and
+-- a function that is not associative gives both the same wrong sums.
+export function scanWith(p: Plan, input: integer, join: lane.Lane, identity: integer, inclusive: boolean): integer
+    local t = p.types[input]
+    assert(lane.integral(t), "a scan combines i32 or u32")
+    local fits = join.stage == lane.FUNCTION and #join.parameters == 2 and #join.outputs == 1
+    fits = fits and join.parameters[1].type == t and join.parameters[2].type == t and join.outputs[1].type == t
+    assert(fits, "a scan's function takes two values of the element's type and gives one")
+    assert(lane.verify(join) == nil, lane.verify(join))
+
+    return scanned(p, input, scanStep(0, t, join), identity, inclusive)
 end
 
 -- The elements of `values`, of any buffer type, whose u32 flag is 1, in

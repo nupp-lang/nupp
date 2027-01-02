@@ -5,10 +5,12 @@ the lengths where a dispatch changes shape.
 ]]
 
 import assert
+import compiler.edit.kernelsource
 import compiler.gpu.lane
 import compiler.gpu.routines
 import compiler.gpu.spike.lexkernels
 import compiler.gpu.wgsl
+import tests.compiler.ir.gpusourcecases
 
 local M = {}
 
@@ -248,6 +250,86 @@ function M.aTokenizerIsKernelsAndCompact(): nil
     -- The first tokens are the names `local` and `total`, then `=`.
     assert.eq(table.concat(wantStarts, " ", 1, 4), "0 6 12 14")
     assert.eq(table.concat(wantKinds, " ", 1, 4), "1 1 3 2")
+end
+
+local function joined(text: string): lane.Lane
+    return kernelsource.parseAll(text)[1].lane
+end
+
+-- What a caller's function gives for two values, worked out here.
+local function latest(a: integer, b: integer): integer
+    return b ~= 0 and b or a
+end
+
+local function compose(a: integer, b: integer): integer
+    local scale = (a >> 16) * (b >> 16) & 0xffff
+    local offset = ((a & 0xffff) * (b >> 16) + (b & 0xffff)) & 0xffff
+
+    return scale << 16 | offset
+end
+
+-- A caller's function is applied to the element before and the one
+-- after, in that order, so a fold from the start gives the same values
+-- whenever the function is associative.
+function M.scanAppliesACallersFunctionInOrder(): nil
+    local cases = {
+        {join = joined(gpusourcecases.LATEST), fold = latest, identity = 0, modulus = 3},
+        {join = joined(gpusourcecases.COMPOSE), fold = compose, identity = 0x00010000, modulus = 0x7fffffff}
+    }
+    for _, case in ipairs(cases) do
+        for _, count in ipairs(LENGTHS) do
+            local input = sample(count, case.modulus)
+            for _, inclusive in ipairs({true, false}) do
+                local plan = routines.new(count)
+                local contents: {[integer]: {integer}} = {[routines.buffer(plan)] = input}
+                local result = routines.scanWith(plan, 1, case.join, case.identity, inclusive)
+                routines.run(plan, contents)
+                local want: {integer} = {}
+                local running: integer = case.identity
+                for i, n in ipairs(input) do
+                    local after = case.fold(running, n)
+                    want[i] = inclusive and after or running
+                    running = after
+                end
+                same(contents[result] or {}, want, case.join.name .. " scan of " .. tostring(count))
+            end
+        end
+    end
+end
+
+function M.aScanKernelCarriesTheFunctionItApplies(): nil
+    local plan = routines.new(257)
+    routines.buffer(plan)
+    routines.scanWith(plan, 1, joined(gpusourcecases.LATEST), 0, true)
+    assert.eq(#plan.steps, 9)
+    local text = wgsl.emit(plan.steps[1].kernel).text
+    assert(text:find("fn apply_1(given_1: u32, given_2: u32) -> u32 {", 1, true), text)
+    assert(text:find("= apply_1(v", 1, true), text)
+    -- The verifier holds the call to the helper it names.
+    local kernel = plan.steps[1].kernel
+    assert.eq((lane.verify(kernel)), nil)
+    local at: integer = 0
+    for i, op in ipairs(kernel.operations) do
+        if op.kind == lane.APPLY then
+            at = i
+        end
+    end
+    local given = assert(kernel.operands[at])
+    kernel.operands[at] = {given[1]}
+    assert.eq((lane.verify(kernel)), "latest takes 2 values")
+    kernel.operands[at] = given
+    local helpers = kernel.helpers
+    kernel.helpers = nil
+    assert.eq((lane.verify(kernel)), "an applied function is one of the lane's helpers")
+    kernel.helpers = helpers
+    assert(helpers)[1].stage = lane.FRAGMENT
+    assert.eq((lane.verify(kernel)), "a helper is a function of values")
+    assert(helpers)[1].stage = lane.FUNCTION
+    assert.eq((lane.verify(kernel)), nil)
+    -- Two values of the element's type, and one back.
+    local plain = routines.new(4)
+    routines.typed(plain, lane.I32)
+    assert(not pcall(routines.scanWith, plain, 1, joined(gpusourcecases.LATEST), 0, true))
 end
 
 return M

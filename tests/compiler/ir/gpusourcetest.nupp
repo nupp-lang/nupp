@@ -935,4 +935,44 @@ end
     assert.eq(mix.readonly[2], 3)
 end
 
+local function applied(k: lane.Lane, a: integer, b: integer): integer
+    local data: evaluate.Data = {integers = {}, floats = {}, scalars = {a, b}, reals = {}}
+
+    return assert(math.tointeger(evaluate.shade(k, {}, data)[1][1]))
+end
+
+function M.aFunctionOfValuesIsAHelper(): nil
+    local latest = kernel(gpusourcecases.LATEST)
+    assert.eq(latest.stage, lane.FUNCTION)
+    assert.eq(#latest.parameters, 2)
+    assert.eq(latest.outputs[1].type, lane.U32)
+    assert.eq(applied(latest, 7, 0), 7)
+    assert.eq(applied(latest, 7, 9), 9)
+    assert.eq(applied(latest, 0, 0), 0)
+    local compose = kernel(gpusourcecases.COMPOSE)
+    for _, pair in ipairs({{0x00030004, 0x00050006}, {0xffff0001, 0x0002ffff}, {0x00010000, 0x12345678}}) do
+        local a, b = pair[1], pair[2]
+        local scale = (a >> 16) * (b >> 16) & 0xffff
+        local offset = ((a & 0xffff) * (b >> 16) + (b & 0xffff)) & 0xffff
+        assert.eq(applied(compose, a, b), scale << 16 | offset)
+    end
+    -- A helper is printed with the kernel that applies it.
+    assert(not pcall(wgsl.emit, latest))
+end
+
+function M.aHelperTakesValuesAndEndsInAReturn(): nil
+    local function helper(parameters: string, body: string): string
+        return "@gpu\nexport function join(" .. parameters .. "): u32\n" .. body .. "\nend\n"
+    end
+
+    refused(
+        helper("a: Span<u32>, b: u32", "    return b"),
+        "a @gpu function that gives a value takes values, not spans",
+        "Span<u32>"
+    )
+    refused(helper("a: u32, a: u32", "    return a"), "expected distinct parameters", "a: u32)")
+    refused(helper("a: u32, b: u32", "    local c = a"), "a @gpu function that gives a value ends in its return", "end")
+    refused(helper("a: u32, b: i32", "    return a + b"), "", "+ b")
+end
+
 return M

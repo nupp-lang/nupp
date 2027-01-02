@@ -124,9 +124,29 @@ fn floor_mod(a: i32, b: i32) -> i32 {
 }
 ]]
 
-export function emit(k: lane.Lane): Module
-    local problem = lane.verify(k)
-    assert(problem == nil, problem)
+-- Whether a lane, or a helper of it, floors a signed division.
+local function floored(k: lane.Lane): boolean
+    for _, op in ipairs(k.operations) do
+        if (op.kind == lane.DIV or op.kind == lane.MOD) and k.types[op.result + 1] == lane.I32 then
+            return true
+        end
+    end
+    for _, helper in ipairs(k.helpers or {}) do
+        if floored(helper as lane.Lane) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- A helper is printed as a function of the kernel's module, under the
+-- name its position gives it: its own name could be one this text uses.
+local function applied(position: integer): string
+    return ("apply_%d"):format(position)
+end
+
+local function printed(k: lane.Lane, name: string): Module
     local out: {string} = {}
     local depth: integer = 0
 
@@ -170,7 +190,11 @@ export function emit(k: lane.Lane): Module
 
     local group = k.stage == lane.FRAGMENT and 1 or 0
     local buffers: integer = 0
-    if k.stage == lane.COMPUTE then
+    if k.stage == lane.FUNCTION then
+        for i in ipairs(k.parameters) do
+            scalars[#scalars + 1] = i
+        end
+    elseif k.stage == lane.COMPUTE then
         -- Each span of structs declares its own, named by its position:
         -- a struct's name in the source could be one this text uses.
         for i, p in ipairs(k.parameters) do
@@ -247,23 +271,29 @@ export function emit(k: lane.Lane): Module
     end
     local words = (bytes + widest - 1) // widest * widest // 4
 
-    local floors = false
-    for _, op in ipairs(k.operations) do
-        if (op.kind == lane.DIV or op.kind == lane.MOD) and k.types[op.result + 1] == lane.I32 then
-            floors = true
+    if k.stage ~= lane.FUNCTION then
+        if floored(k) then
+            out[#out + 1] = FLOOR_HELPERS:sub(1, -2)
         end
-    end
-    if floors then
-        out[#out + 1] = FLOOR_HELPERS:sub(1, -2)
+        for position, helper in ipairs(k.helpers or {}) do
+            out[#out + 1] = printed(helper as lane.Lane, applied(position)).text:sub(1, -2)
+        end
     end
 
     local entry = lane.entryValues(k)
-    if k.stage == lane.COMPUTE then
+    if k.stage == lane.FUNCTION then
+        local taken: {string} = {}
+        for i, p in ipairs(k.parameters) do
+            taken[i] = ("given_%d: %s"):format(i, typeName(p.type))
+        end
+        line(("fn %s(%s) -> %s {"):format(name, table.concat(taken, ", "), typeName(k.outputs[1].type)))
+        depth = 1
+    elseif k.stage == lane.COMPUTE then
         line(("@compute @workgroup_size(%d)"):format(WORKGROUP_THREADS))
         line(
             (
                 "fn %s(@builtin(global_invocation_id) global_id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {"
-            ):format(k.name)
+            ):format(name)
         )
         depth = 1
         line(("let row_width = groups.x * %du;"):format(WORKGROUP_THREADS))
@@ -271,7 +301,7 @@ export function emit(k: lane.Lane): Module
         line("if (v0 >= uniforms.count) { return; }")
     else
         line(k.stage == lane.VERTEX and "@vertex" or "@fragment")
-        line(("fn %s(%s) -> Outputs {"):format(k.name, #k.inputs > 0 and "input: Inputs" or ""))
+        line(("fn %s(%s) -> Outputs {"):format(name, #k.inputs > 0 and "input: Inputs" or ""))
         depth = 1
         for j, f in ipairs(k.inputs) do
             line("let " .. value(j - 1) .. " = input." .. f.name .. ";")
@@ -279,7 +309,9 @@ export function emit(k: lane.Lane): Module
     end
     for j, i in ipairs(scalars) do
         local read = ("uniforms.param_%d"):format(i)
-        if k.parameters[i].type == lane.BOOL then
+        if k.stage == lane.FUNCTION then
+            read = ("given_%d"):format(i)
+        elseif k.parameters[i].type == lane.BOOL then
             read = "(" .. read .. " != 0u)"
         end
         line("let " .. value(entry + j - 1) .. " = " .. read .. ";")
@@ -394,6 +426,8 @@ export function emit(k: lane.Lane): Module
             local choices = assert(k.operands[i])
             -- WGSL lists the value for false first.
             line(target .. ("select(%s, %s, %s);"):format(value(choices[2]), value(choices[1]), value(op.x)))
+        elseif kind == lane.APPLY then
+            line(target .. applied(assert(math.tointeger(k.numbers[i]))) .. "(" .. list(i) .. ");")
         elseif kind == lane.CALL then
             line(target .. assert(k.names[i]) .. "(" .. list(i) .. ");")
         elseif kind == lane.SAMPLE then
@@ -516,7 +550,11 @@ export function emit(k: lane.Lane): Module
                     moves(edge)
                 else
                     assert(exit.kind == lane.RETURN, "a branch outside a region")
-                    line(k.stage == lane.COMPUTE and "return;" or "return Outputs(" .. list(last) .. ");")
+                    if k.stage == lane.FUNCTION then
+                        line("return " .. list(last) .. ";")
+                    else
+                        line(k.stage == lane.COMPUTE and "return;" or "return Outputs(" .. list(last) .. ");")
+                    end
                 end
                 b += 1
             end
@@ -529,10 +567,18 @@ export function emit(k: lane.Lane): Module
 
     return {
         text = table.concat(out, "\n") .. "\n",
-        entry = k.name,
+        entry = name,
         slots = slots,
         group = group,
         uniformBinding = buffers,
         uniformWords = words
     }
+end
+
+export function emit(k: lane.Lane): Module
+    local problem = lane.verify(k)
+    assert(problem == nil, problem)
+    assert(k.stage ~= lane.FUNCTION, "a helper function is printed with the kernel that applies it")
+
+    return printed(k, k.name)
 end
