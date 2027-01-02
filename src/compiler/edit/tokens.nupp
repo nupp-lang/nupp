@@ -155,7 +155,10 @@ export type OptionalArm = {
     payload: string,
     present: string,
     -- The payload is a boolean: the name never becomes an i64.
-    flag: boolean?
+    flag: boolean?,
+    -- What a bare `if v then` tests: the tag of an i64?, and the
+    -- value of a boolean?. The call decides which.
+    truth: string?
 }
 export type Cursor = {
     optionalArm: OptionalArm?,

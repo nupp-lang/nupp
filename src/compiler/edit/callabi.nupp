@@ -126,7 +126,7 @@ export function classify(d: source.Declaration): (integer, boolean)
     end
     if d.flagResult then
         -- Its value is not an i64 that a caller can bind.
-        return control.OPTIONAL_FLAG_RESULT, true
+        return #d.parameters == 1 and control.OPTIONAL_FLAG_RESULT or control.OPTIONAL_FLAG_WIDE, true
     end
     if d.optionalInput then
         -- Its two words are not two i64 arguments of a caller.
