@@ -491,7 +491,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 assert(j > 1)
                 local previous = block[j - 1].kind
                 if ins.kind == flow.PRESENCE then
-                    assert(previous == flow.SCAN or previous == flow.DECODE)
+                    assert(previous == flow.SCAN or previous == flow.DECODE or previous == flow.PAIR_CALL)
                 else
                     assert(
                         previous == flow.PAIR_CALL

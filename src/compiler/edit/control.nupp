@@ -23,6 +23,8 @@ export const JUMP: integer = blockflow.JUMP
 export const SPAN: integer = -1
 -- A unary scalar call that writes a second i64 into the frame.
 export const PAIR: integer = -2
+-- One i64 in, an i64 and its presence out: the pair convention with a tag.
+export const OPTIONAL_UNARY: integer = -68
 export const BYTE_CALL: integer = -3
 export const SCAN: integer = -4
 export const SCAN_PAIR: integer = -5
@@ -697,7 +699,8 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             elseif k == flow.PRESENCE then
                 assert(j > 1 and op.x == -1 and op.y == -1)
                 local scan = b.operations[cursor - 1]
-                assert(scan.kind == flow.DECODE or scan.kind == flow.SCAN and scan.y == 1)
+                local optional = scan.kind == flow.PAIR_CALL and leaves[b.names[cursor - 1]] == OPTIONAL_UNARY
+                assert(optional or scan.kind == flow.DECODE or scan.kind == flow.SCAN and scan.y == 1)
             elseif k == flow.MANAGED_CALL then
                 local owner = b.numbers[cursor]
                 assert(not g.waits and j > 1 and i == 1 and op.x > 0 and op.x < owner)
@@ -807,8 +810,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 pushed[owner], calls = true, true
             elseif k == flow.PAIR_CALL then
                 use(op.x)
-                assert(not g.waits and op.y == 1 and leaves[b.names[cursor]] == PAIR)
-                assert(j < block.count and b.operations[cursor + 1].kind == flow.UNPACK)
+                local callee = leaves[b.names[cursor]]
+                assert(not g.waits and op.y == 1 and (callee == PAIR or callee == OPTIONAL_UNARY))
+                local after = callee == PAIR and flow.UNPACK or flow.PRESENCE
+                assert(j < block.count and b.operations[cursor + 1].kind == after)
                 calls = true
             elseif k == flow.UNPACK then
                 assert(op.x == -1 and op.y == -1 and j > 1)
