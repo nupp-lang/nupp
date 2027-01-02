@@ -38,9 +38,28 @@ local function check(work: workspace.Workspace, index: integer, runs: {string}, 
     assert(site == 0 and result == expected, d.name)
 end
 
+-- Corrupt only the plan, leaving the types and control flow intact.
+-- The verifier must not depend on the parser enforcing the limits.
+local function rejectedPlans(work: workspace.Workspace): nil
+    local d = assert(work.units.app).declarations[1]
+    local graph = sourcegraph.lower(d)
+    for _, invalid in ipairs({
+        {"no gap"},
+        {"", string.char(255)},
+        {"", string.rep("x", textjoin.MAX_LITERAL_BYTES + 1)},
+        {"", "", "", "", "", "", "", "", "", ""}
+    }) do
+        graph.textJoin = invalid
+        assert.raises(function()
+            control.verify(graph, {})
+        end)
+    end
+end
+
 export function adoption(): nil
     local work = workspace.open("app", "arm64", 1)
     local initial = assert(workspace.refresh(work, {app = APP, settings = SETTINGS}))
+    rejectedPlans(work)
     local operatorAt = assert(APP:find("..", 1, true))
     local site = operatorAt - assert(work.units.app).declarations[1].first + 1
     local failure = session.failure(initial, "app.wrap", site)
@@ -93,5 +112,16 @@ export function adoption(): nil
         workspace.edit(work, "settings", "export const MARK: i64 = 7")
     end)
     assert(work.current == undo and work.files.settings == SETTINGS)
+    assert.raises(
+        function()
+            workspace.edit(
+                work,
+                "app",
+                "@noraise\n" .. [[export function wrap(text: string): string return text .. "!" end]]
+            )
+        end,
+        "@noraise"
+    )
+    assert(work.current == undo)
     workspace.close(work)
 end

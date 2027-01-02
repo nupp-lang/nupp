@@ -28,6 +28,31 @@ const FINISH = 6
 -- CBZ skips even the first load when an input span is empty.
 const ARM_COPY = words({0xb40000a4, 0x38401469, 0x380014e9, 0xf1000484, 0x54ffffa1, 0xd65f03c0})
 
+-- A short delimiter fits in one store. The destination is the end
+-- of a byte buffer, so store exactly the bytes in this run.
+local function inlineRun(n: integer): boolean
+    return n == 1 or n == 2 or n == 4
+end
+
+local function storeRun(target: native.Target, run: string): string
+    local n = #run
+    assert(inlineRun(n))
+    if target == "arm64" then
+        local value: integer = 0
+        for i = n, 1, -1 do
+            value = (value << 8) | assert(run:byte(i))
+        end
+        -- strb, strh or str w9, [x7], #n
+        local op: integer = n == 1 and 0x380014e9 or n == 2 and 0x780024e9 or 0xb80044e9
+        return native.load(target, 9, value) .. word(op)
+    else
+        -- mov [rdi], immediate followed by add rdi, n
+        local op = n == 1 and byte(0xc6, 7) or n == 2 and byte(0x66, 0xc7, 7) or byte(0xc7, 7)
+
+        return op .. run .. byte(0x48, 0x83, 0xc7, n)
+    end
+end
+
 export function encode(
     target: native.Target,
     base: integer,
@@ -41,8 +66,15 @@ export function encode(
     local status = arm and 1 or 6
     local report = arm and 10 or 8
     local count = #pieces - 1
-    local literal = table.concat(pieces)
-    local size = #literal
+    local pool: {string} = {}
+    local size: integer = 0
+    for _, run in ipairs(pieces) do
+        size += #run
+        if #run > 0 and not inlineRun(#run) then
+            pool[#pool + 1] = run
+        end
+    end
+    local literal = table.concat(pool)
     assert(count >= 1 and size < 4096)
 
     local extent: integer, tests: integer, copies: integer = 0, 0, 0
@@ -74,18 +106,18 @@ export function encode(
     -- the first instruction after the pool and survives branch relaxation.
     local armCopyAt: integer = 4
     if arm then
-        local data = padding.pad(literal, (size + 3) & -4)
+        local data = padding.pad(literal, (#literal + 3) & -4)
         put(native.jump(target, armCopyAt + #ARM_COPY + #data, false))
         put(ARM_COPY)
         put(data)
-        if size > 0 then
+        if #literal > 0 then
             put(word(0x10000008 | (((-#data >> 2) & 0x7ffff) << 5)))
         end
-    elseif size > 0 then
-        put(native.jump(target, 5 + size, false))
+    elseif #literal > 0 then
+        put(native.jump(target, 5 + #literal, false))
         put(literal)
-        -- lea r10, [rip - size - 7]
-        put(byte(0x4c, 0x8d, 0x15) .. word(-size - 7))
+        -- lea r10, [rip - pool length - 7]
+        put(byte(0x4c, 0x8d, 0x15) .. word(-#literal - 7))
     end
 
     -- Save the frame, span and literal address across realloc. An extra
@@ -115,9 +147,11 @@ export function encode(
             put(byte(0x48, 0x81, 0xc6) .. word(size))
         end
         branch(OVERFLOW, "overflow")
+    else
+        -- A nonempty literal guarantees a positive allocation.
+        put(arm and word(0xf100003f) or byte(0x48, 0x85, 0xf6))
+        branch(EMPTY, "eq")
     end
-    put(arm and word(0xf100003f) or byte(0x48, 0x85, 0xf6))
-    branch(EMPTY, "eq")
     put(arm and word(0xaa1f03e0) or byte(0x31, 0xff))
     branch(0, "")
     put(stack(arm, 4, 2, true))
@@ -132,7 +166,7 @@ export function encode(
     put(move(0, dest))
     put(stack(arm, 2, input, true))
     put(stack(arm, arm and 3 or 1, length, true))
-    if size > 0 then
+    if #literal > 0 then
         put(stack(arm, arm and 5 or 3, literals, true))
     end
 
@@ -142,7 +176,9 @@ export function encode(
     end
 
     for i, piece in ipairs(pieces) do
-        if #piece > 0 then
+        if inlineRun(#piece) then
+            put(storeRun(target, piece))
+        elseif #piece > 0 then
             put(move(literals, source) .. native.load(target, left, #piece))
             copy()
             put(move(source, literals))
@@ -172,12 +208,13 @@ export function encode(
     put(native.load(target, status, taskabi.ALLOCATION))
     labels[FAILURE] = #parts + 1
     put(native.load(target, report, site))
-    branch(CLEAR, "")
-
-    labels[EMPTY] = #parts + 1
-    put(native.load(target, status, taskabi.DONE))
-    put(native.load(target, report, 0))
-    labels[CLEAR] = #parts + 1
+    if size == 0 then
+        branch(CLEAR, "")
+        labels[EMPTY] = #parts + 1
+        put(native.load(target, status, taskabi.DONE))
+        put(native.load(target, report, 0))
+        labels[CLEAR] = #parts + 1
+    end
     put(arraycode.result(target, result))
     put(native.load(target, 0, 0))
     labels[FINISH] = #parts + 1
@@ -192,7 +229,7 @@ export function encode(
         nodes = 1,
         tests = tests + (arm and 2 or 0),
         comparisons = tests + (arm and 1 or 0),
-        branches = #patches + (arm and copies + 3 or size > 0 and 1 or 0),
+        branches = #patches + (arm and copies + 3 or #literal > 0 and 1 or 0),
         exhausted = false
     }
 end
