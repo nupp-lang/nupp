@@ -1,0 +1,121 @@
+import assert
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.wordmap
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+
+const ROOT = "compiler.edit.emptiness"
+const NONE = ROOT .. ".none"
+const SINGLE = ROOT .. ".single"
+const ODD = ROOT .. ".odd"
+const PARITY = [[
+export function odd(m: HashMap<i64, i64>): boolean
+    local marked = false
+    for _ in m do
+        if marked then
+            marked = false
+        else
+            marked = true
+        end
+    end
+    return marked
+end]]
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call " .. name)
+end
+
+export function adoption(): nil
+    local files = realmodules.captureAll({ROOT, "compiler.edit.wordmap"})
+    local program = assert(files[ROOT]) .. PARITY
+    files[ROOT] = program
+    local work = workspace.open(ROOT, "arm64", 1)
+    local baseline = assert(workspace.refresh(work, files))
+    local graphs, leaves = mapgraphs.resolve(ROOT, files, baseline)
+    assert(leaves[NONE] == control.MAP_PREDICATE and leaves[SINGLE] == control.MAP_KEY_PREDICATE)
+    local cells: {integer} = {}
+
+    local function check(name: string, key: integer, expected: boolean): nil
+        local value, site = evaluator.evaluate(assert(graphs[name]), 0, key, unexpected, {cells}, graphs)
+        assert(site == 0 and value == (expected and 1 or 0))
+    end
+
+    check(NONE, 0, true)
+    check(SINGLE, 0, false)
+    check(ODD, 0, false)
+    wordmap.put(cells, 0, 0, 0)
+    check(NONE, 0, false)
+    check(SINGLE, 0, true)
+    check(SINGLE, 4, false)
+    check(ODD, 0, true)
+    wordmap.put(cells, 4, -3, 0)
+    check(NONE, 0, false)
+    check(SINGLE, 0, false)
+    check(SINGLE, 4, false)
+    check(ODD, 0, false)
+    wordmap.put(cells, -2, 0, 0)
+    check(SINGLE, -2, false)
+    check(ODD, 0, true)
+
+    cells = {}
+    wordmap.put(cells, 0, 0, 0)
+    files[ROOT] = program:gsub("other ~= key", "other == key")
+    local edited = assert(workspace.edit(work, ROOT, assert(files[ROOT])))
+    assert(#edited.selected == 1 and edited.selected[1] == SINGLE)
+    graphs = mapgraphs.resolve(ROOT, files, edited)
+    check(SINGLE, 0, false)
+    check(SINGLE, 4, true)
+
+    files[ROOT] = program
+    local undo = assert(workspace.edit(work, ROOT, program))
+    assert(#undo.selected == 0)
+    graphs = mapgraphs.resolve(ROOT, files, undo)
+    check(SINGLE, 0, true)
+    check(SINGLE, 4, false)
+    for i, entry in ipairs(undo.entries) do
+        assert(entry.code == baseline.entries[i].code)
+    end
+
+    -- Replace the flag on the back edge with the untrusted key argument.
+    -- It is a dominating word, but need not be zero or one.
+    local single = assert(graphs[SINGLE])
+    local last = single.body.operations[#single.body.operations]
+    assert(last.kind == ir.RETURN)
+    local forged = false
+    for edge, args in ipairs(single.arguments) do
+        local target = single.body.edges[edge] + 1
+        for j, param in ipairs(single.parameters[target]) do
+            if param == last.x and edge > 1 then
+                local saved = args[j]
+                args[j] = 1
+                assert.raises(
+                    function()
+                        control.verify(single, leaves)
+                    end,
+                    "expected a boolean result"
+                )
+                args[j] = saved
+                forged = true
+            end
+        end
+    end
+    assert(forged)
+    control.verify(single, leaves)
+
+    for _, body in ipairs({
+        "local flag = false for k in m do flag = k end return flag",
+        "local n = 0 for _ in m do n = true end return false",
+        "for k in m do return k end return false",
+        "local flag = false for _ in m do local n = flag + 1 end return flag"
+    }) do
+        local invalid = "export function invalid(m: HashMap<i64, i64>): boolean " .. body .. " end"
+        assert.raises(function()
+            workspace.edit(work, ROOT, invalid)
+        end)
+        assert(work.current == undo)
+    end
+    workspace.close(work)
+end

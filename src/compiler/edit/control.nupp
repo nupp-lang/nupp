@@ -2,6 +2,7 @@
 -- Suspendable transfers are explicit on a jump. A child takes a single
 -- bound argument and replaces that parameter with its result on success.
 import compiler.edit.blockflow
+import compiler.edit.flagresults
 import compiler.edit.bitwise
 import compiler.edit.arithmetic
 import compiler.edit.flow
@@ -83,6 +84,8 @@ export const WORD_PAIR_THREE: integer = -33
 export const WORD_PAIR_FOUR: integer = -34
 export const WORD_MAP: integer = -35
 export const WORD_MAP_KEY: integer = -36
+export const MAP_PREDICATE: integer = -74
+export const MAP_KEY_PREDICATE: integer = -75
 export const SPAN_BYTES: integer = -37
 export const WIDE_RECORD_CALL: integer = -38
 export const RECORD_RESULT: integer = -39
@@ -175,6 +178,7 @@ export type Facts = {
     incoming: {valuewords.Set},
     outgoing: {valuewords.Set},
     literals: {[integer]: integer},
+    normalized: {[integer]: boolean}?,
     calls: boolean
 }
 
@@ -297,6 +301,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     assert(#g.parameters == #b.blocks and #g.arguments == #b.edges)
     local incoming: {valuewords.Set}, killed: {valuewords.Set}, params: {valuewords.Set} = {}, {}, {}
     local literals: {[integer]: integer} = {}
+    local joinedFlags: {integer}? = nil
     local shifts: {[integer]: boolean} = {}
     local arrays = g.arrays or {}
     local accesses = g.accesses or {}
@@ -1016,8 +1021,10 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 calls, forwarded = true, true
             elseif k == ir.RETURN then
                 assert(not snapshotPair or resultOwner or op.y == ir.ABSENT)
-                if g.boolResult then
-                    assert(literals[op.x] == 0 or literals[op.x] == 1, "expected a boolean result")
+                if g.boolResult and literals[op.x] ~= 0 and literals[op.x] ~= 1 then
+                    local pending = joinedFlags or {}
+                    joinedFlags = pending
+                    pending[#pending + 1] = op.x
                 end
                 local returned = resultOwner
                 if words then
@@ -1111,6 +1118,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     end
     assert(not g.waits or count > 0)
     local outgoing = blockflow.propagate(g, incoming, killed, params)
+    local normalized = joinedFlags and flagresults.verify(g, joinedFlags, literals) or nil
     -- An optional payload must never be observed along its absent edge.
     -- Include forwarded block arguments as well as direct uses.
     if g.byteSpan and calls then
@@ -1128,5 +1136,5 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         end
     end
 
-    return {incoming = incoming, outgoing = outgoing, literals = literals, calls = calls}
+    return {incoming = incoming, outgoing = outgoing, literals = literals, normalized = normalized, calls = calls}
 end

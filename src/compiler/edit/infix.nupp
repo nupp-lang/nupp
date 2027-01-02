@@ -297,6 +297,10 @@ export function returnValues(
     allowForward: boolean?
 ): (Expression, tokens.Token?, tokens.Token?, tokens.Token?)
     if booleanResult then
+        if nameguards.identifier(c.text) and c.text ~= "true" and c.text ~= "false" then
+            local flag = tokens.name(c)
+            return {left = flag, right = flag, op = "returnFlag"}, nil, nil, nil
+        end
         local value = predicates.literal(c)
         return {left = value, right = value, op = ""}, nil, nil, nil
     end
@@ -415,9 +419,7 @@ export function guard(c: Cursor): (Expression, tokens.Token?, {Expression}?)
                     operatorAt = target.at
                 }, target, {first, second}
             end
-            if target ~= left
-                and (look.text == "then" or look.text == "do" or look.text == ")" or guardJoin(look.text))
-            then
+            if look.text == "then" or look.text == "do" or look.text == ")" or guardJoin(look.text) then
                 tokens.accept(c, look)
                 return {left = target, right = target, op = "boolean", operatorAt = target.at}, nil, nil
             end

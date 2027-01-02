@@ -545,7 +545,18 @@ export function read(path: string): string
     assert(path == "bench.probe" or path:match("^compiler%.edit%.[%a_][%w_]*$"), path)
     local stem = path:gsub("%.", "/")
     local text = sourceinput.read((path == "bench.probe" and "" or "src/") .. stem .. ".nupp")
-    if path == "compiler.edit.locations" then
+    if path == "compiler.edit.emptiness" then
+        -- Exercise the integer specialization of both seed map predicates.
+        -- The loop bodies and return values come from the production source.
+        local none, first = text:gsub("none<K, V>%(t: %{@readonly %[K%]: V%}%)", "none(t: HashMap<i64, i64>)")
+        local single, second = none:gsub(
+            "single<V>%(t: %{@readonly %[integer%]: V%}, key: integer%)",
+            "single(t: HashMap<i64, i64>, key: i64)"
+        )
+        local direct, loops = single:gsub("in pairs%(t%) do", "in t do")
+        assert(first == 1 and second == 1 and loops == 2)
+        return direct
+    elseif path == "compiler.edit.locations" then
         -- The pinned seed has one table type for both records and structs.
         -- Position is an immutable pair of coordinates with value semantics.
         local fields, count = migrate(text):gsub("export record Position", "export struct Position")

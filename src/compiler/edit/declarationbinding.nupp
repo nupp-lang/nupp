@@ -39,9 +39,16 @@ export function bind(
         end
     end
     if d.localMaps
-        and (d.arrayResult or d.structResult or d.pairResult or d.optionalResult or d.boolResult or d.textResult)
+        and (
+            d.arrayResult
+            or d.structResult
+            or d.pairResult
+            or d.optionalResult
+            or d.boolResult and not d.arrayPredicateBody
+            or d.textResult
+        )
     then
-        tokens.reject(d.source, d.first, "expected an i64 return type for a function with local maps")
+        tokens.reject(d.source, d.first, "expected an i64 or predicate result for a function with local maps")
     end
     local body = d.body
     d.body, d.actions = {}, {}

@@ -814,10 +814,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         then
             reject(text, fn.at, "expected one i64 parameter for a static string decision")
         end
-        if borrowedMap
-            and (suspended or pairResult or optionalResult or booleanResult or textResult or arrayResult or resultType)
-        then
-            reject(text, fn.at, "borrowed word maps require a synchronous i64 result")
+        if borrowedMap and (suspended or pairResult or optionalResult or textResult or arrayResult or resultType) then
+            reject(text, fn.at, "borrowed word maps require a synchronous i64 or boolean result")
         end
         local booleanGuards = boolMask ~= 0 and not booleanResult
         local body: {tokens.Statement} = {}
@@ -1044,8 +1042,15 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         end
         c.forwardBytes, c.forwardWords, c.structReturn, c.localMaps = nil, nil, nil, nil
         if maps then
-            if suspended or generic or pairResult or optionalResult or booleanResult or textResult or arrayResult then
-                reject(text, fn.at, "local word maps require a synchronous i64 result")
+            if suspended
+                or generic
+                or pairResult
+                or optionalResult
+                or booleanResult and not arrayPredicate
+                or textResult
+                or arrayResult
+            then
+                reject(text, fn.at, "local word maps require a synchronous i64 or aggregate predicate result")
             end
             localmaps.lower(text, params, actions, builder.ranges, body, borrowedMap, nil)
             structured = true
