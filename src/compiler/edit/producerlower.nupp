@@ -218,7 +218,7 @@ export function writer(
     local target = assert(a.callee)
     local signature = ctx.leaves and ctx.leaves[target.text]
     local span = signature == control.SPAN_WRITE
-    local words = signature == control.WORD_VALUE
+    local words = signature == control.WORD_VALUE or signature == control.OPTIONAL_WORD
     if #a.args ~= 2
         or signature and not span and not words and signature ~= control.BYTE_CALL and signature ~= control.BUFFER_CALL
     then

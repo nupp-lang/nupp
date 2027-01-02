@@ -29,6 +29,8 @@ export const OPTIONAL_UNARY: integer = -68
 export const WORD_VALUE: integer = -69
 -- An i64? from a function that borrows arrays. No call takes one yet.
 export const OPTIONAL_ARRAYS: integer = -70
+-- The caller's view of f(xs: Array<i64>, v: i64): i64?. Its tag is read next.
+export const OPTIONAL_WORD: integer = -71
 export const BYTE_CALL: integer = -3
 export const SCAN: integer = -4
 export const SCAN_PAIR: integer = -5
@@ -517,7 +519,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                         -- The callee may append, as a word-array predicate may.
                         assert(not mapOwners[owner] and not owned[owner] and not g.waits and not g.span)
                         assert(not byteArrays[owner] and not immutable[owner] and not (g.byteSpan and owner == 1))
-                        assert(leaves[b.names[cursor]] == WORD_VALUE)
+                        local callee = leaves[b.names[cursor]]
+                        local tagged = j < block.count and b.operations[cursor + 1].kind == flow.PRESENCE
+                        assert(callee == (tagged and OPTIONAL_WORD or WORD_VALUE))
                         assert(op.y == -1 and (paramsByOwner[owner] or growing[owner]))
                         use(op.x)
                         pushed[owner], calls = true, true
@@ -702,7 +706,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             elseif k == flow.PRESENCE then
                 assert(j > 1 and op.x == -1 and op.y == -1)
                 local scan = b.operations[cursor - 1]
-                local optional = scan.kind == flow.PAIR_CALL and leaves[b.names[cursor - 1]] == OPTIONAL_UNARY
+                local callee = leaves[b.names[cursor - 1]]
+                local optional = scan.kind == flow.PAIR_CALL and callee == OPTIONAL_UNARY
+                    or scan.kind == flow.WORD_VALUE and callee == OPTIONAL_WORD
                 assert(optional or scan.kind == flow.DECODE or scan.kind == flow.SCAN and scan.y == 1)
             elseif k == flow.MANAGED_CALL then
                 local owner = b.numbers[cursor]

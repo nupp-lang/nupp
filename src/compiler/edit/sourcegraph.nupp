@@ -401,6 +401,18 @@ export function lower(
                             return sourceoperands.evaluate(operandContext, at, s, arg)
                         end
                     )
+                elseif a.optionalCall and a.byteCall then
+                    local target = assert(callee)
+                    local owner, called, argument = producerlower.writer(producers, s.arrays, a, function(
+                        arg: infix.Expression
+                    ): integer
+                        return sourceoperands.evaluate(operandContext, at, s, arg)
+                    end)
+                    if called ~= flow.WORD_VALUE then
+                        tokens.reject(d.source, target.at, "a nil test needs an optional result")
+                    end
+                    first = call(s, target, argument, called)
+                    b.numbers[#b.operations] = owner
                 else
                     local argument = sourceoperands.evaluate(operandContext, at, s, e)
                     first = call(s, assert(callee), argument, flow.PAIR_CALL)
