@@ -148,7 +148,15 @@ export type Statement = {
     right: Token,
     arguments: {Token}
 }
+-- A bound i64? whose next statement tests it: the source name, and the
+-- hidden names of its payload and its tag.
+export type OptionalArm = {
+    name: Token,
+    payload: string,
+    present: string
+}
 export type Cursor = {
+    optionalArm: OptionalArm?,
     importedTypes: {[string]: boolean}?,
     textSlice: boolean?,
     booleans: {[string]: boolean}?,

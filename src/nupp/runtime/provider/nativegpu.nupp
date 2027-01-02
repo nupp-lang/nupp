@@ -94,9 +94,13 @@ local function allocate<T>(
     strides: {integer}
 ): affine(api.Buffer<T>) borrows (context)
     local width = storage.sizeOf(operations.elementType(element))
-    if count < 1 or count > 268435456 // width or count % 1 ~= 0 then
+    if count < 0 or count > 268435456 // width or count % 1 ~= 0 then
         error("nupp: GPU buffer count is outside the portable limit", 3)
     end
+    -- An empty buffer is a value like any other: it holds no element,
+    -- and its allocation keeps room for one because a device has no
+    -- buffer of no bytes.
+    local bytes = math.max(count, 1) * width
 
     return types.Buffer<T>(
         elementType = nil,
@@ -107,8 +111,8 @@ local function allocate<T>(
         capacity = count,
         state = types.Allocation(
             context = context,
-            handle = check(gpudevice.createbuffer(live(context), count * width)),
-            bytes = count * width,
+            handle = check(gpudevice.createbuffer(live(context), bytes)),
+            bytes = bytes,
             released = false,
             choice = nil
         ),
@@ -141,9 +145,14 @@ function Context.tensor<T>(
 end
 
 local function denseRange<T>(borrows context: ContextState, borrows buffer: types.Buffer<T>): (integer, integer)
+    if buffer.context == context and not buffer.state.released and buffer.count == 0 then
+        -- No element, so no bytes: layout facts are for shapes that hold some.
+        return 0, 0
+    end
     if buffer.context ~= context or buffer.state.released or not buffer:isdense() then
         error("nupp: GPU buffer is unavailable or not dense in this context", 3)
     end
+
     return buffer.offset * buffer.width, buffer.count * buffer.width
 end
 
@@ -154,12 +163,18 @@ function Context.upload<T>(borrows self, borrows bufferValue: api.Buffer<T>, bor
     if count ~= buffer.count then
         error("nupp: GPU upload span length does not match its buffer", 2)
     end
+    if bytes == 0 then
+        return
+    end
     check(gpudevice.upload(live(self), buffer.state.handle, offset, data, bytes))
 end
 
 function Context.enqueuedownload<T>(borrows self, borrows value: api.Buffer<T>): nil
     local buffer = own.borrow(value as types.Buffer<T>)
     local offset, bytes = denseRange(self, buffer)
+    if bytes == 0 then
+        return
+    end
     check(gpudevice.queuedownload(live(self), buffer.state.handle, offset, bytes))
 end
 
@@ -177,6 +192,9 @@ function Context.readdownloaded<T>(
     local data, count = destination:ref()
     if count ~= buffer.count then
         error("nupp: GPU download span length does not match its buffer", 2)
+    end
+    if bytes == 0 then
+        return
     end
     check(gpudevice.readdownload(live(self), buffer.state.handle, offset, bytes, data))
 end
