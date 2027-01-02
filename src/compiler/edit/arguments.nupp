@@ -577,7 +577,7 @@ export function expand(d: source.Declaration, names: layouts.Scope): {[string]: 
             end
         else
             local count = #d.parameters
-            if d.suspended or count ~= 1 and (count < 2 or count > 4 or d.arrayMask or d.scalarTypes) then
+            if d.suspended or count ~= 1 and (count < 2 or count > 4 or d.arrayMask or d.scalarMask) then
                 tokens.reject(
                     d.source,
                     d.first,

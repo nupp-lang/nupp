@@ -895,8 +895,9 @@ export function lower(
             booleans[key] = args[word]
         elseif not recordWidths or not recordWidths[i] then
             scope.order[#scope.order + 1], scope.values[key] = key, args[word]
-            local kind = d.scalarTypes and d.scalarTypes[i]
-            if kind then
+            local maskBits = d.scalarMask
+            local kind = maskBits and widths.parameter(maskBits, i - 1)
+            if kind and kind ~= widths.I64 then
                 local scalars = b.scalars or {}
                 b.scalars = scalars
                 scalars[args[word]] = kind

@@ -20,7 +20,6 @@ compiler.edit.branchslots bind grows 1
 compiler.edit.branchslots extent
 compiler.edit.branchslots layout grows 1
 compiler.edit.branchslots runtime
-compiler.edit.callabi parameterMask
 compiler.edit.callabi wordPairArity
 compiler.edit.calleffects callsBytesPair
 compiler.edit.constantbindings sameMaps
@@ -133,6 +132,13 @@ compiler.edit.utf8scan invalidOffset
 compiler.edit.valuepredicates equal
 compiler.edit.valuepredicates has
 compiler.edit.valueset isEmpty
+compiler.edit.widths bits
+compiler.edit.widths fits
+compiler.edit.widths limit
+compiler.edit.widths low
+compiler.edit.widths name
+compiler.edit.widths named
+compiler.edit.widths parameter
 compiler.edit.wordmap entry
 compiler.edit.wordmap find
 compiler.edit.wordmap put grows 1
