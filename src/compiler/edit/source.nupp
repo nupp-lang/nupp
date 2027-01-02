@@ -55,6 +55,9 @@ export type RecordField = {
 }
 export type Declaration = {
     slot: integer?,
+    -- An `@gpu` function compiled as a native loop over its output. Its
+    -- graph comes from the kernel's lane, not from `body`.
+    kernel: kernelsource.Kernel?,
     recordWidths: {[integer]: integer}?,
     recordScalars: {[integer]: integer}?,
     recordFlags: {[integer]: integer}?,

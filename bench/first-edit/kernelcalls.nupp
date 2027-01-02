@@ -1,79 +1,128 @@
--- Run the native loop of each `@gpu` kernel as machine code on both
--- targets and compare every element of every span with the lane
+-- Run the native loop a session compiles for each `@gpu` kernel as
+-- machine code on both targets and compare every element of every span with the lane
 -- evaluator. Each case is the encoder's bytes for the kernel beside a C
 -- driver that lays out the spans and the argument block, built by clang.
-import compiler.edit.allocation
-import compiler.edit.control
-import compiler.edit.encoding
-import compiler.edit.kernelnative
 import compiler.edit.kernelsource
+import compiler.edit.floatbits
+import compiler.edit.frame
 import compiler.edit.link
-import compiler.edit.locationcheck
-import compiler.edit.machine
 import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.store
 import compiler.edit.taskabi
+import compiler.gpu.binding
 import compiler.gpu.evaluate
 import compiler.gpu.lane
 import tests.compiler.ir.gpusourcecases
+import tests.compiler.ir.kernelnativecases
 
 local function shell(command: string): nil
     assert(os.execute(command) == 0, "failed: " .. command)
 end
 
-local function code(k: lane.Lane, target: native.Target): string
-    local g = assert(kernelnative.lower(k))
-    local f = machine.select(g, target, control.verify(g, {}))
-    local plan = allocation.allocate(f)
-    locationcheck.check(f, plan)
+-- The kernel's entry as a session compiles it from the module's text.
+local function compiled(text: string, name: string, target: native.Target): (session.Revision, string)
+    local revision = session.compile(text, target, store.new(), nil, true, 1)
+    for _, entry in ipairs(revision.entries) do
+        if entry.name == name then
+            return revision, entry.code
+        end
+    end
+    error("the module has no entry named " .. name)
+end
+
+local function code(text: string, k: lane.Lane, target: native.Target): string
+    local _, entry = compiled(text, k.name, target)
     local bytes_: {string} = {}
-    for i, b in ipairs({encoding.encode(f, plan, 0, {}).code:byte(1, -1)}) do
+    for i, b in ipairs({entry:byte(1, -1)}) do
         bytes_[i] = tostring(b)
     end
 
     return ".text\n.globl _kernel\n.p2align 4\n_kernel:\n.byte " .. table.concat(bytes_, ",") .. "\n"
 end
 
+-- A NaN has many encodings and a processor picks its own, so every
+-- NaN of a float span is compared as one.
+local function settled(float: boolean, word: integer): integer
+    if float and word & 0x7f800000 == 0x7f800000 and word & 0x7fffff ~= 0 then
+        return 0x7fc00000
+    end
+
+    return word
+end
+
+local function count(k: lane.Lane, data: evaluate.Data, position: integer): integer
+    local p = k.parameters[position]
+    if p.type == lane.STRUCT then
+        local first = assert(p.fields)[1]
+        local width = first.type == lane.F32X4X4 and 16 or math.max(1, lane.lanes(first.type))
+        return #assert(assert(assert(data.fields)[position])[first.name]) // width
+    elseif lane.float(p.type) then
+        return #assert(data.floats[position]) // math.max(1, lane.lanes(p.type))
+    end
+
+    return #assert(data.integers[position])
+end
+
 -- The C driver for one set of spans and scalars. It prints the status
--- and failure site the kernel left in its frame, then every element.
+-- and failure site the kernel left in its frame, then every word of
+-- every span as a device would hold it.
 local function driver(k: lane.Lane, data: evaluate.Data): string
     local parts = {
         "#include <stdio.h>\n#include <stdint.h>\n",
-        "extern int64_t kernel(int64_t block, int64_t unused, int64_t *frame);\n"
+        "extern int64_t kernel(int64_t block, int64_t unused, int64_t *frame);\n",
+        "static unsigned settled(int f, unsigned w) {\n",
+        "return f && (w & 0x7f800000u) == 0x7f800000u && (w & 0x7fffffu) ? 0x7fc00000u : w;\n}\n"
     }
     local block: {string} = {}
     local prints: {string} = {}
     for position, p in ipairs(k.parameters) do
         if p.span then
-            local list = assert(data.integers[position])
+            local words = binding.packed(k, data, position)
             local cells: {string} = {}
-            for i, n in ipairs(list) do
+            for i, n in ipairs(words) do
                 cells[i] = tostring(n & 0xffffffff) .. "u"
             end
-            -- One spare element, so an empty span is still an array.
+            -- One spare word, so an empty span is still an array.
             cells[#cells + 1] = "0"
-            local kind = p.type == lane.BOOL and "uint8_t" or "uint32_t"
-            parts[#parts + 1] = ("static %s s%d[] = {%s};\n"):format(kind, position, table.concat(cells, ","))
-            block[#block + 1] = ("(int64_t)s%d, %d"):format(position, #list)
+            parts[#parts + 1] = ("static uint32_t s%d[] = {%s};\n"):format(position, table.concat(cells, ","))
+            block[#block + 1] = ("(int64_t)s%d, %d"):format(position, count(k, data, position))
             prints[
                 #prints + 1
-            ] = ("for (int i = 0; i < %d; i++) printf(\"%%u\\n\", (unsigned)s%d[i]);\n"):format(#list, position)
+            ] = (
+                "for (int i = 0; i < %d; i++) printf(\"%%u\\n\", settled(%d, s%d[i]));\n"
+            ):format(#words, lane.float(p.type) and 1 or 0, position)
         end
     end
     for position, p in ipairs(k.parameters) do
-        if not p.span then
+        if not p.span and p.type == lane.F32 then
+            block[#block + 1] = tostring(floatbits.encode(assert(data.reals[position]))) .. "LL"
+        elseif not p.span and lane.float(p.type) then
+            -- One word for each lane, each the bits of its f32.
+            for _, x in ipairs(assert(data.floats[position])) do
+                block[#block + 1] = tostring(floatbits.encode(x)) .. "LL"
+            end
+        elseif not p.span then
             block[#block + 1] = tostring(assert(data.scalars[position])) .. "LL"
         end
     end
+    -- The argument words ride in the task frame the kernel is handed.
     parts[#parts + 1] = "int main(void) {\nint64_t block[] = {" .. table.concat(block, ", ") .. "};\n"
-    parts[#parts + 1] = "int64_t frame[128] = {0};\nkernel((int64_t)block, 0, frame);\n"
+    parts[#parts + 1] = "int64_t frame[128] = {0};\n"
+    parts[
+        #parts + 1
+    ] = (
+        "for (int i = 0; i < (int)(sizeof block / sizeof block[0]); i++) frame[%d + i] = block[i];\n"
+    ):format(frame.KERNEL_ARGUMENTS)
+    parts[#parts + 1] = "kernel(0, 0, frame);\n"
     parts[#parts + 1] = "printf(\"%lld %lld\\n\", (long long)frame[0], (long long)frame[4]);\n"
     parts[#parts + 1] = table.concat(prints) .. "return 0;\n}\n"
 
     return table.concat(parts)
 end
 
-local function launch(k: lane.Lane, data: evaluate.Data, target: native.Target, path: string): string
-    link.publish(path .. ".s", code(k, target))
+local function launch(text: string, k: lane.Lane, data: evaluate.Data, target: native.Target, path: string): string
+    link.publish(path .. ".s", code(text, k, target))
     link.publish(path .. ".c", driver(k, data))
     shell(("/usr/bin/clang -arch %s -O0 -o %s %s.c %s.s"):format(target, path, path, path))
     shell(path .. " > " .. path .. ".out")
@@ -83,23 +132,37 @@ end
 
 -- What a run that finishes prints, from the lane evaluator on a copy.
 local function expected(k: lane.Lane, data: evaluate.Data): (string, integer)
-    local twin: evaluate.Data = {integers = {}, floats = {}, scalars = data.scalars, reals = {}}
+    local twin: evaluate.Data = {integers = {}, floats = {}, scalars = data.scalars, reals = data.reals}
     for position, list in pairs(data.integers) do
         twin.integers[position] = table.clone(list)
     end
+    for position, list in pairs(data.floats) do
+        twin.floats[position] = table.clone(list)
+    end
+    if data.fields ~= nil then
+        local fields: {[integer]: {[string]: {number}}} = {}
+        for position, held in pairs(assert(data.fields)) do
+            local each: {[string]: {number}} = {}
+            for name, list in pairs(held) do
+                each[name] = table.clone(list)
+            end
+            fields[position] = each
+        end
+        twin.fields = fields
+    end
     assert(evaluate.run(k, twin) == nil)
     local lines = {tostring(taskabi.DONE) .. " 0"}
-    local elements: integer = 0
+    local words: integer = 0
     for position, p in ipairs(k.parameters) do
         if p.span then
-            for _, n in ipairs(assert(twin.integers[position])) do
-                lines[#lines + 1] = tostring(p.type == lane.BOOL and n or n & 0xffffffff)
-                elements += 1
+            for _, n in ipairs(binding.packed(k, twin, position)) do
+                lines[#lines + 1] = tostring(settled(lane.float(p.type), n & 0xffffffff))
+                words += 1
             end
         end
     end
 
-    return table.concat(lines, "\n") .. "\n", elements
+    return table.concat(lines, "\n") .. "\n", words
 end
 
 local function filled(count: integer, rule: function(integer): integer): {integer}
@@ -208,6 +271,98 @@ local function cases(): {Case}
             {[4] = limit}
         )
     end
+    -- f32 arithmetic and comparisons over NaN, both infinities, both
+    -- zeros and a subnormal, with an f32 scalar passed as its bits.
+    local nan = 0.0 / 0.0
+    local light: {number}, blank: {number} = {}, {}
+    for i = 1, 270 do
+        local n = scramble(i) & 0xffff
+        light[i] = i % 31 == 0 and nan
+            or i % 29 == 0 and math.huge
+            or i % 23 == 0 and -math.huge
+            or i % 19 == 0 and 0.0
+            or i % 17 == 0 and -0.0
+            or i % 13 == 0 and 1e-40
+            or (n - 32768) / (i % 7 == 0 and 3.0 or 1024.0)
+        blank[i] = 7.0
+    end
+    local marks = filled(270, function(i: integer): integer
+        return i % 11 == 0 and -2147483648 or i % 5 == 0 and 2147483647 or i - 100
+    end)
+    for _, gain in ipairs({1.5, -0.25, 0.0, 3e38, nan}) do
+        for _, steps in ipairs({0, 7, 4294967295}) do
+            list[
+                #list + 1
+            ] = {
+                text = kernelnativecases.TONE,
+                data = {
+                    integers = {[3] = marks},
+                    floats = {table.clone(blank), light},
+                    scalars = {[5] = steps},
+                    reals = {[4] = gain}
+                }
+            }
+        end
+    end
+    -- Spans of f32x3 at a stride of 16 bytes, a matrix and a vector
+    -- argument as one word a lane, a vector compare and a select.
+    local points: {number}, weights: {number}, out: {number} = {}, {}, {}
+    for i = 1, 37 do
+        for j = 1, 3 do
+            points[(i - 1) * 3 + j] = (i * 37 % 19 - 9) / (j + 1)
+            out[(i - 1) * 3 + j] = 7.0
+        end
+        weights[i] = i % 5 == 0 and 0.0 or (i % 7 - 3) / 4
+    end
+    list[
+        #list + 1
+    ] = {
+        text = kernelnativecases.TURN,
+        data = {
+            integers = {},
+            floats = {
+                out,
+                points,
+                weights,
+                {0.5, 0.25, 0, 0, -0.25, 0.5, 0, 0, 0, 0, 2, 0, 1, -2, 3, 1},
+                {0.5, -1.0, 0.25}
+            },
+            scalars = {},
+            reals = {[6] = 1.5}
+        }
+    }
+    -- A span of structs with a boolean field, and a gather through it.
+    local position: {number}, velocity: {number}, age: {number} = {}, {}, {}
+    local kind: {number}, alive: {number}, leaders: {integer} = {}, {}, {}
+    for i = 1, 37 do
+        for j = 1, 3 do
+            position[(i - 1) * 3 + j] = i / 4 - j
+            velocity[(i - 1) * 3 + j] = (j - 2) * (i % 4) / 8
+        end
+        age[i], kind[i], alive[i] = i / 16, i % 3, i % 4 == 0 and 0 or 1
+        leaders[i] = i * 7 % 37
+    end
+    local from = {position = position, velocity = velocity, age = age, kind = kind, alive = alive}
+    local empty: {[string]: {number}} = {}
+    for name, held in pairs(from) do
+        local zeros: {number} = {}
+        for i = 1, #held do
+            zeros[i] = 0
+        end
+        empty[name] = zeros
+    end
+    list[
+        #list + 1
+    ] = {
+        text = gpusourcecases.STEP,
+        data = {
+            integers = {[3] = leaders},
+            floats = {},
+            scalars = {},
+            reals = {[4] = 0.25},
+            fields = {[1] = empty, [2] = from}
+        }
+    }
 
     return list
 end
@@ -217,7 +372,7 @@ local function run(target: native.Target): nil
     for i, case in ipairs(cases()) do
         local k = kernelsource.parseAll(case.text)[1].lane
         local want, elements = expected(k, case.data)
-        local got = launch(k, case.data, target, (".nupp/kernelcalls_%s_%d"):format(target, i))
+        local got = launch(case.text, k, case.data, target, (".nupp/kernelcalls_%s_%d"):format(target, i))
         assert(got == want, ("%s case %d on %s differs from the lane evaluator"):format(k.name, i, target))
         ran += 1
         compared += elements
@@ -237,9 +392,13 @@ local function run(target: native.Target): nil
             scalars = {[3] = 1},
             reals = {}
         }
-        local got = launch(k, data, target, (".nupp/kernelcalls_%s_refused_%d"):format(target, i))
+        local path = (".nupp/kernelcalls_%s_refused_%d"):format(target, i)
+        local got = launch(gpusourcecases.BRIGHTEN, k, data, target, path)
         local status, site, rest = got:match("^(%-?%d+) (%-?%d+)\n(.*)$")
-        assert(tonumber(status) == taskabi.ASSERTION and tonumber(site) ~= 0, "spans of different lengths ran")
+        assert(tonumber(status) == taskabi.ASSERTION, "spans of different lengths ran")
+        local revision = compiled(gpusourcecases.BRIGHTEN, k.name, target)
+        local message = session.failure(revision, k.name, assert(math.tointeger(tonumber(site))))
+        assert(message:find("assertion failed in brighten", 1, true), message)
         local lines: {string} = {}
         for position = 1, 2 do
             for _, n in ipairs(assert(data.integers[position])) do
@@ -248,7 +407,7 @@ local function run(target: native.Target): nil
         end
         assert(rest == table.concat(lines), "a refused call wrote to a span")
     end
-    print(("%s: %d kernel calls, %d elements, 3 refusals"):format(target, ran, compared))
+    print(("%s: %d kernel calls, %d words, 3 refusals"):format(target, ran, compared))
 end
 
 run("arm64")

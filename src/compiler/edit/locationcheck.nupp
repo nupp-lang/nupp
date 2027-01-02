@@ -766,6 +766,9 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 elseif ins.kind ~= flow.OWNED_RECORD_CALL then
                     if ins.kind == flow.BYTE_CALL then
                         assert(assert(g.byteArrays)[ins.owner] and (params[ins.owner] or growing[ins.owner]))
+                    elseif ins.kind == flow.WORD_VALUE then
+                        assert(not (g.byteArrays and g.byteArrays[ins.owner]) and not (g.byteSpan and ins.owner == 1))
+                        assert(not g.waits and not g.span and (params[ins.owner] or growing[ins.owner]))
                     end
                     assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64)
                 end

@@ -1,5 +1,6 @@
 -- The caller key tracks signatures, frame requirements, logical failure distances
 -- and any constructor contract used to initialize local storage.
+import compiler.edit.kernelentries
 import compiler.edit.transfers
 import compiler.edit.localrecords
 import compiler.edit.batchselect
@@ -72,6 +73,8 @@ local type Origin = {
 local type Index = {
     closed: boolean?,
     byName: {[string]: integer},
+    -- The `@gpu` functions compiled as native loops.
+    kernels: {[string]: boolean},
     known: ir.Signatures,
     slots: native.Slots,
     addresses: {integer},
@@ -218,7 +221,7 @@ local function identity(
     local parts: {
         string
     } = {
-        d.structured and "edition2-loop-v14" or "edition2-i64-frame-v12",
+        d.kernel and "kernel-loop-v1" or d.structured and "edition2-loop-v14" or "edition2-i64-frame-v12",
         target,
         tostring(share),
         tostring(flags),
@@ -440,10 +443,10 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                     "a call to a function with i32 or u32 in its signature is not supported yet"
                 )
             end
-            leaves[callee.text] = action.byteCall
-                and signature == 2
-                and index.masks[callee.text] == callabi.FIRST_BYTE_ARRAY
-                and control.BYTE_CALL
+            local mask = index.masks[callee.text]
+            local binary = action.byteCall and signature == 2
+            leaves[callee.text] = binary and mask == callabi.FIRST_BYTE_ARRAY and control.BYTE_CALL
+                or binary and mask == 1 and control.WORD_VALUE
                 or signature
             -- A proved call goes to the copy without the entry tests.
             local proved = known[callee.text .. PROVED]
@@ -584,6 +587,7 @@ end
 local function newIndex(): Index
     return {
         byName = {},
+        kernels = {},
         addresses = {},
         known = {},
         slots = {},
@@ -793,6 +797,20 @@ local function compileBodies(
                 scalarCall(index, d.source, statement.left)
             end
         end
+        calltargets.visit(d, function(callee: string): nil
+            if index.kernels[callee] then
+                -- Its arguments ride in the saved-value slots of the
+                -- task frame, which a suspended task fills.
+                if d.suspended then
+                    tokens.reject(
+                        d.source,
+                        d.first,
+                        "a function that can suspend cannot call the @gpu function " .. callee
+                    )
+                end
+                tokens.reject(d.source, d.first, "a call to the @gpu function " .. callee .. " is not supported yet")
+            end
+        end)
         for _, action in ipairs(d.actions) do
             local called = action.callee
             if called
@@ -821,6 +839,11 @@ local function compileBodies(
             end
         end
         local flags, growth = calleffects.summary(d, effects, index)
+        if d.kernel then
+            index.kernels[d.name] = true
+            -- Its entry checks are not statements a summary can see.
+            flags |= FAILS | FRAMED
+        end
         -- A range is a fact about an i64. A narrower or float result has none.
         local ensured = not d.scalarResult and resultrange.of(d.ensures) or nil
         if reuse and resultrange.key(index.resultRanges[d.name]) ~= resultrange.key(ensured) then
@@ -1134,7 +1157,14 @@ export function compile(
     workers: integer?
 ): Revision
     local start = os.monotonic()
-    local declarations = source.parse(text)
+    local declarations: {source.Declaration}
+    if text:find("@gpu", 1, true) then
+        -- A module may hold kernels and no ordinary function.
+        local unit = source.parseModule(text)
+        declarations = kernelentries.bind(text, unit, #unit.functions > 0 and source.parse(text) or {})
+    else
+        declarations = source.parse(text)
+    end
     local predicates: predicatecalls.Scope = {}
     for _, d in ipairs(declarations) do
         predicatecalls.bind(d, predicates)

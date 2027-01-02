@@ -335,6 +335,26 @@ end
 -- Wrapping arithmetic and raw memory. rdi is scratch on x86_64, so an
 -- operand may be in any register the allocator uses.
 local function memory(arm: boolean, k: integer, left: integer, right: integer, dst: integer): string
+    if k == bitwise.FGET then
+        -- The frame pointer is x2 or rdx, and the offset is the index.
+        if arm then
+            return word(0xf8606840 | (right << 16) | dst)
+        end
+        local prefix = 0x48 | (dst >= 8 and 4 or 0) | (right >= 8 and 2 or 0)
+        return byte(prefix, 0x8b, (dst & 7) << 3 | 4, (right & 7) << 3 | 2)
+    elseif k == bitwise.FSET then
+        if arm then
+            return word(0xf8206840 | (left << 16) | right) .. word(0xaa0003e0 | (right << 16) | dst)
+        end
+        local prefix = 0x48 | (right >= 8 and 4 or 0) | (left >= 8 and 2 or 0)
+        local store = byte(prefix, 0x89, (right & 7) << 3 | 4, (left & 7) << 3 | 2)
+        local copy = byte(
+            0x48 | (dst >= 8 and 4 or 0) | (right >= 8 and 1 or 0),
+            0x8b,
+            0xc0 | (dst & 7) << 3 | right & 7
+        )
+        return store .. copy
+    end
     if arm then
         if k >= bitwise.POKE32 then
             -- STR or STRB of the low bytes, then the value as the result.

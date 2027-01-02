@@ -41,6 +41,12 @@ export const POKE8: integer = 33
 -- fraction is dropped, a NaN gives 0, and a value past either end of a
 -- word gives that end. It cannot fail.
 export const FTOI: integer = 34
+-- The words of the task frame a synchronous call chain shares, which
+-- is how an `@gpu` function's arguments reach its native loop. FGET
+-- reads the word at byte offset y of the frame. FSET writes y at byte
+-- offset x, and its result is y.
+export const FGET: integer = 35
+export const FSET: integer = 36
 
 export const operators: {[string]: integer} = {
     ["&"] = BAND,
@@ -68,15 +74,17 @@ export const operators: {[string]: integer} = {
     ["peek8"] = PEEK8,
     ["poke32"] = POKE32,
     ["poke8"] = POKE8,
-    ["i64"] = FTOI
+    ["i64"] = FTOI,
+    ["frame@"] = FGET,
+    ["frame="] = FSET
 }
 
 export function contains(kind: integer): boolean
-    return kind >= BAND and kind <= FTOI
+    return kind >= BAND and kind <= FSET
 end
 
 export function raw(kind: integer): boolean
-    return kind >= WADD and kind <= POKE8
+    return kind >= WADD and kind <= POKE8 or kind == FGET or kind == FSET
 end
 
 export function shifts(kind: integer): boolean
