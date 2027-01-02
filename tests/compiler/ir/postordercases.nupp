@@ -420,6 +420,163 @@ end]]
     assert(undo.functions[3].body == original.functions[3].body)
 end
 
+local function sameTokenLocations(actual: tokens.Token, expected: tokens.Token): nil
+    assert(actual.at == expected.at and actual.text == expected.text and actual.bracket == expected.bracket)
+    local index = actual.index
+    if index then
+        local clean = assert(expected.index)
+        assert(index.path == clean.path and index.op == clean.op and index.operatorAt == clean.operatorAt)
+        assert(index.left.at == clean.left.at and index.left.text == clean.left.text)
+        local right = assert(index.right)
+        local cleanRight = assert(clean.right)
+        assert(right.at == cleanRight.at and right.text == cleanRight.text)
+    else
+        assert(expected.index == nil)
+    end
+    local range = actual.infix
+    if range then
+        local clean = assert(expected.infix)
+        assert(range.first == clean.first and range.last == clean.last and range.syntax.base == clean.syntax.base)
+        for row = range.first, range.last do
+            assert(range.syntax.nodes.tokens[row] == clean.syntax.nodes.tokens[row])
+            sameTokenLocations(tokens.term(range, row), tokens.term(clean, row))
+        end
+    else
+        assert(expected.infix == nil)
+    end
+end
+
+local function sameDeclarationLocations(actual: source.Declaration, expected: source.Declaration): nil
+    assert(actual.first == expected.first and actual.text == expected.text and actual.source == expected.source)
+    assert(#actual.body == #expected.body and #actual.edges.operators == #expected.edges.operators)
+    for i, statement in ipairs(actual.body) do
+        local clean = expected.body[i]
+        assert(actual.edges.operators[i] == expected.edges.operators[i])
+        sameTokenLocations(statement.left, clean.left)
+        sameTokenLocations(statement.right, clean.right)
+        assert(#statement.arguments == #clean.arguments)
+        for j, argument in ipairs(statement.arguments) do
+            sameTokenLocations(argument, clean.arguments[j])
+        end
+    end
+end
+
+local function shiftedDeclarations(): nil
+    local text = [[export function first(x: i64): i64
+    return x + 2
+end
+export function second(xs: Array<i64>, i: i64): i64
+    if i < 2 then
+        return (xs[i + 1] + i) * 3
+    else
+        return 0
+    end
+end]]
+    local before = source.parseModule(text)
+    local original = before.functions[2]
+    local initial = assert(original.body[2].left.infix)
+    local changed = text:gsub("return x %+ 2", "return x + 200")
+    local after = source.parseModule(changed, before)
+    local updated = after.functions[2]
+    local shifted = assert(updated.body[2].left.infix)
+    assert(updated.body ~= original.body and shifted.syntax.nodes.tokens ~= initial.syntax.nodes.tokens)
+    assert(shifted.syntax.nodes.shapes == initial.syntax.nodes.shapes)
+    assert(shifted.syntax.nodes.first == initial.syntax.nodes.first)
+    assert(updated.edges.yes == original.edges.yes and updated.edges.no == original.edges.no)
+    assert(updated.edges.operators ~= original.edges.operators)
+    local indexed = tokens.term(shifted, shifted.first)
+    assert(indexed.bracket == assert(changed:find("[", 1, true)))
+    assert(assert(indexed.index).operatorAt == assert(changed:find("+ 1", 1, true)))
+    assert(updated.edges.operators[1] == assert(changed:find("< 2", 1, true)))
+    sameDeclarationLocations(updated, source.parseModule(changed).functions[2])
+    local restored = source.parseModule(text, after).functions[2]
+    local movedBack = assert(restored.body[2].left.infix)
+    assert(movedBack.syntax.nodes.shapes == initial.syntax.nodes.shapes)
+    assert(restored.edges.yes == original.edges.yes and restored.edges.no == original.edges.no)
+    local clean = source.parseModule(text).functions[2]
+    sameDeclarationLocations(restored, clean)
+    sameDeclarationLocations(original, clean)
+    sameDeclarationLocations(updated, source.parseModule(changed).functions[2])
+
+    local renamed = changed:gsub("function first", "function renamed")
+    local different = source.parseModule(renamed, after).functions[2]
+    local reparsed = assert(different.body[2].left.infix)
+    assert(reparsed.syntax.nodes.shapes ~= shifted.syntax.nodes.shapes)
+    assert(different.edges.yes ~= updated.edges.yes)
+    sameDeclarationLocations(different, source.parseModule(renamed).functions[2])
+end
+
+local function shiftedBindings(): nil
+    local text = [[local function head(x: i64): i64 return 1 end
+@requires(i >= 0 and i < #xs)
+@ensures(result >= 0)
+@ensures(result < #xs)
+export function same(xs: Array<i64>, i: i64): i64
+    return i
+end
+local function maybe(x: i64): i64?
+    if x > 10 then return x end
+    return nil
+end
+export function caller(x: i64): i64
+    local v = maybe(x)
+    if v == nil then return 0 end
+    return v
+end]]
+    local prior = modules.stage(ROOT, {[ROOT] = text}, {})
+    local saved = assert(prior.units[ROOT])
+    local changed = text:gsub("return 1 end", "return x + 10\nend")
+    local edited = modules.prepareEdit(ROOT, changed, prior.units)
+    local moved = assert(edited.unit)
+    local clean = modules.resolve(ROOT, {[ROOT] = changed})
+    assert(#assert(edited.changes) == 1)
+    assert.deepeq(edited.syntax.rows, source.parseModule(changed).rows)
+    for i = 2, 4 do
+        assert(moved.syntax.functions[i].edges.yes == saved.syntax.functions[i].edges.yes)
+        local d = moved.declarations[i]
+        assert(d.first == clean[i].first and d.source == changed and d.text == clean[i].text)
+        assert(d.edges.yes == saved.declarations[i].edges.yes)
+        assert.deepeq(d.actions, clean[i].actions)
+        assert.deepeq(d.body, clean[i].body)
+        assert.deepeq(d.requires, clean[i].requires)
+        assert.deepeq(d.ensures, clean[i].ensures)
+        assert(d.ensuresAt == clean[i].ensuresAt)
+    end
+    assert.deepeq(saved.declarations[2].actions, modules.resolve(ROOT, {[ROOT] = text})[2].actions)
+end
+
+local function shiftedSpan(): nil
+    local text = [[local function head(x: i64): i64 return x end
+export function run(exclusive out: Span<u32>, pixels: Span<u32>, amount: u32, carried: i64): i64
+    local before = carried * 3
+    brighten(out, pixels, amount)
+    return before + carried
+end]]
+    local original = source.parseModule(text)
+    local changed = text:gsub("return x end", "return x + 12 end")
+    local shared = source.parseModule(changed, original).functions[2]
+    local fresh = source.parseModule(changed).functions[2]
+    assert(shared.edges.yes == original.functions[2].edges.yes)
+    assert.deepeq(assert(shared.frameParameters), assert(fresh.frameParameters))
+    assert.deepeq(original.functions[2].frameParameters, source.parseModule(text).functions[2].frameParameters)
+end
+
+local function compiledPositions(): nil
+    local root = "compiler.edit.positionrows"
+    local d = modules.resolve(root, realmodules.capture(root))[1]
+    local graph = sourcegraph.lower(d, {})
+    control.verify(graph, {})
+    local input = {5, 0, 8, 0, 15}
+    for _, delta in ipairs({-4, 0, 50}) do
+        local shifted, site = evaluator.evaluateArray(graph, 0, delta, unavailable, {input})
+        assert(site == 0 and shifted ~= input)
+        assert.deepeq(shifted, {5 + delta, 0, 8 + delta, 0, 15 + delta})
+    end
+    local _, fault = evaluator.evaluateArray(graph, 0, -5, unavailable, {input})
+    assert(fault == assert(d.text:find("assert(at", 1, true)))
+    assert.deepeq(input, {5, 0, 8, 0, 15})
+end
+
 local function compiledDeclarations(): nil
     local root = "compiler.edit.declarationrows"
     local declarations = modules.resolve(root, realmodules.capture(root))
@@ -554,6 +711,10 @@ export function adoption(): nil
     decisionEdges()
     compiledEdges()
     declarationEdits()
+    shiftedDeclarations()
+    shiftedBindings()
+    shiftedSpan()
+    compiledPositions()
     compiledDeclarations()
     denseNodes()
     compiledNodes()
