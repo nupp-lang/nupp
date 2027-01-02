@@ -74,7 +74,7 @@ local function declaring(name: string, point: any): string
 end
 
 local function import(project: any, file: string, target: string): string
-    return project.dropped[file] and "" or "local source = require(\"" .. target .. "\")"
+    return project.dropped[file] and "" or "import " .. target .. "\nlocal source = " .. target
 end
 
 -- A link holds what its source makes in a record of its own, so its readers reach

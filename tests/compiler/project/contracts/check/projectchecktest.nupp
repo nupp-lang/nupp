@@ -680,7 +680,7 @@ function M.aReturnOfAnotherModulesSameNamedRecordRechecksTheReader(): nil
     local function provider(from: any, fields: any): any
         return table.concat(
             {
-                "local " .. from .. " = require(\"" .. from .. "\")",
+                "import " .. from,
                 "",
                 "export function point(): " .. from .. ".Point",
                 "    return " .. from .. ".Point(" .. fields .. ")",
@@ -706,7 +706,7 @@ function M.aHeldRecordOfAnotherModulesSameNamedRecordRechecksTheReader(): nil
     local function provider(from: any, fields: any): any
         return table.concat(
             {
-                "local " .. from .. " = require(\"" .. from .. "\")",
+                "import " .. from,
                 "",
                 "export record Holder",
                 "    p: " .. from .. ".Point",

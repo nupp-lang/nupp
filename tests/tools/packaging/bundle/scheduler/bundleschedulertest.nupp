@@ -156,18 +156,17 @@ export function total(takes values: affine(table.Array<int32>, table.Array.destr
     return sum
 end
 
-const tasks = require("coroutine")
 
 export function untilCancelled(): nil
     while true do
-        tasks.checkpoint()
+        coroutine.checkpoint()
     end
 end
 
 export function nested(shards: integer): integer
     local squared: integer = 0
     do
-        local scope = tasks.scope();
+        local scope = coroutine.scope();
         squared = scope:work(|| -> shards * shards):await()
     end
 
@@ -205,14 +204,13 @@ import capture
 import jobs
 import nupp.internal.progressjobs
 import counter
-const tasks = require("coroutine")
 const sharedbytes = bytes.SharedBytes
 
 do
-    local scope = tasks.scope()
+    local scope = coroutine.scope()
     const reporter = scope:spawn(|| -> do
         @nosuspend do
-            tasks.report(phase = "reading", completed = 2, total = 4)
+            coroutine.report(phase = "reading", completed = 2, total = 4)
         end
         return "ready"
     end)
@@ -224,7 +222,7 @@ end
 -- The first report crosses the worker boundary before its result exists.
 -- Later updates are coalesced at this cadence and the final value is flushed.
 do
-    local scope = tasks.scope(observationms = 3600000)
+    local scope = coroutine.scope(observationms = 3600000)
     local go, incoming = scope:channel<boolean>(1, 64)
     local signal, ready = scope:channel<boolean>(1, 64)
     const worker = scope:work(incoming, signal, progressjobs.collect)
@@ -247,7 +245,7 @@ end
 -- while it ran. The existing task handle still owns its final snapshot.
 do
     const ok, problem = pcall(function(): nil
-        local scope = tasks.scope()
+        local scope = coroutine.scope()
         const failed = scope:work(progressjobs.fail)
         const completed = pcall(function(): nil
             failed:await()
@@ -264,7 +262,7 @@ end
 -- threads. The VM gives each worker a thread of its own, up to 64, so the
 -- pooled children here leave the dedicated one at least the last of them.
 for _ = 1, 3 do
-    do local scope = tasks.scope() ;
+    do local scope = coroutine.scope() ;
         local value, label = scope:worker(9, jobs.pair):await()
         assert(value == 18 and label == "done")
     end
@@ -273,7 +271,7 @@ end
 do
     local lanes = math.max(1, math.min(os.info().parallelism, 63)) as integer
     local ok, problem = pcall(function(): nil
-        do local scope = tasks.scope(inspect = true) ;
+        do local scope = coroutine.scope(inspect = true) ;
             for _ = 1, lanes do
                 scope:work(jobs.untilCancelled)
             end
@@ -298,7 +296,7 @@ end
 
 do
     local ok, problem = pcall(function(): nil
-        do local scope = tasks.scope() ;
+        do local scope = coroutine.scope() ;
             scope:worker(jobs.fail):await()
         end
     end)
@@ -306,7 +304,7 @@ do
 end
 
 for index = 1, 100 do assert(counter.next() == index) end
-do local scope = tasks.scope() ;
+do local scope = coroutine.scope() ;
     local independent = scope:work(jobs.nextCounter)
     -- A LuaJIT worker is a fresh Lua state that runs its modules again, so its
     -- provider starts over; a VM worker runs none of its modules' bodies and
@@ -396,7 +394,7 @@ end
 print(capture.run(40))
 
 local nestedOk, nestedProblem = pcall(function(): nil
-    do local scope = tasks.scope() ;
+    do local scope = coroutine.scope() ;
         scope:work(4, jobs.nested):await()
     end
 end)
@@ -404,7 +402,7 @@ print(not nestedOk, tostring(nestedProblem):find("another worker scope", 1, true
 
 
 local ok, problem = pcall(function(): nil
-    do local scope = tasks.scope() ;
+    do local scope = coroutine.scope() ;
         scope:work(jobs.fail)
     end
 end)
@@ -416,7 +414,7 @@ if io.cli.args[1] == "check-stack" then
 end
 
 local copied, copyProblem = pcall(function(): nil
-    do local scope = tasks.scope() ;
+    do local scope = coroutine.scope() ;
         scope:work(table.keyset({value = 1}) as any, jobs.gradual)
     end
 end)
@@ -425,7 +423,7 @@ print(copied, tostring(copyProblem):find("has a metatable", 1, true) ~= nil)
 const heap = table.Array
 
 local frame = heap.alloc(ffi.typeof<uint8>(), 64)
-do local scope = tasks.scope() ;
+do local scope = coroutine.scope() ;
     frame = scope:work(frame, 200, jobs.stamp):await()
 end
 do
@@ -442,7 +440,7 @@ do
     end
     own.drop(writable)
 end
-do local scope = tasks.scope() ;
+do local scope = coroutine.scope() ;
     print(scope:work(counts, jobs.total):await())
 end
 
@@ -470,11 +468,10 @@ print(builder:freeze():tostring())
             "src/capture.nupp"
         ] = [[
 import jobs
-const tasks = require("coroutine")
 
 export function run(base: integer): integer
     const box = jobs.Box(value = 21)
-    do local scope = tasks.scope() ;
+    do local scope = coroutine.scope() ;
         const scalar = scope:work(2, |value: integer| -> base + value)
         const record = scope:work(|| -> box:doubled())
         return scalar:await() + record:await()
