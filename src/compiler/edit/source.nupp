@@ -918,6 +918,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                     if not whole then
                         requires = nil
                     end
+                    local olds: {tokens.Token} = {}
+                    c.olds = olds
                     for n, from in ipairs(ensuresFrom) do
                         -- Each return owes these comparisons. An `or` would
                         -- need a branch at every return.
@@ -955,6 +957,42 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                         ensures = ensures or {}
                         for _, test in ipairs(owed[1].args) do
                             ensures[#ensures + 1] = test
+                        end
+                    end
+                    c.olds = nil
+                    -- Each `old(x)` is a local bound to `x` after the entry
+                    -- tests and before the body, under a name no statement
+                    -- can write.
+                    local bound: {[string]: boolean} = {}
+                    for _, inner in ipairs(olds) do
+                        local length = inner.text:sub(1, 1) == "#"
+                        local root = length and inner.text:sub(2) or inner.text
+                        local position: integer = 0
+                        for n, parameter in ipairs(params) do
+                            if parameter == root then
+                                position = n
+                            end
+                        end
+                        local bit = position > 0 and 1 << (position - 1) or 0
+                        if position == 0
+                            or length ~= (arrayMask & bit ~= 0)
+                            or boolMask & bit ~= 0
+                            or textInput ~= nil
+                        then
+                            reject(text, inner.at, "old takes a parameter or the length of an array parameter for now")
+                        end
+                        local key = tokens.oldName(inner.text)
+                        if not bound[key] then
+                            bound[key] = true
+                            actions[
+                                #actions + 1
+                            ] = {
+                                kind = "bind",
+                                key = {text = key, at = inner.at},
+                                fields = {},
+                                args = {{left = inner, right = inner, op = ""}},
+                                scalar = true
+                            }
                         end
                     end
                     tokens.position(c, resume)
