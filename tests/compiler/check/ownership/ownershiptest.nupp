@@ -1917,8 +1917,8 @@ function M.spanRefsExposeOnlyTheCapabilityTheirViewOwns(): nil
     assertClean(
         table.concat(
             {
-                cdecls,
                 "import bytes.span local spans = span",
+                cdecls,
                 "local storage = ffi.new<int32[4]>()",
                 "do",
                 "   local view = spans.fromcarray(storage, 4):slice(2, 3)",
@@ -1943,8 +1943,8 @@ function M.spanRefsExposeOnlyTheCapabilityTheirViewOwns(): nil
         codes(
             table.concat(
                 {
-                    cdecls,
                     "import bytes.span local spans = span",
+                    cdecls,
                     "local storage = ffi.new<int32[4]>()",
                     "local view = spans.fromcarray(storage, 4)",
                     "local pointer, count = view:ref()",
@@ -2063,7 +2063,7 @@ function M.commonSpanRangesBorrowEveryInputWithoutBoxingOrConsumption(): nil
         table.concat(
             {
                 "import bytes.span local spans = span",
-                "import bytes.span local indexed = span",
+                "local indexed = span",
                 "local inputStorage = ffi.new<int32[4]>()",
                 "local outputStorage = ffi.new<int32[4]>()",
                 "const input = spans.fromfixedcarray(inputStorage, 4)",
@@ -2082,7 +2082,7 @@ function M.commonSpanRangesBorrowEveryInputWithoutBoxingOrConsumption(): nil
         table.concat(
             {
                 "import bytes.span local spans = span",
-                "import bytes.span local indexed = span",
+                "local indexed = span",
                 "local storage = ffi.new<int32[1]>()",
                 "const view = spans.fromcarray(storage, 1)",
                 "local empty = indexed.range(1, 0, view)",

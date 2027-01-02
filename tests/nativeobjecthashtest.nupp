@@ -130,7 +130,7 @@ function M.leavesCannotAcquireHandlerFramesOrCallManagedServices(): nil
         effects = {mayCollect = true, mayPark = true, mayRaise = true, pure = false}
     }
     G.emitNative(g, b, "NativeHelperCall", {declaration, 1}, nil)
-    local answer = G.emitNative(g, b, "NativeConstant", {"0"}, "uint64")
+    answer = G.emitNative(g, b, "NativeConstant", {"0"}, "uint64")
     b.term = {kind = "return", value = answer, edges = {}}
     rejects(
         function()
