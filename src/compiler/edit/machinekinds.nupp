@@ -59,6 +59,7 @@ export function arrayCall(kind: integer): boolean
         or kind == opcodes.DECODE
         or kind == opcodes.TEXT_RECORD
         or kind == opcodes.TEXT_JOIN
+        or kind == opcodes.TEXT_PATH
         or kind == opcodes.SPAN_PROVIDER
         or kind == opcodes.FORWARD_BYTES
         or kind == opcodes.STRUCT_CALL

@@ -11,6 +11,7 @@ export const TEXT_TEST: integer = 51
 export const TEXT_JOIN: integer = 52
 -- Both operands name string owners. The result owns the joined bytes.
 export const TEXT_PAIR_PRODUCER: integer = 53
+export const TEXT_PATH: integer = 54
 
 export const NEW: integer = 66
 export const LIST: integer = 67

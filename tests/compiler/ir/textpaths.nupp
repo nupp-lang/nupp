@@ -1,0 +1,126 @@
+import assert
+import bench.realmodules
+import compiler.edit.calltargets
+import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.nametext
+import compiler.edit.removed
+import compiler.edit.rows
+import compiler.edit.workspace
+import compiler.edit.textpath
+import tests.compiler.ir.mapgraphs
+
+const ROOT = "compiler.edit.removed"
+const HINTS = "compiler.edit.removedhints"
+const LOOKUP = HINTS .. ".lookup"
+const OPERATOR = ROOT .. ".operator"
+const UNKNOWN = ROOT .. ".unknown"
+const METHOD = ROOT .. ".method"
+
+local function diagnostics(work: workspace.Workspace, warning: string): nil
+    local graphs, signatures = mapgraphs.resolve(ROOT, work.files, assert(work.current))
+    local declarations = modules.resolve(ROOT, work.files)
+    local live = calltargets.plan(declarations, {UNKNOWN}).live
+    assert(live[LOOKUP] and live["compiler.edit.nametext.head"] and live["compiler.edit.nametext.removedHint"])
+    assert(not live[OPERATOR] and not live[METHOD])
+    local methods = calltargets.plan(declarations, {METHOD}).live
+    assert(methods[OPERATOR] and methods[ROOT .. ".methodDiagnostic"] and not methods[LOOKUP])
+
+    local leaves: {[string]: rows.Body} = {}
+    for _, d in ipairs(declarations) do
+        if d.name == UNKNOWN or d.name == METHOD then
+            assert(d.structured and d.textPath)
+        elseif d.name == LOOKUP or d.name == OPERATOR then
+            leaves[d.name] = ir.check(d.source, d, signatures)
+        end
+    end
+
+    local function lookup(name: string, input: string): string?
+        return ir.evaluateString(assert(leaves[name]), input, true)
+    end
+
+    local unknown, method = assert(graphs[UNKNOWN]), assert(graphs[METHOD])
+    assert(unknown.textPath and method.textPath)
+    local kind = "variable"
+    for _, text in ipairs({
+        "",
+        "é.🌍",
+        "x\0.y",
+        "warn",
+        "warn.more",
+        "package.loaded",
+        "string.pack",
+        "string.packx"
+    }) do
+        local expected = removed.unknown(kind, text)
+        if text == "warn" or text == "warn.more" then
+            expected = warning
+        end
+        local result, site = evaluator.evaluateSlice(unknown, kind, 0, 0, graphs, nil, text, lookup)
+        assert(site == 0 and result == expected, "unknown on " .. text)
+    end
+    for _, text in ipairs({"__concat", "__pow", "__idiv", "__add", "__pow\0", "", "é"}) do
+        local result, site = evaluator.evaluateSlice(method, text, 0, 0, graphs, nil, nil, lookup)
+        assert(site == 0 and result == removed.method(text), "method on " .. text)
+    end
+end
+
+local function invalid(work: workspace.Workspace): nil
+    local current = assert(work.current)
+    local source = assert(work.files[ROOT])
+    local prefix = source
+        .. [[
+
+export function bad(text: string): string
+    local hint: string? = removedhints.lookup(text)
+]]
+    for _, body in ipairs({
+        "return nametext.removedHint(text, hint)",
+        "if hint == nil then return nil end return nametext.removedHint(text, hint)",
+        "if hint == nil then return nametext.removedName(text) end return nametext.removedHint(text)"
+    }) do
+        assert.raises(function()
+            workspace.edit(work, ROOT, prefix .. body .. "\nend")
+        end)
+        assert(work.current == current and work.files[ROOT] == source)
+    end
+end
+
+export function adoption(): nil
+    local files = realmodules.capture(ROOT)
+    local work = workspace.open(ROOT, "arm64", 1)
+    local initial = assert(workspace.refresh(work, files))
+    diagnostics(work, nametext.removedName("warn"))
+    invalid(work)
+
+    -- A present empty hint becomes a suggestion on both the exact and head paths.
+    local original = assert(files[HINTS])
+    local changed = original:gsub([[%["warn"%] = ""]], [[["warn"] = "use π"]])
+    local edited = assert(workspace.edit(work, HINTS, changed))
+    assert(#edited.selected == 1 and edited.selected[1] == LOOKUP)
+    diagnostics(work, nametext.removedHint("warn", "use π"))
+    local undo = assert(workspace.edit(work, HINTS, original))
+    assert(#undo.selected == 0)
+    for i, entry in ipairs(undo.entries) do
+        assert(entry.key == initial.entries[i].key and entry.code == initial.entries[i].code)
+    end
+    diagnostics(work, nametext.removedName("warn"))
+    local same = [[
+
+export function shared(text: string): string
+    local hint: string? = removedhints.lookup(text)
+    if hint ~= nil then
+        return nametext.removedName(text)
+    end
+    return nametext.removedName(text)
+end
+]]
+    local shared = assert(workspace.edit(work, ROOT, assert(files[ROOT]) .. same))
+    local graphs = mapgraphs.resolve(ROOT, work.files, shared)
+    local graph = assert(graphs[ROOT .. ".shared"])
+    local plan = assert(graph.textPath)
+    local exits = textpath.exits(plan)
+    assert(exits[3] == 4 and exits[4] == 4)
+    workspace.close(work)
+end

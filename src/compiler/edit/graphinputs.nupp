@@ -12,6 +12,7 @@ import compiler.edit.source
 import compiler.edit.tokens
 import compiler.edit.emptiness
 import compiler.edit.textjoin
+import compiler.edit.textpath
 import compiler.edit.utf8scan
 
 local type FieldView = {
@@ -29,6 +30,7 @@ export type Graph = {
     fileRead: boolean?,
     textSlice: boolean?,
     textJoin: {string}?,
+    textPath: textpath.Plan?,
     joinMask: integer?,
     textReader: boolean?,
     byteSpan: boolean?,
@@ -260,22 +262,34 @@ export function results(
         )
     end
     assert(g.joinMask == nil or g.textJoin)
-    if g.textJoin then
+    if g.textJoin or g.textPath then
         assert(g.textSlice and not g.textReader and not g.textField and not g.digest and not g.fileRead)
         assert(g.byteSpan and not g.byteMask and not suspended and not g.span and not g.recordWidths)
         assert(not g.recordResult and not g.recordSize and not g.managedResult)
         assert(#b.blocks == 1 and #b.operations == 2 and #b.types == b.arity)
-        assert(b.operations[1].kind == flow.ARGARRAY and b.operations[2].kind == flow.TEXT_JOIN)
-        if g.joinMask ~= nil then
+        assert(
+            b.operations[1].kind == flow.ARGARRAY
+            and b.operations[2].kind == (g.textPath and flow.TEXT_PATH or flow.TEXT_JOIN)
+        )
+        if g.joinMask ~= nil or g.textPath and g.textPath.arity == 2 then
             assert(b.arity == 4 and b.types[3] == ir.I64 and b.types[4] == ir.I64)
-            assert(g.joinMask >= 0 and g.joinMask >> (#g.textJoin - 1) == 0)
+            if g.joinMask ~= nil then
+                assert(g.joinMask >= 0 and g.joinMask >> (#assert(g.textJoin) - 1) == 0)
+            end
         else
             assert(b.arity == 2)
         end
-        assert(g.arrayResult == "bytes" and not resultOwner and not g.aliasResult and not g.optionalResult)
+        assert(
+            g.arrayResult == "bytes" and not resultOwner and not g.aliasResult and (g.textPath or not g.optionalResult)
+        )
         assert(not g.pairResult and not g.boolResult and boolMask == 0)
         assert(#arrays == 1 and paramsByOwner[1] == 1 and not growing[1])
-        local parts, remaining = g.textJoin, textjoin.MAX_LITERAL_BYTES
+        if g.textPath then
+            assert(not g.textJoin and g.textPath.arity * 2 == b.arity)
+            assert(g.textPath.optional == (g.optionalResult == true) and (not g.optionalResult or b.arity == 2))
+            return false
+        end
+        local parts, remaining = assert(g.textJoin), textjoin.MAX_LITERAL_BYTES
         assert(#parts >= 2 and #parts <= textjoin.MAX_INPUTS + 1)
         for _, part in ipairs(parts) do
             remaining -= #part

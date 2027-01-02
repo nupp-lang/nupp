@@ -315,6 +315,7 @@ local function sameOutline(old: Unit, text: string, syntax: source.Module): bool
             or before.digest ~= d.digest
             or before.fileRead ~= d.fileRead
             or before.textSlice ~= d.textSlice
+            or (before.textPath ~= nil) ~= (d.textPath ~= nil)
             or before.textReader ~= d.textReader
         then
             return false

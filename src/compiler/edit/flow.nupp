@@ -68,6 +68,7 @@ export const SPAN_WRITE: integer = opcodes.SPAN_WRITE
 export const SLICE_WRITE: integer = opcodes.SLICE_WRITE
 export const TEXT_RANGE: integer = opcodes.TEXT_RANGE
 export const TEXT_JOIN: integer = opcodes.TEXT_JOIN
+export const TEXT_PATH: integer = opcodes.TEXT_PATH
 export const TEXT_RECORD: integer = opcodes.TEXT_RECORD
 export const TEXT_RECORD_CALL: integer = opcodes.TEXT_RECORD_CALL
 export const SPAN_WORD_PRODUCER: integer = opcodes.SPAN_WORD_PRODUCER
@@ -353,6 +354,7 @@ export function site(b: rows.Body, i: integer): integer
         and (
             b.operations[i].kind == TEXT_RECORD
             or b.operations[i].kind == TEXT_JOIN
+            or b.operations[i].kind == TEXT_PATH
             or b.operations[i].kind == BOUNDS
             or b.operations[i].kind == SLICE_WRITE
             or b.operations[i].kind == ASSERT

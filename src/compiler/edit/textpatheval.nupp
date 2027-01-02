@@ -1,0 +1,55 @@
+-- Execute the source decisions independently of native exit sharing.
+import compiler.edit.storage
+import compiler.edit.textpath
+import compiler.edit.utf8scan
+
+export type Lookup = function(string, string): string?
+local type Bytes = {integer}
+local type Call = function(string, Bytes, Bytes?): (Bytes?, integer)
+
+export function bytes(text: string): Bytes
+    assert(utf8scan.invalidOffset(text) == #text, "invalid UTF-8 input")
+    local result: Bytes = {}
+    for i = 1, #text do
+        result[i] = assert(text:byte(i))
+    end
+
+    return result
+end
+
+export function run(plan: textpath.Plan, inputs: {Bytes}, lookup: Lookup?, call: Call): (Bytes?, integer)
+    local spans: {[integer]: Bytes} = {}
+    for i = 1, plan.arity do
+        spans[i] = assert(inputs[i])
+    end
+    local pc: integer = 1
+    while true do
+        local step = assert(plan.steps[pc])
+        local kind, left = step.kind, spans[step.x]
+        local nextStep = pc + 1
+        if kind == "absent" then
+            return nil, 0
+        elseif kind == "lookup" then
+            local text = assert(lookup)(step.name, storage.pack(assert(left)))
+            if text ~= nil then
+                spans[plan.arity + pc] = bytes(text)
+            end
+        elseif kind == "return" or kind == "produce" then
+            local result, site = call(step.name, assert(left), spans[step.y])
+            if site ~= 0 or kind == "return" then
+                return result, site
+            end
+            spans[plan.arity + pc] = assert(result)
+        else
+            local taken = kind == "nil" and left == nil
+                or kind == "present" and left ~= nil
+                or kind == "empty" and #assert(left) == 0
+                or kind == "nonempty" and #assert(left) ~= 0
+            if not taken then
+                nextStep = step.skip
+            end
+        end
+        assert(nextStep > pc)
+        pc = nextStep
+    end
+end

@@ -11,6 +11,7 @@ import compiler.edit.ir
 import compiler.edit.refinement
 import compiler.edit.rows
 import compiler.edit.tokens
+import compiler.edit.textpath
 import compiler.edit.valuewords
 import compiler.edit.valuepredicates
 import compiler.edit.valueset
@@ -403,6 +404,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     or k == ir.RETURN
                     or k == flow.TEXT_RECORD
                     or k == flow.TEXT_JOIN
+                    or k == flow.TEXT_PATH
                     or k == flow.SPAN_PROVIDER
                     or k == flow.FORWARD_BYTES
                     or k == flow.FORWARD_UPDATE
@@ -1051,11 +1053,17 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(1)
                 use(2)
                 calls = true
-            elseif k == flow.TEXT_JOIN then
-                assert(g.textJoin and allocated == 1 and op.x == -1 and op.y == 1 and v == -1)
-                assert(b.numbers[cursor] == 1 and b.names[cursor] == ".." and flow.site(b, cursor) > 0)
+            elseif k == flow.TEXT_JOIN or k == flow.TEXT_PATH then
+                assert(allocated == 1 and op.x == -1 and op.y == 1 and v == -1)
+                if k == flow.TEXT_PATH then
+                    textpath.check(assert(g.textPath), leaves, ir.STRING_LOOKUP, TEXT_UNARY, TEXT_JOIN_PAIR)
+                    assert(b.names[cursor] == "string")
+                else
+                    assert(g.textJoin and b.names[cursor] == "..")
+                end
+                assert(b.numbers[cursor] == 1 and flow.site(b, cursor) > 0)
                 use(1)
-                if g.joinMask ~= nil then
+                if b.arity == 4 then
                     use(2)
                     use(3)
                 end

@@ -6,6 +6,13 @@ import compiler.edit.source
 -- Both key construction and reachability must see these same edges.
 -- The binder has already resolved generics and implicit runtime helpers.
 export function visit(d: source.Declaration, dependency: function(string): nil): nil
+    if d.textPath then
+        for _, step in ipairs(d.textPath.steps) do
+            if step.name ~= "" then
+                dependency(step.name)
+            end
+        end
+    end
     if d.structured then
         for _, action in ipairs(d.actions) do
             local callee = action.callee

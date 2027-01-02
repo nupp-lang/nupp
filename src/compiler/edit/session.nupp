@@ -283,6 +283,8 @@ local function identity(
     end
     if d.textReader then
         parts[#parts + 1] = "text-reader-v1"
+    elseif d.textPath then
+        parts[#parts + 1] = d.optionalResult and "optional-text-path-v1" or "text-path-v1"
     elseif d.textJoin then
         parts[#parts + 1] = d.joinMask ~= nil and "text-join-pair-v1:" .. tostring(d.joinMask) or "text-join-v2"
     elseif d.textSlice then
@@ -496,6 +498,12 @@ end
 local function callees(d: source.Declaration, index: Index): ir.Signatures
     local known = index.known
     local leaves: ir.Signatures = {}
+    if d.textPath then
+        calltargets.visit(d, function(name: string): nil
+            leaves[name] = assert(known[name])
+        end)
+        return leaves
+    end
     local kernel = d.kernel
     if kernel then
         -- Each routine its loop calls is a leaf of one word.
@@ -908,7 +916,7 @@ local function compileBodies(
                     d.name
                 ] ~= (d.structInputs or d.textInput or d.byteSpan or (d.recordWidths or d.wordMapMask) and true)
                 or revision.entries[i].textSlice ~= d.textSlice
-                or (revision.entries[i].joinPair == true) ~= (d.joinMask ~= nil)
+                or (revision.entries[i].joinPair == true) ~= source.twoStrings(d)
                 or revision.entries[i].textReader ~= d.textReader
                 or revision.entries[i].textInput ~= d.textInput
                 or revision.entries[i].textResult ~= d.textResult
@@ -1105,7 +1113,7 @@ local function compileBodies(
                 first = d.first,
                 digestAt = d.digest and first.left.at or nil,
                 fileReadAt = d.fileRead and first.left.at or nil,
-                sliceSite = d.textSlice and first.left.at - d.first + 1 or nil,
+                sliceSite = d.textSlice and not d.textPath and first.left.at - d.first + 1 or nil,
                 messages = assertionMessages(d),
                 forward = first and first.op == "call" and first.left.text or nil
             }
@@ -1141,7 +1149,7 @@ local function compileBodies(
             arity = #d.parameters,
             textInput = d.textInput,
             textSlice = d.textSlice,
-            joinPair = d.joinMask ~= nil or nil,
+            joinPair = source.twoStrings(d) or nil,
             textReader = d.textReader,
             textResult = d.textResult,
             pairResult = d.pairResult,

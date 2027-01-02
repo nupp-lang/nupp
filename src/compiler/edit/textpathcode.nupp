@@ -1,0 +1,190 @@
+-- Keep borrowed spans live across the decisions and checked calls. Only
+-- a successful local producer creates an owner for this function to drop.
+import compiler.edit.arrayabi
+import compiler.edit.arraycode
+import compiler.edit.callframe
+import compiler.edit.frame
+import compiler.edit.native
+import compiler.edit.registerbytes
+import compiler.edit.resumecode
+import compiler.edit.runtimesymbols
+import compiler.edit.taskabi
+import compiler.edit.textpath
+import compiler.edit.transfers
+
+const stack = resumecode.stack
+const frameWord = arraycode.recordWord
+const TASK = 0
+
+-- Borrowed spans need just a length and a pointer. Give a produced span
+-- its full descriptor so the runtime can test ownership on the common exit.
+local function layout(plan: textpath.Plan): ({integer}, {integer}, integer, integer)
+    local data: {integer}, length: {integer} = {}, {}
+    local nextSlot: integer = TASK + 1
+    local owner: integer = 0
+
+    local function borrow(id: integer): nil
+        data[id], length[id] = nextSlot, nextSlot + 1
+        nextSlot += 2
+    end
+
+    for i = 1, plan.arity do
+        borrow(i)
+    end
+    for i, step in ipairs(plan.steps) do
+        local id = plan.arity + i
+        if step.kind == "lookup" then
+            borrow(id)
+        elseif step.kind == "produce" then
+            assert(owner == 0)
+            owner = nextSlot
+            data[id], length[id] = owner + arrayabi.DATA, owner + arrayabi.LENGTH
+            nextSlot += arrayabi.WORDS
+        end
+    end
+
+    return data, length, owner, (nextSlot * 8 + 15) & -16
+end
+
+export function encode(
+    target: native.Target,
+    base: integer,
+    plan: textpath.Plan,
+    slots: native.Slots,
+    distancesByName: native.Slots?,
+    fixups: transfers.List?
+): native.Fragment
+    local arm = target == "arm64"
+    local first, status = arm and 0 or 7, arm and 1 or 6
+    local other, count = arm and 3 or 1, arm and 4 or 9
+    local scratch = arm and 9 or 1
+    local compare = arm and registerbytes.armCompareImmediate or registerbytes.x64CompareImmediate
+    local data, length, owner, bytes_ = layout(plan)
+    local enter, leave = callframe.stackFrame(arm, bytes_, true, false)
+    local parts: {string}, labels: {[integer]: integer}, patches: {native.Patch} = {}, {}, {}
+    local tests: integer = 0
+    local exits = textpath.exits(plan)
+    local clear, finish = #plan.steps + 1, #plan.steps + 2
+    local distances: {integer}, seen: {[integer]: boolean} = {}, {}
+
+    local function put(code: string): nil
+        parts[#parts + 1] = code
+    end
+
+    local function patch(to: integer, order: string, name: string): nil
+        local call = name ~= ""
+        patches[#patches + 1] = {index = #parts + 1, to = to, order = order, invert = false, callee = name, call = call}
+        put(native.branchSpace(arm, call))
+        if order ~= "" then
+            tests += 1
+        end
+    end
+
+    local function span(id: integer, pointer: integer, size: integer, read: boolean): nil
+        put(stack(arm, data[id], pointer, read))
+        put(stack(arm, length[id], size, read))
+    end
+
+    local function checked(name: string): nil
+        local distance = callframe.distance(base, slots, distancesByName, name)
+        if not seen[distance] then
+            seen[distance] = true
+            distances[#distances + 1] = distance
+        end
+        patch(0, "", name)
+        put(stack(arm, TASK, 2, true))
+        put(callframe.checkStatus(arm))
+        patch(-distance, "ne", "")
+    end
+
+    put(enter)
+    put(stack(arm, TASK, 2, false))
+    span(1, first, status, false)
+    if plan.arity == 2 then
+        span(2, other, count, false)
+    end
+    if owner ~= 0 then
+        put(arraycode.zeroHeap(target, {owner}, {1}))
+    end
+
+    for i, step in ipairs(plan.steps) do
+        labels[i] = #parts + 1
+        local kind = step.kind
+        if exits[i] ~= i then
+            -- Guards already target the shared exit. Only a fallthrough
+            -- from the preceding instruction needs this jump.
+            if exits[i] ~= i + 1 then
+                patch(exits[i], "", "")
+            end
+        elseif kind == "absent" then
+            put(native.load(target, status, taskabi.DONE))
+            put(native.load(target, 0, 0))
+            put(frameWord(arm, false, 2, 0, 4))
+            patch(clear, "", "")
+        elseif kind == "lookup" then
+            span(step.x, first, status, true)
+            patch(0, "", step.name)
+            -- On x64 the leaf returns its length in the frame register.
+            span(plan.arity + i, 0, arm and 1 or 2, false)
+            put(stack(arm, TASK, 2, true))
+        elseif kind == "produce" or kind == "return" then
+            span(step.x, first, status, true)
+            if step.y ~= 0 then
+                span(step.y, other, count, true)
+            end
+            checked(step.name)
+            if kind == "produce" then
+                put(arraycode.takeResult(target, frame.ARRAY_RESULT, owner))
+            else
+                if plan.optional then
+                    put(native.load(target, scratch, 1))
+                    put(frameWord(arm, false, 2, scratch, frame.PRESENCE))
+                end
+                patch(finish, "", "")
+            end
+        else
+            local pointer = kind == "nil" or kind == "present"
+            local zero = kind == "nil" or kind == "empty"
+            put(stack(arm, pointer and data[step.x] or length[step.x], 0, true))
+            put(compare(0, 0))
+            patch(exits[step.skip], zero and "ne" or "eq", "")
+        end
+    end
+
+    -- Failure labels are negative so that every caller distance has one
+    -- adjustment, even when several arms call the same checked function.
+    for i, distance in ipairs(distances) do
+        labels[-distance] = #parts + 1
+        put(callframe.advanceSite(target, distance))
+        if i < #distances then
+            patch(clear, "", "")
+        end
+    end
+    labels[clear] = #parts + 1
+    put(arraycode.result(target, frame.ARRAY_RESULT))
+    put(native.load(target, 0, 0))
+    if plan.optional then
+        put(frameWord(arm, false, 2, 0, frame.PRESENCE))
+    end
+    labels[finish] = #parts + 1
+    put(frameWord(arm, false, 2, 0, 3))
+    put(frameWord(arm, false, 2, status, 0))
+    if owner ~= 0 then
+        put(arraycode.descriptor(arm, owner, false, first))
+        patch(0, "", runtimesymbols.FREE)
+        if arm then
+            put(frameWord(arm, true, 2, 0, 3))
+        end
+    end
+    put(leave)
+
+    return {
+        code = native.resolve(target, parts, labels, patches, base, slots, fixups),
+        fixups = fixups,
+        nodes = #plan.steps,
+        tests = tests,
+        comparisons = tests,
+        branches = #patches,
+        exhausted = false
+    }
+end
