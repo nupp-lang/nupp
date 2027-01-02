@@ -22,6 +22,7 @@ import compiler.edit.ir
 import compiler.edit.limits
 import compiler.edit.native
 import compiler.edit.source
+import compiler.edit.spanparameters
 import compiler.edit.calleffects
 import compiler.edit.tokens
 import compiler.edit.store
@@ -863,6 +864,18 @@ local function compileBodies(
         for _, statement in ipairs(d.body) do
             if statement.op == "call" then
                 scalarCall(index, d.source, statement.left)
+            end
+        end
+        for _, p in ipairs(d.frameParameters or {}) do
+            local element = p.element
+            if element and not spanparameters.held(element, index.kernels) then
+                tokens.reject(
+                    d.source,
+                    p.at,
+                    (
+                        "%s is a span of %s, which is not i32, u32, f32, boolean, a vector of f32 or a struct an @gpu function of this module takes"
+                    ):format(p.name, element)
+                )
             end
         end
         calltargets.visit(d, function(callee: string): nil

@@ -15,6 +15,7 @@ import compiler.edit.frame
 import compiler.edit.link
 import compiler.edit.native
 import compiler.edit.session
+import compiler.edit.spanparameters
 import compiler.edit.store
 import compiler.edit.taskabi
 import compiler.edit.widths
@@ -51,10 +52,10 @@ const GIVEN: integer = BIAS * 3 + BIAS
 local function caller(k: lane.Lane): string?
     local parameters: {string}, arguments: {string} = {}, {}
     for _, p in ipairs(k.parameters) do
-        if p.type ~= lane.I32 and p.type ~= lane.U32 and p.type ~= lane.F32 then
+        if not p.span and p.type ~= lane.I32 and p.type ~= lane.U32 and p.type ~= lane.F32 then
             return nil
         end
-        local name = widths.name(p.type)
+        local name = p.span and spanparameters.element(p) or widths.name(p.type)
         parameters[
             #parameters + 1
         ] = (p.writable and "exclusive " or "") .. p.name .. ": " .. (p.span and "Span<" .. name .. ">" or name)
