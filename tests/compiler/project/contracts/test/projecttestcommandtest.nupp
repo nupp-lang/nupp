@@ -120,7 +120,7 @@ function M.completedTestBuildReusesTheArtifactAndChecksItsBytes(): nil
         assert(not build().testBuildReused)
         testAssert.eq(read(artifact), first)
         assert(build().testBuildReused)
-        fixture.write(dir .. "/src/main.lua", "return 18\n")
+        fixture.write(dir .. "/src/main.nupp", "return 18\n")
         assert(not build().testBuildReused)
         assert(read(retainedProgram(dir)) ~= originalProgram)
         assert(build().testBuildReused)
@@ -180,7 +180,7 @@ function M.aCopiedTestBuildIsReusedInItsNewCheckoutAndLeavesTheOldOne(): nil
         modules.session = original
         assert(reused.testBuildReused, "the copy is the same build")
         testAssert.eq(reused.artifact, fixture.executableName(second .. "/out/tests"), "and names its own artifact")
-        fixture.write(second .. "/src/main.lua", "return 18\n")
+        fixture.write(second .. "/src/main.nupp", "return 18\n")
         assert(not build(second).testBuildReused)
         testAssert.eq(read(artifact), built, "building the copy leaves the original's outputs")
         assert(build(first).testBuildReused)
