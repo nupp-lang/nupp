@@ -383,6 +383,8 @@ export function listing(f: Function): string
                 s ..= "call.struct " .. ins.name .. "(span1, " .. y .. ", " .. x .. ")"
             elseif ins.kind == flow.TEXT_RECORD then
                 s = "return.record " .. ins.name .. "(span1, " .. x .. ")"
+            elseif ins.kind == flow.TEXT_JOIN then
+                s = "return.join(span1, " .. y .. ")"
             elseif ins.kind == flow.SPAN_PROVIDER then
                 s = "return.provider " .. ins.name .. "(span1, " .. y .. ")"
             elseif ins.kind == flow.FORWARD_BYTES then

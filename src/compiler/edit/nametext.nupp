@@ -42,3 +42,14 @@ export function range(text: string, first: integer, stop: integer): string
 
     return text:sub(first + 1, stop)
 end
+
+-- The parser and contract binder use the same keys for lengths
+-- and values saved at function entry.
+export function lengthName(inner: string): string
+    return "#" .. inner
+end
+
+--- The token that stands for `old(name)` or `old(#name)` in a postcondition.
+export function oldName(inner: string): string
+    return "old(" .. inner .. ")"
+end

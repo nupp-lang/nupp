@@ -28,6 +28,7 @@ import compiler.edit.machinekinds
 import compiler.edit.native
 import compiler.edit.taskabi
 import compiler.edit.textrecord
+import compiler.edit.textjoincode
 import compiler.edit.resumecode
 import compiler.edit.x64fields
 import compiler.edit.valuepredicates
@@ -756,7 +757,7 @@ end
 
 export function minimum(f: machine.Function, p: allocation.Plan): integer
     assert(not p.homes)
-    if f.graph.digest or f.graph.fileRead or f.graph.textField then
+    if f.graph.digest or f.graph.fileRead or f.graph.textField or f.graph.textJoin then
         return f.target == "arm64" and 4 or 5
     end
     local arm = f.target == "arm64"
@@ -904,6 +905,10 @@ export function encode(
 ): native.Fragment
     local arm = f.target == "arm64"
     local fixups = transfers.new(arm, template)
+    if f.graph.textJoin then
+        assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.TEXT_JOIN)
+        return textjoincode.encode(f.target, base, f.graph.textJoin, flow.site(f.graph.body, 2), fixups)
+    end
     if f.graph.textField then
         assert(#f.blocks == 1 and #f.blocks[1] == 2 and f.blocks[1][2].kind == flow.TEXT_RECORD)
         return textrecord.encode(f.target, base, f.graph.textField, flow.site(f.graph.body, 2), fixups)

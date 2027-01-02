@@ -26,6 +26,7 @@ import tests.compiler.ir.grammarcases
 import tests.compiler.ir.importcases
 import tests.compiler.ir.scannercases
 import tests.compiler.ir.slicecases
+import tests.compiler.ir.textjoins
 import tests.compiler.ir.lexemes
 import tests.compiler.ir.arenacases
 import tests.compiler.ir.spanwords
@@ -1616,6 +1617,7 @@ M.nativeTokenStep = tokenstepcases.run
 M.typedScanners = scannercases.adoption
 M.spanGuards = guardcases.adoption
 M.textSlices = slicecases.adoption
+M.textJoins = textjoins.adoption
 
 function M.identifierComponents(): nil
     for _, bad in ipairs({"", "4t", ".", "é", "#", "#1", "\0", " "}) do

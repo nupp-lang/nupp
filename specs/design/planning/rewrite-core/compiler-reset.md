@@ -651,7 +651,10 @@ now unpacks that pair and appends the bytes to a
   can also test an optional integer returned from a string lookup.
   The [name classifier](unified-backend.md#borrowing-a-computed-string-in-a-predicate)
   now passes a full name and its computed prefix to that predicate.
-  Formatting the diagnostic still requires string concatenation.
+  The compiler [joins names with constant text](unified-backend.md#joining-a-name-with-constant-text)
+  to represent lengths and values saved at function entry. Building
+  the full diagnostic still needs joins of several distinct strings
+  and a lookup that returns optional text inside the same function.
   Synchronous helpers can grow a caller's packed byte array. The
   escape decoder consumes paired optional codes and offsets from
   both hex and Unicode readers.

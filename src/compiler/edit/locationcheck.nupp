@@ -235,6 +235,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
         local terminator = g.body.operations[last]
         if terminator.kind == flow.TEXT_RECORD
             or terminator.kind == flow.SPAN_PROVIDER
+            or terminator.kind == flow.TEXT_JOIN
             or terminator.kind == flow.FORWARD_BYTES
             or machinekinds.forwardWords(terminator.kind)
         then
@@ -581,6 +582,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     or ins.kind == flow.DECODE
                     or ins.kind == flow.TEXT_RECORD
                     or ins.kind == flow.SPAN_PROVIDER
+                    or ins.kind == flow.TEXT_JOIN
                     or ins.kind == flow.FORWARD_BYTES
                     or ins.kind == flow.STRUCT_CALL
                 then
@@ -595,13 +597,13 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         )
                         assert(ins.x == 2 and ins.name == g.recordResult and ins.edge == 0 and ins.result == -1)
                         assert(valueset.isEmpty(ins.after) and #p.owned == 0)
-                    elseif ins.kind == flow.SPAN_PROVIDER then
+                    elseif ins.kind == flow.SPAN_PROVIDER or ins.kind == flow.TEXT_JOIN then
                         assert(
-                            (g.digest or g.fileRead)
+                            (g.digest or g.fileRead or g.textJoin)
                             and i == 1
                             and j == 2
                             and j == #block
-                            and terminator.kind == flow.SPAN_PROVIDER
+                            and terminator.kind == ins.kind
                         )
                         assert(ins.x == -1 and ins.name == g.body.names[2] and ins.edge == 0 and ins.result == -1)
                         assert(valueset.isEmpty(ins.after) and #p.owned == 0)
@@ -662,6 +664,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 end
                 if ins.kind == flow.TEXT_RECORD
                     or ins.kind == flow.SPAN_PROVIDER
+                    or ins.kind == flow.TEXT_JOIN
                     or ins.kind == flow.FORWARD_BYTES
                     or machinekinds.forwardWords(ins.kind)
                     or ins.kind == flow.DECODE and ins.result == -1
@@ -809,7 +812,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         local packed = g.byteArrays and g.byteArrays[ins.owner]
                         assert((packed == true) == (ins.kind == flow.VIEW) and ins.x == -1 and s.left == 0)
                     end
-                elseif ins.kind == flow.SPAN_PROVIDER then
+                elseif ins.kind == flow.SPAN_PROVIDER or ins.kind == flow.TEXT_JOIN then
                     assert(s.left == 0, "span provider uses the incoming arguments")
                 elseif ins.kind ~= flow.OWNED_RECORD_CALL then
                     if ins.kind == flow.BYTE_CALL then

@@ -9,6 +9,7 @@ import compiler.edit.predicates
 import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.infix
+import compiler.edit.textjoin
 import compiler.edit.tokens
 import compiler.edit.postorder
 import compiler.edit.tokenvalue
@@ -735,6 +736,8 @@ export function bind(
             end
         elseif s.structItems then
             s.structItems = bindStructItems(s.structItems, s.left.at)
+        elseif s.op == "textJoin" then
+            d.textJoin = textjoin.bind(d.source, s, d.parameters[1], bindText)
         elseif s.op == "slice" then
             s.arguments = {resolve(s.arguments[1]), resolve(s.arguments[2])}
         elseif s.op == "return" and s.left.internal and s.left.text == "$bytes" then

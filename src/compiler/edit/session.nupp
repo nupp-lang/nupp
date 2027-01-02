@@ -178,6 +178,9 @@ export function failure(r: Revision, entry: string, site: integer): string
         return tokens.diagnostic(d.source, d.digestAt, "digest failed in " .. d.name)
     end
     local at = d.first + site - 1
+    if site == d.sliceSite and d.source:sub(at, at + 1) == ".." then
+        return tokens.diagnostic(d.source, at, "string concatenation failed in " .. d.name)
+    end
     if site == d.sliceSite then
         return tokens.diagnostic(d.source, at, "string slice failed in " .. d.name)
     end
@@ -279,6 +282,8 @@ local function identity(
     end
     if d.textReader then
         parts[#parts + 1] = "text-reader-v1"
+    elseif d.textJoin then
+        parts[#parts + 1] = "text-join-v1"
     elseif d.textSlice then
         parts[#parts + 1] = d.optionalResult and "optional-slice-v1" or "text-slice-v1"
     elseif d.textResult then
