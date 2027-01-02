@@ -247,15 +247,13 @@ end
 -- captures: scalars, strings and tables. One capturing a value that cannot
 -- be copied is refused as its request is built, in the parent.
 local CLOSURES = [==[
-const tasks = require("coroutine")
-
 export function run(
     base: integer,
     label: string,
     items: {integer},
     nested: {[string]: any}
 ): (integer, string, integer, string)
-    do local scope = tasks.scope() ;
+    do local scope = coroutine.scope() ;
         const scalar = scope:work(2, |value: integer| -> base + value)
         const text = scope:work(|| -> label .. "!")
         const counted = scope:work(|| -> #items + items[1])
@@ -268,7 +266,7 @@ end
 
 export function refused(): (boolean, string)
     local held: {[string]: any} = {callback = function(): nil end}
-    do local scope = tasks.scope() ;
+    do local scope = coroutine.scope() ;
         local ok, problem = pcall(function(): nil
             scope:work(|| -> held.callback ~= nil)
         end)

@@ -142,12 +142,17 @@ local function bindModule(
     for i, raw in ipairs(syntax.functions) do
         constantsBefore(raw.first)
         local d: source.Declaration
-        if reuse and old and raw.body == old.syntax.functions[i].body and bindingreads.matches(old.reads[i], scope) then
+        -- A shared successor column identifies even an empty body after
+        -- a byte shift. Its bindings also depend on the names it read.
+        if reuse
+            and old
+            and raw.edges.yes == old.syntax.functions[i].edges.yes
+            and bindingreads.matches(old.reads[i], scope)
+        then
             d = old.declarations[i]
             reads[i] = old.reads[i]
-            if d.source ~= text then
-                d = table.clone(d)
-                d.source = text
+            if d.source ~= text or d.first ~= raw.first then
+                d = source.relocate(d, text, raw.first)
             end
         else
             local inputs: bindingreads.Set = {}

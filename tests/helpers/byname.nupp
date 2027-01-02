@@ -4,12 +4,18 @@ Loading a module by name in a test.
 A suite that replaces a module, or loads one only for some cases, takes it by name as it
 runs rather than by an `import`. What it names may be a file of the project or a module
 of the running compiler. The test runner hands suites the program's loader
-(nupp.tools.test.suiteload), and this is the one place a test reads it.
+(nupp.tools.test.suiteload), and this is the one place a test reads it. A program run
+outside `nupp test`, such as the guest and unit runners in tests/core, is handed none and
+uses the loader in its globals.
 ]]
 import assert
+
+const globals: any = _G
 
 --- Module `name`, loaded now if it has not been. Raises when no such module is found,
 --- or the module raises.
 export function load(name: string): any
-    return (assert.suite as any).load(name)
+    local handed: any = (assert.suite as any).load
+
+    return (handed or globals.require)(name)
 end

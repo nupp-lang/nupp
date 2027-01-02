@@ -237,7 +237,9 @@ local function callOperand(c: Cursor): Expression
     return expression(c)
 end
 
-local function callArguments(c: Cursor, action: Action): nil
+-- Hidden payload and tag names are local to the function. The action
+-- number stays stable when an earlier declaration changes token count.
+local function callArguments(c: Cursor, action: Action, id: integer): nil
     local argument = callOperand(c)
     action.args[1] = argument
     local span = not argument.left.index and not argument.left.widenByte and arrayName(argument)
@@ -305,7 +307,7 @@ local function callArguments(c: Cursor, action: Action): nil
                 reject(c.source, at, "cannot use an absent result")
             end
             expect(c, "end")
-            action.unpack = {text = "$present" .. c.ordinal, at = at}
+            action.unpack = {text = "$present" .. id, at = at}
             action.optionalCall = true
             action.scanMiss = {first = first.left.text ~= "nil" and first or nil, second = second, at = at}
             return
@@ -317,7 +319,7 @@ local function callArguments(c: Cursor, action: Action): nil
         if take(look, "if") and take(look, key.text) then
             local tested = look.text == "then" or take(look, "~=") and take(look, "nil") and look.text == "then"
             if tested then
-                local payload, present = "$payload" .. c.ordinal, "$present" .. c.ordinal
+                local payload, present = "$payload" .. id, "$present" .. id
                 c.optionalArm = {name = key, payload = payload, present = present}
                 action.key = {text = payload, at = key.at}
                 action.unpack = {text = present, at = key.at}
@@ -471,7 +473,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             end
             expect(c, "(")
             local result: Action = {kind = "bind", key = key, unpack = second, callee = callee, fields = {}, args = {}}
-            callArguments(c, result)
+            callArguments(c, result, #actions + 1)
             return result
         end
         local annotated = take(c, ":")
@@ -664,7 +666,7 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
             result.kind = "arrayCall"
             result.args = {}
         else
-            callArguments(c, result)
+            callArguments(c, result, #actions + 1)
         end
     end
 
@@ -859,7 +861,25 @@ export function sequence(
     local structured = false
     while true do
         local kind = c.text
+        -- A nil test on an i64? parameter is a statement, never the
+        -- start of the tree of returns.
+        local tested: tokens.OptionalArm? = nil
+        local absent = false
+        local optionals = c.optionals
+        if kind == "if" and optionals and not c.optionalArm then
+            local look = tokens.lookahead(c)
+            tokens.skip(look)
+            tested = optionals[look.text]
+            if tested then
+                tokens.skip(look)
+                absent = look.text == "=="
+                if not absent and look.text ~= "~=" and look.text ~= "then" then
+                    tested = nil
+                end
+            end
+        end
         local decision = kind == "if"
+            and not tested
             and not c.nilResult
             and not booleanResult
             and not c.byteSpan
@@ -951,7 +971,7 @@ export function sequence(
                     reject(c.source, header.at, "control nesting exceeds 16")
                 end
                 local id = reserve(builder, #actions + 1)
-                local arm = c.optionalArm
+                local arm = c.optionalArm or #chain == 0 and not absent and tested or nil
                 c.optionalArm = nil
                 local region: Region, callee: tokens.Token?, args: {Expression}?
                 if arm then
@@ -962,6 +982,17 @@ export function sequence(
                     end
                     local flag: tokens.Token = {text = arm.present, at = at}
                     region = {test = {left = flag, right = {text = "0", at = at}, op = "~=", operatorAt = at}, id = id}
+                elseif tested and absent and #chain == 0 then
+                    -- `if x == nil then return ... end` leaves x an i64
+                    -- for the rest of the function.
+                    local at = advance(c).at
+                    expect(c, "==")
+                    expect(c, "nil")
+                    if depth ~= 0 then
+                        reject(c.source, at, "test an i64? parameter for nil with == at the top of the function")
+                    end
+                    local flag: tokens.Token = {text = tested.present, at = at}
+                    region = {test = {left = flag, right = {text = "0", at = at}, op = "==", operatorAt = at}, id = id}
                 else
                     region, callee, args = guardRegion(c, id)
                 end
@@ -982,9 +1013,12 @@ export function sequence(
                 end
             end
 
+            local closing = c.at
+
             local function body(fallback: boolean): nil
                 local _, exits = sequence(c, layouts, inputs, actions, builder, depth + #chain, booleanResult)
                 complete = complete and exits
+                closing = c.at
                 if not fallback then
                     regionrows.split(assert(builder.ranges), chain[#chain], #actions + 1)
                 end
@@ -994,6 +1028,16 @@ export function sequence(
             local fallback = read(c, test, body)
             for _, id in ipairs(chain) do
                 regionrows.close(assert(builder.ranges), id, #actions + 1)
+            end
+            if tested and absent then
+                if #chain ~= 1 or fallback or not complete then
+                    reject(c.source, closing, "the nil arm of an i64? parameter has to return, with no else")
+                end
+                local payload: tokens.Token = {text = tested.payload, at = tested.name.at}
+                actions[
+                    #actions + 1
+                ] = {kind = "bind", key = tested.name, fields = {}, args = {{left = payload, right = payload, op = ""}}}
+                assert(optionals)[tested.name.text] = nil
             end
             if fallback and complete and (c.text == "end" or c.text == "else" or c.text == "elseif") then
                 return true, true

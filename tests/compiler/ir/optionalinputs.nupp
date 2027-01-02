@@ -1,0 +1,108 @@
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.graphinputs
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+
+const CODE = [[export function orZero(x: i64?): i64
+    if x == nil then return 0 end
+    return x
+end
+export function next(x: i64?): i64
+    local t = -1
+    if x ~= nil then
+        t = x + 1
+    end
+    return t
+end
+export function either(x: i64?): i64
+    local t = 0
+    if x then
+        t = x * 2
+    else
+        t = 7
+    end
+    return t
+end
+export function twice(x: i64?): i64
+    local t = 0
+    if x then t = x end
+    if x ~= nil then t = t + x end
+    return t
+end
+export function positive(x: i64?): i64?
+    if x == nil then return nil end
+    local y = x
+    if y > 0 then return y end
+    return nil
+end]]
+
+local function unexpected(name: string, value: integer): integer
+    error("unexpected leaf " .. name .. " " .. value)
+end
+
+local function refused(misses: {string}, text: string, expected: string): nil
+    local ok, message = pcall(function(): nil
+        session.compile(text, "arm64", store.new(), nil, true, 1)
+    end)
+    if ok or not tostring(message):find(expected, 1, true) then
+        misses[#misses + 1] = expected .. " <= " .. tostring(message)
+    end
+end
+
+-- An i64? parameter is two words, the value and a tag. Its name is an
+-- i64 only where a nil test says the value is there.
+export function parameters(): nil
+    local ds = source.parse(CODE)
+    local graphs: {graphinputs.Graph} = {}
+    for i, d in ipairs(ds) do
+        assert(d.optionalInput and #d.parameters == 2)
+        graphs[i] = sourcegraph.lower(d, {})
+        control.verify(graphs[i], {})
+    end
+    for x = -3, 3 do
+        local expected: {{integer}} = {{0, x}, {-1, x + 1}, {7, x * 2}, {0, x * 2}}
+        for n = 1, 4 do
+            for tag = 0, 1 do
+                -- An absent value carries a payload that must not be read.
+                local payload = tag == 1 and x or 99
+                local value, site = evaluator.evaluate(graphs[n], payload, tag, unexpected)
+                assert(site == 0 and value == expected[n][tag + 1], "function " .. n .. " for " .. x .. " tag " .. tag)
+            end
+        end
+        local none, miss = evaluator.evaluateOptionalScalar(graphs[5], 99, 0)
+        assert(miss == 0 and none == nil)
+        local some, site = evaluator.evaluateOptionalScalar(graphs[5], x, 1)
+        local wanted: integer? = nil
+        if x > 0 then
+            wanted = x
+        end
+        assert(site == 0 and some == wanted, "positive " .. x)
+    end
+    session.compile(CODE, "arm64", store.new(), nil, true, 1)
+    session.compile(CODE, "x86_64", store.new(), nil, true, 1)
+
+    local misses: {string} = {}
+    local head = "export function f(x: i64?): i64 "
+    -- Outside a nil test the name is not an i64.
+    refused(misses, head .. "return x end", "unknown")
+    refused(misses, head .. "local t = x + 1 return t end", "unknown local x")
+    refused(misses, head .. "local t = 0 if x ~= nil then t = 1 else t = x end return t end", "unknown integer x")
+    refused(misses, head .. "local t = 0 if x ~= nil then t = 1 end return t + x end", "unknown integer x")
+    local falls = "the nil arm of an i64? parameter has to return"
+    refused(misses, head .. "local t = 0 if x == nil then t = 1 end return t end", falls)
+    refused(misses, head .. "if x == nil then return 0 else return 1 end end", falls)
+    local top = "test an i64? parameter for nil with == at the top"
+    refused(misses, head .. "local t = 0 if t == 0 then if x == nil then return 0 end end return t end", top)
+    local only = "an i64? parameter has to be the only parameter for now"
+    refused(misses, "export function f(x: i64?, y: i64): i64 return y end", only)
+    refused(misses, "export function f(y: i64, x: i64?): i64 return y end", only)
+    refused(misses, "export function f(x: i64?): boolean return true end", "an i64? parameter needs")
+    -- Its two words are not two arguments of a caller.
+    local caller = "\nexport function g(a: i64): i64 local r = orZero(a, 1) return r end"
+    refused(misses, CODE .. caller, "expected")
+    refused(misses, CODE .. "\nexport function g(a: i64): i64 local r = orZero(a) return r end", "expected")
+    assert(#misses == 0, table.concat(misses, "\n"))
+end

@@ -1,6 +1,8 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
 import compiler.edit.statementrows
+import compiler.edit.positionrows
+import compiler.edit.syntaxshift
 import compiler.edit.regionrows
 import compiler.edit.removed
 import compiler.edit.declarationrows
@@ -75,6 +77,7 @@ export type Declaration = {
     recordArguments: {[string]: RecordArgument}?,
     byteSpan: boolean?,
     optionalResult: boolean?,
+    optionalInput: boolean?,
     nilResult: boolean?,
     arrayResult: string?,
     digest: boolean?,
@@ -333,7 +336,7 @@ end
 local function sameContext(old: Module, result: {Declaration}, first: integer, key: string, text: string): boolean
     local count = #result
     local d = old.functions[count + 1]
-    if not d or d.first ~= first or d.name ~= key then
+    if not d or d.name ~= key then
         return false
     end
     local left, right = 1, 1
@@ -342,28 +345,75 @@ local function sameContext(old: Module, result: {Declaration}, first: integer, k
         left, right = before.first + #before.text, after.first + #after.text
     end
 
-    return old.arena.text:sub(left, first - 1) == text:sub(right, first - 1)
+    return old.arena.text:sub(left, d.first - 1) == text:sub(right, first - 1)
 end
 
-local function reuse(c: Cursor, old: Module, rows: declarationrows.Columns, start: integer): Declaration?
+-- Parsed and bound declarations both carry file-relative positions.
+-- Share the payload directly when only the surrounding source changed.
+export function relocate(before: Declaration, text: string, first: integer): Declaration
+    local d: Declaration = table.clone(before)
+    d.source = text
+    local delta = first - before.first
+    if delta == 0 then
+        return d
+    end
+
+    local shift: syntaxshift.Shift = {delta = delta}
+    d.first = first
+    d.edges = {
+        operators = positionrows.shift(before.edges.operators, delta),
+        yes = before.edges.yes,
+        no = before.edges.no
+    }
+    d.body = syntaxshift.body(shift, before.body)
+    d.actions = syntaxshift.actions(shift, before.actions)
+    if before.frameParameters then
+        local parameters: {spanparameters.Parameter} = {}
+        for i, item in ipairs(before.frameParameters) do
+            local moved: spanparameters.Parameter = table.clone(item)
+            moved.at = item.at + delta
+            parameters[i] = moved
+        end
+        d.frameParameters = parameters
+    end
+    if before.parameterTypes then
+        local parameters: {[integer]: tokens.Token} = {}
+        for i, item in pairs(before.parameterTypes) do
+            parameters[i] = syntaxshift.token(shift, item)
+        end
+        d.parameterTypes = parameters
+    end
+    d.resultType = before.resultType and syntaxshift.token(shift, before.resultType) or nil
+    d.arrayPredicateLiteral = before.arrayPredicateLiteral and syntaxshift.token(shift, before.arrayPredicateLiteral)
+        or nil
+    d.requires = before.requires and syntaxshift.expressions(shift, before.requires) or nil
+    d.ensures = before.ensures and syntaxshift.expressions(shift, before.ensures) or nil
+    d.ensuresAt = before.ensuresAt and before.ensuresAt + delta or nil
+
+    return d
+end
+
+local function reuse(
+    c: Cursor,
+    old: Module,
+    rows: declarationrows.Columns,
+    start: integer,
+    first: integer
+): Declaration?
     local id = #rows.starts + 1
     local before = old.functions[id]
-    local last = before.first + #before.text - 1
+    local last = first + #before.text - 1
     local stop = start + (old.rows.stops[id] - old.rows.starts[id])
     -- Matching the bytes alone would accept an old 'end' inside 'endx'.
     -- Unscanned rows take the ordinary parser path.
-    if stop > #c.arena.rows.stops
-        or c.arena.rows.stops[stop] ~= last
-        or c.source:sub(before.first, last) ~= before.text
-    then
+    if stop > #c.arena.rows.stops or c.arena.rows.stops[stop] ~= last or c.source:sub(first, last) ~= before.text then
         return nil
     end
     tokens.position(c, stop + 1)
-    declarationrows.append(rows, start, stop, old.rows.signatures[id])
-    local d = table.clone(before)
-    d.source = c.source
+    c.typedScalars = nil
+    declarationrows.append(rows, start, stop, old.rows.signatures[id] + (first - before.first))
 
-    return d
+    return relocate(before, c.source, first)
 end
 
 local function parseCursor(c: Cursor, previous: Module?): Module
@@ -517,7 +567,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             previous = nil
         end
         if previous then
-            local shared = reuse(c, previous, rows, start)
+            local shared = reuse(c, previous, rows, start, first)
             if shared then
                 result[#result + 1] = shared
                 return
@@ -537,6 +587,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local borrowedMap: tokens.Token? = nil
         local byteSpan: string? = nil
         local seen: {[string]: boolean} = {}
+        local optionalInput: tokens.OptionalArm? = nil
         local framed: {spanparameters.Parameter}? = nil
 
         while grammarparser.parameter(c, #params == 0, generic ~= nil) do
@@ -573,6 +624,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             seen[param.text] = true
             params[#params + 1] = param.text
             expect(c, ":")
+            local plain = c.text == "i64" and not borrowedMap and not generic
             if borrowedMap then
                 expect(c, "i64")
             elseif generic then
@@ -619,6 +671,16 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             elseif not take(c, "i64") then
                 parameterTypes = parameterTypes or {}
                 parameterTypes[#params] = typesyntax.namedType(c)
+            end
+            if plain and c.text == "?" then
+                -- An i64? arrives as two words: the value, then a tag
+                -- that is 0 for nil. Neither has a source name.
+                tokens.skip(c)
+                if #params ~= 1 or c.text ~= ")" then
+                    reject(text, param.at, "an i64? parameter has to be the only parameter for now")
+                end
+                optionalInput = {name = param, payload = "$payload0", present = "$present0"}
+                params[1], params[2] = optionalInput.payload, optionalInput.present
             end
         end
 
@@ -672,6 +734,20 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local signatureEnd = c.arena.rows.stops[c.ordinal - 1]
         if nilResult and (optionalResult or suspended or generic or textInput or byteSpan or borrowedMap) then
             reject(text, fn.at, "expected a synchronous nil result")
+        end
+        if optionalInput
+            and (
+                suspended
+                or pairResult
+                or booleanResult
+                or textResult
+                or nilResult
+                or scalarResult
+                or arrayResult
+                or resultType
+            )
+        then
+            reject(text, fn.at, "an i64? parameter needs a synchronous function with an i64 or i64? result for now")
         end
         c.nilResult = nilResult or nil
         if #params == 0 and not arrayResult and not resultType then
@@ -756,6 +832,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local structured = false
         local wide = #params > 2 and not byteSpan
         c.byteSpan, c.pairResult = byteSpan, pairResult or nil
+        c.optionals = optionalInput and {[optionalInput.name.text] = optionalInput} or nil
         c.forwardBytes = bytesPair and optionalResult or nil
         local wordBody = #params == 2
             and not byteSpan
@@ -912,6 +989,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         end
         assert(#edges.operators == #body)
         c.byteSpan, c.pairResult, c.booleans, c.textSlice, c.nilResult = nil, nil, nil, nil, nil
+        c.optionals = nil
         local maps = borrowedMap ~= nil
         if c.localMaps and not maps then
             for _, action in ipairs(actions) do
@@ -1054,6 +1132,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             textResult = textResult or nil,
             byteSpan = byteSpan and true or nil,
             optionalResult = optionalResult or nil,
+            optionalInput = optionalInput ~= nil or nil,
             nilResult = nilResult or nil,
             arrayResult = slice and "bytes" or arrayResult,
             textSlice = slice or nil,

@@ -92,6 +92,7 @@ import tests.compiler.ir.stringabi
 import tests.compiler.ir.optionalcalls
 import tests.compiler.ir.optionalarrays
 import tests.compiler.ir.optionalcases
+import tests.compiler.ir.optionalinputs
 import tests.compiler.ir.optionalwords
 import tests.compiler.ir.borrowcases
 import tests.compiler.ir.localedits
@@ -1408,6 +1409,7 @@ M.optionalDecisions = optionalcases.decisions
 M.optionalDependencies = optionalcases.dependencies
 M.optionalArrayResults = optionalarrays.results
 M.wordValueCalls = wordvalues.calls
+M.optionalParameters = optionalinputs.parameters
 M.optionalWordCalls = optionalwords.calls
 M.optionalCalls = optionalcalls.guarded
 M.optionalArms = optionalcalls.arms
@@ -1455,6 +1457,7 @@ M.kernelFloatBodies = kernelnativecases.floatBodies
 M.kernelVectorsAndStructs = kernelnativecases.vectorsAndStructs
 M.kernelFloatsToIntegers = kernelnativecases.floatsToIntegers
 M.kernelMathCalls = kernelnativecases.mathCalls
+M.kernelEdgesAndCountedLoops = kernelnativecases.edgesAndCountedLoops
 M.kernelEntryChecks = kernelnativecases.entryChecks
 M.kernelEncoded = kernelnativecases.encoded
 M.kernelBoundInASession = kernelnativecases.boundInASession

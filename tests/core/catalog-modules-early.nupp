@@ -1,7 +1,7 @@
 -- Loads its partner before declaring what it exports, so the partner reads
 -- this module's export table while `twice` is still only its forwarder.
-import tests.helpers.byname
-byname.load("nupp.core.catalogmodulescopier")
+import nupp.internal.loading
+loading.program("nupp.core.catalogmodulescopier")
 
 export function twice(n: integer): integer
     return n * 2

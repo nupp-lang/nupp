@@ -31,6 +31,8 @@ export const WORD_VALUE: integer = -69
 export const OPTIONAL_ARRAYS: integer = -70
 -- The caller's view of f(xs: Array<i64>, v: i64): i64?. Its tag is read next.
 export const OPTIONAL_WORD: integer = -71
+-- A function with an i64? parameter. No call passes one yet.
+export const OPTIONAL_INPUT: integer = -72
 export const BYTE_CALL: integer = -3
 export const SCAN: integer = -4
 export const SCAN_PAIR: integer = -5
