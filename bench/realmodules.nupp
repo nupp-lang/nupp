@@ -626,13 +626,25 @@ export function read(path: string): string
         return buffers(text, true, nil, true)
     elseif path == "compiler.edit.nametext" then
         return textRanges(text)
+    elseif path == "compiler.edit.fieldreader" then
+        -- A byte range on the seed returns four scalars. Keep all four
+        -- checked accesses on the borrowed span in the adopted edition.
+        local reads = [[local second = at + 1
+    local third = at + 2
+    local fourth = at + 3
+    local a = i64(text[at])
+    local b = i64(text[second])
+    local c = i64(text[third])
+    local d = i64(text[fourth])]]
+        local typed, count = buffers(text, true, nil):gsub("local a, b, c, d = text:byte%(at %+ 1, at %+ 4%)", reads)
+        assert(count == 1)
+        return typed
     elseif path == "compiler.edit.quoted"
         or path == "compiler.edit.literaloffset"
         or path == "compiler.edit.lexeme"
         or path == "compiler.edit.wordspan"
         or path == "compiler.edit.nameguards"
         or path == "compiler.edit.digitspan"
-        or path == "compiler.edit.fieldreader"
         or path == "compiler.edit.adhoclayout"
         or path == "compiler.edit.signaturecommand"
         or path == "compiler.edit.entrycommand"
@@ -709,6 +721,7 @@ export function read(path: string): string
         assert(count == 1)
         return buffers(typed, false, "output")
     elseif path == "compiler.edit.adhocpages"
+        or path == "compiler.edit.transferrows"
         or path == "compiler.edit.selectionorder"
         or path == "compiler.edit.positionrows"
         or path == "compiler.edit.importrows"

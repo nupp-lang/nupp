@@ -1,7 +1,7 @@
 -- External transfers have fixed width. Their byte offsets are final only
 -- after local branch relaxation. Runtime symbols cannot be source names.
 import compiler.edit.branchslots
-import compiler.edit.fieldreader
+import compiler.edit.transferrows
 import compiler.edit.packedfields
 
 export const PUSH = "$array.push"
@@ -35,26 +35,40 @@ end
 
 export const runtime = addresses()
 
-export type Fixup = {
-    at: integer,
-    callee: string,
-    call: boolean,
-    runtime: boolean
-}
+-- The wire format has no process-local IDs. Keep one name column beside
+-- the same numeric rows for fresh templates and restored templates.
 export type List = {
     arm: boolean,
-    items: {Fixup}
+    rows: {integer},
+    names: {string}
 }
 
 export function new(arm: boolean, template: boolean?): List?
     if template then
-        return {arm = arm, items = {}}
+        return {arm = arm, rows = {}, names = {}}
     end
     return nil
 end
 
+local function extent(list: List): integer
+    local rows = list.rows
+    return rows[#rows] or 0
+end
+
 export function add(list: List, at: integer, callee: string, call: boolean): nil
-    list.items[#list.items + 1] = {at = at, callee = callee, call = call, runtime = runtime[callee] ~= nil}
+    local kind = (runtime[callee] ~= nil and transferrows.RUNTIME or 0)
+        | (list.arm and transferrows.ARM or 0)
+        | (call and transferrows.CALL or 0)
+    local stop = extent(list) + transferrows.HEADER + #callee
+    local rows = list.rows
+    rows[#rows + 1] = (at << 3) | kind
+    rows[#rows + 1] = stop
+    list.names[#list.names + 1] = callee
+end
+
+export function site(list: List, ordinal: integer): (integer, integer)
+    local value = list.rows[ordinal * 2 - 1]
+    return value >> 3, value & 7
 end
 
 -- Cached calls must still name earlier declarations in this compilation.
@@ -62,8 +76,8 @@ export function fits(list: List, arm: boolean, ordinals: {[string]: integer}, ca
     if list.arm ~= arm then
         return false
     end
-    for _, item in ipairs(list.items) do
-        if not item.runtime and (ordinals[item.callee] or caller) >= caller then
+    for _, name in ipairs(list.names) do
+        if symbols[name] == nil and (ordinals[name] or caller) >= caller then
             return false
         end
     end
@@ -74,82 +88,53 @@ end
 -- A payload begins with its code length, followed by that code and
 -- zero or more (offset, instruction kind, byte length, symbol) records.
 export function size(code: string, list: List?): integer
-    local total = 4 + #code
-    if list then
-        for _, item in ipairs(list.items) do
-            total += 12 + #item.callee
-        end
-    end
-
-    return total
+    return 4 + #code + (list and extent(list) or 0)
 end
 
 export function pack(code: string, list: List?): string
     local chunks = {packedfields.word(#code), code}
     if list then
-        for _, item in ipairs(list.items) do
-            local kind = (item.runtime and 4 or 0) + (list.arm and 2 or 0) + (item.call and 1 or 0)
-            chunks[#chunks + 1] = packedfields.words({item.at, kind, #item.callee})
-            chunks[#chunks + 1] = item.callee
+        for i, name in ipairs(list.names) do
+            local at, kind = site(list, i)
+            chunks[#chunks + 1] = packedfields.words({at, kind, #name})
+            chunks[#chunks + 1] = name
         end
     end
 
     return table.concat(chunks)
 end
 
--- Validate the entire stream before making any fragment available.
--- A fixup may replace only an aligned, zero-filled instruction slot.
+-- Validate every byte range before materializing strings. Only the symbol
+-- table knows which runtime entries are called and which are tail jumps.
 export function unpack(payload: string): (string?, List?)
-    if #payload < 5 then
+    local rows: {integer} = {}
+    local length = transferrows.scan(payload, rows)
+    if length == 0 then
         return nil
     end
-    local length = fieldreader.little(payload, 0)
-    local cursor = 4 + length
-    if length == 0 or cursor > #payload then
-        return nil
+    local base = length + 4
+    if #rows == 0 then
+        return payload:sub(5, base), nil
     end
-    local code = payload:sub(5, cursor)
-    local list: List? = nil
-    local finish = 0
-    while cursor < #payload do
-        if cursor > #payload - 12 then
+    local names: {string} = {}
+    local cursor = base
+    for i = 1, #rows, 2 do
+        local stop = base + rows[i + 1]
+        local name = payload:sub(cursor + transferrows.HEADER + 1, stop)
+        if name:has("\0") then
             return nil
         end
-        local at = fieldreader.little(payload, cursor)
-        local kind = fieldreader.little(payload, cursor + 4)
-        local n = fieldreader.little(payload, cursor + 8)
-        cursor += 12
-        local arm = kind & 2 ~= 0
-        local width = arm and 4 or 5
-        if kind > 7
-            or list and list.arm ~= arm
-            or at < finish
-            or at > length - width
-            or arm and (at % 4 ~= 0 or length % 4 ~= 0)
-            or n == 0
-            or n > #payload - cursor
-            or code:sub(at + 1, at + width) ~= ("\0"):rep(width)
-        then
-            return nil
-        end
-        local name = payload:sub(cursor + 1, cursor + n)
-        local call = kind % 2 == 1
-        if name:has("\0") or name:startswith("$") ~= (kind & 4 ~= 0) then
-            return nil
-        end
-        if kind & 4 ~= 0 then
+        local kind = rows[i]
+        if kind & transferrows.RUNTIME ~= 0 then
             local symbol = symbols[name]
+            local call = kind & transferrows.CALL ~= 0
             if not symbol or call ~= (symbol >= branchslots.FREE) then
                 return nil
             end
         end
-        if not list then
-            list = {arm = arm, items = {}}
-        end
-        add(list, at, name, call)
-        cursor += n
-        finish = at + width
+        names[#names + 1] = name
+        cursor = stop
     end
 
-    return code, list
+    return payload:sub(5, base), {arm = rows[1] & transferrows.ARM ~= 0, rows = rows, names = names}
 end

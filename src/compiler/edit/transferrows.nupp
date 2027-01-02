@@ -1,0 +1,78 @@
+-- A cache payload starts with a little-endian code length and the template.
+-- Each following row has three u32 fields (offset, kind, name length) and
+-- the name bytes. Keep the template and names borrowed during validation.
+import compiler.edit.fieldreader
+
+export const HEADER: integer = 12
+export const CALL: integer = 1
+export const ARM: integer = 2
+export const RUNTIME: integer = 4
+
+-- Two words per fixup. Pack the three kind bits below the instruction
+-- offset. The second word is the exclusive end relative to the first row.
+-- Zero means failure. Discard the private scratch rows on any failure.
+export function scan(payload: string, rows: {integer}): integer
+    assert(#rows == 0)
+    local size = #payload
+    if size < 5 then
+        return 0
+    end
+    local length = fieldreader.little(payload, 0)
+    local base = length + 4
+    if length == 0 or base > size then
+        return 0
+    end
+    local cursor = base
+    local finish: integer = 0
+    local architecture: integer = -1
+    while cursor < size do
+        if cursor > size - HEADER then
+            return 0
+        end
+        local at = fieldreader.little(payload, cursor)
+        local kindAt = cursor + 4
+        local kind = fieldreader.little(payload, kindAt)
+        local lengthAt = cursor + 8
+        local n = fieldreader.little(payload, lengthAt)
+        cursor += HEADER
+        if kind > 7 or at < finish or n == 0 or n > size - cursor then
+            return 0
+        end
+        local arm = kind & ARM
+        if architecture >= 0 and architecture ~= arm then
+            return 0
+        end
+        architecture = arm
+        local width: integer = 5
+        if arm ~= 0 then
+            width = 4
+            if ((at | length) & 3) ~= 0 then
+                return 0
+            end
+        end
+        finish = at + width
+        if finish > length then
+            return 0
+        end
+        local pos = at + 4
+        while pos < finish + 4 do
+            if assert(payload:byte(pos + 1)) ~= 0 then
+                return 0
+            end
+            pos += 1
+        end
+        local lead = assert(payload:byte(cursor + 1))
+        if lead == 36 then
+            if (kind & RUNTIME) == 0 then
+                return 0
+            end
+        elseif (kind & RUNTIME) ~= 0 then
+            return 0
+        end
+        cursor += n
+        rows[#rows + 1] = (at << 3) | kind
+        rows[#rows + 1] = cursor - base
+    end
+
+    return length
+end
