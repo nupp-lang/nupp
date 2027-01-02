@@ -74,6 +74,8 @@ export const TEXT_RECORD: integer = 120
 export const TEXT_RECORD_CALL: integer = 121
 -- A borrowed span and a distinct word descriptor produce owned bytes.
 export const SPAN_WORD_PRODUCER: integer = 122
+-- Pass a borrowed word array and one scalar. The result is an i64.
+export const WORD_VALUE: integer = 123
 
 export function spanProducer(kind: integer): boolean
     return kind == SPAN_PRODUCER

@@ -443,10 +443,10 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                     "a call to a function with i32 or u32 in its signature is not supported yet"
                 )
             end
-            leaves[callee.text] = action.byteCall
-                and signature == 2
-                and index.masks[callee.text] == callabi.FIRST_BYTE_ARRAY
-                and control.BYTE_CALL
+            local mask = index.masks[callee.text]
+            local binary = action.byteCall and signature == 2
+            leaves[callee.text] = binary and mask == callabi.FIRST_BYTE_ARRAY and control.BYTE_CALL
+                or binary and mask == 1 and control.WORD_VALUE
                 or signature
             -- A proved call goes to the copy without the entry tests.
             local proved = known[callee.text .. PROVED]

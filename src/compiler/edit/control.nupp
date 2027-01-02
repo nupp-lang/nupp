@@ -25,6 +25,10 @@ export const SPAN: integer = -1
 export const PAIR: integer = -2
 -- One i64 in, an i64 and its presence out: the pair convention with a tag.
 export const OPTIONAL_UNARY: integer = -68
+-- The caller's view of f(xs: Array<i64>, v: i64): i64.
+export const WORD_VALUE: integer = -69
+-- An i64? from a function that borrows arrays. No call takes one yet.
+export const OPTIONAL_ARRAYS: integer = -70
 export const BYTE_CALL: integer = -3
 export const SCAN: integer = -4
 export const SCAN_PAIR: integer = -5
@@ -409,6 +413,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 or k == flow.BORROW
                 or k == flow.VIEW
                 or k == flow.BYTE_CALL
+                or k == flow.WORD_VALUE
                 or k == flow.BUFFER_CALL
                 or k == flow.ARGARRAY
                 or k == flow.PUSH
@@ -476,6 +481,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     or k == flow.LENGTH
                     or k == flow.BORROW
                     or k == flow.BYTE_CALL
+                    or k == flow.WORD_VALUE
                     or k == flow.BUFFER_CALL
                     or k == flow.VIEW
                 if k == flow.LIST or k == flow.ARGARRAY then
@@ -504,6 +510,14 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     assert(filled[owner] == width, "array not initialized")
                     if k == flow.BYTE_CALL then
                         assert(byteArrays[owner] and not g.waits and leaves[b.names[cursor]] == BYTE_CALL)
+                        assert(op.y == -1 and (paramsByOwner[owner] or growing[owner]))
+                        use(op.x)
+                        pushed[owner], calls = true, true
+                    elseif k == flow.WORD_VALUE then
+                        -- The callee may append, as a word-array predicate may.
+                        assert(not mapOwners[owner] and not owned[owner] and not g.waits and not g.span)
+                        assert(not byteArrays[owner] and not immutable[owner] and not (g.byteSpan and owner == 1))
+                        assert(leaves[b.names[cursor]] == WORD_VALUE)
                         assert(op.y == -1 and (paramsByOwner[owner] or growing[owner]))
                         use(op.x)
                         pushed[owner], calls = true, true

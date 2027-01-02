@@ -273,6 +273,7 @@ local function reaches(b: rows.Body, op: rows.Operation): boolean
         or k == flow.OWNED_RECORD_CALL
         or k == flow.SCALAR_CALL and b.types[op.x + 1] == ir.RECORD
         or k == flow.BYTE_CALL
+        or k == flow.WORD_VALUE
         or k == flow.BUFFER_CALL
         or k == flow.WORD_TEST
         or k == flow.SET_TEST
@@ -769,6 +770,7 @@ export function failure(
                 or k == flow.WORD_UPDATE
                 or k == flow.WORD_PRODUCER
                 or k == flow.BYTE_CALL
+                or k == flow.WORD_VALUE
                 or k == flow.BUFFER_CALL
                 or k == flow.SCAN
                 or k == flow.SCAN_RANGE

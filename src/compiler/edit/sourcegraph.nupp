@@ -185,7 +185,7 @@ export function lower(
             tokens.reject(d.source, callee.at, "cannot call a local value")
         end
 
-        local arrayCall = kind == flow.BYTE_CALL or kind == flow.BUFFER_CALL
+        local arrayCall = kind == flow.BYTE_CALL or kind == flow.BUFFER_CALL or kind == flow.WORD_VALUE
 
         return emit(kind or ir.CALL, argument, second or (arrayCall and -1 or 1), callee.text, callee.at)
     end
