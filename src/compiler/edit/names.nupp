@@ -31,3 +31,15 @@ export function lookup(text: string, pool: {integer}): integer
 
     return pool[at + 1]
 end
+
+-- A private bit per accepted word, indexed by insertion order.
+export function confirm(words: {integer}, id: integer): nil
+    assert(id > 0)
+    local bit = id - 1
+    local at = bit >> 6
+    while #words <= at do
+        words[#words + 1] = 0
+    end
+    local before = words[at + 1]
+    words[at + 1] = before | (1 << (bit & 63))
+end

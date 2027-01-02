@@ -169,7 +169,7 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     ins.edge = op.y + 1
                 elseif bitwise.contains(k) then
                     ins.x, ins.y, ins.result = op.x, op.y, op.result
-                    if k == bitwise.SHL or k == bitwise.SHR then
+                    if bitwise.shifts(k) then
                         -- Dynamic counts have already passed the graph's range check.
                         local count = facts.literals[op.y]
                         assert(count == nil or count >= 0 and count < 64)
@@ -274,7 +274,11 @@ export function select(g: control.Graph, target: native.Target, facts: control.F
                     elseif k == flow.RECORD_CALL then
                         ins.field = b.numbers[i]
                     elseif k == flow.RESULT_CALL then
-                        ins.owner = b.numbers[i]
+                        ins.owner, ins.y = b.numbers[i], op.y
+                        if op.y >= 0 then
+                            local previous = b.operations[i - 1]
+                            ins.arity = previous.kind == flow.CALL_INPUT and previous.y or 2
+                        end
                     end
                 elseif frameRead(k) then
                     ins.result = op.result
@@ -378,6 +382,18 @@ export function listing(f: Function): string
                     or ins.kind == bitwise.BOR and "or"
                     or ins.kind == bitwise.BXOR and "xor"
                     or ins.kind == bitwise.SHL and "shl"
+                    or ins.kind == bitwise.SAR and "sar"
+                    or ins.kind == bitwise.DIV and "div"
+                    or ins.kind == bitwise.MOD and "mod"
+                    or ins.kind == bitwise.FADD and "fadd"
+                    or ins.kind == bitwise.FSUB and "fsub"
+                    or ins.kind == bitwise.FMUL and "fmul"
+                    or ins.kind == bitwise.FDIV and "fdiv"
+                    or ins.kind == bitwise.FLT and "flt"
+                    or ins.kind == bitwise.FLE and "fle"
+                    or ins.kind == bitwise.FEQ and "feq"
+                    or ins.kind == bitwise.ITOF and "itof"
+                    or bitwise.raw(ins.kind) and ins.name
                     or "shr"
                 s ..= operation .. " " .. x .. ", " .. y
             elseif ins.kind == flow.BOUNDS then
@@ -433,6 +449,8 @@ export function listing(f: Function): string
                     input ..= ", array" .. tostring(ins.thirdOwner)
                 elseif ins.kind == flow.WORD_UPDATE then
                     input ..= ", " .. x
+                elseif ins.kind == flow.RESULT_CALL and ins.y >= 0 then
+                    input ..= ", " .. y
                 end
                 s ..= "call.array " .. ins.name .. "(" .. input .. ") -> array" .. tostring(ins.owner)
             elseif arrayTest(ins.kind) or forwardWords(ins.kind) then

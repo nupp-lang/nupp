@@ -148,6 +148,61 @@ local function bitwiseMap(target: native.Target): nil
     edit(work, root, path, original, edited, probes, first, expected, editedOutput)
 end
 
+local function borrowedPair(target: native.Target): nil
+    local path = ".nupp/two_texts_" .. target
+    local files: modules.Sources = {
+        pair = [[export function same(a: string, b: string): boolean return a == b end
+export function different(a: string, b: string): boolean return b ~= a end
+export function either(a: string, b: string): boolean return a == b or a == "" end
+export function literal(a: string): boolean return a == "" end
+export function match(a: string, b: string): boolean return "ab\0é" == b and a ~= b end
+export function blank(a: string, b: string): boolean return a == b or a == "" or b == "" end]]
+    }
+    local work = workspace.open("pair", target, 1)
+    local revision = assert(workspace.refresh(work, files))
+    local prefix = string.rep("ab", 47)
+    local probes: {macho.Probe} = {}
+    local expected = ""
+
+    local function add(name: string, a: string, b: string, yes: boolean): nil
+        probes[#probes + 1] = {name = "pair." .. name, x = 0, y = 0, text = a, secondText = b}
+        expected ..= packedfields.wide(yes and 1 or 0)
+    end
+
+    add("same", "a\0é", "a\0é", true)
+    add("same", "", "", true)
+    add("same", "", "a", false)
+    add("different", "x", "", true)
+    add("different", "é", "é", false)
+    add("same", prefix .. "x", prefix .. "y", false)
+    add("same", "x" .. prefix, "y" .. prefix, false)
+    add("either", "", "a", true)
+    add("either", "ab", "ab", true)
+    add("either", "ab", "cd", false)
+    local exe = link.update(path, revision, probes, nil)
+    launch(exe, expected)
+    probes[1].secondText = "a\0è"
+    local updated = link.update(path, revision, probes, exe)
+    assert(updated.probes ~= exe.probes)
+    launch(updated, packedfields.wide(0) .. expected:sub(9))
+
+    -- Keep both probe drivers within one development slot on x64.
+    probes, expected = {}, ""
+    add("match", "", "ab\0é", true)
+    add("match", "ab\0é", "ab\0é", false)
+    add("match", "ab\0é", "ab\0è", false)
+    add("match", "", "xb\0é", false)
+    add("match", "ab\0é", "", false)
+    add("blank", "a", "", true)
+    add("blank", "", "a", true)
+    add("blank", "a", "b", false)
+    launch(link.update(path .. "_literals", revision, probes, nil), expected)
+    rejects(path .. "_reject", revision, {name = "pair.same", x = 0, y = 0, text = ""})
+    rejects(path .. "_reject", revision, {name = "pair.literal", x = 0, y = 0, text = "", secondText = ""})
+    rejects(path .. "_reject", revision, {name = "pair.same", x = 0, y = 0, text = "", secondText = string.char(255)})
+    workspace.close(work)
+end
+
 local function exactBytes(target: native.Target): nil
     local path = ".nupp/exact_text_" .. target
     local files: modules.Sources = {
@@ -155,6 +210,7 @@ local function exactBytes(target: native.Target): nil
     if "café" == value then return 1 end
     if value == "a\0b" then return 2 end
     if "" == value then return 3 end
+    if value == "Q\0é" then return 6 end
     if value ~= "prefix" then return 4 end
     return 5
 end
@@ -162,8 +218,8 @@ export function integerValue(value: i64): i64 return value end]]
     }
     local work = workspace.open("exact", target, 1)
     local revision = assert(workspace.refresh(work, files))
-    local values: {string} = {"café", "a\0b", "", "cafe", "a\0c", "prefiy", "prefix"}
-    local results: {integer} = {1, 2, 3, 4, 4, 4, 5}
+    local values: {string} = {"café", "a\0b", "", "cafe", "a\0c", "prefiy", "prefix", "Q\0é", "Q\0è", "café!"}
+    local results: {integer} = {1, 2, 3, 4, 4, 4, 5, 6, 4, 4}
     local probes: {macho.Probe} = {}
     local expected = ""
     for i, value in ipairs(values) do
@@ -182,10 +238,10 @@ export function integerValue(value: i64): i64 return value end]]
     workspace.close(work)
 end
 
--- The early failures must jump past the remaining byte tests. This
+-- The early failures must jump past the remaining word and byte tests. This
 -- distance exceeds the x64 short branch range even after relaxation.
 local function longLiteral(target: native.Target): nil
-    local value = string.rep("1234567", 6)
+    local value = string.rep("1234567", 12) .. "end"
     local text = [[export function match(s: string): i64
     if s == "]]
         .. value
@@ -244,7 +300,7 @@ local function staticResults(target: native.Target): nil
     local entry = root .. ".simple"
     local path = ".nupp/escape_text_" .. target
     local work = workspace.open(root, target, 1)
-    local revision = assert(workspace.refresh(work, {escapes = realmodules.migrate(link.read("bench/escapes.nupp"))}))
+    local revision = assert(workspace.refresh(work, {escapes = link.read("bench/escapes.nupp")}))
     local values: {string} = {"a", "b", "f", "n", "r", "t", "v", "\\", "\"", "'", "unknown", ""}
     for i = 1, #values, 2 do
         local probes: {macho.Probe} = {}
@@ -292,6 +348,7 @@ local function run(target: native.Target): nil
     staticResults(target)
     production(target)
     bitwiseMap(target)
+    borrowedPair(target)
     exactBytes(target)
     longLiteral(target)
     registers(target)

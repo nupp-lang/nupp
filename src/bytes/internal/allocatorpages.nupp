@@ -9,10 +9,10 @@ export record Page
     capacity: integer
     alignment: integer
     used: integer
-    _block: any
-    _writer: any
-    _pointer: any
-    _opening: boolean
+    block: any
+    writer: any
+    pointer: any
+    opening: boolean
 end
 
 export record ArenaState
@@ -35,9 +35,9 @@ export const release: @nosuspend function(
         for index = #state.pages, 1, -1 do
             local page = state.pages[index]
             state.pages[index] = nil
-            local writer = page._writer
-            local block = page._block
-            page._writer, page._block, page._pointer = nil, nil, nil
+            local writer = page.writer
+            local block = page.block
+            page.writer, page.block, page.pointer = nil, nil, nil
             if writer ~= nil then
                 closeWriter(@unsafe own.adopt<span.Writable<uint8>>(writer))
             end

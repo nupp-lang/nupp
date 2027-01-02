@@ -303,7 +303,20 @@ five. The parser jumps over a complete child using its first row.
 Speculative parsing discards its suffix of expression rows while the
 scanned tokens remain available.
 
-Each expression refers to a contiguous interval in its function's
+A lone operand bypasses row storage. When the statement parser
+extracts the operands and operator of a single binary operation, it
+releases the three temporary rows. A parenthesized leaf releases
+its temporary row too. A later expression may reuse these positions
+without disturbing earlier ranges. The [parser test](../../../../tests/compiler/ir/postordercases.nupp)
+checks the earlier ranges after an indexed read, a qualified constant
+and another expression have reused the space.
+
+The [operator classifier](../../../../src/compiler/edit/operatorclass.nupp)
+supplies the precedence levels for both constants and ordinary expressions.
+It also recognizes comparisons for scalar guards and predicate trees.
+Both functions compile after translating the seed integer annotation.
+
+Each retained expression refers to a contiguous interval in its function's
 array. Word references sit beside the positions so sharing an expression
 does not keep a previous module's token arena or source alive. Compound operands such as indexed reads and normalized literals
 keep their extra data separately. When a dependency changes the value

@@ -77,10 +77,7 @@ export const productions: {
     }),
     production("FieldDecl", "fieldDecl", "`name: T` inside a declaration body.", {
         token("name", "The field's name."),
-        token(
-            "privacy",
-            "The `@private` annotation name when only the declaration's canonical module may reach the field."
-        ),
+        token("privacy", "The field's name when it starts with `_`, which keeps the field to the file declaring it."),
         node("type", "Its type."),
         token("bitWidth", "The integer width after a C bitfield's second colon."),
         node("defaultValue", "The constant value used when construction omits this field."),

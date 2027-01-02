@@ -4,6 +4,8 @@ import compiler.edit.bounds
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
+import compiler.edit.graphbuilder
+import compiler.edit.lexicalscope
 import compiler.edit.link
 import compiler.edit.modules
 import compiler.edit.native
@@ -246,7 +248,54 @@ export function bad(xs: Array<i64>): i64 return sum(xs) end]]
     end
 end
 
+local function branchScopes(): nil
+    local text = [[export function choose(x: i64, y: i64): i64
+        local n = x
+        if x < y then n = y else n = x end
+        if n == 7 then return n end
+        if n < 0 then local z = n + 1 n = z end
+        return n
+    end]]
+    local d = source.parse(text)[1]
+    local s = lexicalscope.empty()
+    s.order[1], s.values.n = "n", 0
+    local seenWrite, seenReturn, seenLocal = false, false, false
+    assert(graphbuilder.arm(s, d.actions, 1, 1) == s)
+    for i, action in ipairs(d.actions) do
+        local child = graphbuilder.arm(s, d.actions, i, i + 1)
+        if action.kind == "write" then
+            seenWrite = true
+            assert(child.values ~= s.values and child.order == s.order)
+            assert(child.arrays == s.arrays and child.structs == s.structs and child.presences == s.presences)
+            child.values.n = 1
+            assert(s.values.n == 0)
+        elseif action.kind == "return" then
+            seenReturn = true
+            assert(child == s)
+        elseif action.kind == "bind" then
+            seenLocal = true
+            assert(child.order ~= s.order and child.values ~= s.values and child.arrays ~= s.arrays)
+            assert(child.structs ~= s.structs and child.presences ~= s.presences)
+        end
+    end
+    assert(seenWrite and seenReturn and seenLocal)
+    local g = graph(text)
+    assert(evaluator.evaluate(g, 5, 7, weight) == 7)
+    assert(evaluator.evaluate(g, 5, 4, weight) == 5)
+    assert(evaluator.evaluate(g, -3, -2, weight) == -1)
+    local one = graph(
+        [[export function choose(x: i64, y: i64): i64
+        local n = y
+        if x < y then n = x return n else n = n + 1 end
+        return n
+    end]]
+    )
+    assert(evaluator.evaluate(one, 1, 2, weight) == 1)
+    assert(evaluator.evaluate(one, 2, 1, weight) == 2)
+end
+
 export function joins(): nil
+    branchScopes()
     local g = graph(
         [[export function pair(x: i64, y: i64): i64
         local a = x

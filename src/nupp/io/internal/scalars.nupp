@@ -67,9 +67,9 @@ end
 
 --- The storage behind a scalar reader.
 local record Scalars is ScalarReader
-    @private _pending: string
-    @private _reader: any
-    @private _closed: boolean
+    _pending: string
+    _reader: any
+    _closed: boolean
 
     close: @nosuspend function(takes self: Scalars): nil
 end
@@ -88,8 +88,8 @@ end
 
 --- The storage behind a scalar writer.
 local record ScalarSink is ScalarWriter
-    @private _writer: any
-    @private _closed: boolean
+    _writer: any
+    _closed: boolean
 
     close: @nosuspend function(takes self: ScalarSink): nil
 end
@@ -192,10 +192,10 @@ export const reader: function(takes source: Reader): affine(ScalarReader) = open
 export const writer: function(takes destination: Writer): affine(ScalarWriter) = openWriter as any
 
 local record Duplex is ScalarStream
-    @private _pending: string
-    @private _reader: any
-    @private _writer: any
-    @private _closed: boolean
+    _pending: string
+    _reader: any
+    _writer: any
+    _closed: boolean
 end
 
 function Duplex.remaining(self): integer?

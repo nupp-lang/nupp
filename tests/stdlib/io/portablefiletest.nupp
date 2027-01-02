@@ -215,7 +215,7 @@ function M.portableFilesExposeCleanupStateAndRejectUnsupportedBuffering(): nil
     local files, state, handles, readerView, writerView = fixture("")
     local file = assert(files.open({}, "wb+"))
     assert(state.mode == "w+")
-    assert(handles[file] ~= nil and not handles[file].state.reaped)
+    assert(handles[file] ~= nil and not handles[file]._state.reaped)
     assert(file:reader() == readerView and state.readerParent == file)
     assert(file:writer() == writerView and state.writerParent == file)
     assert(file:setvbuf("no"))
@@ -245,7 +245,7 @@ function M.portableFilesExposeCleanupStateAndRejectUnsupportedBuffering(): nil
     local events = #state.events
     assert(file:close())
     assert(#state.events == events + 1 and state.events[#state.events] == "close")
-    assert(state.closed and state.closeCalls == 1 and handles[file].state.reaped)
+    assert(state.closed and state.closeCalls == 1 and handles[file]._state.reaped)
     rejects(
         function()
             file:close()

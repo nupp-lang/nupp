@@ -301,7 +301,7 @@ export function lower(
                 local tail = region.tail
                 if tail then
                     for _, term in ipairs(tail) do
-                        checkExpression(text, maps, term.test)
+                        checkExpression(text, maps, term)
                     end
                 end
             end

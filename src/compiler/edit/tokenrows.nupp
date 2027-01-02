@@ -19,15 +19,47 @@ export function new(): Columns
     return {kinds = {}, starts = {}, stops = {}, nameIds = {}}
 end
 
--- Return the existing row or zero if the caller needs to scan more.
-export function lookup(rows: Columns, ordinal: integer): integer
-    assert(ordinal >= 1)
+-- Zero is the cursor before the first token.
+export function stopAt(rows: Columns, count: integer): integer
+    if count == 0 then
+        return 0
+    end
+
+    return rows.stops[count]
+end
+
+-- Zero requests more input. A terminal row pins every later seek.
+export function position(rows: Columns, ordinal: integer, distance: integer): integer
+    assert(ordinal >= 0 and distance >= 0)
+    local target = ordinal + distance
+    assert(target >= 1)
     local count = #rows.kinds
-    if ordinal <= count then
-        return ordinal
+    if target <= count then
+        return target
     end
     if count > 0 and rows.kinds[count] >= EOF then
         return count
+    end
+
+    return 0
+end
+
+-- Match a rescanned token end to an old end in the unchanged tail.
+-- Advance monotonically past boundaries swallowed by a longer token.
+-- A negative candidate needs more input. EOF alone proves no reuse.
+export function converge(rows: Columns, candidate: integer, at: integer, delta: integer): integer
+    assert(candidate >= 1 and at >= 0)
+    local count = candidate
+    while count < #rows.kinds do
+        local stop = stopAt(rows, count)
+        local shifted = stop + delta
+        if at == shifted then
+            return count
+        end
+        if at < shifted then
+            return 0 - count
+        end
+        count += 1
     end
 
     return 0
@@ -42,7 +74,8 @@ export function append(rows: Columns, kind: integer, start: integer, stop: integ
         assert(name == 0)
     end
     if count > 0 then
-        assert(rows.kinds[count] < EOF and rows.stops[count] <= start)
+        local previous = stopAt(rows, count)
+        assert(rows.kinds[count] < EOF and previous <= start)
     end
     local row = count + 1
     rows.kinds[row] = kind
@@ -67,4 +100,30 @@ export function missingName(rows: Columns, first: integer, last: integer, seen: 
     end
 
     return 0
+end
+
+-- Copy a contiguous interval (first, last] from a completed scan whose
+-- names keep their IDs. The destination is a different revision. Only
+-- positions move. Return the largest ID used by this interval.
+export function copy(rows: Columns, output: Columns, first: integer, last: integer, delta: integer): integer
+    assert(first >= 0 and first <= last and last <= #rows.kinds)
+    local count = first
+    local seen: integer = 0
+    while count < last do
+        count += 1
+        local kind = rows.kinds[count]
+        local start = rows.starts[count] + delta
+        local stop = rows.stops[count] + delta
+        local id = rows.nameIds[count]
+        local row = #output.kinds + 1
+        output.kinds[row] = kind
+        output.starts[row] = start
+        output.stops[row] = stop
+        output.nameIds[row] = id
+        if id > seen then
+            seen = id
+        end
+    end
+
+    return seen
 end

@@ -1,0 +1,116 @@
+-- Parse guards in source order, preserving the short-circuit exits.
+import compiler.edit.guardedges
+import compiler.edit.operatorclass
+import compiler.edit.tokens
+
+export function negations(c: tokens.Cursor): integer
+    local count: integer = 0
+    while tokens.take(c, "not") do
+        count += 1
+    end
+
+    return count
+end
+
+-- A parenthesized arithmetic operand continues with an operator or a
+-- comparison. Leave the cursor and expression rows untouched on lookahead.
+export function grouped(c: tokens.Cursor): boolean
+    if c.text ~= "(" then
+        return false
+    end
+    local peek = tokens.lookahead(c)
+    local depth: integer = 0
+    local branches: integer = 0
+    repeat
+        if peek.text == "(" then
+            depth += 1
+        elseif peek.text == ")" then
+            depth -= 1
+        elseif peek.text == "if" then
+            branches += 1
+        elseif peek.text == "end" and branches > 0 then
+            branches -= 1
+        elseif peek.text == ""
+            or branches == 0 and (peek.text == "then" or peek.text == "do" or peek.text == "end")
+        then
+            tokens.reject(c.source, peek.at, "expected ')'")
+        end
+        tokens.skip(peek)
+    until depth == 0
+
+    return not operatorclass.comparison(peek.text) and operatorclass.precedence(peek.text) == nil
+end
+
+local type Input = {
+    cursor: tokens.Cursor,
+    edges: guardedges.Columns,
+    limit: integer,
+    read: function(integer): nil,
+    structured: (function(): boolean)?
+}
+
+local function expression(input: Input, minimum: integer, depth: integer, started: boolean): nil
+    local c, paths = input.cursor, input.edges
+    if depth > 32 then
+        tokens.reject(c.source, c.at, "predicate expression too large")
+    end
+    local first = #paths.yes
+    if not started then
+        if first >= input.limit then
+            tokens.reject(
+                c.source,
+                c.at,
+                input.limit == 32 and "guard chain exceeds 32 terms" or "predicate expression too large"
+            )
+        end
+        first += 1
+        local negate = negations(c)
+        local structured = input.structured
+        if grouped(c) then
+            tokens.skip(c)
+            expression(input, 1, depth + 1, false)
+            tokens.expect(c, ")")
+        elseif not structured or not structured() then
+            input.read(negate)
+            guardedges.append(paths)
+        end
+        if negate & 1 ~= 0 then
+            guardedges.connect(paths, first, #paths.yes, guardedges.NO, guardedges.YES)
+        end
+    end
+    -- An and resolves all true exits so far. Another and only needs
+    -- its newest operand. False exits stay open until an or, even
+    -- across a run of ands. Track the two starts independently.
+    local firstYes, firstNo = first, first
+    while true do
+        tokens.rejectTernary(c)
+        local op = c.text
+        local precedence = op == "and" and 2 or op == "or" and 1 or 0
+        if precedence < minimum then
+            return
+        end
+        tokens.skip(c)
+        local last = #paths.yes
+        if op == "and" then
+            guardedges.connect(paths, firstYes, last, last + 1, guardedges.NO)
+            firstYes = last + 1
+        else
+            guardedges.connect(paths, firstNo, last, guardedges.YES, last + 1)
+            firstNo = last + 1
+        end
+        expression(input, precedence + 1, depth + 1, false)
+    end
+end
+
+-- Structured guards can consume a single test without allocating paths.
+-- If a join follows, start with that test already in the first row.
+export function parse(
+    c: tokens.Cursor,
+    paths: guardedges.Columns,
+    limit: integer,
+    started: boolean,
+    read: function(integer): nil,
+    structured: (function(): boolean)?
+): nil
+    expression({cursor = c, edges = paths, limit = limit, read = read, structured = structured}, 1, 0, started)
+end

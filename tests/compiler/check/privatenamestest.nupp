@@ -1,0 +1,137 @@
+-- A record member whose name starts with one underscore belongs to the folder
+-- of the file that declares it.
+import assert
+
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local projects: any = loader("tests.helpers.tempproject")
+
+local BOX = [[
+export record Box
+    _value: integer
+    label: string
+end
+
+export function make(value: integer): Box
+    return Box(_value = value, label = "box")
+end
+]]
+
+-- The error codes a check of `main` reports in a project holding `files`.
+local function codesOf(files: {[string]: string}, main: string): string
+    files["package.nupp"] = "return Manifest(name = \"game\", edition = 1, include = {\"src\"})\n"
+    local dir = projects.create(files)
+    local inc = incremental.new(dir, {cache = false})
+    local found: {string} = {}
+    for _, diag in ipairs(inc.checkFile(dir .. "/" .. main).diags) do
+        if diag.severity == "error" then
+            found[#found + 1] = diag.code .. ": " .. diag.message
+        end
+    end
+    os.remove(dir, true)
+
+    return table.concat(found, "\n")
+end
+
+local M = {}
+
+function M.aFileBesideTheDeclarationUsesTheMember(): nil
+    assert.eq(
+        codesOf(
+            {
+                ["src/shapes/box.nupp"] = BOX,
+                [
+                    "src/shapes/reader.nupp"
+                ] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n\nexport function build(): box.Box\n    return box.Box(_value = 1, label = \"made\")\nend\n",
+            },
+            "src/shapes/reader.nupp"
+        ),
+        ""
+    )
+end
+
+function M.aFoldersInitIsOneOfItsFiles(): nil
+    assert.eq(
+        codesOf(
+            {
+                ["src/shapes/box.nupp"] = BOX,
+                [
+                    "src/shapes/init.nupp"
+                ] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n",
+            },
+            "src/shapes/init.nupp"
+        ),
+        ""
+    )
+end
+
+function M.theFolderAboveIsRefused(): nil
+    local errors = codesOf(
+        {
+            ["src/shapes/box.nupp"] = BOX,
+            [
+                "src/main.nupp"
+            ] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n",
+        },
+        "src/main.nupp"
+    )
+    assert.contains(errors, "NUPP2209: Box._value is private to the folder of")
+    assert.contains(errors, "box.nupp")
+end
+
+function M.theFolderBelowIsRefused(): nil
+    local errors = codesOf(
+        {
+            ["src/shapes/box.nupp"] = BOX,
+            [
+                "src/shapes/inner/deep.nupp"
+            ] = "import shapes.box\n\nexport function build(): box.Box\n    return box.Box(_value = 1, label = \"made\")\nend\n",
+        },
+        "src/shapes/inner/deep.nupp"
+    )
+    assert.contains(errors, "NUPP2209")
+end
+
+function M.aModuleBesideAFolderOfItsNameIsAnotherFolder(): nil
+    local errors = codesOf(
+        {
+            ["src/shapes/box.nupp"] = BOX,
+            [
+                "src/shapes.nupp"
+            ] = "import shapes.box\n\nexport function read(value: box.Box): integer\n    return value._value\nend\n",
+        },
+        "src/shapes.nupp"
+    )
+    assert.contains(errors, "NUPP2209")
+end
+
+function M.aRecordWithPrivateFieldsIsBuiltOnlyInItsFolder(): nil
+    local errors = codesOf(
+        {
+            ["src/shapes/box.nupp"] = BOX,
+            [
+                "src/shapes.nupp"
+            ] = "import shapes.box\n\nexport function build(): box.Box\n    return box.Box(_value = 1, label = \"made\")\nend\n",
+        },
+        "src/shapes.nupp"
+    )
+    assert.contains(errors, "NUPP2209: record Box has fields private to the folder of module")
+end
+
+-- A program that loads a source file by a relative path checks it against
+-- declarations read by their whole path. Both name one folder.
+function M.aRelativePathAndAWholeOneNameOneFolder(): nil
+    local privatenames: any = loader("nupp.compiler.check.privatenames")
+    local same = privatenames.sameFolder
+    assert(same("src/nupp/gpu/operations.nupp", "C:/work/tree/src/nupp/gpu/types.nupp"))
+    assert(same("C:\\work\\tree\\src\\gpu\\types.nupp", "./src/gpu/operations.nupp"))
+    assert(same("/work/src/gpu/types.nupp", "src/gpu/operations.nupp"))
+    assert(same("src/gpu/a.nupp", "src/gpu/b.nupp"))
+    assert(not same("src/gpu/a.nupp", "/work/src/gpu/inner/b.nupp"))
+    assert(not same("gpu/a.nupp", "/work/src/xgpu/b.nupp"))
+    assert(not same("src/gpu/a.nupp", "src/serde/b.nupp"))
+    assert(not same("/one/src/gpu/a.nupp", "/two/src/gpu/b.nupp"))
+    assert(not same("a.nupp", "/work/src/b.nupp"))
+end
+
+return M

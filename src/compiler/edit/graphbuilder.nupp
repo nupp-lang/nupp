@@ -2,11 +2,13 @@
 import compiler.edit.budgetfactory
 import compiler.edit.cons
 import compiler.edit.indexfactory
+import compiler.edit.interning
 import compiler.edit.lexicalscope
 import compiler.edit.control
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.infix
+import compiler.edit.guardedges
 import compiler.edit.statements
 import compiler.edit.rows
 import compiler.edit.source
@@ -102,40 +104,52 @@ export function target(b: rows.Body, head: integer): nil
     end
 end
 
--- An and-group fails at its first false term. Only a complete
--- group can succeed, and a failed group starts the next or-arm.
+-- Emit every operand at its original short-circuit point. Branch
+-- destinations are test ordinals until each test opens its block.
 export function guard(
     g: control.Graph,
     text: string,
     at: integer,
     s: lexicalscope.Scope,
     region: statements.Region,
-    action: statements.Action,
+    action: statements.Action?,
     branch: function(lexicalscope.Scope, infix.Expression, statements.Action?): (integer, integer)
 ): (integer, integer)
     local b = g.body
     local yes, no = branch(s, region.test, action)
-    local tail = region.tail
-    if tail then
-        local done: integer = -1
-        for _, term in ipairs(tail) do
-            if term.join == "and" then
-                b.edges[yes] = #b.blocks
-                open(g, text, at, {})
-                local prior = no
-                yes, no = branch(s, term.test, nil)
-                b.edges[no] = prior
-            else
-                b.edges[yes], done = done, yes
-                target(b, no)
-                open(g, text, at, {})
-                yes, no = branch(s, term.test, nil)
-            end
+    local paths = region.paths
+    if not paths then
+        return yes, no
+    end
+    local tail = assert(region.tail)
+    local success: integer, failure: integer = -1, -1
+
+    -- A comparison operand can itself open blocks. Patch an incoming
+    -- test edge when its destination starts, never by counting tests.
+    local pending: {[integer]: integer} = {}
+
+    local function route(i: integer, edge: integer, destination: integer): nil
+        if destination == guardedges.YES then
+            b.edges[edge], success = success, edge
+        elseif destination == guardedges.NO then
+            b.edges[edge], failure = failure, edge
+        else
+            assert(destination > i and destination <= #tail + 1)
+            b.edges[edge], pending[destination] = pending[destination] or -1, edge
         end
-        b.edges[yes] = done
     end
 
-    return yes, no
+    for i = 1, #tail + 1 do
+        if i > 1 then
+            target(b, pending[i] or -1)
+            open(g, text, at, {})
+            yes, no = branch(s, tail[i - 1], nil)
+        end
+        route(i, yes, paths.yes[i])
+        route(i, no, paths.no[i])
+    end
+
+    return success, failure
 end
 
 export function emit(
@@ -214,6 +228,43 @@ export function publishRecord(g: control.Graph, text: string, pending: integer, 
     b.numbers[#b.operations] = assert(g.recordSize)
 end
 
+-- Only declarations and nested control flow need a private copy of the
+-- name order and aggregate bindings. A plain assignment changes SSA
+-- values alone. A return reads the incoming scope and terminates the arm.
+export function arm(
+    parent: lexicalscope.Scope,
+    actions: {statements.Action},
+    first: integer,
+    after: integer
+): lexicalscope.Scope
+    if first == after then
+        return parent
+    end
+    local written = false
+    for i = first, after - 1 do
+        local action = actions[i]
+        if action.kind == "return" and not action.structItems then
+            break
+        end
+        if action.kind ~= "write" or action.region or action.scan then
+            return lexicalscope.fork(parent)
+        end
+        written = true
+    end
+
+    return written and lexicalscope.fork(parent, true) or parent
+end
+
+-- Only the surviving arm can supply values to the continuation. Its
+-- local declarations do not escape the branch.
+export function inherit(parent: lexicalscope.Scope, live: lexicalscope.Scope): nil
+    if parent ~= live then
+        for _, key in ipairs(parent.order) do
+            parent.values[key] = assert(live.values[key])
+        end
+    end
+end
+
 -- Equal incoming pairs share one block parameter, even when different
 -- source locals name that pair. Exhaustion keeps the remaining pairs separate.
 export function join(
@@ -229,19 +280,27 @@ export function join(
     local b = g.body
     b.edges[a], b.edges[z] = #b.blocks, #b.blocks
     local params: {integer} = {}
-    local index = indexfactory.new(budgetfactory.new(1024), false)
+    local index: interning.Index? = nil
     for _, key in ipairs(s.order) do
         local x, y = assert(left.values[key]), assert(right.values[key])
         if x == y then
             s.values[key] = x
         else
             local id: integer? = nil
+            if not index then
+                index = indexfactory.new(budgetfactory.new(1024), false)
+            end
             if index.budget.left >= 0 then
                 id = cons.intern(index, 0, x, y, #b.types)
             end
             if id == nil or id == #b.types then
                 local j = #params + 1
                 local fresh = value(b, text, at, ir.I64)
+                local scalars = b.scalars
+                local kind = scalars and (scalars[x] or scalars[y])
+                if scalars and kind then
+                    scalars[fresh] = kind
+                end
                 params[j], id = fresh, fresh
                 g.arguments[a][j], g.arguments[z][j] = x, y
             end

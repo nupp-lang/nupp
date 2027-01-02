@@ -67,7 +67,7 @@ local readonly = true
 
 local record PrivateField
 --    ^^^^^^ storage.type.declaration.nupp
-   @private @readonly value: string
+   @default @readonly value: string
 -- ^ punctuation.definition.annotation.nupp
 --  ^^^^^^^ entity.name.tag.nupp
 --          ^ punctuation.definition.annotation.nupp

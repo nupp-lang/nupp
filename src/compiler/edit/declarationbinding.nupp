@@ -316,16 +316,34 @@ export function bind(
                 end
             end
         end
-        local generic = names.generics[t.text]
-        if generic and not parameters[root] and not locals[root] then
+        local generic = not parameters[root] and not locals[root] and names.generics[t.text] or nil
+        local explicit = action and action.callTypes
+        if explicit then
+            if not generic then
+                tokens.reject(d.source, explicit[1].at, "expected a generic function, got " .. t.text)
+            elseif #explicit ~= 1 then
+                tokens.reject(d.source, explicit[2].at, "expected one type argument for " .. t.text)
+            elseif explicit[1].text ~= "i64" then
+                tokens.reject(d.source, explicit[1].at, "expected i64 for the element type of Span")
+            end
+        end
+        if generic then
             if d.structured and #d.parameters + (d.byteSpan and 1 or 0) > 2 then
                 tokens.reject(d.source, t.at, "a wide scalar graph cannot forward a frame to a span helper")
             end
             if not action or action.kind ~= "bind" or action.unpack or action.byteCall or action.scan then
                 tokens.reject(d.source, t.at, "expected a borrowed span call in a local binding")
             end
-            local argument = action.args[1].left
-            if not array(argument.text) or bytes[argument.text] then
+            local operand = action.args[1]
+            local argument = operand.left
+            if #action.args ~= 1
+                or operand.op ~= ""
+                or argument.index
+                or argument.infix
+                or argument.widenByte
+                or not array(argument.text)
+                or bytes[argument.text]
+            then
                 tokens.reject(d.source, argument.at, "expected an Array<i64> argument for Span")
             end
             action.span = true
@@ -698,7 +716,9 @@ export function bind(
             s.left = bindText(s.left)
             s.right = s.left
         elseif d.textInput and s.op ~= "return" then
-            s.right = bindText(s.right)
+            if s.right.text ~= d.parameters[2] or s.right.index then
+                s.right = bindText(s.right)
+            end
         else
             if s.op == "return" then
                 checkReturn(s.left)

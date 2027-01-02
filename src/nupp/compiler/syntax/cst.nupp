@@ -1403,8 +1403,8 @@ export record FieldDecl is Hints
     --- The field's name.
     name: lexer.Token?
 
-    --- The `@private` annotation name when only the declaration's canonical module
-    --- may reach the field.
+    --- The field's name when it starts with `_`, which keeps the field to the file
+    --- declaring it.
     privacy: lexer.Token?
 
     --- Its type.

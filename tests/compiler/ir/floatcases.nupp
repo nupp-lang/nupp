@@ -1,0 +1,212 @@
+import assert
+import compiler.edit.allocation
+import compiler.edit.bounds
+import compiler.edit.control
+import compiler.edit.encoding
+import compiler.edit.evaluator
+import compiler.edit.floatbits
+import compiler.edit.locationcheck
+import compiler.edit.machine
+import compiler.edit.native
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import tests.compiler.ir.boundscheck
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function lower(text: string): (source.Declaration, control.Graph)
+    local d = source.parse(text)[1]
+    local g = sourcegraph.lower(d)
+    control.verify(g, {})
+
+    return d, g
+end
+
+-- Both targets take the same graph. Nothing here runs the machine code.
+local function encodes(g: control.Graph): nil
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local target: native.Target = name == "arm64" and "arm64" or "x86_64"
+        local f = machine.select(g, target, control.verify(g, {}))
+        for _, plan in ipairs({allocation.allocate(f), allocation.allocate(f, 4)}) do
+            locationcheck.check(f, plan)
+            assert(#encoding.encode(f, plan, 0, {}).code > 0, name)
+        end
+    end
+end
+
+-- The value and the failure site, on the graph and on its reduced form.
+local function check(text: string, x: integer, y: integer, expected: integer, marker: string?): nil
+    local d, g = lower(text)
+    local facts = bounds.analyze(g, 8192)
+    assert(not facts.exhausted)
+    boundscheck.check(g, facts)
+    local reduced = bounds.reduce(g, facts)
+    control.verify(reduced, {})
+    local site = marker and assert(d.text:find(marker, 1, true), marker) or 0
+    for _, variant in ipairs({g, reduced}) do
+        local value, failure = evaluator.evaluate(variant, x, y, noLeaf)
+        assert(
+            value == expected and failure == site,
+            ("%s with %d, %d gave %d at %d, expected %d at %d"):format(d.text, x, y, value, failure, expected, site)
+        )
+    end
+end
+
+local function binary(kind: string, expr: string): string
+    return ("export function f(x: %s, y: %s): %s return %s end"):format(kind, kind, kind, expr)
+end
+
+local function refused(text: string, message: string): nil
+    local ok, problem = pcall(function(): nil
+        local d = source.parse(text)[1]
+        control.verify(sourcegraph.lower(d), {})
+    end)
+    assert(not ok, "expected a refusal of " .. text)
+    assert(tostring(problem):find(message, 1, true), tostring(problem) .. " lacks " .. message)
+end
+
+const bits = floatbits.encode
+const NAN = 0.0 / 0.0
+const REALS: {
+    number
+} = {0.0, -0.0, 1.0, -1.0, 1.5, 0.1, -2.75, 16777216.0, 3.0e38, -3.0e38, 1.0e-45, 1.0e-38, math.huge, -math.huge, NAN}
+
+-- The bits of known values, and every pattern back to itself.
+export function patterns(): nil
+    assert.eq(bits(1.0), 0x3f800000)
+    assert.eq(bits(-2.5), 0xc0200000)
+    assert.eq(bits(0.1), 0x3dcccccd)
+    assert.eq(bits(-0.0), 0x80000000)
+    assert.eq(bits(math.huge), 0x7f800000)
+    assert.eq(bits(-math.huge), 0xff800000)
+    assert.eq(bits(NAN), 0x7fc00000)
+    assert.eq(bits(1.0e-45), 1)
+    assert.eq(bits(3.4028234663852886e38), 0x7f7fffff)
+    assert.eq(bits(1.0e39), 0x7f800000)
+    assert.eq(floatbits.decode(0x00800000), 1.1754943508222875e-38)
+    assert.eq(floatbits.decode(0x007fffff), 1.1754942106924411e-38)
+    local word: integer = 1
+    for _ = 1, 4000 do
+        word = (word * 1103515245 + 12345) & 0xffffffff
+        local x = floatbits.decode(word)
+        if x == x then
+            assert.eq(bits(x), word)
+        end
+    end
+end
+
+local function narrow(x: number): number
+    return math.f32.narrow(x)
+end
+
+export function arithmetic(): nil
+    local sum, difference = binary("f32", "x + y"), binary("f32", "x - y")
+    local product, quotient = binary("f32", "x * y"), binary("f32", "x / y")
+    local count: integer = 0
+    for _, a in ipairs(REALS) do
+        for _, b in ipairs(REALS) do
+            local x, y = narrow(a), narrow(b)
+            check(sum, bits(x), bits(y), bits(x + y))
+            check(difference, bits(x), bits(y), bits(x - y))
+            check(product, bits(x), bits(y), bits(x * y))
+            check(quotient, bits(x), bits(y), bits(x / y))
+            count += 1
+        end
+    end
+    assert.eq(count, 225)
+    -- An integer literal takes the f32's type, and one with a fraction is an f32.
+    check(binary("f32", "x * 2 + 0.5"), bits(1.25), 0, bits(3.0))
+    check(binary("f32", "(x - 1.5) / y"), bits(4.0), bits(0.5), bits(5.0))
+    check(binary("f32", "-x * -0.25"), bits(8.0), 0, bits(2.0))
+    check(binary("f32", "-x"), bits(0.0), 0, bits(-0.0))
+    check(binary("f32", "x + y * y"), bits(0.1), bits(0.2), bits(narrow(0.1) + narrow(narrow(0.2) * narrow(0.2))))
+    check(
+        "export function f(x: f32, y: f32): f32 local half: f32 = 0.5 local t = x * half t = t + y return t end",
+        bits(3.0),
+        bits(0.25),
+        bits(1.75)
+    )
+    check(
+        "export function f(x: f32, y: f32): f32 local n = y while x > 1.0 do x = x / 2 n = n + 1 end return n end",
+        bits(40.0),
+        bits(0.0),
+        bits(6.0)
+    )
+end
+
+export function comparisons(): nil
+    local count: integer = 0
+    for _, op in ipairs({"<", "<=", ">", ">=", "==", "~="}) do
+        local text = ("export function f(x: f32, y: f32): i64 if x %s y then return 1 end return 0 end"):format(op)
+        for _, a in ipairs(REALS) do
+            for _, b in ipairs(REALS) do
+                local x, y = narrow(a), narrow(b)
+                local holds = switch op do
+                    case "<" -> x < y
+                    case "<=" -> x <= y
+                    case ">" -> x > y
+                    case ">=" -> x >= y
+                    case "==" -> x == y
+                    else -> x ~= y
+                end
+                check(text, bits(x), bits(y), holds and 1 or 0)
+                count += 1
+            end
+        end
+    end
+    assert.eq(count, 6 * 225)
+    check("export function f(x: f32, y: f32): i64 assert(x < y) return 1 end", bits(1.0), bits(2.0), 1)
+    check("export function f(x: f32, y: f32): i64 assert(x < y) return 1 end", bits(NAN), bits(2.0), 0, "assert")
+    check("export function f(x: f32, y: f32): i64 if x > 0 then return 1 end return 0 end", bits(0.5), 0, 1)
+    check("export function f(x: f32, y: f32): i64 if x < y + 1 then return 1 end return 0 end", bits(1.0), bits(0.5), 1)
+end
+
+export function conversions(): nil
+    for _, n in ipairs({0, 1, -1, 7, 16777216, 16777217, -16777217, 123456789, 4294967295, -4294967296}) do
+        check("export function f(x: i64, y: i64): f32 return f32(x) end", n, 0, bits(n + 0.0))
+    end
+    check("export function f(x: i32, y: i32): f32 return f32(x) / f32(y) end", -7, 2, bits(-3.5))
+    check("export function f(x: u32, y: u32): f32 return f32(x) end", 4294967295, 0, bits(4294967296.0))
+    check("export function f(x: f32, y: f32): f32 return f32(x) end", bits(1.5), 0, bits(1.5))
+    check("export function f(x: i64, y: i64): f32 return f32(3) end", 0, 0, bits(3.0))
+end
+
+export function refusals(): nil
+    refused(
+        "export function f(x: f32, y: i64): f32 return x + y end",
+        "cannot mix f32 and i64; convert it with f32(...)"
+    )
+    refused("export function f(x: f32, y: i32): f32 return y * x end", "cannot mix f32 and i32")
+    refused(binary("f32", "x // y"), "f32 has only + - * and /")
+    refused(binary("f32", "x % y"), "f32 has only + - * and /")
+    refused(binary("f32", "x << 1"), "f32 has only + - * and /")
+    refused(binary("i64", "x / y"), "/ divides f32: integers divide with // and %")
+    refused(binary("i32", "x / 2"), "/ divides f32: integers divide with // and %")
+    refused(
+        "export function f(x: f32, y: f32): i32 return i32(x) end",
+        "a conversion from f32 to an integer is not supported yet"
+    )
+    refused("export function f(x: f32, y: f32): i64 return x end", "expected i64, got f32")
+    refused("export function f(x: i64, y: i64): f32 return x end", "expected f32, got i64; convert it with f32(...)")
+end
+
+-- Both targets take each operation.
+export function encoded(): nil
+    for _, text in ipairs({
+        binary("f32", "x + y"),
+        binary("f32", "x - y"),
+        binary("f32", "x * y"),
+        binary("f32", "x / y"),
+        binary("f32", "-x * 2 + y / 0.5"),
+        "export function f(x: i64, y: i64): f32 return f32(x) / f32(y) end",
+        "export function f(x: f32, y: f32): i64 if x < y then return 1 end return 0 end",
+        "export function f(x: f32, y: f32): i64 if x <= y then return 1 end return 0 end",
+        "export function f(x: f32, y: f32): i64 if x == y then return 1 end return 0 end",
+        "export function f(x: f32, y: f32): f32 local n = y while x > 1.0 do x = x / 2 n = n + 1 end return n end"
+    }) do
+        local _, g = lower(text)
+        encodes(g)
+    end
+end

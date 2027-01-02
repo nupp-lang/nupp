@@ -87,7 +87,7 @@ function M.aRestoredWorldComputesOnADeviceOfItsOwn(): nil
     local restored = snapshot.load(snapshot.save(saved))
 
     assert(restored.context ~= saved.context, "a restore opens its own device")
-    assert(restored.source._context == restored.context, "a buffer belongs to the restored device")
+    assert(restored.source.context == restored.context, "a buffer belongs to the restored device")
     assert(read(restored.context, restored.source) == "1 2 3 4 5 6", "the contents are copied")
     -- The binding and its kernel run on the restored buffers and no others.
     restored.binding:dispatch(10)
@@ -274,7 +274,7 @@ function M.aClosedContextsResourcesRestoreWithoutADevice(): nil
     -- A save finds each policy, though another module declares its record.
     local restored = snapshot.load(snapshot.save({allocation = allocation, kernel = kernel, binding = binding}))
     assert(restored.allocation ~= allocation and restored.allocation.released)
-    assert(restored.kernel._released and restored.binding._kernel == restored.kernel)
+    assert(restored.kernel.released and restored.binding._kernel == restored.kernel)
     assert(restored.binding._context == restored.allocation.context, "one restored context")
 end
 

@@ -8,12 +8,8 @@ import compiler.edit.layouts
 import compiler.edit.literals
 import compiler.edit.source
 import compiler.edit.tokens
+import compiler.edit.mapliteral
 
-local type ConstantMap = {
-    stringValues: boolean?,
-    keys: {string},
-    values: {[string]: string}
-}
 export type RecordProducer = {
     textField: integer?,
     managed: tokens.Managed?,
@@ -25,7 +21,7 @@ export type RecordProducer = {
 export type Scope = {
     strings: {[string]: string},
     types: layouts.Scope,
-    maps: {[string]: ConstantMap},
+    maps: {[string]: mapliteral.ConstantMap},
     constants: {[string]: string},
     functions: {[string]: string},
     arrayProducers: {[string]: string},
@@ -169,15 +165,22 @@ export function bind(text: string, item: source.Constant, names: Scope, public: 
         return
     end
     if item.entries then
-        local values: ConstantMap = {keys = {}, values = {}, stringValues = item.stringValues}
+        local values: mapliteral.ConstantMap = {keys = {}, values = {}, stringValues = item.stringValues}
+        if not item.typed then
+            local first = item.entries[1].value
+            values.stringValues = first.literal ~= nil or names.strings[first.text] ~= nil or nil
+        end
         for i, pair in ipairs(item.entries) do
             local value: string?
-            if item.stringValues then
+            if values.stringValues then
                 value = pair.value.literal or names.strings[pair.value.text]
                 if value == nil or pair.value.index then
                     tokens.reject(text, pair.value.at, "expected a string constant")
                 end
             else
+                if pair.value.literal ~= nil or pair.value.index then
+                    tokens.reject(text, pair.value.at, "expected an integer constant")
+                end
                 value = constantValue(text, pair.value, names)
                 if value == nil then
                     tokens.reject(text, pair.value.at, "expected an integer constant")
@@ -218,7 +221,7 @@ export function bind(text: string, item: source.Constant, names: Scope, public: 
     tokens.reject(text, t.at, "expected a constant of the declared type, got " .. t.text)
 end
 
--- Only a typed constant literal enters Scope.maps. The subset exposes
+-- Only a constant literal enters Scope.maps. The subset exposes
 -- neither a map value nor a writable alias, so every lookup sees that
 -- initializer. Preserve its order for both lowering and edit identity.
 export function lookup(d: source.Declaration, read: tokens.Statement, names: Scope): nil
@@ -233,35 +236,5 @@ export function lookup(d: source.Declaration, read: tokens.Statement, names: Sco
         local expected = map.stringValues and "a string?" or "an i64?"
         tokens.reject(d.source, at, "map lookup requires " .. expected .. " result")
     end
-    -- Bound expansion independently of the native target. The session
-    -- checks the final machine code against its actual slot.
-    local remaining: integer = 512
-    local parts = {map.stringValues and "string-map:" or "map:", path, ":"}
-    for i, key in ipairs(map.keys) do
-        local value = assert(map.values[key])
-        remaining -= #key
-        if map.stringValues then
-            remaining -= #value
-        end
-        if i > 32 or remaining < 0 then
-            local bytes = map.stringValues and "key and value bytes" or "key bytes"
-            tokens.reject(d.source, at, "map lookup exceeds 32 entries or 512 " .. bytes)
-        end
-        -- Length framing keeps NUL and delimiter bytes inside each string.
-        local encoded = map.stringValues and tostring(#value) .. ":" .. value or value
-        parts[#parts + 1] = tostring(#key) .. ":" .. key .. encoded .. ";"
-        local first = #d.body + 1
-        statementrows.append(d.edges, 0, first + 1, first + 2)
-        statementrows.append(d.edges, 0, 0, 0)
-        d.body[first] = {op = "==", left = read.right, right = {text = key, literal = key, at = at}, arguments = {}}
-        local hit: tokens.Token = {text = value, at = at}
-        if map.stringValues then
-            hit.text, hit.literal = path, value
-        end
-        d.body[first + 1] = {op = "return", left = hit, right = hit, arguments = {}}
-    end
-    statementrows.append(d.edges, 0, 0, 0)
-    local miss: tokens.Token = {text = "nil", at = at}
-    d.body[#d.body + 1] = {op = "return", left = miss, right = miss, arguments = {}}
-    d.inputs[#d.inputs + 1] = table.concat(parts)
+    d.inputs[#d.inputs + 1] = mapliteral.expand(d.source, map, read, d.body, d.edges)
 end

@@ -28,6 +28,9 @@ export type Body = {
     framed: boolean?,
     first: integer?,
     widths: {[integer]: integer}?,
+    -- The values that are i32 or u32, by the numbers in widths.nupp. A value
+    -- missing here has the type its word says.
+    scalars: {[integer]: integer}?,
     cleanup: {[integer]: {integer}}?,
     literalProofs: {[integer]: LiteralProof}?
 }

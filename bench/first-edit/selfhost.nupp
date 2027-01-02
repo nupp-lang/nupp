@@ -267,7 +267,9 @@ local function boundaries(path: string, r: session.Revision, files: modules.Sour
 
     for i, case in ipairs(registercases.cases()) do
         local name = registercases.ROOT .. "." .. case.name
-        probes[#probes + 1] = result(name, case.x, case.y, #case.bytes_)
+        local probe = result(name, case.x, case.y, #case.bytes_)
+        probe.z = case.base
+        probes[#probes + 1] = probe
         expected ..= report(case.bytes_)
         if #probes == 2 then
             run("_register_" .. tostring(i))

@@ -975,7 +975,7 @@ end
 --- Builds a binding from a record or struct declaration.
 ---
 --- Fields are read through the declaration's own access rules and values are
---- constructed through its constructor, so defaults, `@private` storage, and
+--- constructed through its constructor, so defaults, private fields, and
 --- custom construction all hold. Recursive types are supported. Optional
 --- fields and homogeneous literal unions use their declared carriers; a record
 --- union needs an explicit [](Adapter), since a declaration names no

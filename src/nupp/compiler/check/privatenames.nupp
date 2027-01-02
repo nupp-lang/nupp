@@ -1,0 +1,148 @@
+-- Private members: a field or method of a record whose name starts with one
+-- underscore belongs to the folder of the file that declares it: the files beside
+-- it read and write the member, and no other folder does, one above or below
+-- included.
+--
+-- `__index` and the other names that start with two are the language's own
+-- protocol, read from everywhere, and `_` alone is the name of a value nobody
+-- reads. A struct's fields are spelled by the C declaration they mirror, so the
+-- rule is a record's alone.
+import nupp.compiler.types
+
+--- Whether a member called `name` is private to the folder declaring it.
+export function is(name: string): boolean
+    return #name > 1 and name:byte(1) == 95 and name:byte(2) ~= 95
+end
+
+-- The record whose member a read of `t` names: the record itself, a pointer
+-- to one, or its declaration table.
+local function recordOf(t: any): any
+    local raw: any = types.unwrapOwnership(t)
+    if raw.tag == "ptr" then
+        return recordOf(raw.elem)
+    elseif raw.tag == "metatable" or raw.tag == "typeobject" then
+        return recordOf(raw.of)
+    elseif raw.tag ~= "nominal" then
+        return nil
+    end
+    local declaration = raw.origin or raw
+
+    return declaration.declKind == "record" and declaration or nil
+end
+
+-- The folder a source file sits in.
+local function folderOf(filename: string): string
+    local folder = filename:gsub("\\", "/"):match("^(.*)/[^/]*$") or ""
+
+    return (folder:gsub("^%./", ""))
+end
+
+-- Whether a folder is written from a root: `/a`, or `C:/a`.
+local function rooted(folder: string): boolean
+    return folder:sub(1, 1) == "/" or folder:match("^%a:/") ~= nil
+end
+
+--- Whether two source files sit in one folder. One path may be written from the
+--- folder a command ran in and the other in full, as when a program loads a
+--- source file by a relative path and its neighbour was read by its whole path,
+--- so a relative folder matches a rooted one that ends with it.
+export function sameFolder(a: string, b: string): boolean
+    local left, right = folderOf(a), folderOf(b)
+    if left == right then
+        return true
+    end
+    if rooted(left) == rooted(right) then
+        return false
+    end
+    local whole, tail = rooted(left) and left or right, rooted(left) and right or left
+
+    return tail ~= "" and whole:sub(-#tail - 1) == "/" .. tail
+end
+
+-- Whether `name` is a source file's path. A declaration read from the bundled
+-- library is filed under its module's name instead, which says nothing about a
+-- folder.
+local function isPath(name: string): boolean
+    return name:find("[/\\]") ~= nil or name:match("%.nupp$") ~= nil or name:match("%.lua$") ~= nil
+end
+
+-- The name of the module above `name`, or the empty name at the top.
+local function above(name: string): string
+    return name:match("^(.*)%.[^.]*$") or ""
+end
+
+-- Whether two modules, known by name alone, sit in one folder. A name does not
+-- say whether its module is a file or a folder's `init`, so both readings count.
+local function sameModuleFolder(a: string?, b: string?): boolean
+    if a == nil or b == nil then
+        return a == b
+    end
+    return a == b or above(a as string) == above(b as string) or above(a as string) == b or above(b as string) == a
+end
+
+--- Whether member `name` of a value of type `t`, declared at `definition` where
+--- that is known, is out of reach of the file being checked. Code the compiler
+--- wrote for a declaration (`ofCompiler`) reads what the declaration's file may.
+export function hidden(c: any, t: any, name: string, definition: any, node: any): (boolean, any)
+    if node ~= nil and node.ofCompiler then
+        return false, nil
+    end
+    local declaration = recordOf(t)
+    if declaration == nil then
+        return false, nil
+    end
+    if not is(name) and not (declaration.privateFields and declaration.privateFields[name]) then
+        return false, nil
+    end
+    local known = type(definition) == "table" and definition.filename ~= nil and c.filename ~= nil
+    if known and isPath(definition.filename) and isPath(c.filename) then
+        return not sameFolder(definition.filename, c.filename), declaration
+    end
+
+    return not sameModuleFolder(declaration.moduleName, c.result.moduleName), declaration
+end
+
+--- Whether the file being checked sits outside the folder of the module that
+--- declares `declaration`. Constructing a record sets every field, so a record
+--- with private fields is constructed only inside that folder.
+export function outside(c: any, declaration: any): boolean
+    local owner, here = declaration.moduleName, c.result.moduleName
+    if not sameModuleFolder(owner, here) then
+        return true
+    end
+    -- The file being checked is known, so a module that only sits beside the
+    -- folder, rather than being its `init`, is told apart here.
+    local beside = owner ~= nil and here ~= nil and owner ~= here and above(owner as string) == here
+
+    return beside and c.filename ~= nil and c.filename:gsub("\\", "/"):match("([^/]*)%.[^./]*$") ~= "init"
+end
+
+--- Reports a read, write or call of a private member from outside its folder, and
+--- answers whether it did.
+export function refuse(c: any, t: any, name: string, definition: any, at: any, node: any): boolean
+    local out, declaration = hidden(c, t, name, definition, node)
+    if not out then
+        return false
+    end
+    local file = type(definition) == "table"
+        and definition.filename ~= nil
+        and isPath(definition.filename)
+        and definition.filename
+        or nil
+    c.diag(
+        "NUPP2209",
+        at,
+        (
+            "%s.%s is private to the folder of %s"
+        ):format(
+            declaration.name or "?",
+            name,
+            file and ("%s (module %q)"):format(file, declaration.moduleName or "?")
+            or ("module %q"):format(declaration.moduleName or "?")
+        ),
+        nil,
+        {help = "a member whose name starts with `_` is used only by the files in the folder that declares it"}
+    )
+
+    return true
+end

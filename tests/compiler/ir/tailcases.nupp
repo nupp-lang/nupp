@@ -1,0 +1,85 @@
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.store
+
+const PURE = "export function leaf(x: i64): i64 return x end\n"
+const FAILING = "export function leaf(x: i64): i64 return x + 1 end\n"
+
+local function compiles(text: string): nil
+    session.compile(text, "arm64", store.new(), nil, true, 1)
+    session.compile(text, "x86_64", store.new(), nil, true, 1)
+end
+
+local function refused(misses: {string}, text: string, expected: string): nil
+    local ok, reason = pcall(session.compile, text, "arm64", store.new(), nil, true, 1)
+    if ok then
+        misses[#misses + 1] = "accepted: " .. text
+    elseif not tostring(reason):find(expected, 1, true) then
+        misses[#misses + 1] = text .. " gave " .. tostring(reason)
+    end
+end
+
+-- `@tail return f(x)` is the same jump that the plain return already is,
+-- and a compile error wherever the return cannot be one.
+export function marks(): nil
+    local last = "export function f(x: i64): i64 @tail return leaf(x) end"
+    local arms = "export function f(x: i64): i64 if x > 0 then @tail return leaf(x) end @tail return leaf(x) end"
+    compiles(PURE .. last)
+    compiles(FAILING .. last)
+    compiles(PURE .. arms)
+
+    -- The mark changes nothing about the return it stands on.
+    local marked = source.parse(PURE .. last)[2]
+    local plain = source.parse(PURE .. "export function f(x: i64): i64 return leaf(x) end")[2]
+    assert(#marked.body == 1 and #plain.body == 1)
+    assert(marked.body[1].op == "call" and plain.body[1].op == "call")
+    assert(marked.body[1].tail ~= nil and plain.body[1].tail == nil)
+    assert(marked.body[1].left.text == "leaf" and #marked.body[1].arguments == 1)
+    local both = source.parse(PURE .. arms)[2]
+    local count: integer = 0
+    for _, s in ipairs(both.body) do
+        if s.tail then
+            assert(s.op == "call")
+            count += 1
+        end
+    end
+    assert(count == 2)
+
+    local misses: {string} = {}
+    local needs = "@tail needs a return that can be a jump"
+    local here = "@tail cannot be a jump here"
+    refused(misses, PURE .. "export function f(x: i64): i64 @tail return x end", needs)
+    refused(misses, PURE .. "export function f(x: i64): i64 @tail return x + 1 end", needs)
+    refused(
+        misses,
+        PURE .. "export function f(x: i64): i64 if x > 0 then @tail return leaf(x) end @tail return x end",
+        needs
+    )
+    refused(
+        misses,
+        PURE .. "export function f(x: i64): i64 @tail local y = x return y end",
+        "@tail goes before a return"
+    )
+    refused(misses, PURE .. "export function f(x: i64): i64 local y = x + 1 @tail return leaf(y) end", here)
+    refused(misses, PURE .. "export function f(xs: Array<i64>): i64 local n = #xs @tail return leaf(n) end", here)
+    refused(
+        misses,
+        PURE .. "export function f(x: i64): i64 local y = x + 1 if y > 0 then @tail return leaf(y) end return 0 end",
+        here
+    )
+    refused(
+        misses,
+        PURE .. "export function f(x: i64): i64 local y = x while y > 0 do @tail return leaf(y) end return 0 end",
+        here
+    )
+    -- A callee that can fail is framed, so a conditional jump to it is not one.
+    refused(
+        misses,
+        FAILING .. "export function f(x: i64): i64 if x > 0 then @tail return leaf(x) end return 0 end",
+        here
+    )
+    -- Work after the call is not a jump. These stop in the expression grammar.
+    refused(misses, PURE .. "export function f(x: i64): i64 @tail return leaf(x) + 1 end", "expected 'end'")
+    refused(misses, PURE .. "export function f(x: i64): i64 @tail return leaf(x + 1) end", "expected ')'")
+    assert(#misses == 0, table.concat(misses, "\n"))
+end

@@ -2,7 +2,7 @@
 -- can then supply new constant values without reparsing its callers.
 import compiler.edit.digitspan
 import compiler.edit.exact
-import compiler.edit.infix
+import compiler.edit.operatorclass
 import compiler.edit.tokens
 
 local function expression(c: tokens.Cursor, code: {tokens.Token}, minimum: integer, depth: integer): nil
@@ -12,7 +12,7 @@ local function expression(c: tokens.Cursor, code: {tokens.Token}, minimum: integ
     if c.text == "-" then
         local sign = tokens.advance(c)
         code[#code + 1] = {text = "0", at = sign.at}
-        expression(c, code, infix.precedence("*") + 1, depth + 1)
+        expression(c, code, assert(operatorclass.precedence("*")) + 1, depth + 1)
         code[#code + 1] = sign
     elseif digitspan.hexPrefix(c.text, 0) >= 0 then
         local value = tokens.advance(c)
@@ -28,8 +28,8 @@ local function expression(c: tokens.Cursor, code: {tokens.Token}, minimum: integ
         code[#code + 1] = value
     end
     while true do
-        local precedence = infix.precedence(c.text)
-        if precedence < minimum then
+        local precedence = operatorclass.precedence(c.text)
+        if not precedence or precedence < minimum then
             return
         end
         local operator = tokens.advance(c)

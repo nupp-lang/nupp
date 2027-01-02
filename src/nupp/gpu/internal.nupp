@@ -21,7 +21,7 @@ end
 
 --- Binds a kernel for `count` elements through the context that compiled it.
 export function bindKernel(borrows kernel: api.Kernel, count: integer): api.Binding borrows (kernel)
-    return ((kernel as any)._anchor as api.KernelContext):bindkernel(kernel, count)
+    return ((kernel as any).anchor as api.KernelContext):bindkernel(kernel, count)
 end
 
 local function floatWord(value: any): uint32
@@ -53,9 +53,9 @@ local function pack(uniforms: {any}, count: integer, arguments: any): {uint32}
 end
 
 local record GeneratedBinding is own.Closeable
-    @private _binding: api.Binding
-    @private _uniforms: {any}
-    @private _scalarWords: integer
+    _binding: api.Binding
+    _uniforms: {any}
+    _scalarWords: integer
 end
 
 function GeneratedBinding.close(takes self): nil
@@ -67,12 +67,14 @@ function GeneratedBinding.dispatch(borrows self, ...: any): nil
 end
 
 local record GeneratedKernel is own.Closeable
-    @private _kernel: api.Kernel
-    @private _readonly: {integer}
-    @private _writable: {integer}
-    @private _countSource: integer
-    @private _uniforms: {any}
-    @private _scalarWords: integer
+    _kernel: api.Kernel
+    _readonly: {integer}
+    _writable: {integer}
+    _countSource: integer
+    _uniforms: {any}
+    _scalarWords: integer
+    _classes: {integer}?
+    _least: {integer}?
 end
 
 function GeneratedKernel.close(takes self): nil
@@ -81,22 +83,47 @@ end
 
 function GeneratedKernel.bind(borrows self, ...: any): affine(GeneratedBinding) borrows (self)
     local buffers = table.pack(...)
+    local classes, least = self._classes, self._least
+    if classes ~= nil then
+        -- The kernel's reads were proved for these lengths and no others.
+        for position, root in ipairs(classes) do
+            if buffers[position].count ~= buffers[root].count then
+                error(
+                    (
+                        "nupp: GPU buffers %d and %d must have the same length"
+                    ):format(math.min(root, position), math.max(root, position)),
+                    2
+                )
+            end
+        end
+    end
+    if least ~= nil then
+        for position, fewest in ipairs(least) do
+            if buffers[position].count < fewest then
+                error(("nupp: GPU buffer %d needs at least %d elements"):format(position, fewest), 2)
+            end
+        end
+    end
+    local counted = classes and classes[self._countSource]
     local binding = GeneratedBinding(
         _binding = bindKernel(self._kernel, buffers[self._countSource].count),
         _uniforms = self._uniforms,
         _scalarWords = self._scalarWords
     )
     for slot, position in ipairs(self._readonly) do
-        binding._binding:setread(slot - 1, buffers[position], true)
+        binding._binding:setread(slot - 1, buffers[position], classes == nil or classes[position] == counted)
     end
     for slot, position in ipairs(self._writable) do
-        binding._binding:setwrite(slot - 1, buffers[position], true)
+        binding._binding:setwrite(slot - 1, buffers[position], classes == nil or classes[position] == counted)
     end
 
     return binding
 end
 
 --- The implementation of the checker's generated GPU spec, kernel and binding types.
+--- `classes` gives, for each argument of `bind`, an argument it must match in
+--- length: without it every buffer has the dispatch count. `least` gives the
+--- fewest elements each may have.
 export function generated(
     shader: string,
     entrypoint: string,
@@ -105,7 +132,9 @@ export function generated(
     countSource: integer,
     uniformBytes: integer,
     threads: integer,
-    uniforms: {any}
+    uniforms: {any},
+    classes: {integer}?,
+    least: {integer}?
 ): any
     local artifact = api.ArtifactSet(wgsl = shader, entrypoint = entrypoint)
     local scalarWords = uniformBytes // 4 - (1 + 2 * (#readonly + #writable))
@@ -117,7 +146,9 @@ export function generated(
                 _writable = writable,
                 _countSource = countSource,
                 _uniforms = uniforms,
-                _scalarWords = scalarWords
+                _scalarWords = scalarWords,
+                _classes = classes,
+                _least = least
             )
         end,
     }

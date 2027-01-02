@@ -1,6 +1,11 @@
 import assert
 import bench.realmodules
+import compiler.edit.control
+import compiler.edit.declarationprefix
 import compiler.edit.evaluator
+import compiler.edit.ir
+import compiler.edit.signaturetypes
+import compiler.edit.sourcegraph
 import compiler.edit.modules
 import compiler.edit.names
 import compiler.edit.tokenrows
@@ -16,16 +21,26 @@ const CLIENT = [[import compiler.edit.tokenrows
 
 export function lookahead(id: i64): i64
     local rows = tokenrows.new()
+    local empty = tokenrows.position(rows, 0, 1)
+    local origin = tokenrows.stopAt(rows, empty)
     local one = tokenrows.append(rows, tokenrows.WORD, 0, 4, id)
-    local missing = tokenrows.lookup(rows, 2)
-    local last = tokenrows.append(rows, tokenrows.EOF, 4, 4, 0)
+    local missing = tokenrows.position(rows, one, 1)
+    local restart = tokenrows.stopAt(rows, one)
+    assert(empty == 0 and missing == 0 and origin == 0 and restart == 4)
+    local middle = tokenrows.append(rows, tokenrows.NUMBER, 5, 6, 0)
+    local last = tokenrows.append(rows, tokenrows.EOF, 6, 6, 0)
+    local pending = tokenrows.converge(rows, one, 7, 2)
+    local hit = tokenrows.converge(rows, one, 5, -1)
+    local exhausted = tokenrows.converge(rows, middle, 7, 0)
+    assert(pending == -2 and hit == middle and exhausted == 0)
     local removed = tokenrows.missingName(rows, 0, last, 0)
     local repeated = tokenrows.missingName(rows, 0, last, id)
     local tail = tokenrows.missingName(rows, one, last, 0)
     assert(removed == id and repeated == 0 and tail == 0)
-    local after = tokenrows.lookup(rows, 300)
-    local earlier = tokenrows.lookup(rows, 1)
-    return one + missing + last + after + earlier
+    local after = tokenrows.position(rows, 300, 0)
+    local earlier = tokenrows.position(rows, 0, 1)
+    assert(after == last and earlier == one)
+    return one + middle + last
 end]]
 
 export function sources(): modules.Sources
@@ -38,9 +53,56 @@ local function unexpected(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
+local function copies(g: control.Graph): nil
+    local rows = tokenrows.new()
+    tokenrows.append(rows, tokenrows.WORD, 0, 1, 1)
+    tokenrows.append(rows, tokenrows.WORD, 2, 6, 2)
+    tokenrows.append(rows, tokenrows.NUMBER, 7, 8, 0)
+    tokenrows.append(rows, tokenrows.EOF, 8, 8, 0)
+    local columns = {rows.kinds, rows.starts, rows.stops, rows.nameIds}
+    for first = 0, 4 do
+        for last = first, 4 do
+            local delta = first > 0 and -1 or 2
+            local output = tokenrows.new()
+            tokenrows.append(output, tokenrows.NUMBER, 0, 1, 0)
+            local expected = tokenrows.copy(rows, output, first, last, delta)
+            local actual: {{integer}} = {{tokenrows.NUMBER}, {0}, {1}, {0}}
+            local value, site = evaluator.evaluate(
+                g,
+                0,
+                0,
+                unexpected,
+                {{0, 0, 0, 0}, {0, 0, 0, 0}},
+                nil,
+                first,
+                last,
+                nil,
+                delta,
+                {[1] = columns, [2] = actual}
+            )
+            assert(value == expected and site == 0)
+            local highest: integer = 0
+            for i = first + 1, last do
+                highest = math.max(highest, rows.nameIds[i])
+            end
+            assert(expected == highest)
+            for j, target in ipairs({output.kinds, output.starts, output.stops, output.nameIds}) do
+                assert(#target == last - first + 1 and table.concat(actual[j], ",") == table.concat(target, ","))
+                for i = first + 1, last do
+                    local shift = (j == 2 or j == 3) and delta or 0
+                    assert(target[i - first + 1] == columns[j][i] + shift)
+                end
+            end
+        end
+    end
+    assert.raises(function()
+        tokenrows.copy(rows, tokenrows.new(), 0, 5, 0)
+    end)
+end
+
 local function columns(): nil
     local rows = tokenrows.new()
-    assert(tokenrows.lookup(rows, 1) == 0)
+    assert(tokenrows.position(rows, 0, 1) == 0)
     assert(tokenrows.append(rows, tokenrows.WORD, 0, 4, 17) == 1)
     assert.raises(function()
         tokenrows.append(rows, tokenrows.NUMBER, 3, 4, 0)
@@ -48,9 +110,9 @@ local function columns(): nil
     assert.raises(function()
         tokenrows.append(rows, tokenrows.WORD, 4, 5, 0)
     end)
-    assert(tokenrows.lookup(rows, 2) == 0)
+    assert(tokenrows.position(rows, 1, 1) == 0)
     assert(tokenrows.append(rows, tokenrows.COMMENT_ERROR, 8, 8, 0) == 2)
-    assert(tokenrows.lookup(rows, 300) == 2 and tokenrows.lookup(rows, 1) == 1)
+    assert(tokenrows.position(rows, 300, 0) == 2 and tokenrows.position(rows, 0, 1) == 1)
     assert.raises(function()
         tokenrows.append(rows, tokenrows.EOF, 8, 8, 0)
     end)
@@ -60,12 +122,128 @@ local function columns(): nil
     local work = workspace.open(ROOT, "arm64", 1)
     local revision = assert(workspace.refresh(work, files))
     local graphs = mapgraphs.resolve(ROOT, files, revision)
+    copies(assert(graphs["compiler.edit.tokenrows.copy"]))
     local caller = assert(graphs[LOOKAHEAD])
     local result, at = evaluator.evaluate(caller, 17, 0, unexpected, nil, graphs)
     assert(result == 6 and at == 0)
     local _, failure = evaluator.evaluate(caller, 0, 0, unexpected, nil, graphs)
     assert(failure ~= 0)
     workspace.close(work)
+end
+
+local function grammar(root: string): ({source.Declaration}, control.Graph)
+    local declarations = modules.resolve(root, realmodules.capture(root))
+    local step = sourcegraph.lower(declarations[2], {})
+    control.verify(step, {})
+
+    return declarations, step
+end
+
+local function prefixes(): nil
+    local declarations, step = grammar("compiler.edit.declarationprefix")
+    local classify = ir.check(declarations[1].source, declarations[1], {})
+
+    local function read(state: integer, word: string): integer
+        local code = ir.evaluateOptionalText(classify, word)
+        assert(code == declarationprefix.classify(word))
+        local result, failure = evaluator.evaluate(step, state, code or 0, unexpected)
+        assert(failure == 0 and result == declarationprefix.step(state, code or 0))
+
+        return result
+    end
+
+    local public = read(0, "export")
+    local marker = read(0, "@")
+    local noraise = read(marker, "noraise")
+    local both = read(noraise, "export")
+    assert(public == declarationprefix.PUBLIC and noraise == declarationprefix.NORAISE)
+    assert(both == read(read(public, "@"), "noraise") and both == public | noraise)
+    assert(read(both, "function") == both and read(public, "local") == public)
+    assert(read(public, "const") == public | declarationprefix.CONSTANT)
+    assert(read(noraise, "local") == noraise | declarationprefix.LOCAL)
+    assert(read(marker, "private") == declarationprefix.NO_PRIVATE)
+    assert(read(marker, "noraiseX") == declarationprefix.NEED_NORAISE)
+    assert(read(0, "export\0") == declarationprefix.NEED_LOCAL)
+
+    local body = "function f(x: i64): i64 return x end"
+    local initial = source.parseModule("@noraise export " .. body)
+    local reordered = source.parseModule("export @noraise " .. body, initial)
+    local hidden = source.parseModule("@noraise local " .. body, reordered)
+    local restored = source.parseModule("export " .. body, hidden)
+    assert(initial.functions[1].noraise and initial.functions[1].public)
+    assert(reordered.functions[1].noraise and reordered.functions[1].public)
+    assert(hidden.functions[1].noraise and not hidden.functions[1].public)
+    assert(not restored.functions[1].noraise and restored.functions[1].public)
+    local constants = source.parseModule("const one = 1 export const two: i64 = 2")
+    assert(not constants.constants[1].public and constants.constants[2].public)
+
+    local function reject(text: string, message: string): nil
+        local reason = assert.raises(function()
+            source.parseModule(text)
+        end)
+        assert(tostring(reason):find(message, 1, true), tostring(reason))
+    end
+
+    reject("export @private " .. body, "1:9: @private does not exist in Nupp")
+    reject("@noraise @noraise local " .. body, "1:10: expected 'local', got '@'")
+    reject("@noraise const one = 1", "1:1: expected @noraise on a function")
+    reject("export local " .. body, "1:8: expected 'function', got 'local'")
+    reject("string.pack()", "1:1: string.pack does not exist in Nupp")
+    reject("local m = require()", "1:11: require does not exist in Nupp")
+end
+
+local function signatures(): nil
+    local declarations, step = grammar("compiler.edit.signaturetypes")
+    local classify = ir.check(declarations[1].source, declarations[1], {})
+    local label = ir.check(declarations[3].source, declarations[3], {})
+
+    for _, word in ipairs({"Array", "<", ">", ",", "i64", ")"}) do
+        local code = assert(ir.evaluateOptionalText(classify, word))
+        assert(ir.evaluateLabel(label, code) == word and signaturetypes.label(code) == word)
+    end
+
+    local function match(state: integer, text: string, expected: integer): nil
+        local c = tokens.cursor(text)
+        tokens.skip(c)
+        while state > 0 and state ~= signaturetypes.ABSENT do
+            local code = ir.evaluateOptionalText(classify, c.text)
+            assert(code == signaturetypes.classify(c.text))
+            local result, failure = evaluator.evaluate(step, state, code or 0, unexpected)
+            assert(failure == 0 and result == signaturetypes.step(state, code or 0))
+            state = result
+            if state >= 0 then
+                tokens.skip(c)
+            end
+        end
+        assert(state == expected, text)
+    end
+
+    match(signaturetypes.ARRAY, "Array<--[[comment]] u8>", 0)
+    match(signaturetypes.MAP, "<i64, i64>", 0)
+    match(signaturetypes.PAIR, "(bytes?, i64)", 0)
+    match(signaturetypes.PAIR, "(i64, i64)", 0)
+    match(signaturetypes.PAIR, "i64", signaturetypes.ABSENT)
+    match(signaturetypes.ARRAY, [[Array<"i64">]], -assert(signaturetypes.classify("i64")))
+    match(signaturetypes.ARRAY, "Array<i64x>", -assert(signaturetypes.classify("i64")))
+    match(signaturetypes.PAIR, "(bytes??, i64)", -assert(signaturetypes.classify(",")))
+    match(signaturetypes.MAP, "<i64, i64>>", -assert(signaturetypes.classify(">")))
+
+    local c = tokens.cursor("Array<u8> (bytes?, i64) (i64, i64) tail")
+    tokens.skip(c)
+    assert(tokens.arrayType(c))
+    local optional, bytes = tokens.resultPair(c)
+    assert(optional == true and bytes == true)
+    local required, words = tokens.resultPair(c)
+    assert(required == false and words == nil)
+    local absent = tokens.resultPair(c)
+    assert(absent == nil and c.text == "tail")
+    local invalid = tokens.cursor("(bytes?\n  i64)")
+    tokens.skip(invalid)
+    local reason = assert.raises(function()
+        tokens.resultPair(invalid)
+    end)
+    assert(tostring(reason):find("2:3: expected ',', got 'i64'", 1, true))
+    assert(invalid.text == "i64")
 end
 
 local function nameIds(): nil
@@ -167,6 +345,12 @@ local function cursors(): nil
     tokens.skip(c)
     assert(c.ordinal == 3 and #c.arena.rows.kinds == 3)
 
+    tokens.position(c, 300)
+    assert(c.ordinal == 3 and c.text == "")
+    local ahead = tokens.cursor(c.source)
+    tokens.position(ahead, 0, 300)
+    assert(ahead.ordinal == c.ordinal and ahead.at == c.at)
+
     local quoted = tokens.cursor([["a" name "b"]])
     tokens.skip(quoted)
     local saved = tokens.advance(quoted)
@@ -215,8 +399,19 @@ local function edits(): nil
     assert(swapped.values[1] == "apple" and original.values[1] == "alpha")
     assert(next(original.recent) == nil and next(swapped.recent) == nil)
 
+    -- Turning a minus into a comment skips several old candidate
+    -- boundaries before the first shared token end on the next line.
+    local line = " 1 + 2 + 3 + 4\n + b"
+    local before = compare(tokenarena.new(""), "a -" .. line)
+    local after = compare(before, "a --" .. line)
+    assert(after.pool == before.pool and after.reused > after.prefix)
+
     local text = [[a + b - 1 + "é" + b + a]]
     local first = compare(tokenarena.new(""), text)
+    local quoted = compare(tokenarena.new(""), [["one" + a + 1 + a + "two" + ""]])
+    local shifted = compare(quoted, [["one" + a + 23 + 45 + a + "two" + ""]])
+    assert(shifted.prefix > 0 and shifted.reused > shifted.prefix and shifted.pool == quoted.pool)
+    compare(shifted, quoted.text)
     local numeric = compare(first, [[a + b - 100 + "é" + b + a]])
     assert(numeric.pool == first.pool and numeric.values == first.values and numeric.rows ~= first.rows)
     local replaced = compare(first, [[a + b - 1 + "é" + a + a]])
@@ -303,6 +498,8 @@ end
 
 export function adoption(): nil
     columns()
+    prefixes()
+    signatures()
     nameIds()
     scanners()
     edits()

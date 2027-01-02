@@ -181,26 +181,200 @@ local function multiply(arm: boolean, ins: machine.Instruction, step: allocation
     return high .. low .. compare
 end
 
+-- Floor division or its remainder, total on both targets. Dividing by
+-- zero answers without a fault, and so does the least integer by -1:
+-- the graph's checks stop both before this runs.
+local function divide(arm: boolean, remainder: boolean, left: integer, right: integer, dst: integer): string
+    if arm then
+        -- x9, x16 and x17 are outside the color set. SDIV truncates, so
+        -- step toward the floor when the remainder and the divisor differ
+        -- in sign. The destination is written last: it may be an input.
+        local fix = remainder and word(0x8b000211 | (right << 16)) .. word(0x9a90b220 | dst)
+            or word(0xd1000530) .. word(0x9a89b200 | dst)
+        return word(
+            0x9ac00c09 | (right << 16) | (left << 5)
+        ) .. word(
+            0x9b008130 | (right << 16) | (left << 10)
+        ) .. word(0xca000211 | (right << 16)) .. word(0xf100021f) .. word(0xfa401a20) .. fix
+    end
+    -- IDIV takes rdx:rax and faults on zero and on the one quotient that
+    -- does not fit. rax may hold a value and rdx holds the frame pointer,
+    -- so both are saved. rcx and rdi are private to the encoder. A divisor
+    -- of 0 or -1 takes the product instead, which is the same answer at
+    -- -1 and no fault at either.
+    local finish = remainder and byte(0x48, 0x21, 0xcf, 0x48, 0x01, 0xd7) or byte(0x48, 0x01, 0xf8, 0x48, 0x89, 0xc7)
+
+    return byte(
+        0x52,
+        0x50
+    ) .. moveRegister(
+        false,
+        right,
+        1
+    ) .. moveRegister(
+        false,
+        left,
+        0
+    ) .. byte(
+        0x48,
+        0x8d,
+        0x79,
+        0x01,
+        0x48,
+        0x83,
+        0xff,
+        0x01,
+        0x77,
+        0x08
+    ) .. byte(
+        0x48,
+        0x0f,
+        0xaf,
+        0xc1,
+        0x31,
+        0xd2,
+        0xeb,
+        0x05
+    ) .. byte(
+        0x48,
+        0x99,
+        0x48,
+        0xf7,
+        0xf9
+    ) .. byte(
+        0x48,
+        0x89,
+        0xd7,
+        0x48,
+        0x31,
+        0xcf,
+        0x48,
+        0xc1,
+        0xff,
+        0x3f,
+        0x48,
+        0x85,
+        0xd2,
+        0x48,
+        0x0f,
+        0x44,
+        0xfa
+    ) .. finish .. byte(0x58, 0x5a) .. moveRegister(false, 7, dst)
+end
+
+-- f32 operations on the bits in two words. v0 and v1, or xmm0 and xmm1,
+-- are scratch: no value lives in a float register between instructions.
+-- Writing the 32-bit result clears the upper half of the destination.
+local function float(arm: boolean, k: integer, left: integer, right: integer, dst: integer): string
+    if arm then
+        local out = word(0x1e260000 | dst)
+        if k == bitwise.ITOF then
+            return word(0x9e220000 | (left << 5)) .. out
+        end
+        local load = word(0x1e270000 | (left << 5)) .. word(0x1e270001 | (right << 5))
+        if k >= bitwise.FLT then
+            -- FCMP leaves an unordered pair failing all three conditions.
+            local set = k == bitwise.FLT and 0x1a9f57e0 or k == bitwise.FLE and 0x1a9f87e0 or 0x1a9f17e0
+            return load .. word(0x1e212000) .. word(set | dst)
+        end
+        local op = k == bitwise.FADD and 0x1e212800
+            or k == bitwise.FSUB and 0x1e213800
+            or k == bitwise.FMUL and 0x1e210800
+            or 0x1e211800
+        return load .. word(op) .. out
+    end
+
+    local function wide(reg: integer, opcode: integer, field: integer): string
+        local tail = byte(0x0f, opcode, 0xc0 | field << 3 | reg & 7)
+        return byte(0x66) .. (reg >= 8 and byte(0x41) or "") .. tail
+    end
+
+    local out = wide(dst, 0x7e, 0)
+    if k == bitwise.ITOF then
+        return byte(0xf3, left >= 8 and 0x49 or 0x48, 0x0f, 0x2a, 0xc0 | left & 7) .. out
+    end
+    local load = wide(left, 0x6e, 0) .. wide(right, 0x6e, 1)
+    if k >= bitwise.FLT then
+        -- CMPSS gives all ones or none. An unordered pair gives none.
+        local relation = k == bitwise.FLT and 1 or k == bitwise.FLE and 2 or 0
+        local one = (dst >= 8 and byte(0x41) or "") .. byte(0x83, 0xe0 | dst & 7, 1)
+        return load .. byte(0xf3, 0x0f, 0xc2, 0xc1, relation) .. out .. one
+    end
+    local op = k == bitwise.FADD and 0x58 or k == bitwise.FSUB and 0x5c or k == bitwise.FMUL and 0x59 or 0x5e
+
+    return load .. byte(0xf3, 0x0f, op, 0xc1) .. out
+end
+
+-- Wrapping arithmetic and raw memory. rdi is scratch on x86_64, so an
+-- operand may be in any register the allocator uses.
+local function memory(arm: boolean, k: integer, left: integer, right: integer, dst: integer): string
+    if arm then
+        if k >= bitwise.POKE32 then
+            -- STR or STRB of the low bytes, then the value as the result.
+            local store = k == bitwise.POKE32 and 0xb9000000 or 0x39000000
+            return word(store | (left << 5) | right) .. word(0xaa0003e0 | (right << 16) | dst)
+        end
+        local op = k == bitwise.WADD and 0x8b000000
+            or k == bitwise.WSUB and 0xcb000000
+            or k == bitwise.WMUL and 0x9b007c00
+            or k == bitwise.PEEK64 and 0xf8607800
+            or k == bitwise.PEEK32 and 0xb8607800
+            or 0x38606800
+        return word(op | (right << 16) | (left << 5) | dst)
+    end
+
+    -- An operation on two registers, 64 bits wide.
+    local function wide(reg: integer, rm: integer, opcode: integer): string
+        local prefix = byte(0x48 | (reg >= 8 and 4 or 0) | (rm >= 8 and 1 or 0))
+        local escape = opcode == 0xaf and byte(0x0f) or ""
+        return prefix .. escape .. byte(opcode, 0xc0 | (reg & 7) << 3 | rm & 7)
+    end
+
+    local extended = 0x40 | (dst >= 8 and 4 or 0)
+    local cell = (dst & 7) << 3 | 7
+    if k <= bitwise.WMUL then
+        local sum = k == bitwise.WADD and wide(7, right, 0x03)
+            or k == bitwise.WSUB and wide(7, right, 0x2b)
+            or wide(7, right, 0xaf)
+        return wide(7, left, 0x8b) .. sum .. wide(dst, 7, 0x8b)
+    elseif k <= bitwise.PEEK8 then
+        local shift = k == bitwise.PEEK64 and byte(0x48, 0xc1, 0xe7, 3)
+            or k == bitwise.PEEK32 and byte(0x48, 0xc1, 0xe7, 2)
+            or ""
+        local address = wide(7, right, 0x8b) .. shift .. wide(7, left, 0x03)
+        if k == bitwise.PEEK64 then
+            return address .. byte(extended | 8, 0x8b, cell)
+        elseif k == bitwise.PEEK32 then
+            return address .. byte(extended, 0x8b, cell)
+        end
+        return address .. byte(extended, 0x0f, 0xb6, cell)
+    end
+    local source = byte(0x40 | (right >= 8 and 4 or 0), k == bitwise.POKE32 and 0x89 or 0x88, (right & 7) << 3 | 7)
+
+    return wide(7, left, 0x8b) .. source .. wide(dst, right, 0x8b)
+end
+
 local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocation.Step): string
     local left = register(arm, step.left)
     local dst = register(arm, step.dst)
     local k = ins.kind
-    if k == bitwise.SHL or k == bitwise.SHR then
+    if bitwise.shifts(k) then
         local n = ins.immediate
+        local digit: integer = k == bitwise.SHL and 4 or k == bitwise.SHR and 5 or 7
         if n == nil then
             local count = register(arm, step.right)
             if arm then
-                local op = k == bitwise.SHL and 0x9ac02000 or 0x9ac02400
+                local op = k == bitwise.SHL and 0x9ac02000 or k == bitwise.SHR and 0x9ac02400 or 0x9ac02800
                 return word(op | (count << 16) | (left << 5) | dst)
             end
             -- CL is reserved. Copy the count after the allocator has
             -- established the destination tie, preserving the count's home.
             assert(dst == left and dst ~= 1 and count ~= 1)
-            return moveRegister(
-                false,
-                count,
-                1
-            ) .. byte(rex(0, dst), 0xd3, 0xc0 | modrm(k == bitwise.SHL and 4 or 5, dst))
+            return moveRegister(false, count, 1) .. byte(rex(0, dst), 0xd3, 0xc0 | modrm(digit, dst))
+        end
+        if arm and k == bitwise.SAR then
+            -- ASR is an alias of SBFM.
+            return word(0x9340fc00 | (n << 16) | (left << 5) | dst)
         end
         if arm then
             -- LSL and LSR are aliases of UBFM with different source bit ranges.
@@ -208,9 +382,16 @@ local function encodeBits(arm: boolean, ins: machine.Instruction, step: allocati
             local last = k == bitwise.SHL and 63 - n or 63
             return word(0xd3400000 | (rotate << 16) | (last << 10) | (left << 5) | dst)
         end
-        return byte(rex(0, dst), 0xc1, 0xc0 | modrm(k == bitwise.SHL and 4 or 5, dst), n)
+        return byte(rex(0, dst), 0xc1, 0xc0 | modrm(digit, dst), n)
     end
     local right = register(arm, step.right)
+    if bitwise.divides(k) then
+        return divide(arm, k == bitwise.MOD, left, right, dst)
+    elseif bitwise.floats(k) then
+        return float(arm, k, left, right, dst)
+    elseif bitwise.raw(k) then
+        return memory(arm, k, left, right, dst)
+    end
     if arm then
         local op = k == bitwise.BAND and 0x8a000000 or k == bitwise.BOR and 0xaa000000 or 0xca000000
         return word(op | (right << 16) | (left << 5) | dst)
@@ -392,11 +573,17 @@ export function minimum(f: machine.Function, p: allocation.Plan): integer
             size += transferFloor(p.blocks[i][j].moves, arm)
             if ins.kind == control.JUMP then
                 size += transferFloor(p.edges[ins.edge], arm)
-            elseif ins.kind == bitwise.SHL or ins.kind == bitwise.SHR then
+            elseif bitwise.shifts(ins.kind) then
                 -- The register form on x64 also copies the count into rcx.
                 size += (arm or ins.immediate ~= nil) and 4 or 6
             elseif ins.kind == flow.GETFIELD or ins.kind == flow.SETFIELD then
                 size += arm and 4 or 3
+            elseif bitwise.divides(ins.kind) then
+                size += arm and 28 or 46
+            elseif bitwise.floats(ins.kind) then
+                size += 8
+            elseif bitwise.raw(ins.kind) then
+                size += 16
             elseif ins.kind >= bitwise.BAND and ins.kind <= bitwise.BXOR then
                 size += arm and 4 or 3
             elseif ins.kind == arithmetic.MUL then
@@ -803,7 +990,7 @@ export function encode(
             elseif machine.arrayCall(ins.kind) or machine.scalarCall(ins.kind) then
                 -- The second argument is already in B. Consume staged rdi
                 -- before loading the first scalar, descriptor or record payload.
-                if not arm and machine.stagedCall(ins.kind) and ins.y >= 0 then
+                if not arm and ins.arity ~= nil and ins.y >= 0 then
                     -- All homes have now been read, so r8 and r9 are free.
                     local arity = assert(ins.arity)
                     if arity == 5 then

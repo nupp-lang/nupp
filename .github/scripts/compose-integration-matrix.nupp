@@ -202,13 +202,15 @@ composer.platforms = {
             -- 7,453 suite-seconds over four legs of two workers, about sixteen
             -- minutes each; over eight it is about eight, near the other legs.
             -- Its longest suite takes about seven.
+            -- Shards ran up to 19 minutes on 31 December, and three were stopped at
+            -- 20 in run 53208882930: the tests get five minutes less than this.
             {
                 kind = "lane",
                 title = "isolated",
                 select = "--lane=isolated --exclude-group=" .. GROUPED .. " --exclude=bundletest",
                 shards = 8,
                 jobs = 2,
-                timeout = 25
+                timeout = 35
             },
             deadline(25, {
                 kind = "lane",

@@ -13,6 +13,18 @@ import tests.compiler.ir.bddcases
 local function construct(target: native.Target, path: string): nil
     local work = workspace.open(bddcases.ROOT, target, 1)
     local revision = assert(workspace.refresh(work, bddcases.sources()))
+    local ordering: macho.Probe = {
+        name = bddcases.ORDERING,
+        x = 0,
+        y = 0,
+        recordX = {0, 0, 0, 0},
+        arraysX = bddcases.sorting(),
+        mode = "finish",
+        report = true
+    }
+    local image = link.update(path .. "_order", revision, {ordering}, nil)
+    link.verify(image)
+    arrayprobes.launch(image.path, arrayprobes.record(bddcases.ORDERED, task.DONE, 0))
     for i, y in ipairs({0, math.maxinteger, math.mininteger}) do
         local probe: macho.Probe = {
             name = bddcases.KEYS,

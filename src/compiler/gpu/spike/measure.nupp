@@ -77,6 +77,18 @@ local function words(values: {integer}): any
     return data
 end
 
+-- A device takes at most 65535 workgroups in a dimension, so a long
+-- text is dispatched as rows. The kernels number their elements by row.
+local ROW: integer = 32768 * wgsl.WORKGROUP_THREADS
+
+local function work(size: integer): {integer}
+    if size <= ROW then
+        return {size, 1, 1}
+    end
+
+    return {ROW, (size + ROW - 1) // ROW, 1}
+end
+
 -- One run on the device: upload the text, two dispatches, read the kinds
 -- back. Gives the kinds and the time of each part.
 local function device(context: any, text: string, expected: {{integer}}?): nil
@@ -108,9 +120,9 @@ local function device(context: any, text: string, expected: {{integer}}?): nil
     check(gpudevice.setbuffer(context, two, false, 0, classBuffer, 0, size * 4))
     check(gpudevice.setbuffer(context, two, false, 1, ruleBuffer, 0, 64))
     check(gpudevice.setbuffer(context, two, true, 0, kindBuffer, 0, size * 4))
-    -- count, a count for each span in parameter order, then their offsets.
-    local firstUniforms = words({size, size, padded // 4, 256, 0, 0, 0})
-    local secondUniforms = words({size, size, size, 16, 0, 0, 0})
+    -- count, a count for each span in binding order, then their offsets.
+    local firstUniforms = words({size, padded // 4, 256, size, 0, 0, 0})
+    local secondUniforms = words({size, size, 16, size, 0, 0, 0})
     local output = wgpumemory.new("uint32_t[?]", size)
     check(gpudevice.synchronize(context))
 
@@ -119,8 +131,8 @@ local function device(context: any, text: string, expected: {{integer}}?): nil
         local started = os.monotonic()
         check(gpudevice.upload(context, textBuffer, 0, wgpumemory.raw(source), padded))
         local uploaded = os.monotonic()
-        check(gpudevice.dispatch(context, one, {size, 1, 1}, wgpumemory.raw(firstUniforms), 28))
-        check(gpudevice.dispatch(context, two, {size, 1, 1}, wgpumemory.raw(secondUniforms), 28))
+        check(gpudevice.dispatch(context, one, work(size), wgpumemory.raw(firstUniforms), 28))
+        check(gpudevice.dispatch(context, two, work(size), wgpumemory.raw(secondUniforms), 28))
         check(gpudevice.queuedownload(context, kindBuffer, 0, size * 4))
         check(gpudevice.synchronize(context))
         local finished = os.monotonic()
