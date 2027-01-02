@@ -1622,19 +1622,22 @@ A change to an unrelated table leaves the caller's code intact.
 Only literal maps with no writable alias qualify. A private, nonempty
 literal can infer its value type from the first constant. The remaining
 values must agree. An empty map and an exported map need a declared type.
-Expansion stops at 32 entries, 512 key bytes or 512 distinct string
-result bytes. Each target still checks its final slot size.
+Expansion counts one block per key, one per distinct result and one
+for the miss. The 65-block budget fits 32 keys with distinct results
+or 63 keys with one shared result. Keys and distinct string results
+each have a separate 512-byte budget. Each target still checks its
+final slot size.
 
 The [diagnostic dictionary](../../../../src/compiler/edit/removedhints.nupp)
-compiles directly from the file the seed reads. Its 30 keys share 16
+compiles directly from the file the seed reads. Its 35 keys share 19
 returns through the same interning code as identifiers. A separate
 return for a miss keeps an absent name distinct from an empty hint.
-The result strings occupy 386 bytes before alignment, down from 701
+The result strings occupy 438 bytes before alignment, down from 801
 when counted once per key.
 
 Both encoders check length first, compare complete four-byte words and
 test the last zero to three bytes individually. No read crosses the
-end of the input. On the same dictionary graph this reduced the
+end of the input. On the original 30-key dictionary this reduced the
 comparison count from 264 to 123. The fragment shrank from 3,724 to
 2,408 bytes on ARM64 and from 2,209 to 1,489 on x64. The keyword
 classifier went from 2,064 to 1,392 bytes and from 1,144 to 778,
