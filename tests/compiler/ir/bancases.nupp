@@ -233,3 +233,33 @@ export function sources(): nil
     end
     assert(files > 100)
 end
+
+-- type(x) is a Type. Lua's test on the name of a type is refused with
+-- the test that replaces it.
+export function typeNames(): nil
+    local misses: {string} = {}
+    local head = "export function f(a: i64, b: i64): i64 local t = 0 "
+    local equal = "type(a) is a Type, not a string: write a is string"
+    refused(misses, head .. "if type(a) == \"string\" then t = 1 end return t end", equal)
+    refused(
+        misses,
+        head .. "if b > 0 and type(a) ~= \"number\" then t = 1 end return t end",
+        "type(a) is a Type, not a string: write not (a is number)"
+    )
+    refused(
+        misses,
+        head .. "while type(b) == \"table\" do t = 1 end return t end",
+        "type(b) is a Type, not a string: write b is table"
+    )
+    refused(misses, head .. "if type(a) == \"nil\" then return 1 end return t end", "write a == nil")
+    refused(misses, head .. "if not (type(a) ~= \"nil\") then return 1 end return t end", "write a ~= nil")
+    refused(misses, "export function f(a: i64, b: i64): boolean return type(a) == \"string\" end", equal)
+    assert(#misses == 0, table.concat(misses, "\n"))
+    -- A function named by a longer word, and a comparison of two
+    -- integers, are untouched.
+    local kept = "export function typed(a: i64): i64 return a + 1 end\n"
+        .. head
+        .. "local r = typed(a) if r == b then t = 1 end return t end"
+    session.compile(kept, "arm64", store.new(), nil, true, 1)
+    session.compile(kept, "x86_64", store.new(), nil, true, 1)
+end
