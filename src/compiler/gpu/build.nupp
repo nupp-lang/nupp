@@ -121,6 +121,26 @@ export function compare(k: lane.Lane, name: string, x: integer, y: integer): int
     return result
 end
 
+-- A helper function applied to values. The lane holds each helper once.
+export function apply(k: lane.Lane, helper: lane.Lane, values: {integer}): integer
+    local helpers = k.helpers or {}
+    k.helpers = helpers
+    local position: integer = 0
+    for at, held in ipairs(helpers) do
+        if held == helper then
+            position = at
+        end
+    end
+    if position == 0 then
+        position = #helpers + 1
+        helpers[position] = helper
+    end
+    local result = emit(k, lane.APPLY, helper.outputs[1].type, 0, 0)
+    k.numbers[#k.operations], k.operands[#k.operations] = position, values
+
+    return result
+end
+
 export function select(k: lane.Lane, t: integer, condition: integer, yes: integer, no: integer): integer
     local result = emit(k, lane.SELECT, t, condition, 0)
     k.operands[#k.operations] = {yes, no}

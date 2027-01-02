@@ -1435,6 +1435,64 @@ local function state(c: Cursor, k: lane.Lane): State
     }
 end
 
+-- `(a: T, b: T): T` and a body that ends in `return`: a function of
+-- values, which a routine applies inside its kernels. The cursor is at
+-- the `(`.
+local function helper(
+    c: Cursor,
+    first: integer,
+    public: boolean,
+    name: string,
+    at: integer,
+    shapes: {[string]: {lane.Field}}
+): Kernel
+    local k = blank(name)
+    k.stage = lane.FUNCTION
+    k.types = {}
+    local st = state(c, k)
+    st.shapes = shapes
+    expect(c, "(")
+    while c.text ~= ")" do
+        local parameter = tokens.name(c)
+        if st.fixed[parameter.text] ~= nil or TYPES[parameter.text] ~= nil then
+            reject(c.source, parameter.at, "expected distinct parameters")
+        end
+        expect(c, ":")
+        if c.text == "Span" or c.text == "exclusive" then
+            reject(c.source, c.at, "a @gpu function that gives a value takes values, not spans")
+        end
+        local t = readType(st)
+        k.parameters[#k.parameters + 1] = {name = parameter.text, type = t, span = false, writable = false}
+        st.fixed[parameter.text] = value(st, t)
+        if not take(c, ",") then
+            break
+        end
+    end
+    expect(c, ")")
+    expect(c, ":")
+    k.outputs = {{name = "result", type = readType(st), builtin = ""}}
+    local scope: Scope = {order = {}, values = {}, inside = {}}
+    open(st, {})
+    if block(st, scope, 0) ~= "return" then
+        reject(c.source, c.at, "a @gpu function that gives a value ends in its return")
+    end
+    local last = c.at
+    tokens.skip(c)
+    local values = returned(st, scope)
+    leave(st, lane.RETURN, 0, last)
+    k.operands[#k.operations] = values
+    if c.text ~= "end" then
+        reject(c.source, c.at, "a function ends after its return: expected end")
+    end
+    tokens.skip(c)
+    local problem, where = lane.verify(k)
+    if problem then
+        reject(c.source, where and st.positions[where] or at, problem)
+    end
+
+    return {name = name, public = public, first = first, lane = k, positions = st.positions}
+end
+
 -- The cursor is at the `@` of `@gpu`. Ends after the function's `end`.
 export function parse(c: Cursor, shapes: {[string]: {lane.Field}}?): Kernel
     local first = c.at
@@ -1446,6 +1504,16 @@ export function parse(c: Cursor, shapes: {[string]: {lane.Field}}?): Kernel
     end
     expect(c, "function")
     local fn = tokens.name(c)
+    -- A function that gives a value is a helper, not a kernel.
+    local look = tokens.lookahead(c)
+    while look.text ~= ")" and look.text ~= "" do
+        tokens.skip(look)
+    end
+    tokens.skip(look)
+    tokens.skip(look)
+    if look.text ~= "nil" then
+        return helper(c, first, public, fn.text, fn.at, shapes or {})
+    end
     local k = blank(fn.text)
     local st = state(c, k)
     st.shapes = shapes or {}

@@ -72,6 +72,9 @@ export const SAMPLE: integer = 29
 -- The first of two values in `operands` when the boolean in x holds,
 -- else the second. Both are computed: nothing here skips a trap.
 export const SELECT: integer = 30
+-- The helper at the operation's number, a position in the lane's
+-- `helpers`, applied to the values in `operands`.
+export const APPLY: integer = 31
 -- A math function, by the operation's name, of the values in `operands`.
 export const CALL: integer = 92
 -- The relation is the operation's name: eq, ne, lt or le.
@@ -97,6 +100,9 @@ export const LOOP: integer = 2
 export const COMPUTE: integer = 0
 export const VERTEX: integer = 1
 export const FRAGMENT: integer = 2
+-- A function of its scalar parameters to one value, with no inputs: what
+-- a kernel applies as a helper. Its RETURN lists that value.
+export const FUNCTION: integer = 3
 
 export type Operation = {
     kind: integer,
@@ -158,7 +164,8 @@ export const ENTRY_VERSION: integer = 0
 -- Every index in a lane is a u32.
 export const INDEX_WIDTH: integer = 32
 
-export type Lane = {
+-- A lane without helpers of its own, which is what a helper is.
+export type Function = {
     name: string,
     stage: integer,
     inputs: {Field},
@@ -186,6 +193,9 @@ export type Lane = {
     params: {{integer}},
     regions: {Region}
 }
+
+-- A lane, and the functions its APPLY operations name.
+export type Lane = Function & {helpers: {Function}?}
 
 export const MAX_LOOP_DEPTH: integer = 4
 
@@ -772,6 +782,23 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
                 return "a vector is built from one f32 for each lane, a matrix from four columns"
             end
         end
+    elseif kind == APPLY then
+        local helper = (k.helpers or {})[math.tointeger(k.numbers[i] or 0) or 0]
+        local list = k.operands[i] or {}
+        if helper == nil then
+            return "an applied function is one of the lane's helpers"
+        end
+        if #list ~= #helper.parameters then
+            return helper.name .. " takes " .. tostring(#helper.parameters) .. " values"
+        end
+        for j, v in ipairs(list) do
+            if typeOf(v) ~= helper.parameters[j].type then
+                return "value " .. tostring(j) .. " given to " .. helper.name .. " has another type"
+            end
+        end
+        if typeOf(op.result) ~= helper.outputs[1].type then
+            return "the result of " .. helper.name .. " has another type"
+        end
     elseif kind == CALL then
         local name = k.names[i] or ""
         local list = k.operands[i] or {}
@@ -1036,6 +1063,28 @@ export function verify(k: Lane): (string?, integer?)
         local problem = signature(k)
         if problem then
             return problem, nil
+        end
+    end
+    if k.stage == FUNCTION then
+        if #k.inputs ~= 0 or #k.outputs ~= 1 or k.outputs[1].builtin ~= "" then
+            return "a helper function gives one value and has no stage input", nil
+        end
+        if #(k.helpers or {}) > 0 then
+            return "a helper function applies no helper of its own", nil
+        end
+        for _, p in ipairs(k.parameters) do
+            if not numeric(p.type) and lanes(p.type) == 0 and p.type ~= BOOL then
+                return "parameter " .. p.name .. " of a helper function is not a number, a boolean or a vector", nil
+            end
+        end
+    end
+    for _, helper in ipairs(k.helpers or {}) do
+        if helper.stage ~= FUNCTION then
+            return "a helper is a function of values", nil
+        end
+        local problem = verify(helper as Lane)
+        if problem then
+            return "in " .. helper.name .. ": " .. problem, nil
         end
     end
     for _, p in ipairs(k.parameters) do

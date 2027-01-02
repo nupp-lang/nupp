@@ -157,6 +157,28 @@ end
 ]]
 
 -- A span of structs: each particle moves, ages, and follows its leader.
+-- Functions of values, which a scan applies. Each is associative and
+-- neither gives the same answer with its values exchanged.
+export const LATEST = [[
+@gpu
+export function latest(a: u32, b: u32): u32
+    if b ~= 0 then
+        return b
+    end
+    return a
+end
+]]
+
+-- Two affine steps packed as a multiplier above an offset, composed.
+export const COMPOSE = [[
+@gpu
+export function compose(a: u32, b: u32): u32
+    local scale = math.u32.wrapmul(a >> 16, b >> 16) & 0xffff
+    local offset = math.u32.wrapadd(math.u32.wrapmul(a & 0xffff, b >> 16), b & 0xffff) & 0xffff
+    return (scale << 16) | offset
+end
+]]
+
 export const STEP = [[
 local struct Particle
     position: f32x3
