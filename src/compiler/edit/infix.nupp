@@ -62,8 +62,7 @@ local function operator(c: tokens.Cursor): (string, integer?)
             c.at,
             "^ is defined on floats only and is not built yet: use math.i64.pow for an integer power"
         )
-    end
-    if text == "?" then
+    elseif text == "?" then
         tokens.rejectTernary(c)
     end
     if text == "/" or text == "~" then
