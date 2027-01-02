@@ -11,6 +11,7 @@ import compiler.edit.branchslots
 import compiler.edit.callabi
 import compiler.edit.calltargets
 import compiler.edit.bounds
+import compiler.edit.proofreport
 import compiler.edit.capacity
 import compiler.edit.control
 import compiler.edit.flow
@@ -1236,6 +1237,37 @@ local function compileBodies(
     revision.relocations = relocations
 
     return revision
+end
+
+--- The obligations of every function of a compiled module and what became
+--- of each, for a report: the functions are lowered again, so this is not
+--- for a build. `declarations` are the ones the revision was compiled from.
+--- A function the revision holds no facts for is left out.
+export function obligations(revision: Revision, declarations: {source.Declaration}): {proofreport.Record}
+    local index = assert(revision.index, "the revision keeps no index")
+    local out: {proofreport.Record} = {}
+    for _, d in ipairs(withProvedEntries(declarations, index)) do
+        local facts = revision.proofs[d.name]
+        if facts and not d.kernel then
+            local leaves = callees(d, index)
+            local g = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
+            local tests = d.requires and #d.requires or 0
+            local records = proofreport.collect(
+                d.name,
+                d.source,
+                g,
+                facts,
+                d.noraise == true,
+                tests,
+                index.keptLengths,
+                index.resultRanges,
+                index.demands
+            )
+            table.move(records, 1, #records, #out + 1, out)
+        end
+    end
+
+    return out
 end
 
 export function compileEdit(
