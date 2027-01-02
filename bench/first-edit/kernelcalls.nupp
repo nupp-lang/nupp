@@ -1,0 +1,255 @@
+-- Run the native loop of each `@gpu` kernel as machine code on both
+-- targets and compare every element of every span with the lane
+-- evaluator. Each case is the encoder's bytes for the kernel beside a C
+-- driver that lays out the spans and the argument block, built by clang.
+import compiler.edit.allocation
+import compiler.edit.control
+import compiler.edit.encoding
+import compiler.edit.kernelnative
+import compiler.edit.kernelsource
+import compiler.edit.link
+import compiler.edit.locationcheck
+import compiler.edit.machine
+import compiler.edit.native
+import compiler.edit.taskabi
+import compiler.gpu.evaluate
+import compiler.gpu.lane
+import tests.compiler.ir.gpusourcecases
+
+local function shell(command: string): nil
+    assert(os.execute(command) == 0, "failed: " .. command)
+end
+
+local function code(k: lane.Lane, target: native.Target): string
+    local g = assert(kernelnative.lower(k))
+    local f = machine.select(g, target, control.verify(g, {}))
+    local plan = allocation.allocate(f)
+    locationcheck.check(f, plan)
+    local bytes_: {string} = {}
+    for i, b in ipairs({encoding.encode(f, plan, 0, {}).code:byte(1, -1)}) do
+        bytes_[i] = tostring(b)
+    end
+
+    return ".text\n.globl _kernel\n.p2align 4\n_kernel:\n.byte " .. table.concat(bytes_, ",") .. "\n"
+end
+
+-- The C driver for one set of spans and scalars. It prints the status
+-- and failure site the kernel left in its frame, then every element.
+local function driver(k: lane.Lane, data: evaluate.Data): string
+    local parts = {
+        "#include <stdio.h>\n#include <stdint.h>\n",
+        "extern int64_t kernel(int64_t block, int64_t unused, int64_t *frame);\n"
+    }
+    local block: {string} = {}
+    local prints: {string} = {}
+    for position, p in ipairs(k.parameters) do
+        if p.span then
+            local list = assert(data.integers[position])
+            local cells: {string} = {}
+            for i, n in ipairs(list) do
+                cells[i] = tostring(n & 0xffffffff) .. "u"
+            end
+            -- One spare element, so an empty span is still an array.
+            cells[#cells + 1] = "0"
+            local kind = p.type == lane.BOOL and "uint8_t" or "uint32_t"
+            parts[#parts + 1] = ("static %s s%d[] = {%s};\n"):format(kind, position, table.concat(cells, ","))
+            block[#block + 1] = ("(int64_t)s%d, %d"):format(position, #list)
+            prints[
+                #prints + 1
+            ] = ("for (int i = 0; i < %d; i++) printf(\"%%u\\n\", (unsigned)s%d[i]);\n"):format(#list, position)
+        end
+    end
+    for position, p in ipairs(k.parameters) do
+        if not p.span then
+            block[#block + 1] = tostring(assert(data.scalars[position])) .. "LL"
+        end
+    end
+    parts[#parts + 1] = "int main(void) {\nint64_t block[] = {" .. table.concat(block, ", ") .. "};\n"
+    parts[#parts + 1] = "int64_t frame[128] = {0};\nkernel((int64_t)block, 0, frame);\n"
+    parts[#parts + 1] = "printf(\"%lld %lld\\n\", (long long)frame[0], (long long)frame[4]);\n"
+    parts[#parts + 1] = table.concat(prints) .. "return 0;\n}\n"
+
+    return table.concat(parts)
+end
+
+local function launch(k: lane.Lane, data: evaluate.Data, target: native.Target, path: string): string
+    link.publish(path .. ".s", code(k, target))
+    link.publish(path .. ".c", driver(k, data))
+    shell(("/usr/bin/clang -arch %s -O0 -o %s %s.c %s.s"):format(target, path, path, path))
+    shell(path .. " > " .. path .. ".out")
+
+    return link.read(path .. ".out")
+end
+
+-- What a run that finishes prints, from the lane evaluator on a copy.
+local function expected(k: lane.Lane, data: evaluate.Data): (string, integer)
+    local twin: evaluate.Data = {integers = {}, floats = {}, scalars = data.scalars, reals = {}}
+    for position, list in pairs(data.integers) do
+        twin.integers[position] = table.clone(list)
+    end
+    assert(evaluate.run(k, twin) == nil)
+    local lines = {tostring(taskabi.DONE) .. " 0"}
+    local elements: integer = 0
+    for position, p in ipairs(k.parameters) do
+        if p.span then
+            for _, n in ipairs(assert(twin.integers[position])) do
+                lines[#lines + 1] = tostring(p.type == lane.BOOL and n or n & 0xffffffff)
+                elements += 1
+            end
+        end
+    end
+
+    return table.concat(lines, "\n") .. "\n", elements
+end
+
+local function filled(count: integer, rule: function(integer): integer): {integer}
+    local list: {integer} = {}
+    for i = 1, count do
+        list[i] = rule(i)
+    end
+
+    return list
+end
+
+local function zero(_: integer): integer
+    return 0
+end
+
+local function scramble(i: integer): integer
+    return i * 2654435761 & 0xffffffff
+end
+
+local SHIFTS = [[
+@gpu
+export function shifts(exclusive out: Span<i32>, a: Span<i32>, counts: Span<u32>): nil
+    assert(#a == #out)
+    assert(#counts == #out)
+    for i in range(#out) do
+        local x = a[i]
+        local c = counts[i]
+        local left = x << c
+        local right = x >> c
+        local kept = x ~>> c
+        local mixed = math.i32.wrapadd(left ~ right, math.i32.wrapmul(kept, 3))
+        if c % 2 == 0 then
+            mixed = math.i32.wrapsub(0, mixed)
+        end
+        out[i] = mixed
+    end
+end
+]]
+
+local type Case = {
+    text: string,
+    data: evaluate.Data
+}
+
+local function cases(): {Case}
+    local list: {Case} = {}
+
+    local function add(text: string, integers: {[integer]: {integer}}, scalars: {[integer]: integer}): nil
+        list[#list + 1] = {text = text, data = {integers = integers, floats = {}, scalars = scalars, reals = {}}}
+    end
+
+    -- Lengths on both sides of a workgroup, and an empty output.
+    for _, count in ipairs({0, 1, 256, 257}) do
+        for _, amount in ipairs({0, 5, 4294967295}) do
+            add(gpusourcecases.BRIGHTEN, {filled(count, zero), filled(count, scramble)}, {[3] = amount})
+        end
+    end
+    for _, hops in ipairs({0, 1, 6}) do
+        add(
+            gpusourcecases.ROOTS,
+            {
+                filled(300, zero),
+                filled(40, function(i: integer): integer
+                    return i * 7 % 55
+                end)
+            },
+            {[3] = hops}
+        )
+    end
+    local keys = filled(300, function(i: integer): integer
+        return i % 5 == 0 and 0xffffffff - i or i * 40503 & 0xffffffff
+    end)
+    for _, entries in ipairs({{3, 0, -9, 2147483647, 5, -1, 0, -2147483648}, {4, -4, 0}}) do
+        for _, bias in ipairs({-12, 0, 2147483647, -2147483648}) do
+            add(gpusourcecases.MIX, {filled(300, zero), keys, entries}, {[4] = bias})
+        end
+    end
+    add(
+        SHIFTS,
+        {
+            filled(300, zero),
+            filled(300, function(i: integer): integer
+                local n = scramble(i)
+                return n >= 0x80000000 and n - 0x100000000 or n
+            end),
+            filled(300, function(i: integer): integer
+                return i % 7 == 0 and 4294967295 or i % 40
+            end)
+        },
+        {}
+    )
+    for _, limit in ipairs({0, 10, 20, 4294967295}) do
+        add(
+            gpusourcecases.MARK,
+            {
+                filled(131, function(i: integer): integer
+                    return i % 2
+                end),
+                filled(131, function(i: integer): integer
+                    return i % 3 == 0 and 1 or i % 7 == 0 and 255 or 0
+                end),
+                filled(131, function(i: integer): integer
+                    return scramble(i) % 21
+                end)
+            },
+            {[4] = limit}
+        )
+    end
+
+    return list
+end
+
+local function run(target: native.Target): nil
+    local ran: integer, compared: integer = 0, 0
+    for i, case in ipairs(cases()) do
+        local k = kernelsource.parseAll(case.text)[1].lane
+        local want, elements = expected(k, case.data)
+        local got = launch(k, case.data, target, (".nupp/kernelcalls_%s_%d"):format(target, i))
+        assert(got == want, ("%s case %d on %s differs from the lane evaluator"):format(k.name, i, target))
+        ran += 1
+        compared += elements
+    end
+    -- Spans that break the kernel's length class stop at the entry,
+    -- with the output untouched.
+    local k = kernelsource.parseAll(gpusourcecases.BRIGHTEN)[1].lane
+    for i, lengths in ipairs({{4, 5}, {5, 4}, {0, 1}}) do
+        local data: evaluate.Data = {
+            integers = {
+                filled(lengths[1], function(_: integer): integer
+                    return 9
+                end),
+                filled(lengths[2], scramble)
+            },
+            floats = {},
+            scalars = {[3] = 1},
+            reals = {}
+        }
+        local got = launch(k, data, target, (".nupp/kernelcalls_%s_refused_%d"):format(target, i))
+        local status, site, rest = got:match("^(%-?%d+) (%-?%d+)\n(.*)$")
+        assert(tonumber(status) == taskabi.ASSERTION and tonumber(site) ~= 0, "spans of different lengths ran")
+        local lines: {string} = {}
+        for position = 1, 2 do
+            for _, n in ipairs(assert(data.integers[position])) do
+                lines[#lines + 1] = tostring(n) .. "\n"
+            end
+        end
+        assert(rest == table.concat(lines), "a refused call wrote to a span")
+    end
+    print(("%s: %d kernel calls, %d elements, 3 refusals"):format(target, ran, compared))
+end
+
+run("arm64")
+run("x86_64")
