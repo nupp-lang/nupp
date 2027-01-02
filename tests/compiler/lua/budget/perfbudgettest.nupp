@@ -213,7 +213,7 @@ function M.theBenchmarkProgramsStayWithinTheirBytecodeBudgets(): nil
     assert(#failures == 0, table.concat(failures, "\n"))
 end
 
---- A project of `count` modules where module i requires i - 1, i // 2 and i // 3:
+--- A project of `count` modules where module i imports i - 1, i // 2 and i // 3:
 --- a graph as deep as it is long, with a fan-in the size of a real one.
 local function moduleGraph(dir: any, count: any): any
     for i = 0, count - 1 do
@@ -221,7 +221,7 @@ local function moduleGraph(dir: any, count: any): any
         for _, j in ipairs({i - 1, math.floor(i / 2), math.floor(i / 3)}) do
             if j >= 0 and j < i and not seen[j] then
                 seen[j] = true
-                lines[#lines + 1] = ("const d%d = require(\"m%d\")"):format(j, j)
+                lines[#lines + 1] = ("import m%d"):format(j)
             end
         end
         lines[#lines + 1] = ""
@@ -232,7 +232,7 @@ local function moduleGraph(dir: any, count: any): any
         lines[#lines + 1] = "export function score(x: number): number"
         lines[#lines + 1] = "    local total = x"
         for j in pairs(seen) do
-            lines[#lines + 1] = ("    total = total + d%d.score(x - 1) + d%d.make(x).a"):format(j, j)
+            lines[#lines + 1] = ("    total = total + m%d.score(x - 1) + m%d.make(x).a"):format(j, j)
         end
         lines[#lines + 1] = "    return total\nend\n"
         writeFile(("%s/src/m%d.nupp"):format(dir, i), table.concat(lines, "\n"))

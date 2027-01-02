@@ -95,9 +95,12 @@ needs no proof.
 The math functions are imported, typed over `f32` and the vectors by
 lane, and known to the emitter by name: `abs`, `min`, `max`, `clamp`,
 `floor`, `ceil`, `fract`, `sqrt`, `inversesqrt`, `sin`, `cos`, `tan`,
-`atan2`, `pow`, `exp`, `log`, `mix`, `step`, `smoothstep`, and on vectors
-`dot`, `cross`, `length`, `distance`, `normalize` and `reflect`. On the
-CPU each is an ordinary Nupp function.
+`atan`, `exp`, `log`, `mix`, `step`, `smoothstep`, and on vectors
+`dot`, `cross`, `length`, `distance`, `normalize` and `reflect`.
+`math.atan(y, x)` is the device's `atan2` and `x ^ y` on `f32` its `pow`:
+the language has no `math.atan2` or `math.pow`, and a kernel that names
+either is refused with the form to write. On the CPU each is an ordinary
+Nupp function.
 
 The spelling of the vector and matrix types belongs to the front end. The
 language design's deferred decision names `f32x4` for SIMD, and the GPU
@@ -269,6 +272,24 @@ Because an invocation writes only its own element and reads only inputs,
 the loop can be split across workers with no locking. That is allowed and
 not required here.
 
+A call to an `@gpu` function passes its arguments as 8-byte words in the
+task frame the synchronous call chain shares: for each span in parameter
+order its data address and its length, then each other parameter in
+order, one word for each lane. A call carries at most 27 words; a kernel
+that needs more has no native loop and is refused with the count. A
+function that can suspend cannot call an `@gpu` function.
+
+The native loop holds an `f32` as its bits and rounds each operation
+once, as the evaluator does. The square root is one machine operation,
+and `abs`, `floor`, `ceil`, `fract`, `inversesqrt`, `min`, `max`,
+`clamp`, `step`, `mix`, `smoothstep` and the vector functions are built
+from the arithmetic in the evaluator's order, so they agree with it to
+the bit. `sin`, `cos`, `tan`, `exp`, `log`, `atan` and `^` have no
+machine form: a kernel that uses one has no native loop and is refused
+by the function's name. They are to come as one leaf call from the loop
+to a runtime routine that computes in `f64` and rounds once, which is
+what the evaluator does.
+
 The two routes agree bit for bit on integers and booleans. To hold that:
 
 - An operation that traps on the CPU is in a kernel only with a proof
@@ -292,6 +313,11 @@ exact results. The compiler itself never reassociates or contracts a
 float operation on either route. The harness compares `f32` results
 within a tolerance named for each operation, and bit for bit where the
 operation is a copy, a comparison, a lane read or a construction.
+
+The sign and the payload of a NaN are not part of any route's answer: an
+operation that makes a NaN gives different bits on ARM64, on x64 and in
+the evaluator. A comparison of `f32` results takes two words as equal
+when both are NaNs or their bits are equal.
 
 A saturating conversion from `f32` is emitted with its own tests. WGSL's
 conversion stops at the largest `f32` below the integer's top, and a

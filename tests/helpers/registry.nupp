@@ -3,9 +3,13 @@ The program's module registry in a test.
 
 A suite that stands a value in for a module, or looks at which modules are loaded,
 asks here. The test runner hands suites the registry (nupp.tools.test.suiteload), and
-this is the one place a test reads it.
+this is the one place a test reads it. A program that runs outside `nupp test`, such
+as the guest and unit runners in tests/core, is handed none and uses the one in its
+globals.
 ]]
 import assert
 
+const globals: any = _G
+
 --- The registry: `loaded`, `preload`, `config` and `path`, as the runtime keeps them.
-export const library: any = (assert.suite as any).library
+export const library: any = (assert.suite as any).library or globals.package

@@ -367,6 +367,140 @@ local function compiles(): nil
     end
 end
 
+const AT = [[
+@requires(i >= 0 and i < #xs)
+export function at(xs: Array<i64>, i: i64): i64
+    return xs[i]
+end
+]]
+
+const TOTAL = [[
+export function total(xs: Array<i64>): i64
+    local sum = 0
+    local i = 0
+    while i < #xs do
+        local x = at(xs, i)
+        sum = sum ~ x
+        i += 1
+    end
+    return sum
+end]]
+
+const PICK = [[
+export function pick(xs: Array<i64>, i: i64): i64
+    local x = at(xs, i)
+    return x
+end]]
+
+const TWICE = [[
+export function twice(xs: Array<i64>, i: i64): i64
+    local x = at(xs, i)
+    return x + xs[i]
+end]]
+
+local function wordCall(graph: graphinputs.Graph): integer
+    for i, op in ipairs(graph.body.operations) do
+        if op.kind == flow.WORD_VALUE then
+            return i
+        end
+    end
+    error("missing call")
+end
+
+-- A precondition that puts an index below an array's length: the spec's
+-- `at(xs, i)`. A call in a counted loop proves it and has no check, and a
+-- call on an unknown index has the callee's.
+local function lengths(): nil
+    local parsed = source.parse(AT .. TOTAL .. "\n" .. PICK .. "\n" .. TWICE)
+    local need = assert(resultrange.demands(parsed[1].requires, parsed[1].parameters))
+    assert(#need == 2 and need[2].lo == 0 and need[2].hi == math.maxinteger and need[2].below == 1)
+    assert(need[1].below == nil and resultrange.keys(need):find("<#1", 1, true) ~= nil)
+
+    local function stated(line: string): {bounds.Range}?
+        local d = source.parse(line .. "\nexport function at(xs: Array<i64>, i: i64): i64\n    return 0\nend")[1]
+        return resultrange.demands(d.requires, d.parameters)
+    end
+
+    assert(assert(stated("@requires(#xs > i)"))[2].below == 1)
+    assert(stated("@requires(i <= #xs)") == nil)
+    assert(stated("@requires(i + 1 < #xs)") == nil)
+
+    local leaves: ir.Signatures = {at = control.WORD_VALUE}
+    local demands: bounds.Demands = {at = need}
+    local kept: {[string]: boolean} = {at = true}
+    local graphs: Graphs = {}
+    for n, d in ipairs(parsed) do
+        local graph = sourcegraph.lower(d, n > 1 and leaves or {})
+        control.verify(graph, n > 1 and leaves or {})
+        graphs[d.name] = graph
+    end
+    local at = assert(graphs.at)
+    local atFacts = bounds.analyze(at, 8192)
+    assert(bounds.failsAtEntryOnly(at, atFacts, 2) and size(atFacts.removed) == 1)
+    boundscheck.check(at, atFacts)
+
+    -- The loop guard proves the call, and the checker agrees.
+    local total = assert(graphs.total)
+    local totalFacts = bounds.analyze(total, 8192, kept, nil, demands)
+    local call = wordCall(total)
+    assert(size(totalFacts.met) == 1 and assert(totalFacts.met)[call])
+    boundscheck.check(total, totalFacts, nil, graphs)
+    assert(bounds.failure(total, totalFacts) == call)
+    assert(bounds.failure(total, totalFacts, nil, {at = true}) == nil)
+    assert.raises(function()
+        boundscheck.check(total, totalFacts)
+    end)
+
+    -- An unknown index proves nothing, and a forged mark is refused.
+    local pick = assert(graphs.pick)
+    local pickFacts = bounds.analyze(pick, 8192, kept, nil, demands)
+    assert(size(pickFacts.met) == 0)
+    boundscheck.check(pick, pickFacts, nil, graphs)
+    local why = assert(bounds.unproved(pick, pickFacts, wordCall(pick), kept, nil, demands))
+    assert(why:find("argument 2 has no known bound, and its parameter has to be at least 0", 1, true), why)
+    pickFacts.met = {[wordCall(pick)] = true}
+    assert.raises(function()
+        boundscheck.check(pick, pickFacts, nil, graphs)
+    end)
+
+    -- After the call returns the index is in range, since `at` keeps every
+    -- length: the read that follows needs no check. Without that, it does.
+    local twice = assert(graphs.twice)
+    local twiceFacts = bounds.analyze(twice, 8192, kept, nil, demands)
+    assert(size(twiceFacts.removed) == 1)
+    boundscheck.check(twice, twiceFacts, nil, graphs)
+    assert(size(bounds.analyze(twice, 8192, nil, nil, demands).removed) == 0)
+    assert(size(bounds.analyze(twice, 8192, kept).removed) == 0)
+
+    -- In a session the proved call goes to the copy, which has no test and
+    -- no bounds check, and a `@noraise` loop compiles.
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local revision = session.compile(
+            AT .. "@noraise\n" .. TOTAL .. "\n" .. PICK,
+            name as any,
+            store.new(),
+            nil,
+            true,
+            1
+        )
+        assert(#revision.entries == 4)
+        assert(#entry(revision, "at@proved").code < #entry(revision, "at").code)
+        assert(assert(revision.effects["at@proved"]) & session.FAILS == 0)
+        assert(assert(revision.effects.total) & session.FAILS == 0)
+        assert(assert(revision.effects.pick) & session.FAILS ~= 0)
+        assert(size(assert(revision.proofs.total).met) == 1 and size(assert(revision.proofs.pick).met) == 0)
+    end
+    refused(
+        AT .. "@noraise\n" .. PICK,
+        "possible failure in @noraise function pick: the call does not prove the @requires of at: argument 2 has no known bound"
+    )
+    local bare = TOTAL:gsub("while i < #xs do", "while i < 9 do")
+    refused(
+        AT .. "@noraise\n" .. bare,
+        "the call does not prove the @requires of at: nothing puts argument 2 below the length of argument 1"
+    )
+end
+
 -- The copy follows its function through edits of another module.
 local function edited(): nil
     local client = "import " .. HELP .. "\n@noraise\n" .. INSIDE:gsub("scaled%(x, y%)", HELP .. ".scaled(x, y)")
@@ -420,5 +554,6 @@ export function run(): nil
     compiles()
     wide()
     noraise()
+    lengths()
     edited()
 end

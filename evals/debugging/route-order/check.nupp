@@ -1,6 +1,5 @@
+import queue
 import routes
-
-local queues = require("queue")
 
 local seed: integer = 3
 
@@ -11,18 +10,18 @@ local function draw(): integer
 end
 
 for size = 0, 60 do
-    local queue = queues.create()
+    local waiting = queue.create()
     local costs: {number} = {}
     for index = 1, size do
         costs[index] = draw() * 1.0
-        queue:push("p", costs[index])
+        waiting:push("p", costs[index])
     end
     table.sort(costs)
     for index = 1, size do
-        local entry = queue:pop()
+        local entry = waiting:pop()
         assert(entry ~= nil and entry.cost == costs[index], "entry " .. tostring(index) .. " of " .. tostring(size))
     end
-    assert(queue:pop() == nil)
+    assert(waiting:pop() == nil)
 end
 assert(routes.cheapest({a = {b = 5.0, c = 1.0}, c = {b = 1.0}}, "a", "b") == 2.0)
 assert(routes.cheapest({a = {b = 5.0}}, "b", "a") == nil)

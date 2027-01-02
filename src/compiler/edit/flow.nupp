@@ -63,10 +63,12 @@ export const POP: integer = opcodes.POP
 export const SPAN_PRODUCER: integer = opcodes.SPAN_PRODUCER
 export const TEXT_PRODUCER: integer = opcodes.TEXT_PRODUCER
 export const SPAN_WRITE: integer = opcodes.SPAN_WRITE
+export const SLICE_WRITE: integer = opcodes.SLICE_WRITE
 export const TEXT_RANGE: integer = opcodes.TEXT_RANGE
 export const TEXT_RECORD: integer = opcodes.TEXT_RECORD
 export const TEXT_RECORD_CALL: integer = opcodes.TEXT_RECORD_CALL
 export const SPAN_WORD_PRODUCER: integer = opcodes.SPAN_WORD_PRODUCER
+export const WORD_VALUE: integer = opcodes.WORD_VALUE
 
 -- Eight bytes per element, keeping the byte count within signed i64.
 export const MAX_LENGTH: integer = 0xfffffffffffffff
@@ -348,6 +350,7 @@ export function site(b: rows.Body, i: integer): integer
         and (
             b.operations[i].kind == TEXT_RECORD
             or b.operations[i].kind == BOUNDS
+            or b.operations[i].kind == SLICE_WRITE
             or b.operations[i].kind == ASSERT
             or b.operations[i].kind == PUSH
             or arithmetic.classify(b.names[i]) ~= nil
@@ -388,7 +391,7 @@ export function verify(b: rows.Body, raw: boolean?): nil
             assert(cleanup[i] == nil)
         end
         if k == 1 then
-            assert(math.type(b.numbers[i]) == "integer" and x == 0 and y == 0)
+            assert(b.numbers[i] ~= nil and x == 0 and y == 0)
             ty = 0
         elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
             assert(scalar(x) and scalar(y))

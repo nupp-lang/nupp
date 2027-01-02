@@ -41,6 +41,7 @@ local ARITY: {
     tan = 1,
     exp = 1,
     log = 1,
+    atan = 1,
     length = 1,
     normalize = 1,
     min = 2,

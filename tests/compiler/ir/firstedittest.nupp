@@ -20,6 +20,7 @@ import tests.compiler.ir.filepublishcases
 import tests.compiler.ir.filewriters
 import tests.compiler.ir.sourcefilecases
 import tests.compiler.ir.sourcetokencases
+import tests.compiler.ir.scanindexcases
 import tests.compiler.ir.tokenstepcases
 import tests.compiler.ir.importcases
 import tests.compiler.ir.scannercases
@@ -66,6 +67,7 @@ import tests.compiler.ir.arrayresults
 import tests.compiler.ir.arraycallers
 import tests.compiler.ir.arrayproducers
 import tests.compiler.ir.wordclients
+import tests.compiler.ir.wordvalues
 import tests.compiler.ir.branchlayoutcases
 import tests.compiler.ir.bucketcalls
 import tests.compiler.ir.wordmapcases
@@ -89,6 +91,7 @@ import tests.compiler.ir.stringabi
 import tests.compiler.ir.optionalcalls
 import tests.compiler.ir.optionalarrays
 import tests.compiler.ir.optionalcases
+import tests.compiler.ir.optionalwords
 import tests.compiler.ir.borrowcases
 import tests.compiler.ir.localedits
 import tests.compiler.ir.spanbinding
@@ -1402,6 +1405,8 @@ M.optionalMapLookup = optionalcases.mapLookup
 M.optionalDecisions = optionalcases.decisions
 M.optionalDependencies = optionalcases.dependencies
 M.optionalArrayResults = optionalarrays.results
+M.wordValueCalls = wordvalues.calls
+M.optionalWordCalls = optionalwords.calls
 M.optionalCalls = optionalcalls.guarded
 M.optionalArms = optionalcalls.arms
 M.stringResults = stringabi.results
@@ -1447,10 +1452,12 @@ M.kernelBooleanSpans = kernelnativecases.booleanSpans
 M.kernelFloatBodies = kernelnativecases.floatBodies
 M.kernelVectorsAndStructs = kernelnativecases.vectorsAndStructs
 M.kernelFloatsToIntegers = kernelnativecases.floatsToIntegers
+M.kernelMathCalls = kernelnativecases.mathCalls
 M.kernelEntryChecks = kernelnativecases.entryChecks
 M.kernelEncoded = kernelnativecases.encoded
 M.kernelBoundInASession = kernelnativecases.boundInASession
 M.kernelFrameSlots = kernelnativecases.frameSlots
+M.kernelCalledFromOrdinaryCode = kernelnativecases.calledFromOrdinaryCode
 M.floatPatterns = floatcases.patterns
 M.floatArithmetic = floatcases.arithmetic
 M.floatComparisons = floatcases.comparisons
@@ -1554,6 +1561,7 @@ M.fileWriters = filewriters.adoption
 M.editionFileReader = sourcefilecases.adoption
 M.nativeImportHeaders = importcases.adoption
 M.nativeSourceTokens = sourcetokencases.adoption
+M.packedScanIndex = scanindexcases.adoption
 M.nativeTokenStep = tokenstepcases.run
 M.typedScanners = scannercases.adoption
 M.spanGuards = guardcases.adoption

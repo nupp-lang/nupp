@@ -1,0 +1,94 @@
+-- The parameters of a function that takes a typed span, which is how
+-- ordinary code holds the spans it passes to an `@gpu` function.
+--
+-- Such a function takes its arguments as an `@gpu` function's native
+-- loop does: as 8-byte words in the task frame the synchronous call
+-- chain shares, for each span in parameter order its data address and
+-- its length in elements, then each scalar in parameter order. Its two
+-- register parameters are not read and have names no source can write.
+import compiler.edit.tokens
+import compiler.edit.widths
+
+export type Parameter = {
+    name: string,
+    at: integer,
+    -- The element type of a span, or nil for a scalar.
+    element: string?,
+    -- The width of a scalar, or of a span's element.
+    kind: integer,
+    exclusive: boolean
+}
+
+-- The names of the two register parameters.
+export const REGISTERS: {string} = {" x", " y"}
+
+-- Whether the parameter list that starts at `at` holds a typed span.
+-- A list of one leading `Span<u8>` keeps the byte span's own convention.
+export function listed(text: string, at: integer): boolean
+    local close = text:find(")", at, true)
+    if close == nil then
+        return false
+    end
+    for element in text:sub(at, close):gmatch("Span%s*<%s*([%w_]+)") do
+        if element ~= "u8" then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Reads the list up to its closing parenthesis.
+export function parse(c: tokens.Cursor, text: string): {Parameter}
+    local list: {Parameter} = {}
+    local seen: {[string]: boolean} = {}
+    while c.text ~= ")" do
+        local param = tokens.name(c)
+        local exclusive = false
+        if param.text == "exclusive" and c.text ~= ":" then
+            exclusive, param = true, tokens.name(c)
+        end
+        if seen[param.text] then
+            tokens.reject(text, param.at, "expected distinct parameters")
+        end
+        seen[param.text] = true
+        tokens.expect(c, ":")
+        local element: string? = nil
+        local kind = widths.I64
+        if tokens.take(c, "Span") then
+            tokens.expect(c, "<")
+            local held = tokens.advance(c)
+            local width = widths.named(held.text)
+            if width == nil then
+                tokens.reject(text, held.at, "expected a span of i32, u32 or f32 beside another typed span")
+            end
+            element, kind = held.text, assert(width)
+            tokens.expect(c, ">")
+        elseif exclusive then
+            tokens.reject(text, param.at, "only a span parameter is exclusive")
+        elseif widths.named(c.text) then
+            kind = assert(widths.named(tokens.advance(c).text))
+        elseif not tokens.take(c, "i64") then
+            tokens.reject(text, c.at, "expected i64, i32, u32, f32 or a typed span beside a typed span")
+        end
+        list[#list + 1] = {name = param.text, at = param.at, element = element, kind = kind, exclusive = exclusive}
+        if not tokens.take(c, ",") then
+            break
+        end
+        if c.text == ")" then
+            tokens.reject(text, c.at, "expected a parameter")
+        end
+    end
+
+    return list
+end
+
+-- The argument words of the list.
+export function words(list: {Parameter}): integer
+    local count: integer = 0
+    for _, p in ipairs(list) do
+        count += p.element and 2 or 1
+    end
+
+    return count
+end

@@ -1,16 +1,26 @@
 import assert
-import compiler.edit.scanrows
 import bench.realmodules
+import compiler.edit.allocation
+import compiler.edit.bounds
 import compiler.edit.callabi
+import compiler.edit.capacity
 import compiler.edit.control
+import compiler.edit.encoding
+import compiler.edit.evaluator
 import compiler.edit.flow
+import compiler.edit.graphinputs
 import compiler.edit.ir
+import compiler.edit.locationcheck
+import compiler.edit.machine
 import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.scanrows
 import compiler.edit.source
 import compiler.edit.sourcegraph
 import compiler.edit.sourcetokens
 import compiler.edit.tokenarena
 import compiler.edit.tokenrows
+import tests.compiler.ir.boundscheck
 
 export const ROOT = "compiler.edit.sourcetokens"
 export const ENTRY = ROOT .. ".read"
@@ -128,7 +138,142 @@ export const broken: i64 = ]]
     )
 end
 
+export const SLICES = [[export function copy(key: Span<u8>, words: Array<i64>): i64
+    words:clear()
+    local i: i64 = 0
+    while i < #key do
+        words:push(i64(key[i]))
+        i += 1
+    end
+    return #key
+end
+
+export function take(text: Span<u8>, words: Array<i64>): i64
+    local first = words[0]
+    local last = words[1]
+    local n = copy(text:slice(first, last), words)
+    return n
+end
+
+export function shrink(text: Span<u8>, words: Array<i64>): i64
+    local start = #words
+    words:push(0)
+    local first = words[start]
+    local n = copy(text:slice(first, -1), words)
+    return n + words[0]
+end]]
+
+local function sliceCall(g: graphinputs.Graph, signatures: ir.Signatures): nil
+    assert.raises(function()
+        control.verify(g, {["ranges.copy"] = control.SCAN_RANGE})
+    end)
+    local b = g.body
+    for at, op in ipairs(b.operations) do
+        if op.kind == flow.SLICE_WRITE then
+            assert(b.names[at] == "ranges.copy" and b.numbers[at] == 2)
+            local first, last = op.x, op.y
+
+            local function reject(x: integer, y: integer, destination: integer): nil
+                op.x, op.y, b.numbers[at] = x, y, destination
+                assert.raises(function()
+                    control.verify(g, signatures)
+                end)
+                op.x, op.y, b.numbers[at] = first, last, 2
+            end
+
+            reject(op.result, last, 2)
+            reject(first, op.result, 2)
+            reject(first, last, 1)
+            local verified = control.verify(g, signatures)
+            for _, arch in ipairs({"arm64", "x86_64"}) do
+                local f = machine.select(g, arch as native.Target, verified)
+                local plan = allocation.allocate(f)
+                locationcheck.check(f, plan)
+                assert(#encoding.encode(f, plan, capacity.SLOT, {["ranges.copy"] = 0}).code > 0)
+                local block = f.blocks[1]
+                local stage, call = block[#block - 2], block[#block - 1]
+                assert(stage.kind == machine.RANGE_OFFSET and stage.x == first)
+                assert(call.kind == flow.SLICE_WRITE and call.x == last and call.y == 1)
+                assert(call.owner == 1 and call.secondOwner == 2 and call.site == flow.site(b, at))
+                stage.x = last
+                assert.raises(function()
+                    locationcheck.check(f, plan)
+                end)
+                stage.x = first
+                call.site = 0
+                assert.raises(function()
+                    locationcheck.check(f, plan)
+                end)
+            end
+            return
+        end
+    end
+    error("missing slice writer")
+end
+
+local function slices(): nil
+    local signatures: ir.Signatures = {["ranges.copy"] = control.SPAN_WRITE}
+    local helpers: {[string]: graphinputs.Graph} = {}
+
+    local function unexpected(name: string, _: integer): integer
+        error("unexpected scalar call " .. name)
+    end
+
+    for _, d in ipairs(modules.resolve("ranges", {ranges = SLICES})) do
+        local original = sourcegraph.lower(d, signatures)
+        local facts = bounds.analyze(original, 8192)
+        boundscheck.check(original, facts, signatures)
+        helpers[d.name] = original
+        if d.name == "ranges.take" then
+            sliceCall(original, signatures)
+        elseif d.name == "ranges.shrink" then
+            -- Only the read before the helper can rely on the push.
+            for i, op in ipairs(original.body.operations) do
+                if op.kind == flow.BOUNDS then
+                    local before = flow.site(original.body, i) == assert(d.text:find("[start]", 1, true))
+                    assert((facts.removed[i] ~= nil) == before)
+                end
+            end
+        end
+        for _, g in ipairs({original, bounds.reduce(original, facts)}) do
+            control.verify(g, signatures)
+            if d.name == "ranges.take" then
+                local slice = assert(d.text:find("slice", 1, true))
+
+                local function check(first: integer, last: integer, expected: string?): nil
+                    local input, words = {65, 0, 255, 90}, {first, last}
+                    local n, site = evaluator.evaluate(g, 0, 0, unexpected, {input, words}, helpers)
+                    if expected then
+                        assert(site == 0 and n == #words and table.concat(words, ",") == expected)
+                    else
+                        assert(site == slice and n == 0 and #words == 2 and words[1] == first and words[2] == last)
+                    end
+                end
+
+                check(0, 3, "65,0,255,90")
+                check(1, 2, "0,255")
+                check(3, 3, "90")
+                check(0, -1, "")
+                check(4, 3, "")
+                check(-1, 0)
+                check(2, 0)
+                check(0, 4)
+                check(5, 4)
+                check(0, math.maxinteger)
+                check(0, math.mininteger)
+                check(math.mininteger, math.maxinteger)
+                check(math.maxinteger, math.mininteger)
+            elseif d.name == "ranges.shrink" then
+                local words: {integer} = {}
+                local _, site = evaluator.evaluate(g, 0, 0, unexpected, {{}, words}, helpers)
+                assert(site == assert(d.text:find("[0]", 1, true)) and #words == 0)
+            end
+        end
+    end
+end
+
 export function adoption(): nil
+    slices()
     dependencies()
     cursor()
     parse()
@@ -158,8 +303,18 @@ export function adoption(): nil
     for _, d in ipairs(declarations) do
         signatures[d.name] = callabi.classify(d)
     end
+    local borrowed, sliced = false, false
     for _, d in ipairs(declarations) do
-        if d.name == ENTRY then
+        if d.name == ROOT .. ".scan" then
+            local g = sourcegraph.lower(d, signatures)
+            control.verify(g, signatures)
+            for i, op in ipairs(g.body.operations) do
+                if g.body.names[i] == "compiler.edit.names.intern" then
+                    assert(op.kind == flow.SLICE_WRITE)
+                    sliced = true
+                end
+            end
+        elseif d.name == ENTRY then
             assert(signatures[d.name] == control.SPAN_WRITE)
             local g = sourcegraph.lower(d, signatures)
             control.verify(g, signatures)
@@ -171,10 +326,11 @@ export function adoption(): nil
                 elseif op.kind == flow.SPAN_WRITE then
                     assert(g.body.names[i] == ROOT .. ".scan")
                     assert(snapshot ~= nil and g.body.numbers[i] == snapshot and op.y == 2)
-                    return
+                    borrowed = true
                 end
             end
         end
     end
-    error("missing immutable source snapshot borrow")
+    assert(borrowed, "missing immutable source snapshot borrow")
+    assert(sliced, "missing word slice in source scanner")
 end

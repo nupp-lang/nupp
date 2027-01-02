@@ -44,7 +44,7 @@
 -- part's store.
 import serde.json
 import tests.helpers.byname
-import nupp.internal.loading
+import tests.helpers.registry
 
 const INVENTORY_SCHEMA = 1
 const COSTS_SCHEMA = 1
@@ -127,7 +127,7 @@ end
 
 -- Windows starts a command with a shell of its own, so there the text goes to sh in a
 -- file.
-const WINDOWS = loading.library().config:sub(1, 1) == "\\"
+const WINDOWS = registry.library.config:sub(1, 1) == "\\"
 const COMMAND = WINDOWS and os.tmpname():gsub("\\", "/") or ""
 
 -- What `command` prints, with its standard error, and its exit status.

@@ -112,11 +112,12 @@ local function execute(revision: session.Revision, base: string, path: string, c
         nil
     )
     link.verify(image)
+    -- The lexer has no quoted tokens, so its scratch buffer stays empty.
     local expected = arrayprobes.record(
         count,
         task.DONE,
         0,
-        4
+        3
     ) .. arrayprobes.record(
         9,
         task.DONE,
@@ -127,11 +128,41 @@ local function execute(revision: session.Revision, base: string, path: string, c
     print("signed", path, #image.contents, launch)
 end
 
+local function ranges(target: native.Target, path: string): nil
+    local declarations = modules.resolve("ranges", {ranges = sourcetokencases.SLICES})
+    local name = "ranges.take"
+    local revision = session.compileClosed(declarations, {name}, target, store.new())
+    local site: integer = 0
+    for _, d in ipairs(declarations) do
+        if d.name == name then
+            site = assert(d.text:find("slice", 1, true))
+        end
+    end
+    assert(site > 0 and session.failure(revision, name, site):find("span slice out of bounds", 1, true))
+
+    local function take(first: integer, last: integer): macho.Probe
+        return {name = name, x = 0, y = 0, byteSpan = "A\0\255Z", ys = {first, last}, mode = "finish", report = true}
+    end
+
+    local function check(suffix: string, probes: {macho.Probe}, expected: string): nil
+        local image = link.update(path .. suffix, revision, probes, nil)
+        link.verify(image)
+        arrayprobes.launch(image.path, expected)
+    end
+
+    local empty = arrayprobes.record(0, task.DONE, 0)
+    local bad = arrayprobes.record(0, task.BOUNDS, site)
+    check("_valid", {take(1, 2), take(0, -1), take(4, 3)}, arrayprobes.record(2, task.DONE, 0) .. empty .. empty)
+    check("_invalid", {take(-1, 0), take(2, 0), take(0, 4)}, bad .. bad .. bad)
+    check("_wide", {take(0, math.maxinteger), take(math.mininteger, 0)}, bad .. bad)
+end
+
 local function run(target: native.Target, base: string, count: integer): nil
     local cursor = "compiler.edit.scanrows"
     local files = realmodules.captureAll({sourcetokencases.ROOT, cursor})
     files[sourcetokencases.ROOT] = "import " .. cursor .. "\n" .. assert(files[sourcetokencases.ROOT]) .. "\n" .. VERIFY
     local path = base .. "/" .. target
+    ranges(target, path)
     if os.getenv("NUPP_COMPARE_ENTRIES") == "1" then
         local full = build(target, files, false)
         local closed = build(target, files, true)

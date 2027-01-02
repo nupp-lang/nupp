@@ -11,7 +11,8 @@
 -- running its own while it selects the next case; NUPP_GUEST_SHARDS=1 runs
 -- them all here. A whole run is bounded by its longest process,
 -- workloadLoops in spill mode.
-import tests.helpers.byname
+import byname
+import chunks
 local loader: any = byname.load
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io
@@ -37,7 +38,7 @@ end
 local HERE: any = debug.getinfo(1, "S").source:match("^@(/.*)/[^/]*$") or cwd()
 -- Another spelling of the root runs this again under its own (compilerroot).
 local ROOT: any = loader("nupp.core.compilerroot").resolve(arg[0], arg)
-local shardplan: any = loader("tests.core.guests.shardplan")
+local shardplan: any = loader("shardplan")
 local OUT: any = ROOT .. "/build/core-guests"
 local TESTS: any = ROOT .. "/tests/core"
 -- The C fixtures build with the warnings the bridge builds with.
@@ -541,7 +542,7 @@ OUTPUT.compilercheck = function(printed: any): ...any
     return printed:find("compilercheck%-broken%.nupp:1:%d+: error: NUPP%d+") ~= nil
 end
 
-OUTPUT.compilerselfbuild = loader("tests.core.guests.selfbuildoutput").compilerselfbuild
+OUTPUT.compilerselfbuild = loader("selfbuildoutput").compilerselfbuild
 
 -- A nested binary build reports its progress on stderr, and nothing else.
 local function nestedBuildProgress(printed: any): ...any
@@ -1574,7 +1575,6 @@ local function prepareSourceLoads(): nil
         modules .. "/loadsourcecheck.nupp",
         [[
 import nupp.core.catalogloadsource const fixture = catalogloadsource
-import nupp.internal.loading
 assert(fixture.result == 0xFFFFFF, tostring(fixture.result))
 ]]
     )
@@ -1588,7 +1588,7 @@ assert(fixture.result == 0xFFFFFF, tostring(fixture.result))
     )
     assert(status == 0, "source loader checks failed: " .. output)
 
-    local sources: any = assert(assert(loading.file(TESTS .. "/catalog-load-source.lua"))())
+    local sources: any = assert(chunks.run(TESTS .. "/catalog-load-source.lua"))
     local compiler: any = loader("nupp.compiler.vm.corechunk")
     for name, source in pairs(sources) do
         local chunk: any, problem: any = compiler.compile(source.text, name, "=" .. name, source.sandboxed == true)

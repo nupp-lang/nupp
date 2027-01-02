@@ -119,9 +119,20 @@ export function adoption(): nil
     params[2] = 2
     local key = assert(assert(insert.recordKeys)[1])
     insert.recordInputs = {consume = key}
+    -- The two inputs can alias. A scalar store cannot replace a live
+    -- descriptor, but a callee with a different field layout could.
+    control.checkRecordCall(insert, 2, 0, "consume")
+    local masks = assert(insert.recordScalars)
+    fieldMasks[2], masks[2] = 1, 2
+    assert.raises(function()
+        control.verify(insert, leaves)
+    end)
+    fieldMasks[2], masks[2] = 2, 1
+    insert.recordMaps = {[1] = 2, [2] = 2}
     assert.raises(function()
         control.checkRecordCall(insert, 2, 0, "consume")
     end)
+    insert.recordMaps = nil
     insert.recordInputs = nil
     control.verify(insert, leaves)
     for _, entry in ipairs(original.entries) do

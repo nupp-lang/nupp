@@ -31,7 +31,9 @@ export function resolve(
         end
     end
     for slot, d in ipairs(declarations) do
-        if d.textInput then
+        -- A plain function, such as a predicate over constants, has rows
+        -- and no graph.
+        if d.textInput or not d.structured then
             ir.verify(ir.check(d.source, d, leaves), leaves)
             continue
         end

@@ -209,7 +209,9 @@ import geom.shapes.{Point}
 export function run(): boolean
     local point: Point? = nil
 
-    return point == nil and package.loaded["geom.shapes"] == nil
+    local loaded: any = (_G as any).package.loaded
+
+    return point == nil and loaded["geom.shapes"] == nil
 end
 ]]
             },

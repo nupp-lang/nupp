@@ -2,4 +2,4 @@
 -- The guest proof project: core sources beside the compiler's, whose
 -- nupp.compiler.backend carries the owned backend. Run with
 -- ../../../bin/nupp run run.nupp from this directory.
-return {include = {".", "../../../src", "../../../vm/lib"}}
+return {include = {".", "../../../tests/helpers", "../../../src", "../../../vm/lib"}}
