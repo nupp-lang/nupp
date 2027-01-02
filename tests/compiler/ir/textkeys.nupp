@@ -167,6 +167,14 @@ export function calls(): nil
         return ir.evaluate(leaves, name, n, 0)
     end
 
+    local confirm = assert(graphs["compiler.edit.names.confirm"])
+    local words: {integer} = {}
+    for _, id in ipairs({129, 64, 1, 65, 128, 64}) do
+        local _, site = evaluator.evaluate(confirm, 0, id, leaf, {words}, graphs)
+        assert(site == 0)
+    end
+    assert(#words == 3 and words[1] == math.mininteger + 1 and words[2] == words[1] and words[3] == 1)
+
     for _, g in ipairs({graph, bounds.reduce(graph, facts)}) do
         local function check(text: string, first: integer, stop: integer, fault: string?): nil
             local result, site = evaluator.evaluate(g, 0, 0, leaf, {bytes(text)}, graphs, first, stop)
