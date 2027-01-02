@@ -1,6 +1,7 @@
 -- The caller key tracks signatures, frame requirements, logical failure distances
 -- and any constructor contract used to initialize local storage.
 import compiler.edit.kernelentries
+import compiler.edit.kernelroutines
 import compiler.edit.kernelvalue
 import compiler.gpu.lane
 import compiler.edit.transfers
@@ -241,7 +242,10 @@ local function identity(
     local parts: {
         string
     } = {
-        d.kernel and "kernel-loop-v1" or d.structured and "edition2-loop-v14" or "edition2-i64-frame-v12",
+        d.kernel and "kernel-loop-v2"
+        or d.routine and "kernel-routine-v1"
+        or d.structured and "edition2-loop-v14"
+        or "edition2-i64-frame-v12",
         target,
         tostring(share),
         tostring(flags),
@@ -505,6 +509,13 @@ end
 local function callees(d: source.Declaration, index: Index): ir.Signatures
     local known = index.known
     local leaves: ir.Signatures = {}
+    local kernel = d.kernel
+    if kernel then
+        -- Each routine its loop calls is a leaf of one word.
+        for _, name in ipairs(kernelroutines.needed(kernel.lane)) do
+            leaves[name] = 1
+        end
+    end
     for _, action in ipairs(d.actions) do
         local callee = action.callee
         if callee then

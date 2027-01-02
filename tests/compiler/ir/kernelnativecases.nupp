@@ -777,8 +777,8 @@ export function boundInASession(): nil
         .. gpusourcecases.MARK
         .. calls(
             "sin(x)",
-            "y",
-            "z",
+            "y ^ z",
+            "sin(z)",
             "x"
         )
     for _, name in ipairs({"arm64", "x86_64"}) do
@@ -789,8 +789,9 @@ export function boundInASession(): nil
             names[i] = entry.name
             assert(#entry.code > 0)
         end
-        -- `calls` takes a sine, which has no native loop yet.
-        assert.eq(table.concat(names, " "), "brighten shade mark twice")
+        -- `calls` takes a sine and a power: each routine is compiled once,
+        -- ahead of every loop.
+        assert.eq(table.concat(names, " "), "$f32.pow $f32.sin brighten shade mark calls twice")
         local origin = assert(text:find("@gpu", 1, true))
         local refusal = assert(text:find("assert", 1, true))
         local message = session.failure(revision, "brighten", refusal - origin + 1)

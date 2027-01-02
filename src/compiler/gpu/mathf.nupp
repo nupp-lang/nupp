@@ -148,6 +148,10 @@ end
 
 -- The sine of x moved on by `shift` quarter turns.
 local function wave(x: number, shift: integer): number
+    -- Past this a quarter turn has no count an integer holds.
+    if not (size(x) < FAR) then
+        return NAN
+    end
     local n, r = quarter(x)
     local q = n + shift
     local value = q & 1 ~= 0 and cosineNear(r) or sineNear(r)
