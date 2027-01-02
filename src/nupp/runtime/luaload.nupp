@@ -664,8 +664,8 @@ local function searchpath(name: string, templates: string): string?
 end
 
 -- Where a module the image does not carry has its source, below the
--- checkout: Nupp before Lua, as the VM's loader looks.
-const SOURCE_TEMPLATES: {string} = {"src/?.nupp", "src/?/init.nupp", "src/?.lua", "src/?/init.lua"}
+-- checkout.
+const SOURCE_TEMPLATES: {string} = {"src/?.nupp", "src/?/init.nupp"}
 const NUPP_SUFFIX = ".nupp"
 
 -- Where module `name`'s source is and its text: under the checkout's src/,

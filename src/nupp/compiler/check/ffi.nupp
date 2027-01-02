@@ -42,17 +42,8 @@ local function cHeader(c: state.Checker): any
     )
 end
 
--- The C-header service, or nil for plain Lua checked without one (Lua's
--- `load` on the native core, which has no FFI): its declarations then type
--- nothing, and its type strings are cdata.
+-- The C-header service.
 local function optionalHeader(c: state.Checker): any
-    local services = c.env and c.env.compilerServices
-    if services == nil or services.cheader == nil then
-        if c.plainLua() then
-            return nil
-        end
-    end
-
     return cHeader(c)
 end
 

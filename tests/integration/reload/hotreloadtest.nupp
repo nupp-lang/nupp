@@ -52,7 +52,7 @@ local function withProject(files: any, callback: any)
 end
 
 local WRITER = [[
-return function(path, text)
+return function(path: string, text: string): nil
    local file = assert(io.open(path, "wb"))
    file:write(text)
    file:close()
@@ -78,7 +78,7 @@ function M.cliWatchCommitsAndKeepsTheLastGoodGeneration(): nil
     withProject(
         {
             ["nupp.lua"] = "return { include = { \"src\" } }\n",
-            ["writer.lua"] = WRITER,
+            ["writer.nupp"] = WRITER,
             ["src/watched.nupp"] = watched("return 1"),
             [
                 "main.nupp"
@@ -149,7 +149,7 @@ function M.cliWatchPatchesUnderARunningLoop(): nil
     -- The program writes its own next version, in which only the bodies differ.
     local second = program("version two", "\"\"")
     local first = program("version one", string.format("%q", second))
-    withProject({["writer.lua"] = WRITER, ["main.nupp"] = first}, function(dir: any)
+    withProject({["writer.nupp"] = WRITER, ["main.nupp"] = first}, function(dir: any)
         local status, output, stderr = runWatch(nupp, dir)
         assert.eq(status, 0, "nupp run --watch exit status: " .. stderr)
         assert.eq(output, "version one\nversion two\n", "the edited body runs without a restart")
@@ -209,7 +209,7 @@ print(restored.lookup)
     withProject(
         {
             ["nupp.lua"] = "return {include = {\"src\"}}\n",
-            ["writer.lua"] = WRITER,
+            ["writer.nupp"] = WRITER,
             ["src/watched.nupp"] = generation(1),
             ["main.nupp"] = program:format(string.format("%q", generation(2)), string.format("%q", generation(3))),
         },
@@ -254,7 +254,7 @@ print(watched.withLiteral(2))
 ]]
     local files: any = {
         ["nupp.lua"] = "return {include = {\"src\"}}\n",
-        ["writer.lua"] = WRITER,
+        ["writer.nupp"] = WRITER,
         ["src/dependency.nupp"] = "export function value(): integer return 5 end\n",
         ["src/watched.nupp"] = generation(1),
         ["main.nupp"] = work,
@@ -337,7 +337,7 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement(): nil
         {
             ["first.c"] = "int hot_native_value(void) { return 1; }\n",
             ["second.c"] = "int hot_native_value(void) { return 2; }\n",
-            ["replace.lua"] = "return function(from, to) assert(os.rename(from, to)) end\n",
+            ["replace.nupp"] = "return function(from: string, to: string): nil\n    assert(os.rename(from, to))\nend\n",
         },
         function(dir: any)
             local extension = darwin and ".dylib" or ".so"

@@ -107,12 +107,7 @@ export function sweep(c: state.Checker): nil
     local result = c.result
     local filename = c.filename
     local source = result.source
-    if not env
-        or type(source) ~= "string"
-        or c.declarationFile
-        or c.opts.generatedSource
-        or filename and filename:match("%.lua$")
-    then
+    if not env or type(source) ~= "string" or c.declarationFile or c.opts.generatedSource then
         return
     end
     local lint = lints.get(LINT) as lints.Lint

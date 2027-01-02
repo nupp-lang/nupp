@@ -51,8 +51,8 @@ const NOT_SEARCHED: {
 }
 const SCOPES: {[string]: boolean} = {unit = true, component = true, integration = true, delivery = true}
 
--- The configuration's file, and the name it had before the runner read Nupp.
-const GROUPS_FILES: {string} = {"groups.nupp", "groups.lua"}
+-- The configuration's file.
+const GROUPS_FILES: {string} = {"groups.nupp"}
 const BUDGETS_FILE = "budgets.nupp"
 const TRIAGE_FILE = "triage.nupp"
 

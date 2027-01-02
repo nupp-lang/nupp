@@ -1032,7 +1032,7 @@ local function libraryName(root: string, name: string): string
         or below:match("^src/(.*)$")
         or below:match(".*/src/(.*)$")
 
-    local module = (relative as string):gsub("%.lua$", ""):gsub("%.nupp$", ""):gsub("/init$", ""):gsub("/", ".")
+    local module = (relative as string):gsub("%.nupp$", ""):gsub("/init$", ""):gsub("/", ".")
 
     return module
 end
@@ -1045,14 +1045,6 @@ local function librarypath(root: string, name: string): string?
     local relative = (graph.coremodule(name) as string):gsub("%.", "/")
     for _, candidate in ipairs({"src/" .. relative, "src/" .. relative .. "/init", GENERATED .. relative}) do
         local file = io.open(root .. "/" .. candidate .. ".nupp", "rb")
-        if file then
-            file:close()
-            return candidate
-        end
-    end
-    -- A plain Lua module, vendored: named with its extension.
-    for _, candidate in ipairs({"src/" .. relative .. ".lua", "src/" .. relative .. "/init.lua"}) do
-        local file = io.open(root .. "/" .. candidate, "rb")
         if file then
             file:close()
             return candidate
@@ -1326,7 +1318,7 @@ local function portable(root: string, library: string, seen: {[string]: boolean}
     visited[library] = true
 
     local function carried(): boolean
-        local source = read(root .. "/" .. library .. (library:sub(-4) == ".lua" and "" or ".nupp"))
+        local source = read(root .. "/" .. library .. ".nupp")
         local parsed = parser.parse(source, root .. "/" .. library)
         if #parsed.errors > 0 or startswithffi(source) then
             return false
@@ -1381,7 +1373,7 @@ local function rejected(root: string, library: string): string
     while queue[at] ~= nil do
         local module = queue[at]
         at += 1
-        local source = read(root .. "/" .. module .. (module:sub(-4) == ".lua" and "" or ".nupp"))
+        local source = read(root .. "/" .. module .. ".nupp")
         local parsed = parser.parse(source, root .. "/" .. module)
         local declared = cst.declaredModule(parsed.root) or libraryName(root, module)
         local problem = parsed.errors[1]
@@ -1434,9 +1426,7 @@ end
 
 local function modulePath(root: string, name: string): string
     if rooted(name) then
-        return (name:sub(-4) == ".lua" or name:sub(-5) == ".nupp") and name or name .. ".nupp"
-    elseif name:sub(-4) == ".lua" then
-        return root .. "/" .. name
+        return name:sub(-5) == ".nupp" and name or name .. ".nupp"
     elseif name:sub(1, 4) == "src/" or generatedModule(name) then
         return root .. "/" .. name .. ".nupp"
     end
@@ -1810,13 +1800,8 @@ export function retainedRequests(
     )
 end
 
--- Plain Lua has no module declaration. Its catalog name is the name by
--- which the program requires the file.
+-- A checked module's entry in the catalog.
 export function catalogModule(name: string, path: string, parsed: any, diagnostics: {any}): any
-    if parsed.moduleName == nil and path:sub(-4) == ".lua" then
-        parsed.moduleName = name
-    end
-
     return {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
 end
 
@@ -1874,7 +1859,7 @@ local function compileRetained(
     end
 
     local function enqueue(entry: any): boolean
-        if entry.path:sub(-#NUPP_SUFFIX) ~= NUPP_SUFFIX and entry.path:sub(-4) ~= ".lua" then
+        if entry.path:sub(-#NUPP_SUFFIX) ~= NUPP_SUFFIX then
             return false
         end
         queue[#queue + 1] = {name = entry.name, path = entry.path}
@@ -2347,19 +2332,6 @@ local function discoverCold(
         local name = environment.moduleNameForPath(project.env, path)
         if name ~= nil then
             queue[#queue + 1] = {name = name, path = path}
-        end
-    end
-    -- The project index lists Nupp sources. The catalog can also carry plain
-    -- Lua libraries, and their checked dependencies still order the queue.
-    local libraryRoot = filepath.join(root, "src")
-    for _, file in ipairs(fs.listFiles(libraryRoot)) do
-        local path = filepath.normalize(file)
-        if path:sub(-4) == ".lua" then
-            local name = environment.moduleNameInRoots({libraryRoot}, (path:gsub("%.lua$", ".nupp")))
-            local chosen = name and librarypath(root, name)
-            if chosen and filepath.normalize(modulePath(root, chosen)) == path then
-                queue[#queue + 1] = {name = name, path = path}
-            end
         end
     end
 

@@ -253,20 +253,6 @@ end
 -- annotations), moduleName, an annotation registry, and a seeded module export
 -- interface for recursive project declarations.
 
-----------------------------------------------------------------------------
--- Strict checking
-----------------------------------------------------------------------------
-
---- Whether a file is checked strictly when its caller did not say.
----
---- Only legacy Lua files opt out of strict checking by default.
-export function strictByDefault(filename: string?): boolean
-    if not filename then
-        return true
-    end
-    return not filename:match("%.lua$")
-end
-
 --- Whether the module `name` is the standard library's own, which the compiler
 --- carries: it reaches the runtime in ways a program cannot.
 local function shipsWithCompiler(env: any, name: string?): boolean
@@ -277,93 +263,6 @@ local function shipsWithCompiler(env: any, name: string?): boolean
     return name == "nupp"
         or name:sub(1, 5) == "nupp."
         or env ~= nil and env.bundledImplementation ~= nil and env.bundledImplementation(name) ~= nil
-end
-
---- Every node the typed layer is written with: the type productions themselves, the
---- declarations that introduce a type, and the cast that names one.
-local TYPED_LAYER: {
-    [string]: string
-} = {
-    recordDecl = "a type declaration",
-    typeAlias = "a type alias",
-    castExpr = "an `as` cast",
-    tname = "a type annotation",
-    tarray = "a type annotation",
-    tmap = "a type annotation",
-    tshape = "a type annotation",
-    ttuple = "a type annotation",
-    tunion = "a type annotation",
-    tintersection = "a type annotation",
-    topt = "a type annotation",
-    tfunc = "a type annotation",
-    tpack = "a type annotation",
-    tparen = "a type annotation",
-    tptr = "a type annotation",
-    tcarray = "a type annotation",
-    tconst = "a type annotation",
-    tliteral = "a type annotation",
-    tborrows = "a type annotation",
-    tpreserves = "a type annotation",
-    tpredicate = "a type annotation",
-    istring = "an interpolated string",
-    switchExpr = "a switch expression",
-    doExpr = "a do expression",
-    orExitExpr = "an exit suffix",
-}
-
---- Reports the typed layer wherever it appears in a plain Lua file.
----
---- A `.lua` file is Lua: this toolchain will require, build and run one, and that is
---- the whole promise. An annotation written there reads as a claim the file does not
---- make -- the extension already settled that it is plain Lua, so the
---- annotation governs nothing, and the next person to read it has to work out that it
---- never did. Better to say so where it was written.
----
---- Reported at the outermost node and not below it, so one annotation is one diagnostic
---- however deeply its type nests.
-local function reportTypedLayer(c: state.Checker, node: any)
-    local view = c.view
-    if type(node) ~= "table" or cst.isToken(node) then
-        return
-    end
-    local named = TYPED_LAYER[syntaxreads.kind(view, node)]
-    if named then
-        c.diag("NUPP1006", node, named .. " is not plain Lua")
-        return
-    end
-    if (syntaxreads.kind(view, node) == "ifClause" or syntaxreads.kind(view, node) == "elseifClause")
-        and syntaxreads.field(view, node, "binding")
-    then
-        c.diag(
-            "NUPP1006",
-            syntaxreads.field(view, node, "binding"),
-            "an `if NAME = EXPR then` binding is not plain Lua"
-        )
-    end
-    -- LuaJIT runs `c ? a : b` itself, but has no floor division and no `??=`, so a
-    -- `.lua` file holding one of those does not load where it is promised to.
-    if syntaxreads.kind(view, node) == "binop"
-        and syntaxreads.field(view, node, "op")
-        and syntaxreads.kind(view, syntaxreads.field(view, node, "op")) == "//"
-    then
-        c.diag("NUPP1006", syntaxreads.field(view, node, "op"), "`//` is not plain Lua")
-    end
-    if syntaxreads.kind(view, node) == "compoundAssign"
-        and syntaxreads.field(view, node, "op")
-        and (
-            syntaxreads.kind(view, syntaxreads.field(view, node, "op")) == "//="
-            or syntaxreads.kind(view, syntaxreads.field(view, node, "op")) == "??="
-        )
-    then
-        c.diag(
-            "NUPP1006",
-            syntaxreads.field(view, node, "op"),
-            "`" .. syntaxreads.kind(view, syntaxreads.field(view, node, "op")) .. "` is not plain Lua"
-        )
-    end
-    for _, child in ipairs(syntaxreads.items(view, node)) do
-        reportTypedLayer(c, child)
-    end
 end
 
 --- The most locals a module's top level may declare.
@@ -1278,7 +1177,7 @@ export function check(
     if opts.strict == nil then
         -- A bundled declaration is checked under its module name rather than a path, so
         -- the flag rather than the extension is what identifies one here.
-        opts.strict = not opts.declarationFile and strictByDefault(filename)
+        opts.strict = not opts.declarationFile
     end
     result.symbols = {}
     -- Effects are compiler-recognized runtime requirements. They are not manifest
@@ -4014,11 +3913,7 @@ export function check(
 
     -- Said once, before anything is checked, so the answer does not depend on how far
     -- checking got.
-    if filename and filename:match("%.lua$") then
-        for _, block in ipairs(result.root.blocks) do
-            reportTypedLayer(c, block)
-        end
-    elseif not opts.declarationFile then
+    if not opts.declarationFile then
         redeclare.find(result.root)
         imports.find(c, result.root)
     end

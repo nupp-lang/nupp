@@ -90,7 +90,7 @@ function M.aClosureUsesTheGlobalsOfTheProgramThatRestoresIt(): nil
     end)
     assert(restored.uses.count == 1 and uses.count == 0, "what it captured is copied")
     assert(restored.globals() == _G, "the globals are not")
-    local source = "return function(text) return require('string').upper(text) end"
+    local source = "return function(text) return require(\"string\").upper(text) end"
     local chunk = assert(load(source, "=globals", "t"))() as any
     local shout = snapshot.load(snapshot.save({call = chunk})).call
     assert(shout("a") == "A", "a chunk load compiled finds its libraries")
@@ -142,7 +142,7 @@ function M.compileTimeCodeIsNoPartOfAProgramsSaves(): nil
     local loader: any = byname.load
     local chunks = loader("nupp.compiler.vm.corechunk")
     local vm = loader("nupp.vm.snapshot")
-    local before = assert(load("return function() return 'before' end", "=before", "t"))() as any
+    local before = assert(load("return function() return \"before\" end", "=before", "t"))() as any
     local first = snapshot.save({call = before})
 
     local bytes = assert(chunks.compileClosed("return 7", "comptime"))
@@ -162,7 +162,7 @@ function M.compileTimeCodeIsNoPartOfAProgramsSaves(): nil
             local given = coroutine.yield(value + added)
             return given * 10
         end
-        return {step = step, name = function() return 'after' end}
+        return {step = step, name = function() return "after" end}
     ]]
     local after = assert(load(source, "=after", "t"))() as any
     local restored = snapshot.load(snapshot.save({before = before, after = after}))

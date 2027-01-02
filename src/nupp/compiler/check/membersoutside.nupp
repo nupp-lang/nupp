@@ -98,11 +98,7 @@ end
 --- Refuses the function statement `stat` when it is written as a method of the type
 --- `path` names in an imported module, as `function shapes.Circle.area(self)` is.
 export function refuseImported(c: state.Checker, stat: any, path: string, member: any): nil
-    if stat.name.method ~= nil
-        or c.plainLua()
-        or not outsidemembers.bareSelf(stat.body)
-        or stat.comptimeFunction ~= nil
-    then
+    if stat.name.method ~= nil or not outsidemembers.bareSelf(stat.body) or stat.comptimeFunction ~= nil then
         return
     end
     local base, name = path:match("^([^.]+)%.(.+)$")
@@ -128,11 +124,7 @@ end
 export function refuseStranger(c: state.Checker, stat: any, owner: any, member: any): nil
     if stat.name.method ~= nil then
         refuseConstructor(c, owner, member)
-    elseif not c.plainLua()
-        and outsidemembers.bareSelf(stat.body)
-        and owner.byname[member.text] == nil
-        and stat.comptimeFunction == nil
-    then
+    elseif outsidemembers.bareSelf(stat.body) and owner.byname[member.text] == nil and stat.comptimeFunction == nil then
         c.diag(
             "NUPP2118",
             member,

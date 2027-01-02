@@ -2486,7 +2486,7 @@ export function install(c: state.Checker): Ops
 
         local overloads = callableMembers(calleeT)
         if calleeT == compiler.types.any or (calleeT.tag ~= "func" and not overloads) then
-            if calleeT ~= compiler.types.any and not c.dynamicOperand(calleeT) then
+            if calleeT ~= compiler.types.any then
                 c.diag("NUPP2005", node, ("%s is not callable"):format(compiler.types.tostring(calleeT)))
             end
             -- still check the argument expressions themselves

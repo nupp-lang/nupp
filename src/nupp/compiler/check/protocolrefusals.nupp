@@ -291,7 +291,7 @@ end
 
 --- Reports what the checked module uses of metatables.
 export function report(c: state.Checker): nil
-    if c.standardLibrary or c.filename and c.filename:match("%.lua$") then
+    if c.standardLibrary then
         return
     end
     visit(c, c.result.root, nil, {})
