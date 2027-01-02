@@ -485,6 +485,38 @@ local function cases(): {Case}
     for _, case in ipairs(kernelnativecases.mathCases()) do
         list[#list + 1] = {text = case.text, data = case.data}
     end
+    -- The functions with no machine form, each a routine the session
+    -- compiles ahead of the loop that calls it: ordinary values, both
+    -- signs, zero, the infinities, a NaN, an angle too far to turn and
+    -- the edges of what exp and a power can hold.
+    local edge: {
+        number
+    } = {0, 1, -1, 0.5, 88.5, -104, 709, 2 ^ 28, 2 ^ 100, -2 ^ 100, math.huge, -math.huge, 0 / 0, 2 ^ -140}
+    local first: {number}, second: {number}, third: {number} = {}, {}, {}
+    for i = 0, 15 do
+        for j = 0, 13 do
+            local at = i * 14 + j + 1
+            first[at] = i < 14 and edge[i + 1] or (at - 210) / 8
+            second[at] = i < 14 and edge[j + 1] or (at * 37 % 64 - 20) / 4
+            third[at] = i < 14 and edge[(i + j) % 14 + 1] or at * 0.25 - 50.125
+        end
+    end
+    local quads: {number} = {}
+    for i = 1, #first * 4 do
+        quads[i] = 0.0
+    end
+    for _, text in ipairs({
+        kernelnativecases.calls("sin(x)", "cos(y)", "tan(z)", "exp(x)"),
+        kernelnativecases.calls("log(x)", "atan(y)", "atan(y, z)", "x ^ z"),
+        kernelnativecases.calls("sin(x) ^ cos(y)", "exp(log(z))", "atan(tan(x), y)", "sqrt(x) + exp(y)"),
+    }) do
+        list[
+            #list + 1
+        ] = {
+            text = text,
+            data = {integers = {}, floats = {table.clone(quads), first, second, third}, scalars = {}, reals = {}}
+        }
+    end
     list[
         #list + 1
     ] = {

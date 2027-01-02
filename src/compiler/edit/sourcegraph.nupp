@@ -16,6 +16,7 @@ import compiler.edit.sourceoperands
 import compiler.edit.statements
 import compiler.edit.infix
 import compiler.edit.kernelnative
+import compiler.edit.kernelroutines
 import compiler.edit.ifvalue
 import compiler.edit.textslice
 import compiler.edit.tokens
@@ -47,8 +48,11 @@ export function lower(
     local kernel = d.kernel
     if kernel then
         local refusal = d.first + (d.text:find("assert", 1, true) or 1) - 1
-        local g = kernelnative.lower(kernel.lane, d.first, refusal)
+        local g = kernelnative.lower(kernel.lane, d.first, refusal, true)
         return assert(g)
+    end
+    if d.routine then
+        return kernelroutines.graph(assert(d.routine))
     end
     if d.ensures
         and (d.arrayResult or d.pairResult or d.nilResult or d.textSlice or d.resultType or d.boolResult or d.generic)

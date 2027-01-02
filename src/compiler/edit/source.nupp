@@ -62,6 +62,9 @@ export type Declaration = {
     -- An `@gpu` function compiled as a native loop over its output. Its
     -- graph comes from the kernel's lane, not from `body`.
     kernel: kernelsource.Kernel?,
+    -- A routine an `@gpu` function's loop calls, by the name it is
+    -- reached by: its graph comes from `kernelroutines`.
+    routine: string?,
     -- The parameters of a function that takes a typed span. They ride in
     -- the task frame, and `parameters` names two unread register words.
     frameParameters: {spanparameters.Parameter}?,
