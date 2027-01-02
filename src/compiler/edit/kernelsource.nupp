@@ -166,7 +166,7 @@ export function starts(c: Cursor): boolean
     local look = tokens.lookahead(c)
     tokens.skip(look)
 
-    return look.text == "gpu"
+    return look.text == "gpu" or look.text == "vertex" or look.text == "fragment"
 end
 
 local function typeName(t: integer): string
@@ -1274,7 +1274,7 @@ export type Shapes = {[string]: {lane.Field}}
 -- field makes it the clip position a vertex function writes and the
 -- pixel position a fragment function reads, and `@builtin(name)` names
 -- any other built-in. The other fields take locations in order.
-local function shape(c: Cursor, shapes: Shapes): nil
+export function shape(c: Cursor, shapes: Shapes): string
     expect(c, "struct")
     local name = tokens.name(c)
     if shapes[name.text] ~= nil or TYPES[name.text] ~= nil then
@@ -1300,6 +1300,38 @@ local function shape(c: Cursor, shapes: Shapes): nil
         fields[#fields + 1] = {name = field.text, type = typeAt(c), builtin = builtin}
     end
     shapes[name.text] = fields
+
+    return name.text
+end
+
+-- Whether the struct at the cursor is one only a shader can hold: a
+-- field is marked, or is a vector or a matrix.
+export function shaderStruct(c: Cursor): boolean
+    local look = tokens.lookahead(c)
+    tokens.skip(look)
+    while look.text ~= "end" and look.text ~= "" do
+        local t = TYPES[look.text]
+        if look.text == "@" or t ~= nil and t ~= lane.F32 and lane.float(t) then
+            return true
+        end
+        tokens.skip(look)
+    end
+
+    return false
+end
+
+-- A struct the compiler read itself is a shader function's struct too
+-- when every field has a type a shader holds.
+export function adopt(shapes: Shapes, name: string, fields: {string}, types: {string}): nil
+    local list: {lane.Field} = {}
+    for j, field in ipairs(fields) do
+        local t = TYPES[types[j]]
+        if t == nil then
+            return
+        end
+        list[j] = {name = field, type = t, builtin = ""}
+    end
+    shapes[name] = list
 end
 
 -- One parameter after the stage input: a uniform struct, whose fields
@@ -1389,9 +1421,6 @@ local function stage(c: Cursor, shapes: Shapes): Kernel
     local first = c.at
     expect(c, "@")
     local mark = tokens.name(c)
-    if mark.text ~= "vertex" and mark.text ~= "fragment" then
-        reject(c.source, mark.at, "expected @gpu, @vertex or @fragment")
-    end
     local public = take(c, "export")
     if not public then
         take(c, "local")
@@ -1450,6 +1479,17 @@ local function stage(c: Cursor, shapes: Shapes): Kernel
     return {name = fn.text, public = public, first = first, lane = k, positions = st.positions}
 end
 
+-- The cursor is at the `@` that `starts` saw.
+export function declaration(c: Cursor, shapes: Shapes): Kernel
+    local look = tokens.lookahead(c)
+    tokens.skip(look)
+    if look.text == "gpu" then
+        return parse(c)
+    end
+
+    return stage(c, shapes)
+end
+
 -- Every kernel and shader function of a source text that holds nothing
 -- else but the structs they name.
 export function parseAll(text: string): {Kernel}
@@ -1458,12 +1498,18 @@ export function parseAll(text: string): {Kernel}
     local kernels: {Kernel} = {}
     local shapes: Shapes = {}
     while c.text ~= "" do
+        if c.text == "local" or c.text == "export" then
+            tokens.skip(c)
+            if c.text ~= "struct" then
+                reject(c.source, c.at, "expected struct")
+            end
+        end
         if c.text == "struct" then
             shape(c, shapes)
         elseif starts(c) then
-            kernels[#kernels + 1] = parse(c)
+            kernels[#kernels + 1] = declaration(c, shapes)
         else
-            kernels[#kernels + 1] = stage(c, shapes)
+            reject(c.source, c.at, "expected a struct or a function marked @gpu, @vertex or @fragment")
         end
     end
 
