@@ -278,6 +278,14 @@ reaches an old token boundary with identical bytes left, including
 whitespace and comments. A replacement quote can move that boundary
 or prevent a match entirely.
 
+The [boundary search](../../../../src/compiler/edit/tokenrows.nupp)
+checks the next candidate first. If the new token ends earlier, the
+scanner needs another token. If it ends later, a binary search finds
+the first remaining end at or beyond the new offset. For example,
+inserting a second minus can turn the rest of a line into a comment.
+The search skips the old tokens inside it. It excludes the EOF row,
+which can share its offset with the last token.
+
 The new arena copies the unchanged rows and adjusts suffix offsets.
 It remaps each previous name ID on first use, so inserting a word can
 renumber names without changing the original revision. This saves
