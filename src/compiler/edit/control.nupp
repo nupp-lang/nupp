@@ -356,6 +356,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
     local pushed: {[integer]: boolean} = {}
     local borrowed, mapOwners = graphinputs.verify(g, b.arity, g.waits ~= nil, #b.types)
     local mapCalls = g.mapCalls or {}
+    local sliceInputs = g.sliceInputs or {}
     local owned = graphinputs.owned(g, b, mapOwners)
     local widths = g.recordWidths or {}
     local arrayFields = g.arrayFields or {}
@@ -417,6 +418,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
         for j, v in ipairs(g.parameters[i]) do
             assert(i ~= 1 or v == j - 1)
             assert(not mapCalls[v], "map call marker on a block parameter")
+            assert(not sliceInputs[v], "slice input on a block parameter")
             local booleanArg = i == 1 and boolMask & (1 << v) ~= 0
             define(v, booleanArg and ir.BOOL or i == 1 and widths[j] and ir.RECORD or ir.I64)
             bound = valueset.add(bound, v)
@@ -428,6 +430,9 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
             local op = b.operations[cursor]
             local k, v = op.kind, op.result
             local last = j == block.count
+            if sliceInputs[v] then
+                assert(k == flow.SLICE_WRITE, "slice input on a different operation")
+            end
             if mapCalls[v] then
                 assert(k == flow.WORD_PAIR_CALL and op.x == mapCalls[v], "wrong map call owner")
             end
@@ -704,13 +709,20 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 assert(not b.cleanup or #assert(assert(b.cleanup)[cursor]) == 0)
             elseif k == flow.SPAN_WRITE or k == flow.SLICE_WRITE then
                 local input, output = b.numbers[cursor], op.y
-                assert(g.byteSpan and not g.waits and leaves[b.names[cursor]] == SPAN_WRITE)
+                local field = sliceInputs[v]
+                assert((g.byteSpan or field) and not g.waits and leaves[b.names[cursor]] == SPAN_WRITE)
                 if k == flow.SLICE_WRITE then
                     output = b.numbers[cursor]
-                    assert(flow.site(b, cursor) > 0 and paramsByOwner[1] == 1)
+                    assert(flow.site(b, cursor) > 0)
                     use(op.x)
                     use(op.y)
-                    use(1)
+                    if field then
+                        graphinputs.checkStringField(g, field, allocated)
+                        graphinputs.checkWordField(g, output, allocated)
+                    else
+                        assert(paramsByOwner[1] == 1)
+                        use(1)
+                    end
                 elseif input == 1 then
                     assert(op.x == 1)
                     use(1)
@@ -721,7 +733,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     assert(byteArrays[input] and not paramsByOwner[input] and filled[input] == arrays[input])
                     assert(not immutable[input] or pushed[input])
                 end
-                assert(output > 1 and output <= allocated and filled[output] == assert(arrays[output]))
+                assert((field or output > 1) and output <= allocated and filled[output] == assert(arrays[output]))
                 assert((paramsByOwner[output] or growing[output]) and not byteArrays[output])
                 assert(not immutable[output] and not owned[output] and not mapOwners[output])
                 pushed[output], calls = true, true

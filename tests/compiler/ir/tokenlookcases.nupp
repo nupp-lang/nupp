@@ -1,0 +1,93 @@
+import assert
+import bench.realmodules
+import compiler.edit.arenafactory
+import compiler.edit.evaluator
+import compiler.edit.graphinputs
+import compiler.edit.modules
+import compiler.edit.session
+import compiler.edit.tokenarena
+import compiler.edit.tokenlook
+import compiler.edit.tokenrows
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+
+const ROOT = "compiler.edit.tokenlook"
+const ADVANCE = ROOT .. ".advance"
+
+local function compare(
+    text: string,
+    graphs: {[string]: graphinputs.Graph},
+    leaf: function(string, integer): integer
+): nil
+    local a = arenafactory.new(text)
+    local input: {integer} = {}
+    for i = 1, #text do
+        input[i] = assert(text:byte(i))
+    end
+    local kinds: {integer}, first: {integer}, stop: {integer}, names: {integer} = {}, {}, {}, {}
+    local pool: {integer}, scratch: {integer} = {}, {}
+    local rows: {{integer}} = {kinds, first, stop, names}
+    local fields: {[integer]: {integer}} = {[1] = input, [2] = scratch, [8] = pool}
+    local columns = {kinds, first, stop, names, pool, scratch}
+    local known: integer = 0
+
+    local function advance(target: integer): integer
+        local expected = tokenlook.advance(a.rows, a, target, known)
+        local result, site = evaluator.evaluate(
+            assert(graphs[ADVANCE]),
+            0,
+            0,
+            leaf,
+            {{0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
+            graphs,
+            target,
+            known,
+            nil,
+            nil,
+            {rows, fields}
+        )
+        assert(site == 0 and result == expected)
+        for i, column in ipairs({a.rows.kinds, a.rows.starts, a.rows.stops, a.rows.nameIds, a.pool, a.scratch}) do
+            local actual = columns[i]
+            assert(table.concat(column, ",") == table.concat(actual, ","))
+        end
+
+        return result
+    end
+
+    while true do
+        local previous = #kinds
+        local row = advance(100)
+        assert(row == #kinds and row > previous)
+        if kinds[row] >= tokenrows.EOF then
+            assert(advance(100) == row and advance(1) == 1 and #kinds == row)
+            break
+        elseif kinds[row] == tokenrows.WORD then
+            known += 1
+            assert(names[row] == known)
+        else
+            assert(kinds[row] == tokenrows.QUOTED)
+        end
+    end
+end
+
+export function run(): nil
+    local files = realmodules.capture(ROOT)
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local graphs, _, _, leaf = mapgraphs.resolve(ROOT, files, revision)
+    assert(session.replay(revision, modules.resolve(ROOT, files)) > 0)
+    for _, text in ipairs({"", "x x 3 + y x", "42 + \"a\\n\" \"\" z", "1 --[[", "z \"\\xq\""}) do
+        compare(text, graphs, leaf)
+    end
+    workspace.close(work)
+
+    local a = arenafactory.new([[x + x + "first" + y + "" z]])
+    local _, _, _, _, fault, at = tokenarena.read(a, 0, 100)
+    assert(not fault and at == 11)
+    assert(#a.values == 3 and a.values[1] == "x" and a.values[2] == "y" and a.values[3] == "z")
+    assert(a.rows.nameIds[1] == 1 and a.rows.nameIds[3] == 1 and a.rows.nameIds[7] == 2)
+    assert(a.literals[5] == "first" and a.literals[9] == "")
+    local word = tokenarena.read(a, 3)
+    assert(word == "x" and #a.rows.kinds == 11)
+end

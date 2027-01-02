@@ -5,6 +5,7 @@ import compiler.edit.arenafactory
 import compiler.edit.importrows
 import compiler.edit.names
 import compiler.edit.nametext
+import compiler.edit.tokenlook
 import compiler.edit.tokengap
 import compiler.edit.tokenscan
 import compiler.edit.tokenrows
@@ -12,34 +13,30 @@ import compiler.edit.scanindex
 import compiler.edit.scanrows
 import compiler.edit.storage
 
-local function appendWord(a: arenafactory.Arena, start: integer, stop: integer, value: string): integer
-    -- An entry is only a hint. A different word at the same slot
-    -- still goes through the canonical dictionary in first-use order.
-    local slot = (assert(value:byte(1)) * 31 + #value) & 255
-    local id = a.recent[slot]
-    if not id or a.values[id] ~= value then
-        id = names.intern(value, a.pool)
-        assert(id > 0)
-        if id > #a.values then
-            a.values[id] = value
-        end
-        a.recent[slot] = id
+local function appendWord(a: arenafactory.Arena, start: integer, stop: integer, value: string?): integer
+    local id = tokenlook.intern(a, start, stop)
+    if id > #a.values then
+        a.values[id] = value or nametext.range(a.text, start, stop)
     end
 
     return tokenrows.append(a.rows, tokenrows.WORD, start, stop, id)
 end
 
-local function append(a: arenafactory.Arena, kind: integer, start: integer, stop: integer): integer
-    if kind == tokenrows.WORD then
-        return appendWord(a, start, stop, nametext.range(a.text, start, stop))
-    end
-    local ordinal = tokenrows.append(a.rows, kind, start, stop, 0)
+local function remember(a: arenafactory.Arena, ordinal: integer, kind: integer): nil
     if kind == tokenrows.QUOTED then
         a.literals[ordinal] = storage.pack(a.scratch)
     elseif kind >= tokenrows.EOF then
         a.recent = {}
         a.scratch = {}
     end
+end
+
+local function append(a: arenafactory.Arena, kind: integer, start: integer, stop: integer): integer
+    if kind == tokenrows.WORD then
+        return appendWord(a, start, stop, nil)
+    end
+    local ordinal = tokenrows.append(a.rows, kind, start, stop, 0)
+    remember(a, ordinal, kind)
 
     return ordinal
 end
@@ -276,17 +273,23 @@ export function read(
     local step = distance or 0
     local target = ordinal + step
     assert(ordinal >= 0 and step >= 0 and target >= 1)
-    -- A parser consumes the next token or revisits one already on the
-    -- tape. Append straight to its ordinal instead of seeking twice.
     local found = target
     local count = #rows.kinds
-    if target > count then
+    if target > count and count > 0 and rows.kinds[count] >= tokenrows.EOF then
         found = count
-        while found < target and (found == 0 or rows.kinds[found] < tokenrows.EOF) do
-            local at = found == 0 and 0 or rows.stops[found]
-            local kind, start, stop = tokenscan.scan(a, at)
-            found = append(a, kind, start, stop)
-        end
+    elseif target > count then
+        repeat
+            found = tokenlook.advance(rows, a, target, #a.values)
+            local kind = rows.kinds[found]
+            if kind == tokenrows.WORD then
+                local name = rows.nameIds[found]
+                if name > #a.values then
+                    a.values[name] = nametext.range(a.text, rows.starts[found], rows.stops[found])
+                end
+            elseif kind >= tokenrows.QUOTED then
+                remember(a, found, kind)
+            end
+        until found >= target or rows.kinds[found] >= tokenrows.EOF
     end
     local kind, start, stop, name = rows.kinds[found], rows.starts[found], rows.stops[found], rows.nameIds[found]
     local first, nextAt = start + 1, stop + 1

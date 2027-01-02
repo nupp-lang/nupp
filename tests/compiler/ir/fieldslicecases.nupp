@@ -1,0 +1,120 @@
+import assert
+import bench.realmodules
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.flow
+import compiler.edit.graphinputs
+import compiler.edit.ir
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+
+const ROOT = "fieldslice"
+const ENTRY = ROOT .. ".read"
+const SOURCE = [[import compiler.edit.names
+
+export record Input
+    text: string
+    pool: Array<i64>
+    other: Array<i64>
+end
+
+export function read(a: Input, first: i64, last: i64): i64
+    local id = names.intern(a.text:slice(first, last), a.pool)
+    return id
+end
+
+export function aliased(a: Input, first: i64, last: i64): i64
+    assert(#a.other > 0)
+    local id = names.intern(a.text:slice(first, last), a.pool)
+    return id + a.other[0]
+end]]
+
+local function verify(g: graphinputs.Graph, calls: ir.Signatures, src: integer, dst: integer): integer
+    local owners = assert(g.arrayFields)
+    local inputs = assert(g.sliceInputs)
+    local b = g.body
+    for at, op in ipairs(b.operations) do
+        if op.kind == flow.SLICE_WRITE then
+            local input, output = assert(inputs[op.result]), b.numbers[at]
+            assert(owners[input] == src and owners[output] == dst)
+            inputs[op.result] = output
+            assert.raises(function()
+                control.verify(g, calls)
+            end)
+            inputs[op.result] = input
+            b.numbers[at] = input
+            assert.raises(function()
+                control.verify(g, calls)
+            end)
+            b.numbers[at] = output
+            control.verify(g, calls)
+            local start = assert(SOURCE:find("export function read", 1, true))
+            local slice = assert(SOURCE:find("slice", start, true))
+            local site = flow.site(b, at)
+            assert(site == slice - assert(b.first) + 1)
+            return site
+        end
+    end
+    error("missing slice writer")
+end
+
+local function exercise(work: workspace.Workspace, src: integer, dst: integer): nil
+    local revision = assert(work.current)
+    local graphs, calls, _, leaf = mapgraphs.resolve(ROOT, work.files, revision)
+    local g = assert(graphs[ENTRY])
+    local slice = verify(g, calls, src, dst)
+    local pool: {integer} = {}
+    local fields: {
+        [integer]: {[integer]: {integer}}
+    } = {[1] = {[src] = {120, 0, 121, 0, 121, 122}, [dst] = pool, [3] = {}}}
+
+    local function read(first: integer, last: integer): (integer, integer)
+        return evaluator.evaluate(g, 0, first, leaf, {{0, 0, 0}}, graphs, last, nil, nil, nil, fields)
+    end
+
+    local value, site = read(1, 2)
+    assert(value == 1 and site == 0)
+    local before = table.concat(pool, ",")
+    value, site = read(3, 4)
+    assert(value == 1 and site == 0 and table.concat(pool, ",") == before)
+    for _, range in ipairs({{-1, 0}, {3, 1}, {0, 6}, {7, 6}}) do
+        value, site = read(range[1], range[2])
+        assert(value == 0 and site == slice and table.concat(pool, ",") == before)
+    end
+    value, site = read(6, 5)
+    assert(value == 2 and site == 0)
+    value, site = read(0, -1)
+    assert(value == 2 and site == 0)
+
+    -- The write can invalidate bounds learned through a different field.
+    local alias = assert(graphs[ROOT .. ".aliased"])
+    local facts = assert(revision.proofs[ROOT .. ".aliased"])
+    local checked = 0
+    for i, op in ipairs(alias.body.operations) do
+        if op.kind == flow.BOUNDS then
+            assert(not facts.removed[i])
+            checked += 1
+        end
+    end
+    assert(checked == 1 and not facts.exhausted)
+end
+
+export function run(): nil
+    local files = realmodules.capture("compiler.edit.names")
+    files[ROOT] = SOURCE
+    local work = workspace.open(ROOT, "arm64", 1)
+    assert(workspace.refresh(work, files))
+    exercise(work, 1, 2)
+    local swapped, count = SOURCE:gsub("(text: string)(%s+)(pool: Array<i64>)", "%3%2%1")
+    assert(count == 1)
+    local revision = assert(workspace.edit(work, ROOT, swapped))
+    exercise(work, 2, 1)
+    for _, change in ipairs({{"text: string", "text: Array<u8>"}, {"pool: Array<i64>", "pool: Array<u8>"}}) do
+        local invalid = swapped:gsub(change[1], change[2])
+        assert.raises(function()
+            workspace.edit(work, ROOT, invalid)
+        end)
+        assert(work.current == revision)
+    end
+    workspace.close(work)
+end

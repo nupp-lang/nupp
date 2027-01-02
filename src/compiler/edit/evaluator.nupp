@@ -522,13 +522,14 @@ local function interpret(
             elseif k == flow.SPAN_WRITE or k == flow.SLICE_WRITE then
                 local input, output = arrays[owner], arrays[k == flow.SLICE_WRITE and owner or op.y]
                 if k == flow.SLICE_WRITE then
+                    local source = arrays[g.sliceInputs and g.sliceInputs[op.result] or 1]
                     local first, last = values[op.x + 1], values[op.y + 1]
-                    if first < 0 or last < first - 1 or last >= #arrays[1] then
+                    if first < 0 or last < first - 1 or last >= #source then
                         return 0, flow.site(b, i), false, 0
                     end
                     input = {}
                     for j = first + 1, last + 1 do
-                        input[j - first] = arrays[1][j]
+                        input[j - first] = source[j]
                     end
                 end
                 local child = assert(assert(helpers)[b.names[i]])

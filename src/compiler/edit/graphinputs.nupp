@@ -56,6 +56,9 @@ export type Graph = {
     wordMapMask: integer?,
     -- Synthetic map calls keyed by SSA result, stable across bounds reduction.
     mapCalls: {[integer]: integer}?,
+    -- A slice of a string field uses the field descriptor, not the
+    -- implicit leading span. The operation's number names its writer.
+    sliceInputs: {[integer]: integer}?,
     arrayParams: {[integer]: integer}?,
     arrayFields: {[integer]: integer}?,
     -- A local view holds only a pointer to a descriptor inside its owner.
@@ -519,6 +522,15 @@ end
 
 -- Scan and decode borrow descriptors installed by ARGARRAY. Their field
 -- types determine whether the packed storage may be written.
+local function borrowedField(g: Graph, owner: integer, allocated: integer): (integer, integer)
+    assert(not g.byteSpan and not g.waits and owner >= 1 and owner <= allocated)
+    local arg = assert(assert(g.arrayParams)[owner])
+    local slot = assert(assert(g.arrayFields)[owner])
+    assert(slot >= 1 and slot <= assert(assert(g.recordWidths)[arg]))
+
+    return arg, 1 << (slot - 1)
+end
+
 local function checkPackedField(
     g: Graph,
     owner: integer,
@@ -526,11 +538,8 @@ local function checkPackedField(
     fields: {[integer]: integer}?,
     immutable: boolean
 ): nil
-    assert(not g.byteSpan and not g.waits and owner >= 1 and owner <= allocated)
-    local arg = assert(assert(g.arrayParams)[owner])
-    local slot = assert(assert(g.arrayFields)[owner])
-    assert(slot >= 1 and slot <= assert(assert(g.recordWidths)[arg]))
-    assert(assert(assert(fields)[arg]) & (1 << (slot - 1)) ~= 0)
+    local arg, bit = borrowedField(g, owner, allocated)
+    assert(assert(assert(fields)[arg]) & bit ~= 0)
     assert(g.byteArrays and g.byteArrays[owner])
     assert(((g.immutable or {})[owner] == true) == immutable)
 end
@@ -541,6 +550,15 @@ end
 
 export function checkByteField(g: Graph, owner: integer, allocated: integer): nil
     checkPackedField(g, owner, allocated, g.recordBytes, false)
+end
+
+export function checkWordField(g: Graph, owner: integer, allocated: integer): nil
+    local arg, bit = borrowedField(g, owner, allocated)
+    assert(assert(assert(g.recordArrays)[arg]) & bit ~= 0)
+    assert((g.recordMaps and g.recordMaps[arg] or 0) & bit == 0)
+    assert((g.recordBytes and g.recordBytes[arg] or 0) & bit == 0)
+    assert((g.recordStrings and g.recordStrings[arg] or 0) & bit == 0)
+    assert(not (g.immutable and g.immutable[owner]) and not (g.byteArrays and g.byteArrays[owner]))
 end
 
 export function verify(
@@ -662,6 +680,10 @@ export function verify(
     end
     assert(#arrays <= flow.MAX_FIELDS and (#arrays == 0 or not suspended))
 
+    for result, owner in pairs(g.sliceInputs or {}) do
+        assert(result >= 0 and result < values)
+        checkStringField(g, owner, #arrays)
+    end
     for result, owner in pairs(g.mapCalls or {}) do
         assert(result >= 0 and result < values)
         assert(owner >= 1 and owner <= #arrays and arrays[owner] == 0)

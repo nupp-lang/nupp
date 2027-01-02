@@ -12,6 +12,8 @@ import tests.compiler.ir.fieldspancases
 import tests.compiler.ir.triplecases
 import tests.compiler.ir.bytefieldcases
 import tests.compiler.ir.tokenscancases
+import tests.compiler.ir.fieldslicecases
+import tests.compiler.ir.tokenlookcases
 
 export const cases: {
     [string]: function(): nil
@@ -29,6 +31,8 @@ export const cases: {
     fieldSpans = fieldspancases.adoption,
     tripleResults = triplecases.run,
     packedByteFields = bytefieldcases.run,
+    fieldSlices = fieldslicecases.run,
+    tokenLookahead = tokenlookcases.run,
     tokenScan = tokenscancases.run,
     recordTextCaller = recordtext.caller
 }
