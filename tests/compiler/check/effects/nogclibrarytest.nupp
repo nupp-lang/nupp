@@ -96,14 +96,15 @@ local function gather(module: string, parsed: any, found: {string}): integer
     return named
 end
 
--- The files of the standard library's modules, but for the compiler's namespace and
--- what a library keeps to itself.
+-- The files of the standard library's modules, but for both compilers and what a
+-- library keeps to itself.
 local function sources(): {string}
     local out: {string} = {}
     for _, found in ipairs(os.glob(ROOT .. "/src/**/*.nupp") or {}) do
         local path = tostring(found):gsub("\\", "/"):match("/src/([^/.].*)$") as string?
         if path ~= nil
             and not path:find("^nupp/")
+            and not path:find("^compiler/")
             and not path:find("internal/", 1, true)
             and not path:find("/_", 1, true)
             and not path:find("/.", 1, true)
