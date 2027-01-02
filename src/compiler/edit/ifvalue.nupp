@@ -1,0 +1,114 @@
+-- A conditional operand produces one block parameter. Both arms see
+-- the same bindings, and neither arm's operations run on the other path.
+import compiler.edit.control
+import compiler.edit.graphbuilder
+import compiler.edit.infix
+import compiler.edit.lexicalscope
+import compiler.edit.sourceoperands
+import compiler.edit.statements
+import compiler.edit.tokens
+
+local function operand(terms: tokens.Range, id: integer): tokens.Token
+    local syntax = terms.syntax
+    local first = syntax.nodes.first[id]
+    if first == id then
+        return tokens.term(terms, id)
+    end
+    local range = tokens.Range(syntax = syntax, first = first, last = id, overrides = terms.overrides)
+
+    return {text = "@infix", at = syntax.nodes.tokens[first], infix = range}
+end
+
+local function region(terms: tokens.Range, id: integer): statements.Region
+    local syntax = terms.syntax
+    local paths = assert(assert(syntax.guards)[id])
+    local cursor = id - 1
+    local tail: {infix.Expression} = {}
+    for i = #paths.yes, 1, -1 do
+        local op = tokens.term(terms, cursor)
+        local right = operand(terms, cursor - 1)
+        local left = op.text == "boolean" and right or operand(terms, syntax.nodes.first[cursor - 1] - 1)
+        local test: infix.Expression = {op = op.text, operatorAt = op.at, left = left, right = right}
+        if i == 1 then
+            return {test = test, tail = tail, paths = paths, id = id}
+        end
+        tail[i - 1] = test
+        cursor = syntax.nodes.first[cursor] - 1
+    end
+
+    error("empty if guard")
+end
+
+local type Branch = function(lexicalscope.Scope, infix.Expression, statements.Action?): (integer, integer)
+
+local function split(
+    g: control.Graph,
+    ctx: sourceoperands.Context,
+    s: lexicalscope.Scope,
+    terms: tokens.Range,
+    id: integer,
+    branch: Branch
+): (integer, integer, integer, integer)
+    local nodes = terms.syntax.nodes
+    local fallback = id - 1
+    local selected = nodes.first[fallback] - 1
+    local guard = nodes.first[selected] - 1
+    local yes, no = graphbuilder.guard(g, ctx.text, nodes.tokens[id], s, region(terms, guard), nil, branch)
+
+    return yes, no, selected, fallback
+end
+
+-- In tail position each arm can use the existing return protocol, including
+-- its optional presence tag. There is no continuation to join.
+export function tail(
+    g: control.Graph,
+    ctx: sourceoperands.Context,
+    s: lexicalscope.Scope,
+    terms: tokens.Range,
+    branch: Branch,
+    finish: function(lexicalscope.Scope, infix.Expression?, tokens.Token?): nil
+): nil
+    local yes, no, selected, fallback = split(g, ctx, s, terms, terms.last, branch)
+
+    local function arm(edge: integer, root: integer): nil
+        local t = operand(terms, root)
+        graphbuilder.target(g.body, edge)
+        graphbuilder.open(g, ctx.text, t.at, {})
+        if t.text == "nil" then
+            finish(s, nil, nil)
+        else
+            finish(s, {left = t, right = t, op = ""}, nil)
+        end
+    end
+
+    arm(yes, selected)
+    arm(no, fallback)
+end
+
+export function lower(
+    g: control.Graph,
+    ctx: sourceoperands.Context,
+    s: lexicalscope.Scope,
+    terms: tokens.Range,
+    id: integer,
+    branch: Branch,
+    jump: function(): integer
+): integer
+    local nodes, b = terms.syntax.nodes, g.body
+    local at = nodes.tokens[id]
+    local yes, no, selected, fallback = split(g, ctx, s, terms, id, branch)
+    graphbuilder.target(b, yes)
+    graphbuilder.open(g, ctx.text, at, {})
+    local x = sourceoperands.subtree(ctx, at, s, terms, selected)
+    local a = jump()
+    graphbuilder.target(b, no)
+    graphbuilder.open(g, ctx.text, at, {})
+    local y = sourceoperands.subtree(ctx, at, s, terms, fallback)
+    local z = jump()
+    local result, left, right = sourceoperands.join(ctx, s, at, x, y)
+    b.edges[a], b.edges[z] = #b.blocks, #b.blocks
+    g.arguments[a][1], g.arguments[z][1] = left, right
+    graphbuilder.open(g, ctx.text, at, {result})
+
+    return result
+end

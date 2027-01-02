@@ -49,6 +49,7 @@ local function comparison(tree: Tree, negate: integer): tokens.Statement
             tokens.reject(c.source, c.at, "expected a boolean after not")
         end
         local left = textOperand(c)
+        tokens.rejectTernary(c)
         local op, at = c.text, c.at
         if op ~= "==" and op ~= "~=" then
             tokens.reject(c.source, at, "expected string equality or inequality")
@@ -57,6 +58,7 @@ local function comparison(tree: Tree, negate: integer): tokens.Statement
         return {op = op, left = left, right = textOperand(c), arguments = {}}
     end
     local left, booleanLeft = scalar(tree)
+    tokens.rejectTernary(c)
     -- Unary not binds before a comparison. In particular, not x < y
     -- cannot turn an integer into a boolean by negating the comparison.
     if negate > 0 and not booleanLeft then
@@ -88,10 +90,74 @@ local function comparison(tree: Tree, negate: integer): tokens.Statement
     return {op = "==", left = left, right = {text = "1", at = left.at}, arguments = {}}
 end
 
-local function expression(tree: Tree): nil
-    guardpaths.parse(tree.cursor, tree.paths, 128, false, function(negate: integer): nil
-        tree.terms[#tree.terms + 1] = comparison(tree, negate)
-    end)
+local expression: function(Tree, integer): nil
+
+local function ifExpression(tree: Tree, depth: integer): nil
+    local c = tree.cursor
+    if depth > 64 then
+        tokens.reject(c.source, c.at, "branch nesting exceeds 64")
+    end
+    local first = #tree.terms + 1
+    expression(tree, depth)
+    local last = #tree.terms
+    tokens.expect(c, "then")
+    local yes = last + 1
+    expression(tree, depth)
+    local no = #tree.terms + 1
+    if tokens.take(c, "elseif") then
+        ifExpression(tree, depth + 1)
+    else
+        if not tokens.take(c, "else") then
+            tokens.reject(c.source, c.at, "an if expression needs an else arm: write `else nil`")
+        end
+        expression(tree, depth)
+        tokens.expect(c, "end")
+    end
+    guardpaths.connect(tree.paths, first, last, yes, no)
+end
+
+local function readAtom(tree: Tree, depth: integer): boolean
+    local c, parameter = tree.cursor, tree.parameter
+    if tokens.take(c, "if") then
+        ifExpression(tree, depth + 1)
+        return true
+    end
+    if parameter and (c.text == "true" or c.text == "false") then
+        local constant = literal(c)
+        -- The text predicate ABI takes a string comparison in each test
+        -- row. Complementary comparisons represent a constant with
+        -- a forward edge for both outcomes.
+        local yes = constant.text == "1"
+        local left = {text = parameter, at = constant.at}
+        local right = {text = "\"\"", at = constant.at, literal = ""}
+        local row = #tree.terms + 1
+        if row == 128 then
+            tokens.reject(c.source, constant.at, "predicate expression too large")
+        end
+        tree.terms[row] = {op = "==", left = left, right = right, arguments = {}}
+        tree.terms[row + 1] = {op = "~=", left = left, right = right, arguments = {}}
+        tree.paths.yes[row] = yes and guardpaths.YES or row + 1
+        tree.paths.no[row] = yes and row + 1 or guardpaths.NO
+        guardpaths.append(tree.paths)
+        return true
+    end
+
+    return false
+end
+
+expression = function(tree: Tree, depth: integer): nil
+    guardpaths.parse(
+        tree.cursor,
+        tree.paths,
+        128,
+        false,
+        function(negate: integer): nil
+            tree.terms[#tree.terms + 1] = comparison(tree, negate)
+        end,
+        function(): boolean
+            return readAtom(tree, depth)
+        end
+    )
 end
 
 -- A return expression and a condition build the same rows. A condition
@@ -120,11 +186,11 @@ local function decision(tree: Tree, depth: integer, continuation: boolean): inte
                 return guardpaths.NO
             end
         end
-        expression(tree)
+        expression(tree, depth)
         tree.yesAt, tree.noAt = tree.yesAt or at, tree.noAt or at
         return first
     end
-    expression(tree)
+    expression(tree, depth)
     local last = #tree.terms
     tokens.expect(c, "then")
     local yes = decision(tree, depth + 1, false)

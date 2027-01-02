@@ -91,6 +91,8 @@ import tests.compiler.ir.floatcases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
+import tests.compiler.ir.ifvalues
+import tests.compiler.ir.ifpredicates
 import tests.compiler.ir.assertionchains
 import tests.compiler.ir.keptlengths
 import tests.compiler.ir.assertreasons
@@ -1399,6 +1401,8 @@ M.procedures = procedures.adoption
 M.recordProcedures = recordprocedures.adoption
 M.postorderExpressions = postordercases.adoption
 M.logicalGuards = logicalguards.adoption
+M.ifValues = ifvalues.run
+M.ifPredicates = ifpredicates.run
 M.assertionChains = assertionchains.adoption
 M.keptLengths = keptlengths.run
 M.assertReasons = assertreasons.run
