@@ -278,6 +278,77 @@ export function truncate(exclusive out: Span<i32>, light: Span<f32>): nil
 end
 ]]
 
+const COUNTS = [[
+@gpu
+export function counts(exclusive out: Span<u32>, light: Span<f32>, gain: f32): nil
+    assert(#light == #out)
+    for i in range(#out) do
+        out[i] = math.u32.saturate(light[i] * gain)
+    end
+end
+]]
+
+-- An f32 becomes the integer nearest zero, 0 for a NaN, and the nearest
+-- end of the type for a value past it.
+export function floatsToIntegers(): nil
+    local nan = 0.0 / 0.0
+    local light: {
+        number
+    } = {
+        nan,
+        math.huge,
+        -math.huge,
+        0.0,
+        -0.0,
+        0.75,
+        -0.75,
+        1.5,
+        -1.5,
+        16777216.0,
+        -16777215.0,
+        2147483520.0,
+        2147483648.0,
+        -2147483648.0,
+        -2147483904.0,
+        4294967040.0,
+        4294967296.0,
+        1e10,
+        -1e10,
+        9223371487098961920.0,
+        9223372036854775808.0,
+        -9223372036854775808.0,
+        -9223373136366403584.0,
+        3e38,
+        -3e38
+    }
+    for i, x in ipairs(light) do
+        light[i] = math.f32.narrow(x)
+    end
+    local out = filled(#light, function(_: integer): integer
+        return 7
+    end)
+    assert.eq(
+        agrees(TRUNCATE, {
+            integers = {table.clone(out)},
+            floats = {[2] = light},
+            scalars = {},
+            reals = {}
+        }),
+        2 * #light
+    )
+    for _, gain in ipairs({1.0, -1.0, 0.5, 3e38, nan}) do
+        assert.eq(
+            agrees(COUNTS, {
+                integers = {table.clone(out)},
+                floats = {[2] = light},
+                scalars = {},
+                reals = {[3] = gain}
+            }),
+            2 * #light
+        )
+    end
+end
+
 export function floatBodies(): nil
     local count: integer = 270
     local nan = 0.0 / 0.0
@@ -440,8 +511,7 @@ export function entryChecks(): nil
     -- What has no native form yet says which part it is.
     for _, case in ipairs({
         {gpusourcecases.ORBIT, "math.length has no native form in a kernel yet"},
-        {gpusourcecases.SHADE, "math.sqrt has no native form in a kernel yet"},
-        {TRUNCATE, "a conversion from f32 to an integer has no native form in a kernel yet"}
+        {gpusourcecases.SHADE, "math.sqrt has no native form in a kernel yet"}
     }) do
         local none, problem = kernelnative.lower(kernelsource.parseAll(case[1])[1].lane)
         assert(none == nil)
@@ -459,7 +529,11 @@ export function encoded(): nil
         gpusourcecases.ROOTS,
         gpusourcecases.MIX,
         gpusourcecases.MARK,
-        TONE
+        gpusourcecases.STEP,
+        TONE,
+        TURN,
+        TRUNCATE,
+        COUNTS
     }) do
         local _, g = graph(text)
         for _, name in ipairs({"arm64", "x86_64"}) do
