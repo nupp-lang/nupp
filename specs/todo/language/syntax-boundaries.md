@@ -12,8 +12,8 @@ of what the parser can work out.
 
 ## Requirements
 
-- R1. A call's type arguments open with a `<` that touches the callee. A
-  `<` with space before it compares.
+- R1. Explicit type arguments on a call start with `::<` touching the
+  callee. Declarations and type applications still use `<...>`.
 - R2. After `as` and `is`, a type's marks touch the type, and a union or an
   intersection takes parentheses. Types in declarations are unchanged.
 - R3. The ABNF below defines where source may contain a gap, where it
@@ -58,7 +58,7 @@ broken-comment = <a complete long comment containing a CR or LF>
 line-comment  = "--" *nonbreak break
 nonbreak      = %x00-09 / %x0B-0C / %x0E-FF
 
-call          = callee [type-args] inline arguments
+call          = callee ["::" type-args] inline arguments
 type-args     = "<" gap type-arg *(gap "," gap type-arg) gap ">"
 arguments     = "(" gap [arg *(gap "," gap arg) gap] ")"
 annotation    = "@" name [inline annotation-args]
@@ -94,22 +94,22 @@ The grammar makes no choice about how a compiler stores source positions.
 ### Type arguments on a call
 
 ```nupp
-local p = decode<Point>(bytes)     -- type arguments
-local q = f(a < b, c > (d))        -- two comparisons, two arguments
+local p = decode::<Point>(bytes)
+local n = reader:read::<u8>(4)
+local a = f(a<b,c>(d))
+local b = f(a::<b,c>(d))
 ```
 
-A `<` that touches the callee starts type arguments only when the list
-closes and call arguments follow it. Otherwise it compares, as every `<`
-with space before it does. A plain `a<b` compares.
+The first two calls supply a type explicitly. The third passes two
+comparisons, exactly as `f(a < b, c > (d))` does. The last passes one
+call to `a` with type arguments `b` and `c`. Neither reading needs a
+priority rule or knowledge of what the names mean.
 
-`f(a<b,c>(d))` fits both readings. ABNF alternatives are unordered.
-When both readings fit, the complete call with attached type arguments
-wins. The diagnostic for a mismatch offers `f((a < b), c > (d))`.
-`decode<T> (bytes)` is a call too. The opening `<` must touch the callee,
-while the opening `(` only has to share a line with `>`. A comparison
-such as `a>(b)` needs no extra space.
-
-In `decode<Box<T>>(bytes)`, each `>` closes one `type-args`.
+The marker `::<` (turbofish) belongs only on a call with explicit type
+arguments. Inference still uses `decode(bytes)`. A declaration still
+writes `function decode<T>(...)`, and a type still writes `Box<T>`.
+In `decode::<Box<T>> (bytes)`, each `>` closes one list. The opening
+`(` shares a line with the final `>`.
 
 ### Types after `as` and `is`
 
@@ -176,8 +176,9 @@ sum would widen the permission.
 ### What the new compiler reaches
 
 `src/compiler/edit` parses returns and calls, and of the annotations it
-reads `@noraise`, `@requires` and `@ensures`. The first phase covers those
-forms. The second waits for casts, type arguments on calls and `@unsafe`.
+reads `@noraise`, `@requires` and `@ensures`. The generic span helper takes one
+element type. The full grammar also covers methods, nested types and
+multiple type arguments.
 
 ### Kept code
 
@@ -192,6 +193,14 @@ outside the old compiler, at `79181a4d7`.
 | Of those, with the value starting on a later line | 0 |
 | `@unsafe` on an expression | 257 |
 | `const...` nodes | 0 |
+
+At cutover, insert `::` before the opening angle bracket of an explicit
+call, using the old syntax tree. Include method calls and type arguments
+stored on a qualified callee. Leave type applications, declarations,
+comments, strings and inferred calls alone. Review a site with a gap
+before the bracket, since the old parser could read two comparisons as
+one call. Keep sources read by the pinned seed in its syntax until they
+move.
 
 A cast whose target the old parser reads as a union or an intersection,
 such as `flags as T | MASK`, is parenthesized from that parser's tree
@@ -209,7 +218,7 @@ graph TD
     syntax_boundaries_edits["syntax-boundaries-edits Hold edits to the fresh parse (R8)"]
   end
   subgraph phase_syntax_boundaries_types["syntax-boundaries-types Types inside expressions"]
-    syntax_boundaries_generic_calls["syntax-boundaries-generic-calls Attach a call's type arguments (R1)"]
+    syntax_boundaries_generic_calls["syntax-boundaries-generic-calls Use turbofish for explicit calls (R1)"]
     syntax_boundaries_casts["syntax-boundaries-casts Attach a cast's type marks (R2)"]
     syntax_boundaries_unsafe["syntax-boundaries-unsafe Parenthesize @unsafe values (R6)"]
     syntax_boundaries_edits_types["syntax-boundaries-edits-types Hold spacing edits to the fresh parse (R8)"]
@@ -255,12 +264,13 @@ graph TD
       gives the tree and diagnostics of a fresh parse of the edited text.
       Removing the break restores the original result.
 - [ ] `syntax-boundaries-types` Types inside expressions (**PHASE**)
-  - [ ] `syntax-boundaries-generic-calls` Attach a call's type arguments (R1)
-    - Door: one-way: changes what `f(a < b, c > (d))` means.
-    - `decode<Point>(bytes)` takes a type argument, and
-      `f(a < b, c > (d))` passes two arguments.
-    - `f(a<b,c>(d))` passes one call. `decode<Box<T>> (bytes)` is a call.
-      `a<b` and `a>(b)` compare. A spaced `<` never starts type arguments.
+  - [ ] `syntax-boundaries-generic-calls` Use turbofish for explicit calls (R1)
+    - Door: one-way: explicit calls change from `f<T>(x)` to `f::<T>(x)`.
+    - `decode::<Point>(bytes)` and `reader:read::<u8>(4)` take type
+      arguments. `decode<Point>(bytes)` is refused.
+    - `f(a<b,c>(d))` passes two comparisons. `f(a::<b,c>(d))` passes one
+      call. Each example has one derivation in the grammar.
+    - Explicit and inferred calls with the same types share an instance.
   - [ ] `syntax-boundaries-casts` Attach a cast's type marks (R2)
     - Door: one-way: changes what `flags as T | MASK` means.
     - Each row of the design's table parses as its reading.
@@ -270,10 +280,12 @@ graph TD
     - `@unsafe read(p)` in value position is refused with a fix that wraps
       the operand alone.
   - [ ] `syntax-boundaries-edits-types` Hold spacing edits to the fresh parse (R8)
-    - Inserting one space before the `<` of a call's type arguments gives
-      the tree and the diagnostics of a fresh parse.
+    - Adding and removing `::` before the type arguments gives the tree
+      and diagnostics of a fresh parse, including for comparison pairs.
 - [ ] `syntax-boundaries-kept` Convert kept code (**PHASE**)
   - [ ] `syntax-boundaries-convert` Rewrite kept sites from the old tree
+    - Explicit calls gain `::` from their syntax nodes. No declaration
+      or type application changes.
     - Every cast or test whose target the old parser reads as a union or
       an intersection is parenthesized, from that parser's tree.
     - Every `@unsafe` on an expression wraps its operand alone.

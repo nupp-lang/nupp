@@ -11,25 +11,39 @@
 
 # ---- Type arguments on a call (syntax-boundaries R1) ----
 
-accept expr: decode<Point>(bytes)
+one expr: decode::<Point>(bytes)
 one expr: f(a < b, c > (d))
-# Both readings fit; the call with type arguments wins (note 2).
-accept expr: f(a<b,c>(d))
-accept expr: f((a < b), c > (d))
+one expr: f(a<b,c>(d))
+one expr: f(a::<b,c>(d))
+one expr: f((a < b), c > (d))
 accept expr: a<b
 accept expr: a>b
 accept expr: a > (b)
 accept expr: a>(b)
-accept expr: decode<T> (bytes)
-accept expr: decode<Box<T>> (bytes)
-reject expr: decode<T>\n(bytes)
+one expr: decode::<T> (bytes)
+one expr: decode::<Box<T>> (bytes)
+accept expr: decode::<\n T\n>(bytes)
+reject expr: decode::<T>\n(bytes)
+reject expr: decode::<T>--[[\n]](bytes)
+reject expr: decode ::<T>(bytes)
+reject expr: decode: :<T>(bytes)
+reject expr: decode:: <T>(bytes)
+reject expr: decode::<>(bytes)
+reject expr: decode::<T>
+reject expr: decode<Point>(bytes)
 reject expr: decode <Point>(bytes)
 reject expr: a < b > (c)
-accept expr: make<Box<T>>(x)
+accept expr: make::<Box<T>>(x)
 accept expr: x<y>>(z)
-accept expr: obj:read<u8>(4)
-accept expr: ffi.new<Pair[4]>()
-accept expr: pick<Map<string, u8>, 3, -1>(m)
+one expr: obj:read::<u8>(4)
+reject expr: obj:read<u8>(4)
+one expr: ffi.new::<Pair[4]>()
+accept expr: pick::<Map<string, u8>, 3, -1>(m)
+one expr: live.position::<i64>(values)
+accept file: local function position<T>(values: Span<T>): i64 return #values end\nlocal n = position::<i64>(values)\n
+reject file: local function position::<T>(values: Span<T>): i64 return #values end\n
+reject type: Box::<T>
+accept type: Box<T>
 accept expr: a <= b
 accept expr: a<<b
 accept expr: a >> (b)
@@ -205,7 +219,7 @@ one expr: a?.b
 one expr: a?.[1]
 one expr: a?.:m()
 one expr: a?.(1)
-one expr: ffi.cast<Pair*>(p)
+one expr: ffi.cast::<Pair*>(p)
 # 2. `const` before a type consumes input.
 one type: const P*
 one type: const
