@@ -244,7 +244,43 @@ const values = {["x"] = value, ["y"] = "hi", ["z"] = "",}
     end
 end
 
+local function sharedExits(): nil
+    local function tableSource(keys: integer, exits: integer): string
+        local items: {string} = {}
+        for i = 1, keys do
+            items[i] = ("[\"k%d\"] = %d"):format(i, i % exits)
+        end
+
+        return "const values = {" .. table.concat(
+            items,
+            ","
+        ) .. "}\n" .. "export function get(s: string): i64? return values[s] end"
+    end
+
+    -- Both shapes fill the same budget including the miss.
+    for _, text in ipairs({tableSource(32, 32), tableSource(63, 1)}) do
+        local declaration = modules.resolve("app", {app = text})[1]
+        assert(#declaration.body == 65)
+        assert(lookup(declaration, "k32") == 0)
+        assert(lookup(declaration, "missing") == nil)
+    end
+    local shared = tableSource(63, 1)
+    assert(lookup(modules.resolve("app", {app = shared})[1], "k63") == 0)
+    for _, bad in ipairs({tableSource(63, 2), tableSource(64, 1), tableSource(33, 33)}) do
+        local failure = assert.raises(function()
+            modules.resolve("app", {app = bad})
+        end)
+        assert(tostring(failure):find("map lookup exceeds 65 blocks", 1, true))
+    end
+    local long = tableSource(1, 1):gsub("k1", string.rep("z", 513))
+    local problem = assert.raises(function()
+        modules.resolve("app", {app = long})
+    end)
+    assert(tostring(problem):find("map lookup exceeds 512 key bytes", 1, true))
+end
+
 export function mapLookup(): nil
+    sharedExits()
     hintMap()
     inferredMaps()
     local reader = [[export function get(s: string): i64? return values[s] end]]
