@@ -63,6 +63,7 @@ export const POP: integer = opcodes.POP
 export const SPAN_PRODUCER: integer = opcodes.SPAN_PRODUCER
 export const TEXT_PRODUCER: integer = opcodes.TEXT_PRODUCER
 export const SPAN_WRITE: integer = opcodes.SPAN_WRITE
+export const SLICE_WRITE: integer = opcodes.SLICE_WRITE
 export const TEXT_RANGE: integer = opcodes.TEXT_RANGE
 export const TEXT_RECORD: integer = opcodes.TEXT_RECORD
 export const TEXT_RECORD_CALL: integer = opcodes.TEXT_RECORD_CALL
@@ -349,6 +350,7 @@ export function site(b: rows.Body, i: integer): integer
         and (
             b.operations[i].kind == TEXT_RECORD
             or b.operations[i].kind == BOUNDS
+            or b.operations[i].kind == SLICE_WRITE
             or b.operations[i].kind == ASSERT
             or b.operations[i].kind == PUSH
             or arithmetic.classify(b.names[i]) ~= nil

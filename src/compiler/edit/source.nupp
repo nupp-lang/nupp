@@ -812,7 +812,32 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                         -- need a branch at every return.
                         local owed: {Action} = {}
                         tokens.position(c, from)
+                        -- An optional result promises nothing when it is
+                        -- nil: `result == nil or (...)` is owed at each
+                        -- return of a value, and a return of nil meets it.
+                        local look = tokens.lookahead(c)
+                        local conditional = look.text == "result"
+                        for _, word in ipairs({"result", "==", "nil", "or"}) do
+                            conditional = conditional and look.text == word and look.literal == nil
+                            tokens.skip(look)
+                        end
+                        if conditional ~= (optionalResult == true) then
+                            reject(
+                                text,
+                                ensuresAt[n],
+                                optionalResult and "@ensures on an optional result starts with `result == nil or`"
+                                or "the result is never nil here"
+                            )
+                        end
+                        local grouped = false
+                        if conditional then
+                            tokens.accept(c, look)
+                            grouped = take(c, "(")
+                        end
                         statements.requirement(c, ensuresAt[n], owed, {})
+                        if grouped then
+                            expect(c, ")")
+                        end
                         if #owed ~= 1 then
                             reject(text, ensuresAt[n], "`or` in @ensures is not supported yet")
                         end

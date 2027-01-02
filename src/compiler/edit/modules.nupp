@@ -263,13 +263,22 @@ local function specialize(result: Resolution): nil
         local parameter = d.generic
         if not parameter then
             emitted[#emitted + 1] = d
-        elseif requested[d.name] then
-            local instance: source.Declaration = table.clone(d)
-            instance.generic, instance.span, instance.arrayMask = nil, true, 1
-            instance.name = d.name .. "<i64>"
-            instance.inputs = table.clone(d.inputs)
-            instance.inputs[#instance.inputs + 1] = parameter .. "=i64"
-            emitted[#emitted + 1] = instance
+        else
+            -- The order of callers and the iteration order of the demand
+            -- table must not determine the slots of the two span ABIs.
+            for _, element in ipairs({"i64", "u8"}) do
+                local name = d.name .. "<" .. element .. ">"
+                if requested[name] then
+                    local instance: source.Declaration = table.clone(d)
+                    instance.generic, instance.arrayMask = nil, 1
+                    instance.span = element == "i64" or nil
+                    instance.byteSpan = element == "u8" or nil
+                    instance.name = name
+                    instance.inputs = table.clone(d.inputs)
+                    instance.inputs[#instance.inputs + 1] = parameter .. "=" .. element
+                    emitted[#emitted + 1] = instance
+                end
+            end
         end
     end
     result.declarations = emitted

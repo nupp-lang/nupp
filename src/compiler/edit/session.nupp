@@ -166,6 +166,9 @@ export function failure(r: Revision, entry: string, site: integer): string
     if site > 0 and op == "{" then
         return tokens.diagnostic(d.source, at, "record allocation failed in " .. d.name)
     end
+    if site > 0 and d.source:sub(at, at + 4) == "slice" then
+        return tokens.diagnostic(d.source, at, "span slice out of bounds in " .. d.name)
+    end
     if site > 0 and op == "[" then
         return tokens.diagnostic(d.source, at, "array index out of bounds in " .. d.name)
     end
@@ -239,7 +242,7 @@ local function identity(
             or "array-predicate-v1"
     end
     if d.digest then
-        parts[#parts + 1] = "sha256-span-v1"
+        parts[#parts + 1] = d.body[1].op == "digestRange" and "sha256-slice-zero-v2" or "sha256-span-v1"
     elseif d.fileRead then
         parts[#parts + 1] = "read-source-v1"
     end
@@ -845,7 +848,8 @@ local function compileBodies(
             flags |= FAILS | FRAMED
         end
         -- A range is a fact about an i64. A narrower or float result has none.
-        local ensured = not d.scalarResult and resultrange.of(d.ensures) or nil
+        -- Nor has an optional one, whose caller has to see the value first.
+        local ensured = not d.scalarResult and not d.optionalResult and resultrange.of(d.ensures) or nil
         if reuse and resultrange.key(index.resultRanges[d.name]) ~= resultrange.key(ensured) then
             -- Callers outside this batch read the range.
             return nil

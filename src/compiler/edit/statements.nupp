@@ -82,6 +82,7 @@ export type Action = {
     -- A unary call whose i64? result is tested for nil right after it.
     optionalCall: boolean?,
     byteCall: boolean?,
+    sliceAt: integer?,
     wordPair: boolean?,
     mapHelper: boolean?,
     mapHit: string?,
@@ -240,7 +241,23 @@ local function callArguments(c: Cursor, action: Action): nil
     local argument = callOperand(c)
     action.args[1] = argument
     local span = not argument.left.index and not argument.left.widenByte and arrayName(argument)
-    if take(c, ",") then
+    if span and span == c.byteSpan and take(c, ":") then
+        if action.kind ~= "bind" or action.unpack then
+            reject(c.source, c.at, "a sliced span call needs one local result")
+        end
+        action.byteCall, action.sliceAt = true, c.at
+        expect(c, "slice")
+        expect(c, "(")
+        -- Keep the descriptor in the same position as a whole-span call.
+        local first = expression(c)
+        expect(c, ",")
+        local last = expression(c)
+        expect(c, ")")
+        expect(c, ",")
+        local output = name(c)
+        action.args[2] = {left = output, right = output, op = ""}
+        action.args[3], action.args[4] = first, last
+    elseif take(c, ",") then
         if action.kind ~= "bind" then
             reject(c.source, argument.left.at, "multiple call arguments require a local binding")
         end

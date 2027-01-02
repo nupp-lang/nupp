@@ -113,7 +113,7 @@ the IR interpreter and both native encoders.
 | Spec area | Demonstrated subset | Next evidence |
 | --- | --- | --- |
 | Numbers and values | Checked signed 64-bit arithmetic, bitwise operations with constant shifts, named struct copies and record aliases | All widths, conversions, mixed-width diagnostics and copies across calls |
-| Collections | Local and borrowed arrays, growth, bounds proofs, a generic span length helper and cleanup across calls | Element access through spans, more element types, array results, maps and sets |
+| Collections | Local and borrowed arrays, growth, bounds proofs, a generic length helper for byte and word spans and cleanup across calls | Generic element access, more element types, array results, maps and sets |
 | Incremental compilation | Migrated compiler modules and their imports, unchanged binding reuse, layout and suspension changes, mapped reopen | Invalidate only dependent callers when public contracts change |
 | Execution | Native ARM64 and x64 fragments, one yield, cancellation and partial construction | General managed fields, portable suspension, user FFI and durable replay |
 | Bootstrap | The pinned host builds and tests the experimental modules | The replacement compiles itself and reproduces its own output |
@@ -775,7 +775,9 @@ now unpacks that pair and appends the bytes to a
   share the same terminal row across repeated lookahead. The
   [native scanner](../../../../src/compiler/edit/sourcetokens.nupp)
   reads a source snapshot and writes token kinds, byte ranges,
-  interned name IDs and shared, decoded literals. The parser can
+  interned name IDs and shared, decoded literals. It borrows each
+  identifier directly from the snapshot during lookup. Only quoted
+  tokens need a scratch buffer for decoding. The parser can
   consume those rows and reuse the resulting arena for the next edit.
   The [import scanner](unified-backend.md#import-headers) now compiles
   for both targets. Discovery and parsing use its token roles and ranges.

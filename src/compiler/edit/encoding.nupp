@@ -914,6 +914,36 @@ export function encode(
         patch(FAILURE_SITE - #failures, order, invert, "")
     end
 
+    -- The first index is staged in x3/rcx. Compute stop = last + 1
+    -- modulo 2^64. Two unsigned tests prove first <= stop <= length,
+    -- rejecting negative indices and a wrapped maximum before advancing
+    -- the pointer. The empty end slice has first == stop == length.
+    local function sliceArguments(ins: machine.Instruction, step: allocation.Step): nil
+        local last = register(arm, step.left)
+        put(moveRegister(arm, register(arm, step.right), arm and 1 or 6))
+        if arm then
+            put(word(0x91000404 | (last << 5))) -- add x4, last, #1
+            put(registerbytes.armCompare(1, 4))
+        else
+            put(moveRegister(false, last, 0))
+            put(byte(0x48, 0xff, 0xc0)) -- inc rax
+            put(registerbytes.x64Compare(6, 0))
+        end
+        tests += 2
+        guard(ins, taskabi.BOUNDS, "uge", true)
+        -- Keep the subtraction's result as the borrowed length.
+        if arm then
+            put(word(0xeb030081)) -- subs x1, x4, x3
+        else
+            put(byte(0x48, 0x89, 0xc6, 0x48, 0x29, 0xce)) -- mov rsi, rax / sub rsi, rcx
+        end
+        patch(FAILURE_SITE - #failures, "uge", true, "")
+        put(arraycode.descriptor(arm, p.arrays[1], true, arm and 0 or 7))
+        put(arm and word(0x8b030000) or byte(0x48, 0x01, 0xcf))
+        local output = assert(ins.secondOwner)
+        put(arraycode.descriptor(arm, p.arrays[output], borrowed(f, output), arm and 3 or 1))
+    end
+
     local function target(e: integer): integer
         local dest = edges[e] + 1
         if #p.edges[e] == 0 then
@@ -1048,7 +1078,9 @@ export function encode(
                         put(moveRegister(false, 7, 9))
                     end
                 end
-                if machinekinds.arrayCall(ins.kind) then
+                if ins.kind == flow.SLICE_WRITE then
+                    sliceArguments(ins, step)
+                elseif machinekinds.arrayCall(ins.kind) then
                     arrayArguments(ins, step)
                 elseif ins.kind == flow.RECORD_CALL and assert(ins.field) > 0 then
                     -- The parent is in x0/rax. Pass its borrowed child directly in

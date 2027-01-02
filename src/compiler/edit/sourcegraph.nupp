@@ -41,16 +41,7 @@ export function lower(
         return assert(g)
     end
     if d.ensures
-        and (
-            d.arrayResult
-            or d.pairResult
-            or d.optionalResult
-            or d.nilResult
-            or d.textSlice
-            or d.resultType
-            or d.boolResult
-            or d.generic
-        )
+        and (d.arrayResult or d.pairResult or d.nilResult or d.textSlice or d.resultType or d.boolResult or d.generic)
     then
         tokens.reject(d.source, d.ensuresAt or d.first, "@ensures is supported on a single integer result for now")
     end
@@ -452,7 +443,7 @@ export function lower(
             elseif a.byteCall then
                 local target = assert(callee)
                 local arity = leaves and leaves[target.text]
-                if arity and arity >= 2 and arity <= 4 then
+                if not a.sliceAt and arity and arity >= 2 and arity <= 4 then
                     if bound(s, target.text) then
                         tokens.reject(d.source, target.at, "cannot call a local value")
                     end
@@ -469,10 +460,20 @@ export function lower(
                 ): integer
                     return sourceoperands.evaluate(operandContext, at, s, arg)
                 end)
-                local span = kind == flow.SPAN_WRITE
-                local input = span and (owner == 1 and 1 or -1) or argument
-                local result = call(s, target, input, kind, span and argument or nil)
-                b.numbers[#b.operations] = owner
+                local result: integer
+                if a.sliceAt then
+                    -- Evaluate the bounds in source order. Report a bad range
+                    -- at the slice, before the helper can mutate its output.
+                    local first = sourceoperands.evaluate(operandContext, at, s, a.args[3])
+                    local last = sourceoperands.evaluate(operandContext, at, s, a.args[4])
+                    result = call(s, {text = target.text, at = a.sliceAt}, first, flow.SLICE_WRITE, last)
+                    b.numbers[#b.operations] = argument
+                else
+                    local span = kind == flow.SPAN_WRITE
+                    local input = span and (owner == 1 and 1 or -1) or argument
+                    result = call(s, target, input, kind, span and argument or nil)
+                    b.numbers[#b.operations] = owner
+                end
                 s.order[#s.order + 1], s.values[key] = key, result
             elseif a.span or a.byteView then
                 local target = assert(callee)
@@ -676,7 +677,9 @@ export function lower(
             -- carries zero solely for the native task protocol.
             tag = d.nilResult and 0 or ir.ABSENT
         end
-        local ensures = d.ensures
+        -- A nil return owes nothing: each line of an optional result's
+        -- postcondition starts with `result == nil or`.
+        local ensures = e and d.ensures
         if ensures then
             if s.values.result ~= nil or s.arrays.result ~= nil then
                 tokens.reject(d.source, at, "a local named result hides the result in @ensures")

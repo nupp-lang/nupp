@@ -336,14 +336,9 @@ export function bind(
                 tokens.reject(d.source, explicit[1].at, "expected a generic function, got " .. t.text)
             elseif #explicit ~= 1 then
                 tokens.reject(d.source, explicit[2].at, "expected one type argument for " .. t.text)
-            elseif explicit[1].text ~= "i64" then
-                tokens.reject(d.source, explicit[1].at, "expected i64 for the element type of Span")
             end
         end
         if generic then
-            if d.structured and #d.parameters + (d.byteSpan and 1 or 0) > 2 then
-                tokens.reject(d.source, t.at, "a wide scalar graph cannot forward a frame to a span helper")
-            end
             if not action or action.kind ~= "bind" or action.unpack or action.byteCall or action.scan then
                 tokens.reject(d.source, t.at, "expected a borrowed span call in a local binding")
             end
@@ -355,19 +350,33 @@ export function bind(
                 or argument.infix
                 or argument.widenByte
                 or not array(argument.text)
-                or bytes[argument.text]
+                or d.wordMapMask and argument.text == d.parameters[1]
+                or d.textReader and argument.text == d.parameters[1]
             then
-                tokens.reject(d.source, argument.at, "expected an Array<i64> argument for Span")
+                tokens.reject(d.source, argument.at, "expected an array or byte span argument for Span")
             end
-            action.span = true
+            local packed = bytes[argument.text] or d.byteSpan and argument.text == d.parameters[1]
+            local element = packed and "u8" or "i64"
+            if explicit and explicit[1].text ~= element then
+                tokens.reject(d.source, explicit[1].at, "expected " .. element .. " for the element type of Span")
+            end
+            if packed then
+                action.byteView = true
+            else
+                if d.structured and #d.parameters + (d.byteSpan and 1 or 0) > 2 then
+                    tokens.reject(d.source, t.at, "a wide scalar graph cannot forward a frame to a span helper")
+                end
+                action.span = true
+            end
+            local instance = generic .. "<" .. element .. ">"
             local requests = reads.requests
             if not requests then
                 requests = {}
                 reads.requests = requests
             end
-            requests[generic] = true
+            requests[instance] = true
 
-            return {text = generic .. "<i64>", at = t.at}
+            return {text = instance, at = t.at}
         end
         -- Array<u8> coerces to a read-only Span<u8> for a synchronous
         -- reader. Check its complete result and parameter shape in session.

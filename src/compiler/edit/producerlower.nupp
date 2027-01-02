@@ -219,7 +219,10 @@ export function writer(
     local signature = ctx.leaves and ctx.leaves[target.text]
     local span = signature == control.SPAN_WRITE
     local words = signature == control.WORD_VALUE
-    if #a.args ~= 2
+    if a.sliceAt and not span then
+        tokens.reject(ctx.source, target.at, "expected a synchronous (Span<u8>, Array<i64>) helper")
+    end
+    if #a.args ~= (a.sliceAt and 4 or 2)
         or signature and not span and not words and signature ~= control.BYTE_CALL and signature ~= control.BUFFER_CALL
     then
         tokens.reject(ctx.source, target.at, "expected a synchronous buffer helper matching the arguments")
@@ -238,6 +241,9 @@ export function writer(
     local name = not first.left.index and not first.left.widenByte and statements.arrayName(first)
     local input = name and arrays[name] or nil
     if span then
+        if a.sliceAt and input ~= 1 then
+            tokens.reject(ctx.source, first.left.at, "expected the leading byte span")
+        end
         if not ctx.byteSpan or not input or input ~= 1 and (not ctx.byteArrays[input] or ctx.borrowed[input]) then
             tokens.reject(ctx.source, first.left.at, "expected a borrowed span or local byte buffer")
         end

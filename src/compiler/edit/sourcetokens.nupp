@@ -28,14 +28,9 @@ export function scan(text: string, ranges: {integer}): integer
                 name = ref
                 assert(name > 0)
             elseif kind == tokenrows.WORD then
-                table.clear(output)
-                local i = first
-                while i < stop do
-                    local byte = assert(text:byte(i + 1))
-                    output[#output + 1] = byte
-                    i += 1
-                end
-                local id = names.intern(storage.pack(output), pool)
+                -- The snapshot outlives the lookup. Only the dictionary
+                -- needs to retain a new name after this call.
+                local id = names.intern(text:sub(first + 1, stop), pool)
                 name = id
                 assert(name > 0)
             end
