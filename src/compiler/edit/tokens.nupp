@@ -160,6 +160,8 @@ export type OptionalArm = {
 export type Cursor = {
     optionalArm: OptionalArm?,
     optionals: {[string]: OptionalArm}?,
+    -- The function returns boolean?: its returns are true, false or nil.
+    flagResult: boolean?,
     importedTypes: {[string]: boolean}?,
     textSlice: boolean?,
     booleans: {[string]: boolean}?,
