@@ -229,7 +229,7 @@ end
 --- owns through another spelling.
 export function retireOutputs(previous: {string}, outputs: {[string]: boolean}, retainedPrefix: string?): nil
     local caseOwnedOutputs: {[string]: boolean} = {}
-    if package.config:sub(1, 1) == "\\" then
+    if loading.library().config:sub(1, 1) == "\\" then
         for output in pairs(outputs) do
             caseOwnedOutputs[fs.absolute(output):lower()] = true
         end
@@ -581,7 +581,7 @@ local function buildOne(
                         diagnostics.report({diagnostic})
                     end
                 end
-                if package.config:sub(1, 1) ~= "\\" then
+                if loading.library().config:sub(1, 1) ~= "\\" then
                     local code, problem = process.capture({"chmod", "+x", previous.produced.artifact})
                     if code ~= 0 then
                         say(
@@ -1114,7 +1114,7 @@ local function removeTree(path)
     if os.remove(path) then
         return 0
     end
-    if package.config:sub(1, 1) == "\\" then
+    if loading.library().config:sub(1, 1) == "\\" then
         return process.run({"cmd", "/d", "/c", "if", "exist", path, "rmdir", "/s", "/q", path})
     end
 

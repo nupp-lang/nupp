@@ -8,6 +8,7 @@
 import assert
 import tests.helpers.byname
 import tests.helpers.chunks
+import tests.helpers.registry
 
 local loader: any = byname.load
 local HERE: any = loader("tests.helpers.paths").absoluteTests
@@ -255,7 +256,7 @@ end
 -- `scripts/toolchain core-seed-install` installs cold. The pair here is a
 -- stand-in: a runtime that answers as the C bridge does, and runs any bundle
 -- as a compiler that knows `--help`.
-local windows = package.config:sub(1, 1) == "\\"
+local windows = registry.library.config:sub(1, 1) == "\\"
 local RUNTIME_FILE = windows and "runtime.exe" or "runtime"
 
 local function coreHost(): ...any
@@ -357,7 +358,7 @@ function M.theSeedProbeIsCopiedBeforeRuntimeExeExists(): nil
 end
 
 function M.aPackagedCoreSeedKeepsItsLibraryAlias(): nil
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         assert.suite.skip("symbolic link creation is not available on this test host")
     end
     local _, seed, install = packagedSeed("alias")

@@ -30,7 +30,11 @@ do
     local load: function(string): any = loading.program
     local tasks: any = load("coroutine")
     check(tasks == coroutine)
-    check(package.loaded.coroutine == coroutine and package.loaded.math == math and package.loaded.string == string)
+    check(
+        loading.library().loaded.coroutine == coroutine
+        and loading.library().loaded.math == math
+        and loading.library().loaded.string == string
+    )
 end
 
 do

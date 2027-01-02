@@ -1068,10 +1068,14 @@ export function sequence(
                 if arm then
                     assert(kind == "if" and c.text == arm.name.text)
                     local at = advance(c).at
+                    local word = arm.present
                     if take(c, "~=") then
                         expect(c, "nil")
+                    elseif arm.flag then
+                        -- A boolean? passes only when it is true.
+                        word = arm.payload
                     end
-                    local flag: tokens.Token = {text = arm.present, at = at}
+                    local flag: tokens.Token = {text = word, at = at}
                     region = {test = {left = flag, right = {text = "0", at = at}, op = "~=", operatorAt = at}, id = id}
                 elseif tested and absent and #chain == 0 then
                     -- `if x == nil then return ... end` leaves x an i64
@@ -1091,7 +1095,7 @@ export function sequence(
                 actions[
                     #actions + 1
                 ] = {kind = kind, key = header, fields = {}, args = args or {}, region = region, callee = callee}
-                if arm then
+                if arm and not arm.flag then
                     local payload: tokens.Token = {text = arm.payload, at = arm.name.at}
                     actions[
                         #actions + 1
@@ -1124,11 +1128,18 @@ export function sequence(
                 if #chain ~= 1 or fallback or not complete then
                     reject(c.source, closing, "the nil arm of an i64? parameter has to return, with no else")
                 end
-                local payload: tokens.Token = {text = tested.payload, at = tested.name.at}
-                actions[
-                    #actions + 1
-                ] = {kind = "bind", key = tested.name, fields = {}, args = {{left = payload, right = payload, op = ""}}}
-                assert(optionals)[tested.name.text] = nil
+                if not tested.flag then
+                    local payload: tokens.Token = {text = tested.payload, at = tested.name.at}
+                    actions[
+                        #actions + 1
+                    ] = {
+                        kind = "bind",
+                        key = tested.name,
+                        fields = {},
+                        args = {{left = payload, right = payload, op = ""}}
+                    }
+                    assert(optionals)[tested.name.text] = nil
+                end
             end
             if fallback and complete and (c.text == "end" or c.text == "else" or c.text == "elseif") then
                 return true, true

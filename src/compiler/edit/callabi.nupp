@@ -122,7 +122,7 @@ export function classify(d: source.Declaration): (integer, boolean)
     end
     if d.optionalInput then
         -- Its two words are not two i64 arguments of a caller.
-        return control.OPTIONAL_INPUT, true
+        return d.optionalFlag and control.OPTIONAL_FLAG or control.OPTIONAL_INPUT, true
     end
     local unaryPair = d.pairResult and not d.byteSpan and not d.arrayMask and #d.parameters == 1
     local unaryOptional = d.optionalResult

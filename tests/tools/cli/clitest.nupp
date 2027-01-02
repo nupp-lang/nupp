@@ -1,6 +1,7 @@
 -- The derived command registry and shared terminal policy.
 import compiler.filepath
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
@@ -949,7 +950,7 @@ local function probeOutput(probe: any): any
         .. "end\n"
         .. (
             "if not rawget(_G, \"__nupp_load_image\") then\n" .. "   package.path = %q\n" .. "end\n"
-        ):format(package.path) .. probe
+        ):format(registry.library.path) .. probe
     )
     file:close()
     local out = captureAt(HERE .. "/..", "run '" .. script .. "'")

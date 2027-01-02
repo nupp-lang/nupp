@@ -7,6 +7,7 @@
 -- TARGET is a platform such as x86_64-unknown-linux-gnu, and this one without it.
 -- NUPP_CORE_BRIDGE is what runs the executable, if this machine doesn't.
 import byname
+import registry
 local loader: any = byname.load
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io
@@ -22,7 +23,7 @@ local function numberCalls(): nil
         calls[name] = tonumber(number) as integer as uint64
     end
     file:close()
-    local loaded: any = package.loaded
+    local loaded: any = registry.library.loaded
     loaded["nupp.runtime.core.librarycalls"] = calls
 end
 
@@ -863,7 +864,7 @@ end
 
 -- Windows starts a command with a shell of its own, so there the text goes to sh in a
 -- file.
-const WINDOWS = package.config:sub(1, 1) == "\\"
+const WINDOWS = registry.library.config:sub(1, 1) == "\\"
 local COMMAND: any = WINDOWS and os.tmpname():gsub("\\", "/") or nil
 
 local function shell(command: any): ...any

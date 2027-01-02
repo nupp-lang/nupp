@@ -13,8 +13,9 @@ import compiler.filepath
 import nupp.compiler.process
 import nupp.runtime.provider.markdownlibrary
 import nupp.compiler.project.env
+import nupp.internal.loading
 
-const windows = package.config:sub(1, 1) == "\\"
+const windows = loading.library().config:sub(1, 1) == "\\"
 
 local settled = false
 local problem: string? = nil

@@ -5,6 +5,7 @@
 -- child lifecycle together.
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -182,7 +183,7 @@ function M.environmentAndWorkingDirectoryKeepTheirTecsMeaning(): nil
         })
     )
     local result = assert(child:communicate())
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         assert(result.output:match("^/%a|present$"), result.output)
     else
         assert.eq(result.output, "/|present")
@@ -322,7 +323,7 @@ end
 
 function M.writeModeAcceptsStringsNumbersAndLuaBuffering(): nil
     local public = ready()
-    local windows = package.config:sub(1, 1) == "\\"
+    local windows = registry.library.config:sub(1, 1) == "\\"
     -- No quotes in the Windows line: the host passes it to cmd as one argument,
     -- which escapes an inner quote as \", and findstr then searches for it.
     local command = windows and "findstr /x written42 > NUL" or "IFS= read -r line; test \"$line\" = written42"
@@ -343,7 +344,7 @@ function M.defaultOutputWritesFlushesAndClosesAProcess(): nil
     assert.suite.requirecapability("io.output", (pcall(io.output)))
     -- Windows' "w" translates text, so the line reaches a POSIX shell with its
     -- CR: cmd's findstr reads it as Windows text, as in the case above.
-    local windows = package.config:sub(1, 1) == "\\"
+    local windows = registry.library.config:sub(1, 1) == "\\"
     local child = assert(
         public.popen(
             windows and platformCommand("findstr /x output42 > NUL")
@@ -384,7 +385,7 @@ function M.closePreservesExitCodesAndDistinguishesSignals(): nil
         assert.eq(result[3], code)
         assert.eq(io.type(child), "closed file")
     end
-    if package.config:sub(1, 1) ~= "\\" then
+    if registry.library.config:sub(1, 1) ~= "\\" then
         local child = assert(public.popen(shell("kill -TERM $$")))
         local result = packed(child:close())
         assert.eq(result.n, 3)

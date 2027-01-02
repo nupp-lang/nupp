@@ -8,7 +8,7 @@ export function main(argv: {string}): integer
     triviaarena.install(loading.image("nupp.compiler.syntax.triviaarena.table"))
     -- The VM's carried resources; a host without them, as the native core is,
     -- reads the checkout's (`nupp.compiler.bundled`).
-    package.preload["nupp.embedded"] = function(): any
+    loading.library().preload["nupp.embedded"] = function(): any
         -- Required by its literal name, which is how the VM finds them.
         local found, resources = pcall(function(): any
             return loading.program("nupp.vm.cliResources")

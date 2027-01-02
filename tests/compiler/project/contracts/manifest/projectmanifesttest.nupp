@@ -1,5 +1,6 @@
 import compiler.filepath
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -822,7 +823,7 @@ end
 
 function M.guestSslFindsItsCryptoDependencyInThePinnedLayout(): nil
     local root = fs.absolute(fixture.tempProject({}))
-    local windows = package.config:sub(1, 1) == "\\"
+    local windows = registry.library.config:sub(1, 1) == "\\"
     local directory = windows and "bin" or "lib"
 
     local function shared(base: any): any

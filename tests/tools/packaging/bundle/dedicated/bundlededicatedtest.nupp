@@ -1,4 +1,5 @@
 import tests.helpers.byname
+import tests.helpers.registry
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.bundlefixture")
 local NUPP: any = fixture.NUPP
@@ -602,7 +603,8 @@ assert(not workerlanes.inworker())
     local built, builtOk = run(dir, "'" .. NUPP .. "' build")
     assert(builtOk, "the checkpoint binary builds: " .. built)
     -- Without its fixes the program hangs: a bound turns that into a failure.
-    local bounded = package.config:sub(1, 1) == "/" and "perl -e 'alarm 120; exec @ARGV' " .. EXECUTABLE or EXECUTABLE
+    local bounded = registry.library.config:sub(1, 1) == "/" and "perl -e 'alarm 120; exec @ARGV' " .. EXECUTABLE
+        or EXECUTABLE
     local output, ranOk = run(dir, bounded)
     local cancelled = "nupp: worker task was cancelled: checkpoint test"
     local same = "value 10 value 20 empty value 21 7 cancelled true false " .. cancelled .. " true 59998 1 235 "

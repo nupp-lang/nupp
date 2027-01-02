@@ -12,6 +12,7 @@
 -- for the suite, reached the way a generated program reaches it.
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -650,7 +651,7 @@ end
 -- so the host's IDNA mapping reaches the components.
 function M.browserHostUrlIsReadBack(): nil
     local previousHost = legacy.rawget(_G, "__nuppBrowser")
-    local previousModule = package.loaded["nupp.runtime.browser.uri"]
+    local previousModule = registry.library.loaded["nupp.runtime.browser.uri"]
     local asked: any = {}
     legacy.rawset(_G, "__nuppBrowser", {
         url = function(text: any)
@@ -662,7 +663,7 @@ function M.browserHostUrlIsReadBack(): nil
             return {error = "Invalid URL"}
         end,
     })
-    package.loaded["nupp.runtime.browser.uri"] = nil
+    registry.library.loaded["nupp.runtime.browser.uri"] = nil
     local ok, problem = pcall(function()
         local browser = loader("nupp.runtime.browser.uri")
         local parts = assert(browser.parse("https://caf\195\169.example/a b"))
@@ -679,7 +680,7 @@ function M.browserHostUrlIsReadBack(): nil
         assert.eq(#asked, 2)
     end)
     legacy.rawset(_G, "__nuppBrowser", previousHost)
-    package.loaded["nupp.runtime.browser.uri"] = previousModule
+    registry.library.loaded["nupp.runtime.browser.uri"] = previousModule
     assert(ok, problem)
 end
 

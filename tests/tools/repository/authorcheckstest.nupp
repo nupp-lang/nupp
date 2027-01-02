@@ -22,6 +22,7 @@ import scripts.authorchecks.text
 import scripts.authorchecks.uses
 
 import assert
+import tests.helpers.registry
 
 local M = {}
 
@@ -525,7 +526,7 @@ end
 -- The bound is the process boundary itself, so this starts processes: a
 -- command past its bound is stopped with the children it started.
 function M.aCommandPastItsBoundIsKilledWithItsChildren(): nil
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         assert.suite.skip("the runner's bounds are POSIX process groups; CI runs the checks on Linux")
     end
     local started = os.time()

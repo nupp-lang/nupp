@@ -20,6 +20,7 @@ that loads this helper, or one built on it, a process worker rather than the
 shared lane, whose workers share their process with other suites' threads.
 ]]
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 -- Files as Lua handles them, which this module opens and swaps freely.
@@ -246,7 +247,7 @@ local function inProcess(argv: any, options: any): ...any
     local loadedBefore: any = nil
     if argv[1] == "run" then
         loadedBefore = {}
-        for name in pairs(package.loaded) do
+        for name in pairs(registry.library.loaded) do
             loadedBefore[name] = true
         end
     end
@@ -262,9 +263,9 @@ local function inProcess(argv: any, options: any): ...any
         corechunk.useEnvironment(chunkEnvironment)
     end
     if loadedBefore then
-        for name in pairs(package.loaded) do
+        for name in pairs(registry.library.loaded) do
             if not loadedBefore[name] and not name:match("^nupp%.") then
-                package.loaded[name] = nil
+                registry.library.loaded[name] = nil
             end
         end
     end

@@ -2,6 +2,7 @@
 -- and the registration list.
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -55,7 +56,7 @@ function M.resolutionLoadsModulesAndPrefersTheirOutlinedBodies(): nil
     end
 
     local definitions = {}
-    package.preload[name] = function()
+    registry.library.preload[name] = function()
         definitions[support.sendableKey(name, "body")] = outlined
         return {body = public}
     end
@@ -63,7 +64,7 @@ function M.resolutionLoadsModulesAndPrefersTheirOutlinedBodies(): nil
     assert.eq(fn, outlined)
     assert.eq(support.resolve(name, "body", {}, byname.load), public)
     local ok, reason = pcall(support.resolve, name, "absent", definitions, byname.load)
-    package.preload[name], package.loaded[name] = nil, nil
+    registry.library.preload[name], registry.library.loaded[name] = nil, nil
     assert.eq(ok, false)
     assert.matches(reason, "is not a registered sendable function")
 end

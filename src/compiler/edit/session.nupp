@@ -422,10 +422,7 @@ local function inferredChecks(d: source.Declaration, index: Index): {bounds.Rang
     end)
     local ranges: {bounds.Range}? = nil
     if not calls then
-        local ok, graph = pcall(sourcegraph.lower, d, {})
-        if ok then
-            ranges = bounds.entryChecks(graph)
-        end
+        ranges = bounds.entryChecks(sourcegraph.lower(d, {}))
     end
     index.inferredFrom[d.name] = {text = d.text, ranges = ranges}
 
@@ -519,7 +516,8 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                     "a call to a function with i32 or u32 in its signature is not supported yet"
                 )
             end
-            local takesOptional = signature == control.OPTIONAL_INPUT
+            local takesFlag = signature == control.OPTIONAL_FLAG
+            local takesOptional = signature == control.OPTIONAL_INPUT or takesFlag
             if takesOptional
                 and (
                     action.kind ~= "bind"
@@ -533,7 +531,11 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                 tokens.reject(
                     d.source,
                     callee.at,
-                    "pass an i64 or nil to " .. callee.text .. " in a local binding: local r = " .. callee.text .. "(v)"
+                    "pass " .. (
+                        takesFlag and "true, false" or "an i64"
+                    ) .. " or nil to " .. callee.text .. " in a local binding: local r = " .. callee.text .. (
+                        takesFlag and "(true)" or "(v)"
+                    )
                 )
             end
             local mask = index.masks[callee.text]

@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 -- Real sockets, against the Rust-backed provider.
@@ -30,7 +31,7 @@ local function runOnVm(root: any, name: any, source: any)
 end
 
 local HOST: any = loader("nupp.compiler.targetlayout").hostKey() or ""
-local WINDOWS = package.config:sub(1, 1) == "\\"
+local WINDOWS = registry.library.config:sub(1, 1) == "\\"
 local MACOS = HOST:find("apple-darwin", 1, true) ~= nil
 
 -- A listener, a connection to it, and the connection it accepted.

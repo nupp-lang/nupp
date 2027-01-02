@@ -36,6 +36,8 @@ export const OPTIONAL_WORD: integer = -71
 export const FAILING_UNARY: integer = -73
 -- A function with an i64? parameter. No call passes one yet.
 export const OPTIONAL_INPUT: integer = -72
+-- A function with a boolean? parameter: 1 or 0, then the same tag.
+export const OPTIONAL_FLAG: integer = -74
 export const BYTE_CALL: integer = -3
 export const SCAN: integer = -4
 export const SCAN_PAIR: integer = -5
@@ -923,9 +925,12 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                     end
                     need = valueset.add(need, op.x)
                     first = paired and 3 or 2
-                elseif leaves[name] == OPTIONAL_INPUT then
-                    -- The second word is the tag of an i64? argument.
+                elseif leaves[name] == OPTIONAL_INPUT or leaves[name] == OPTIONAL_FLAG then
+                    -- The second word is the tag of an optional argument.
                     assert(arity == 2 and mask == 0 and (literals[op.y] == 0 or literals[op.y] == 1))
+                    if leaves[name] == OPTIONAL_FLAG then
+                        assert(literals[op.x] == 0 or literals[op.x] == 1 and literals[op.y] == 1)
+                    end
                 else
                     assert(leaves[name] == arity)
                 end

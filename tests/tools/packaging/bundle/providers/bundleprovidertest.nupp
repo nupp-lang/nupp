@@ -5,6 +5,7 @@
 -- running the binary is the subject, so both are processes.
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.bundlefixture")
@@ -32,7 +33,7 @@ end
     })
     local built, builtOk = fixture.run(dir, "'" .. tostring(fixture.NUPP) .. "' build")
     assert(builtOk, "the mixed native binary builds: " .. tostring(built))
-    local executable = package.config:sub(1, 1) == "\\" and "build/app.exe" or "./build/app"
+    local executable = registry.library.config:sub(1, 1) == "\\" and "build/app.exe" or "./build/app"
     local output, ranOk = fixture.run(dir, executable)
     assert(ranOk, "the mixed native binary runs: " .. tostring(output))
     assert.eq(output, "mixed native provider\n", "one exact-feature provider serves the complete native closure")

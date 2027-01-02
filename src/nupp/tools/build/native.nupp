@@ -11,9 +11,10 @@ import nupp.compiler.check
 import nupp.compiler.syntax.parser
 import nupp.compiler.process
 import nupp.compiler.project
+import nupp.internal.loading
 
 local join = filepath.join
-local windows = package.config:sub(1, 1) == "\\"
+local windows = loading.library().config:sub(1, 1) == "\\"
 
 --- Finds native effects in an external Lua module by checking it under Nupp's ordinary
 --- prelude. Such a module is not a project source file and does not pass through
