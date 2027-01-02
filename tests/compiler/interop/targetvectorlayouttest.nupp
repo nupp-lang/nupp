@@ -88,13 +88,13 @@ local function vectorType(elementTag: any, lanes: any): any
 end
 
 local function structOf(fields: any): any
-    local order, byname = {}, {}
+    local order, named = {}, {}
     for _, field in ipairs(fields) do
         order[#order + 1] = field[1]
-        byname[field[1]] = field[2]
+        named[field[1]] = field[2]
     end
 
-    return {tag = "nominal", declKind = "struct", name = "S", fieldOrder = order, byname = byname}
+    return {tag = "nominal", declKind = "struct", name = "S", fieldOrder = order, byname = named}
 end
 
 -- A struct holding vectors is laid out by the vector contract: each vector

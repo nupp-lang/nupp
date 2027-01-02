@@ -755,6 +755,14 @@ local function loadModules(root, config, settings, requested)
         if not binding then
             binding, nominal = item.signature:match(":%s*([%w_]+)%.([%w_]+)%s*$")
         end
+        if not binding then
+            -- The same, where the nominal was imported by name.
+            local selected, key = item.signature:match(":%s*([%w_]+)%.%[%s*['\"]([%w_]+)['\"]%s*%]%s*$")
+            local from = selected and module.importedMembers and module.importedMembers[selected]
+            if from then
+                binding, nominal, field = selected, from, key
+            end
+        end
         local contract = binding and module.imports and byName[module.imports[binding]]
         local owner = contract and byPath[contract.name .. "." .. nominal]
         local seen = {}

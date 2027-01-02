@@ -1,0 +1,4 @@
+--- What `tests.fixtures.derivewitness` has a derived method call.
+export function returnWitness(witness: any): any
+    return witness
+end

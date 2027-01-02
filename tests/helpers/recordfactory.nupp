@@ -15,15 +15,29 @@ local providers: any = {
     factoryName,
 }
 
+-- `nupp.internal.loading` with only what the factory calls. Its `program` reads
+-- `require` as a value, which a whole-program graph has no binding for.
+const LOADING = [[
+@!internal
+
+export function image(name: string): any
+    return require(name)
+end
+]]
+
 local function provider(name: any): ...any
     if checked[name] then
         return checked[name]
     end
     local root = loader("tests.helpers.paths").tests .. "/.."
     local path = root .. "/src/" .. name:gsub("%.", "/") .. ".nupp"
-    local file = assert(io.open(path, "rb"))
-    local parsed = loader("nupp.compiler.syntax.parser").parse(file:read("*a"), path)
-    file:close()
+    local text = LOADING
+    if name ~= "nupp.internal.loading" then
+        local file = assert(io.open(path, "rb"))
+        text = assert(file:read("*a")) as string
+        file:close()
+    end
+    local parsed = loader("nupp.compiler.syntax.parser").parse(text, path)
     assert(#parsed.errors == 0)
     local env = loader("nupp.compiler.project.env").new(root, {cache = false})
     local diagnostics = loader("nupp.compiler.check").check(parsed, path, env, {moduleName = name})

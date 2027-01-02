@@ -710,11 +710,11 @@ local record Value
     number: integer
 end
 local bits: bytes.Bitset = bytes.Bitset(64)
-local values: table.Pool<Value> = Pool(Value, 4)
-local qualified: table.Pool<Value> = table.Pool(Value, 4)
+local values = Pool(Value, 4)
+local qualified = table.Pool(Value, 4)
 do
-    local bytes: string = os.randombytes(0)
-    return bits, values, qualified, bytes
+    local drawn: string = os.randombytes(0)
+    return bits, values, qualified, drawn
 end
 ]]
     local parsed = parser.parse(source, "final-namespace-homes.nupp")
