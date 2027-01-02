@@ -274,7 +274,7 @@ export function tone(exclusive out: Span<f32>, light: Span<f32>, marks: Span<i32
 end
 ]]
 
-const TRUNCATE = [[
+export const TRUNCATE = [[
 @gpu
 export function truncate(exclusive out: Span<i32>, light: Span<f32>): nil
     assert(#light == #out)
@@ -284,7 +284,7 @@ export function truncate(exclusive out: Span<i32>, light: Span<f32>): nil
 end
 ]]
 
-const COUNTS = [[
+export const COUNTS = [[
 @gpu
 export function counts(exclusive out: Span<u32>, light: Span<f32>, gain: f32): nil
     assert(#light == #out)
