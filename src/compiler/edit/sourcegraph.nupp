@@ -143,6 +143,25 @@ export function lower(
         return flip and no or yes, flip and yes or no
     end
 
+    -- A float comparison returns a boolean word and a new comparison
+    -- against zero. Assertions and contracts must use that operator.
+    local function assertions(s: Scope, tests: {infix.Expression}): nil
+        for _, test in ipairs(tests) do
+            local left, right, op = sourceoperands.compare(
+                operandContext,
+                at,
+                s,
+                test.left,
+                test.right,
+                test.operatorAt or at,
+                test.op
+            )
+            local name, x, y, flip = ir.comparison(op, left, right)
+            local predicate = flip and (name == "lt" and "ge" or "ne") or name
+            emit(flow.ASSERT, x, y, predicate, at, -1)
+        end
+    end
+
     local function bound(s: Scope, name: string): boolean
         return lexicalscope.contains(s, name) or booleans[name] ~= nil or ownedLocals[name] ~= nil
     end
@@ -263,20 +282,7 @@ export function lower(
             if s.values[key] ~= nil or s.arrays[key] ~= nil then
                 tokens.reject(d.source, at, "cannot call a local value")
             end
-            for _, test in ipairs(a.args) do
-                local left, right, op = sourceoperands.compare(
-                    operandContext,
-                    at,
-                    s,
-                    test.left,
-                    test.right,
-                    test.operatorAt or at,
-                    test.op
-                )
-                local name, x, y, flip = ir.comparison(op, left, right)
-                local predicate = flip and (name == "lt" and "ge" or "ne") or name
-                emit(flow.ASSERT, x, y, predicate, at, -1)
-            end
+            assertions(s, a.args)
         elseif a.recordCall or callee and leaves and control.takesRecord(leaves[callee.text]) then
             local e = a.args[1]
             local target = assert(callee)
@@ -626,18 +632,7 @@ export function lower(
             -- returned, after everything else the return evaluates.
             local within = lexicalscope.fork(s, true)
             within.values.result = first
-            for _, test in ipairs(ensures) do
-                local left, right = sourceoperands.compare(
-                    operandContext,
-                    at,
-                    within,
-                    test.left,
-                    test.right,
-                    test.operatorAt or at
-                )
-                local name, x, y, flip = ir.comparison(test.op, left, right)
-                emit(flow.ASSERT, x, y, flip and (name == "lt" and "ge" or "ne") or name, at, -1)
-            end
+            assertions(within, ensures)
         end
         if second then
             local extra = sourceoperands.read(operandContext, at, s, second)
