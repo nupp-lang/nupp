@@ -462,6 +462,23 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                     "a call to a function with i32 or u32 in its signature is not supported yet"
                 )
             end
+            local takesOptional = signature == control.OPTIONAL_INPUT
+            if takesOptional
+                and (
+                    action.kind ~= "bind"
+                    or #action.args ~= 1
+                    or action.unpack
+                    or action.scan
+                    or action.byteView
+                    or action.region
+                )
+            then
+                tokens.reject(
+                    d.source,
+                    callee.at,
+                    "pass an i64 or nil to " .. callee.text .. " in a local binding: local r = " .. callee.text .. "(v)"
+                )
+            end
             local mask = index.masks[callee.text]
             local binary = action.byteCall and signature == 2
             leaves[callee.text] = binary and mask == callabi.FIRST_BYTE_ARRAY and control.BYTE_CALL

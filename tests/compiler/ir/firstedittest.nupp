@@ -1419,6 +1419,7 @@ M.optionalDependencies = optionalcases.dependencies
 M.optionalArrayResults = optionalarrays.results
 M.wordValueCalls = wordvalues.calls
 M.optionalParameters = optionalinputs.parameters
+M.optionalArguments = optionalinputs.arguments
 M.optionalWordCalls = optionalwords.calls
 M.optionalCalls = optionalcalls.guarded
 M.optionalArms = optionalcalls.arms
