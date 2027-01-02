@@ -242,8 +242,8 @@ local function printed(k: lane.Lane, name: string): Module
         for i, p in ipairs(k.parameters) do
             uniform = uniform or lane.scalar(p) or p.span
             if p.span then
-                buffers += 1
-                slots[#slots + 1] = {parameter = i, binding = buffers, word = buffers - 1}
+                -- The spans bind after the block, which keeps binding 0.
+                slots[#slots + 1] = {parameter = i, binding = #slots + 1, word = #slots}
             end
         end
         local binding: integer = uniform and 1 or 0

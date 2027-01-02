@@ -9,6 +9,7 @@ import compiler.edit.kernelsource
 import compiler.edit.kernelvalue
 import compiler.edit.source
 import compiler.gpu.evaluate
+import compiler.gpu.binding
 import compiler.gpu.lane
 import compiler.gpu.lanecheck
 import compiler.gpu.wgsl
@@ -1037,6 +1038,91 @@ function M.aShaderFunctionOnlyReadsItsSpans(): nil
         "xs[input.i]"
     )
     refused(shader("xs: Span<f32>, xs: f32", ""), "expected distinct parameters", "xs: f32")
+end
+
+local function listed(list: {binding.Entry}): string
+    local parts: {string} = {}
+    for j, e in ipairs(list) do
+        parts[j] = ("%d.%d kind %d of %d, %d bytes"):format(e.group, e.binding, e.kind, e.parameter, e.bytes)
+    end
+
+    return table.concat(parts, "; ")
+end
+
+local function hex(words: {integer}): string
+    local parts: {string} = {}
+    for j, word in ipairs(words) do
+        parts[j] = ("%08x"):format(word)
+    end
+
+    return table.concat(parts, " ")
+end
+
+-- One declaration gives the shader's struct, the layout entry and the
+-- packing, so a host binds what the shader reads.
+function M.aStructGivesItsLayoutEntriesAndPackedWords(): nil
+    local k = kernelsource.parseAll(gpusourcecases.SCATTER)[1].lane
+    local module = wgsl.emit(k)
+    assert.eq(module.uniformBinding, 0)
+    assert.eq(
+        listed(binding.entries(k, module)),
+        "0.0 kind 1 of 0, 20 bytes; 0.1 kind 2 of 1, 32 bytes; 0.2 kind 2 of 2, 4 bytes"
+    )
+    local data: evaluate.Data = {
+        integers = {},
+        floats = {[2] = {0.5, 4}},
+        scalars = {},
+        reals = {[3] = 2},
+        fields = {[1] = {center = {1, 2, 3, -1, 0.5, 0}, weight = {0.625, 0.75}, lit = {1, 0}}}
+    }
+    -- A vector of three lanes, the f32 that fits beside it, the boolean
+    -- as a word, and padding to the vector's alignment.
+    assert.eq(
+        hex(binding.packed(k, data, 1)),
+        "3f800000 40000000 40400000 3f200000 00000001 00000000 00000000 00000000 "
+        .. "bf800000 3f000000 00000000 3f400000 00000000 00000000 00000000 00000000"
+    )
+    assert.eq(hex(binding.packed(k, data, 2)), "3f000000 40800000")
+    assert.eq(
+        hex(binding.uniforms(k, module, data, {[1] = 2, [2] = 2}, {[1] = 5}, 0)),
+        "00000002 00000002 00000005 00000000 40000000"
+    )
+
+    local paint = kernelsource.parseAll(gpusourcecases.QUAD)[2].lane
+    assert.eq(
+        listed(binding.entries(paint, wgsl.emit(paint))),
+        "1.0 kind 1 of 0, 16 bytes; 1.1 kind 4 of 2, 0 bytes; 1.2 kind 5 of 3, 0 bytes"
+    )
+
+    -- A kernel: the spans it reads, the one it writes, then the block.
+    local step = kernel(gpusourcecases.STEP)
+    local stepped = wgsl.emit(step)
+    local entries = binding.entries(step, stepped)
+    assert.eq(#entries, 4)
+    assert.eq(entries[3].kind, binding.WRITE)
+    assert.eq(entries[3].parameter, 1)
+    assert.eq(entries[4].kind, binding.UNIFORM)
+    assert.eq(entries[1].bytes, binding.stride(step.parameters[2]))
+
+    -- A vector of three lanes takes four words, and a boolean a byte.
+    local orbit = kernel(gpusourcecases.ORBIT)
+    local points: evaluate.Data = {integers = {}, floats = {[2] = {1, 2, 3, 4, 5, 6}}, scalars = {}, reals = {}}
+    assert.eq(
+        hex(binding.packed(orbit, points, 2)),
+        "3f800000 40000000 40400000 00000000 40800000 40a00000 40c00000 00000000"
+    )
+    local mark = kernel(gpusourcecases.MARK)
+    local seen: evaluate.Data = {integers = {[2] = {1, 0, 1, 1, 1}}, floats = {}, scalars = {}, reals = {}}
+    assert.eq(hex(binding.packed(mark, seen, 2)), "01010001 00000001")
+    assert.eq(
+        hex({
+            binding.bits(-0.0),
+            binding.bits(1e-40),
+            binding.bits(math.huge),
+            binding.bits(0.1)
+        }),
+        "80000000 000116c2 7f800000 3dcccccd"
+    )
 end
 
 return M
