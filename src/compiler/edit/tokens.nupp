@@ -269,7 +269,17 @@ export function rejectTernary(c: Cursor): nil
     end
 end
 
+-- Packs need one compiled copy for each count of arguments, which this
+-- compiler does not make yet. Say so where a `...` stands.
+export function rejectPack(c: Cursor): nil
+    local at = c.at
+    if c.text:sub(1, 1) == "." and (c.source:sub(at, at + 2) == "..." or c.source:sub(at + 1, at + 3) == "...") then
+        reject(c.source, c.at, "a ... pack is not built yet in the replacement compiler: pass an Array<T>")
+    end
+end
+
 local function expected(c: Cursor, text: string): never
+    rejectPack(c)
     reject(c.source, c.at, "expected '" .. text .. "', got '" .. c.text .. "'")
 end
 
@@ -323,6 +333,7 @@ export function name(c: Cursor): Token
     local a = c.arena
     local id = a.rows.nameIds[c.ordinal]
     if id == nil or id == 0 then
+        rejectPack(c)
         reject(c.source, c.at, "expected an identifier")
     end
 
