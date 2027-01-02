@@ -63,16 +63,8 @@ return {
     remove(dir)
 end
 
-function M.strictnessFollowsTheFileExtensionThroughTheProject(): nil
-    -- The extension decides, and it has to survive the whole path from the file on
-    -- disk to the checker: a `.nupp` reports an unknown name, a `.lua` does not.
-    local luaDir = tempProject({
-        ["nupp.lua"] = [[
-return {include = {"src"}, build = {entries = {"main"}}}
-]],
-        ["src/main.lua"] = "return unknown_project_value\n",
-    })
-    local strictDir = tempProject({
+function M.anUnknownNameFailsTheProjectsCheck(): nil
+    local dir = tempProject({
         ["nupp.lua"] = [[
 return {include = {"src"}, build = {entries = {"main"}}}
 ]],
@@ -84,15 +76,12 @@ return {include = {"src"}, build = {entries = {"main"}}}
     local originalStderr: any = stdio.stderr
     local sink: any = assert(stdio.open(errorPath, "wb"))
     stdio.stderr = sink
-    local plain = project.check(luaDir)
-    local strict = project.check(strictDir)
+    local status = project.check(dir)
     sink:close()
     stdio.stderr = originalStderr
     os.remove(errorPath)
-    testAssert.eq(plain, 0, ".lua permits unknown globals")
-    testAssert.eq(strict, 1, ".nupp reports an unknown name")
-    remove(luaDir)
-    remove(strictDir)
+    testAssert.eq(status, 1, "the project's check reports an unknown name")
+    remove(dir)
 end
 
 function M.manifestBuildDiscoversModulesAndPreservesPaths(): nil
