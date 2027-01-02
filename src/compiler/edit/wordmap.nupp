@@ -472,3 +472,17 @@ export function optionalEntry(cells: {integer}, index: integer, seed: integer): 
 
     return cells[keyAt + 1], cells[tagAt + 1]
 end
+
+-- The value at an ordinal of the insertion log, and its tag.
+export function optionalValue(cells: {integer}, index: integer, seed: integer): (integer, integer)
+    assert(#cells >= 4)
+    local seedAt: integer = 1
+    assert(cells[seedAt + 1] == seed)
+    local sizeAt: integer = 0
+    assert(index >= 0)
+    assert(index < cells[sizeAt + 1])
+    local valueAt = 5 + (index << 2)
+    local tagAt = valueAt + 1
+
+    return cells[valueAt + 1], cells[tagAt + 1]
+end

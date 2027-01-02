@@ -45,6 +45,7 @@ export function check(text: string, helpers: {tokens.Token}, declarations: {sour
             or t.text == PATH .. ".optionalRemove"
             or t.text == PATH .. ".optionalBounds"
             or t.text == PATH .. ".optionalEntry"
+            or t.text == PATH .. ".optionalValue"
             or t.text == PATH .. ".cell"
             or t.text == PATH .. ".find"
             or t.text == PATH .. ".remove"
