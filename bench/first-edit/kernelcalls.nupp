@@ -469,6 +469,28 @@ local function cases(): {Case}
             fields = {[1] = empty, [2] = from}
         }
     }
+    -- The math calls: sqrt's own instruction, and the rest as compares,
+    -- selects and arithmetic, on spans of scalars and of vectors.
+    for _, case in ipairs(kernelnativecases.mathCases()) do
+        list[#list + 1] = {text = case.text, data = case.data}
+    end
+    list[
+        #list + 1
+    ] = {
+        text = gpusourcecases.ORBIT,
+        data = {
+            integers = {},
+            floats = {
+                table.clone(out),
+                points,
+                weights,
+                {0.5, 0.25, 0, 0, -0.25, 0.5, 0, 0, 0, 0, 2, 0, 1, -2, 3, 1},
+                {0.5, -1.0, 0.25}
+            },
+            scalars = {},
+            reals = {[6] = 1.5}
+        }
+    }
 
     return list
 end
