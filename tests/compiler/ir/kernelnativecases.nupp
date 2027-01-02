@@ -14,6 +14,7 @@ import compiler.edit.floatbits
 import compiler.edit.flow
 import compiler.edit.frame
 import compiler.edit.kernelnative
+import compiler.edit.kernelroutines
 import compiler.edit.kernelsource
 import compiler.edit.kernelvalue
 import compiler.edit.locationcheck
@@ -33,10 +34,10 @@ local function noLeaf(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function graph(text: string): (lane.Lane, graphinputs.Graph)
+local function graph(text: string, routines: boolean?): (lane.Lane, graphinputs.Graph)
     local k = kernelsource.parseAll(text)[1].lane
-    local g = assert(kernelnative.lower(k))
-    control.verify(g, {})
+    local g = assert(kernelnative.lower(k, nil, nil, routines))
+    control.verify(g, routines and kernelroutines.signatures() or {})
 
     return k, g
 end
@@ -170,14 +171,29 @@ local function matches(
     return compared
 end
 
-local function agrees(text: string, data: evaluate.Data): integer
-    local k, g = graph(text)
+-- With a leaf, the kernel is lowered with its math routines as calls,
+-- and the leaf answers each.
+export function agrees(text: string, data: evaluate.Data, leaf: (function(string, integer): integer)?): integer
+    local k, g = graph(text, leaf ~= nil)
     local cells, addresses = layout(k, data)
     evaluator.remember(cells)
-    local value, site = evaluator.evaluate(g, 0, 0, noLeaf)
+    local value, site = evaluator.evaluate(g, 0, 0, leaf or noLeaf)
     assert(value == 0 and site == 0, ("%s stopped at %d"):format(k.name, site))
 
     return matches(k, data, cells, addresses)
+end
+
+-- The native call of a kernel against the lane evaluator on the same
+-- data, for a harness that has run the kernel elsewhere: every word of
+-- every span. Gives how many elements.
+export function nativeCall(text: string, data: evaluate.Data): integer
+    -- A span of a harness case can be longer than an evaluation is
+    -- given blocks for.
+    local before = evaluator.patience(100000000)
+    local compared = agrees(text, data)
+    evaluator.patience(before)
+
+    return compared
 end
 
 local function filled(count: integer, rule: function(integer): integer): {integer}
@@ -492,7 +508,7 @@ end
 ]]
 
 -- Four expressions of x, y and z, with `math.` before each call.
-local function calls(first: string, second: string, third: string, fourth: string): string
+export function calls(first: string, second: string, third: string, fourth: string): string
     local body = table.concat({first, second, third, fourth}, ", "):gsub("([%a%d]+)%(", "math.%1(")
 
     return (

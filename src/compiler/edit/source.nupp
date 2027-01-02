@@ -79,6 +79,7 @@ export type Declaration = {
     optionalResult: boolean?,
     optionalInput: boolean?,
     optionalFlag: boolean?,
+    flagResult: boolean?,
     nilResult: boolean?,
     arrayResult: string?,
     digest: boolean?,
@@ -224,7 +225,7 @@ export function requireDecision(d: Declaration): nil
             continue
         end
         if step.op ~= "return"
-            and not (d.boolResult and step.op == "predicateCall")
+            and not (d.boolResult and (step.op == "predicateCall" or d.textInput and predicates.presence(step.op)))
             and not operatorclass.comparison(step.op)
         then
             reject(d.source, step.left.at, "expected a pure scalar decision")
@@ -701,6 +702,24 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         local optionalPair, bytesPair = tokens.resultPair(c)
         local pairResult = optionalPair ~= nil
         local booleanResult = not pairResult and take(c, "boolean")
+        -- A boolean? result is an optional whose value is 1 or 0.
+        local flagResult = booleanResult and c.text == "?"
+        if flagResult then
+            if suspended
+                or generic
+                or optionalInput
+                or textInput
+                or byteSpan
+                or borrowedMap
+                or parameterTypes
+                or scalarMask
+                or arrayMask ~= 0
+                or boolMask ~= 0
+            then
+                reject(text, fn.at, "a boolean? result needs a synchronous function of i64 parameters for now")
+            end
+            booleanResult = false
+        end
         local namedPredicate = booleanResult and parameterTypes ~= nil and arrayMask == 0
         local arrayPredicate = booleanResult
             and (byteSpan ~= nil or arrayMask ~= 0 or namedPredicate and c.text ~= "return")
@@ -729,6 +748,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             and not textResult
             and not nilResult
             and not scalarResult
+            and not flagResult
             and not take(c, "i64")
         then
             if c.text == "Array" then
@@ -760,6 +780,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             reject(text, fn.at, "an i64? parameter needs a synchronous function with an i64 or i64? result for now")
         end
         c.nilResult = nilResult or nil
+        c.flagResult = flagResult or nil
         if #params == 0 and not arrayResult and not resultType then
             reject(text, fn.at, "nullary functions require an owned Array result")
         end
@@ -1040,6 +1061,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         end
         assert(#edges.operators == #body)
         c.byteSpan, c.pairResult, c.booleans, c.textSlice, c.nilResult = nil, nil, nil, nil, nil
+        c.flagResult = nil
         c.optionals = nil
         local maps = borrowedMap ~= nil
         if c.localMaps and not maps then
@@ -1196,6 +1218,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             textResult = textResult or nil,
             byteSpan = byteSpan and true or nil,
             optionalResult = optionalResult or nil,
+            flagResult = flagResult or nil,
             optionalInput = optionalInput ~= nil or nil,
             optionalFlag = optionalInput and optionalInput.flag,
             nilResult = nilResult or nil,

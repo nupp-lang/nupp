@@ -93,7 +93,9 @@ import tests.compiler.ir.textcases
 import tests.compiler.ir.stringabi
 import tests.compiler.ir.optionalcalls
 import tests.compiler.ir.optionalarrays
+import tests.compiler.ir.lookupcalls
 import tests.compiler.ir.optionalcases
+import tests.compiler.ir.optionalflagresults
 import tests.compiler.ir.optionalflags
 import tests.compiler.ir.optionalinputs
 import tests.compiler.ir.optionalwords
@@ -106,6 +108,7 @@ import tests.compiler.ir.infixcases
 import tests.compiler.ir.divisioncases
 import tests.compiler.ir.floatcases
 import tests.compiler.ir.kernelnativecases
+import tests.compiler.ir.kernelroutinecases
 import tests.compiler.ir.kernelstagecases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
@@ -1418,6 +1421,7 @@ M.byteWidthEdits = bytearrays.widthEdits
 M.byteLengthAcrossCall = bytearrays.lengthAcrossCall
 M.hexadecimalSource = literalcases.moduleResolution
 M.realRowLayouts = rowlayouts.realRowLayouts
+M.lookupPresence = lookupcalls.adoption
 M.optionalMapLookup = optionalcases.mapLookup
 M.optionalDecisions = optionalcases.decisions
 M.optionalDependencies = optionalcases.dependencies
@@ -1425,6 +1429,7 @@ M.optionalArrayResults = optionalarrays.results
 M.wordValueCalls = wordvalues.calls
 M.optionalParameters = optionalinputs.parameters
 M.optionalBooleanConditions = optionalflags.conditions
+M.optionalBooleanResults = optionalflagresults.results
 M.optionalArguments = optionalinputs.arguments
 M.optionalWordCalls = optionalwords.calls
 M.optionalCalls = optionalcalls.guarded
@@ -1480,6 +1485,10 @@ M.kernelBoundInASession = kernelnativecases.boundInASession
 M.kernelExportedFromASession = kernelnativecases.exportedFromASession
 M.kernelFrameSlots = kernelnativecases.frameSlots
 M.kernelCalledFromOrdinaryCode = kernelnativecases.calledFromOrdinaryCode
+M.routinesMatchTheirDefinitions = kernelroutinecases.routinesMatchTheirDefinitions
+M.routinesKernelsCallRoutines = kernelroutinecases.kernelsCallRoutines
+M.routinesStagesCallRoutines = kernelroutinecases.stagesCallRoutines
+M.routinesEncoded = kernelroutinecases.encoded
 M.stageAQuad = kernelstagecases.aQuad
 M.stageEveryChannelByte = kernelstagecases.everyChannelByte
 M.stageSpansOfAStage = kernelstagecases.spansOfAStage

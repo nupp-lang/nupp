@@ -4,6 +4,7 @@ import compiler.edit.arrayabi
 import compiler.edit.bitwise
 import compiler.edit.control
 import compiler.edit.graphinputs
+import compiler.edit.doublebits
 import compiler.edit.floatbits
 import compiler.edit.flow
 import compiler.edit.ir
@@ -25,6 +26,20 @@ local memory: {[integer]: integer} = {}
 
 export function remember(cells: {[integer]: integer}): nil
     memory = cells
+end
+
+-- How many blocks one evaluation may enter before it is stopped as a
+-- loop that does not end.
+const STEPS: integer = 100000
+local steps: integer = STEPS
+
+-- Sets that count for a test that runs a loop over a long span, and
+-- gives the count to put back.
+export function patience(count: integer?): integer
+    local before = steps
+    steps = count or STEPS
+
+    return before
 end
 
 -- Where the task frame sits in that memory.
@@ -191,7 +206,7 @@ local function interpret(
     local ownedArrays: {[integer]: Fields} = {}
     local second: integer, pending: integer, presence: integer = 0, 0, 0
     local id: integer = 1
-    for step = 1, 100000 do
+    for step = 1, steps do
         local block = b.blocks[id]
         local take = false
         for i = block.first + 1, block.first + block.count do
@@ -322,6 +337,15 @@ local function interpret(
                     case "poke8" -> poke(a, 1, c)
                     case "i64" -> truncated(floatbits.decode(a))
                     case "sqrt" -> floatbits.encode(math.sqrt(floatbits.decode(a)))
+                    case "d+" -> doublebits.encode(doublebits.decode(a) + doublebits.decode(c))
+                    case "d-" -> doublebits.encode(doublebits.decode(a) - doublebits.decode(c))
+                    case "d*" -> doublebits.encode(doublebits.decode(a) * doublebits.decode(c))
+                    case "d/" -> doublebits.encode(doublebits.decode(a) / doublebits.decode(c))
+                    case "d<" -> doublebits.decode(a) < doublebits.decode(c) and 1 or 0
+                    case "f64" -> doublebits.encode(floatbits.decode(a))
+                    case "d32" -> floatbits.encode(doublebits.decode(a))
+                    case "d64" -> truncated(doublebits.decode(a))
+                    case "i2d" -> doublebits.encode(a + 0.0)
                     case "frame@" -> peek(FRAME + c, 8)
                     case "frame=" -> poke(FRAME + a, 8, c)
                     else -> error("invalid bit operation")

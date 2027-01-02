@@ -1,6 +1,7 @@
 -- Call shapes used by the dependency index and the effect checker.
 import compiler.edit.callmasks
 import compiler.edit.source
+import compiler.edit.ir
 import compiler.edit.control
 import compiler.edit.widths
 
@@ -66,6 +67,9 @@ export function classify(d: source.Declaration): (integer, boolean)
         end
         return SPAN_WORDS, true
     end
+    if d.textInput and d.optionalResult and not d.structured and not d.suspended and #d.parameters == 1 then
+        return d.textResult and ir.STRING_LOOKUP or ir.INTEGER_LOOKUP, false
+    end
     if d.textField then
         assert(d.recordResult and d.recordSize == 2 and d.byteSpan and #d.parameters == 2)
         return control.recordSignature(nil, d.textField), true
@@ -119,6 +123,10 @@ export function classify(d: source.Declaration): (integer, boolean)
             return #d.parameters == 1 and control.MAP_PREDICATE or control.MAP_KEY_PREDICATE, true
         end
         return #d.parameters == 1 and control.WORD_MAP or control.WORD_MAP_KEY, true
+    end
+    if d.flagResult then
+        -- Its value is not an i64 that a caller can bind.
+        return #d.parameters == 1 and control.OPTIONAL_FLAG_RESULT or control.OPTIONAL_FLAG_WIDE, true
     end
     if d.optionalInput then
         -- Its two words are not two i64 arguments of a caller.

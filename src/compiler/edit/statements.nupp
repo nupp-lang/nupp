@@ -93,6 +93,8 @@ export type Action = {
     -- A unary call whose i64? result is tested for nil right after it.
     optionalCall: boolean?,
     nilArgument: boolean?,
+    truth: tokens.Token?,
+    narrowed: boolean?,
     byteCall: boolean?,
     sliceAt: integer?,
     wordPair: boolean?,
@@ -349,7 +351,9 @@ local function callArguments(c: Cursor, action: Action, id: integer): nil
             local tested = look.text == "then" or take(look, "~=") and take(look, "nil") and look.text == "then"
             if tested then
                 local payload, present = "$payload" .. id, "$present" .. id
-                c.optionalArm = {name = key, payload = payload, present = present}
+                local truth = "$truth" .. id
+                c.optionalArm = {name = key, payload = payload, present = present, truth = truth}
+                action.truth = {text = truth, at = key.at}
                 action.key = {text = payload, at = key.at}
                 action.unpack = {text = present, at = key.at}
                 action.optionalCall = true
@@ -1071,6 +1075,8 @@ export function sequence(
                     local word = arm.present
                     if take(c, "~=") then
                         expect(c, "nil")
+                    elseif arm.truth then
+                        word = arm.truth
                     elseif arm.flag then
                         -- A boolean? passes only when it is true.
                         word = arm.payload
@@ -1103,7 +1109,8 @@ export function sequence(
                         kind = "bind",
                         key = arm.name,
                         fields = {},
-                        args = {{left = payload, right = payload, op = ""}}
+                        args = {{left = payload, right = payload, op = ""}},
+                        narrowed = true
                     }
                 end
             end

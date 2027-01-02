@@ -1,5 +1,5 @@
--- Function-local instruction selection graph. Only total scalar comparisons
--- enter the ordered decision diagram. A call is an opaque terminal.
+-- Only total comparisons and pure optional lookups enter the ordered
+-- decision diagram. Tail calls remain opaque terminals.
 import compiler.edit.budgetfactory
 import compiler.edit.rows
 import compiler.edit.bdd
@@ -77,7 +77,7 @@ local function comparison(o: bddatoms.Order, n: Node, kind: integer): nil
     o.starts[#o.starts + 1] = #keys
     if n.yes == 0 then
         keys[#keys + 1] = bddatoms.CALL
-    elseif kind == bddatoms.TEXT_EQUAL then
+    elseif kind == bddatoms.TEXT_EQUAL or kind == bddatoms.TEXT_PRESENT or kind == bddatoms.INTEGER_PRESENT then
         keys[#keys + 1] = kind
         -- Words 1 and 3 are the literal tests' lengths. Word 2 is the
         -- other pointer. These distinguish all three empty targets.
@@ -134,11 +134,19 @@ local function decode(b: rows.Body, pool: Atoms?): Plan
                 values[op.result + 1] = {parameter = -1, literal = b.numbers[i]}
             elseif op.kind == ir.TEXT_LITERAL then
                 values[op.result + 1] = {parameter = -1, literal = 0, text = assert(b.names[i])}
-            elseif op.kind == ir.COMPARE or op.kind == ir.TEXT_EQ then
-                local x, y = values[op.x + 1], values[op.y + 1]
+            elseif op.kind == ir.COMPARE or op.kind == ir.TEXT_EQ or op.kind == ir.LOOKUP_PRESENT then
+                local x, y = values[op.x + 1], zero
                 local order, target = b.names[i], ""
                 local kind = bddatoms.LESS
-                if op.kind == ir.TEXT_EQ then
+                if op.kind == ir.LOOKUP_PRESENT then
+                    -- Only total, static lookups have this ABI. The callee,
+                    -- result tag and borrowed argument all identify a test.
+                    kind = op.y == ir.TEXT and bddatoms.TEXT_PRESENT or bddatoms.INTEGER_PRESENT
+                    order = op.y == ir.TEXT and "textPresent" or "integerPresent"
+                    target = b.names[i]
+                    x = {parameter = op.x * 2, literal = 0}
+                    y = {parameter = x.parameter + 1, literal = 0}
+                elseif op.kind == ir.TEXT_EQ then
                     -- The guard and all byte reads form one total predicate.
                     kind = bddatoms.TEXT_EQUAL
                     -- Each borrowed input occupies a pointer and a length.
@@ -150,10 +158,13 @@ local function decode(b: rows.Body, pool: Atoms?): Plan
                         x = {parameter = op.x * 2, literal = 0}
                         y = {parameter = x.parameter + 1, literal = 0}
                     end
-                elseif order == "eq" then
-                    kind = b.types[op.x + 1] == ir.BOOL and bddatoms.BOOL_EQUAL or bddatoms.EQUAL
-                    if before(y, x) then
-                        x, y = y, x
+                else
+                    y = values[op.y + 1]
+                    if order == "eq" then
+                        kind = b.types[op.x + 1] == ir.BOOL and bddatoms.BOOL_EQUAL or bddatoms.EQUAL
+                        if before(y, x) then
+                            x, y = y, x
+                        end
                     end
                 end
                 -- Blocks have zero-based forward successors. Decode them

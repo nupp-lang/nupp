@@ -53,6 +53,7 @@ import nupp.compiler.project.env
 import nupp.compiler.check
 import nupp.compiler.vm.graph
 import nupp.compiler.project.incremental
+import nupp.compiler.standardsurface
 import nupp.runtime.chunkfiles
 import nupp.compiler.vm.corechunk
 import nupp.compiler.project.libraries
@@ -1034,8 +1035,12 @@ end
 -- Lua's loaders, which `nupp.runtime.luaload` carries.
 local LOADERS: {[string]: boolean} = {load = true, loadstring = true, loadfile = true, dofile = true}
 
+-- The functions of `nupp.internal.loading` that call them.
+local LOADING: {[string]: boolean} = {chunk = true, file = true}
+
 -- Whether an unchecked tree may call Lua's loaders: a name spelled as one
--- anywhere, a local of that name included. A builder reads it to carry
+-- anywhere, a local of that name included, or `loading.chunk` or
+-- `loading.file`, which call them. A builder reads it to carry
 -- `nupp.runtime.luaload`; carrying it needlessly costs a module.
 local function readsload(root: any): boolean
     local found = false
@@ -1044,7 +1049,15 @@ local function readsload(root: any): boolean
         if found or type(node) ~= "table" then
             return
         end
-        if node.kind == "name" and node.token and LOADERS[node.token.text] then
+        if node.kind == "name" and node.token and LOADERS[node.token.text]
+            or node.kind == "dotIndex"
+            and node.name
+            and LOADING[node.name.text]
+            and node.obj
+            and node.obj.kind == "name"
+            and node.obj.token
+            and node.obj.token.text == "loading"
+        then
             found = true
             return
         end
@@ -1720,7 +1733,9 @@ local function moduleRequests(
             if library ~= nil then
                 if not dynamic[name] then
                     reach(library)
-                else
+                elseif standardsurface.supports(name, "native") then
+                    -- A binding names each host's implementation, and this
+                    -- program runs on one.
                     local available = portableLibraries[library]
                     if available == nil then
                         available = portable(root, library, nil, portableLibraries)

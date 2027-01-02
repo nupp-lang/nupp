@@ -132,6 +132,12 @@ vectors. A vector has `+`, `-`, `*` and
 whole. `v.xy` and the like pick up to four lanes in any order. A matrix
 multiplies a matrix or an `f32x4`, and `m[0]` to `m[3]` are its columns.
 
+On the CPU, `sin`, `cos`, `tan`, `exp`, `log`, `atan` and `^` are
+computed in `f64` and rounded to `f32` once, by the same steps on every
+machine. `sin`, `cos` and `tan` of an angle of 2^28 or more in size give
+a NaN there. A negative `x` in `x ^ y` has an answer only for a whole
+`y`.
+
 ## Shader functions
 
 A `@vertex` or `@fragment` function is a function from its stage input to

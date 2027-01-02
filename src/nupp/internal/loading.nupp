@@ -13,6 +13,12 @@ A module loaded from its source, rather than from the image, is answered by
 ]]
 const _DYNAMIC_REQUIRES = "@requires-dynamically nothing"
 
+-- The module that compiles source as a program runs. Nearly every program imports this
+-- module and few compile source, so a build carries that one only for a program that
+-- reads `loading.chunk` or `loading.file` (nupp.core.guestbuild). Its name is in two
+-- pieces so that no build takes it from here.
+const COMPILING = "nupp.runtime." .. "luaload"
+
 --- Module `name` of the program's own image, loaded now if it hasn't been. It never
 --- looks for a file, and never reads `package.loaded`.
 ---
@@ -41,7 +47,7 @@ end
 ---
 --- @return the chunk as a function, or nil and the reason it does not compile
 export function chunk(...: any): (any, string?)
-    return load(...)
+    return program(COMPILING).functions.load(...)
 end
 
 --- Compiles the file at a path as a chunk of the running program. It takes what
@@ -49,7 +55,7 @@ end
 ---
 --- @return the chunk as a function, or nil and the reason it does not compile
 export function file(...: any): (any, string?)
-    return loadfile(...)
+    return program(COMPILING).functions.loadfile(...)
 end
 
 --- The program's module registry: what is loaded by name (`loaded`), what stands in

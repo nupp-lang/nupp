@@ -14,6 +14,7 @@ import compiler.gpu.lane
 import compiler.gpu.routines
 import compiler.gpu.wgsl
 import tests.compiler.ir.gpusourcecases
+import tests.compiler.ir.kernelnativecases
 import tests.helpers.gpulanes
 import tests.helpers.gpulargecases
 import tests.stdlib.io.gpu.gpusupport
@@ -212,10 +213,15 @@ local function lanesAgree(context: any, k: lane.Lane, data: evaluate.Data, slack
     return #got
 end
 
+-- One kernel from source on a device and as its native call, each
+-- against the CPU evaluator on the same data. The native call must give
+-- the evaluator's bits in every span.
 local function agrees(text: string, data: evaluate.Data, slack: number): integer
     local context = gpusupport.open()
-    local count = lanesAgree(context, kernelsource.parseAll(text)[1].lane, data, slack)
+    local k = kernelsource.parseAll(text)[1].lane
+    local count = lanesAgree(context, k, data, slack)
     check(device.close(context))
+    assert(kernelnativecases.nativeCall(text, copy(data)) > 0)
 
     return count
 end

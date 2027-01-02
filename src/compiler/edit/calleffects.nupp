@@ -6,6 +6,7 @@ import compiler.edit.callabi
 import compiler.edit.callmasks
 import compiler.edit.control
 import compiler.edit.ir
+import compiler.edit.predicates
 import compiler.edit.literals
 import compiler.edit.removed
 import compiler.edit.source
@@ -316,13 +317,16 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 growth = growth or scalar or buffers or words
             elseif a.unpack then
                 if a.optionalCall then
-                    if d.suspended or called & SUSPENDS ~= 0 or known[name] ~= control.OPTIONAL_UNARY then
+                    if d.suspended
+                        or called & SUSPENDS ~= 0
+                        or known[name] ~= control.OPTIONAL_UNARY and known[name] ~= control.OPTIONAL_FLAG_RESULT
+                    then
                         tokens.reject(
                             d.source,
                             callee.at,
                             "a nil test needs an optional result: "
                             .. name
-                            .. " does not take one i64 and return an i64?"
+                            .. " does not take one i64 and return an i64? or a boolean?"
                         )
                     elseif not synchronous then
                         -- A function that is only a tree of returns gives
@@ -416,6 +420,11 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
         end
         if s.op == "forwardBytes" or s.op == "forwardWords" then
             flags = flags | forwardEffects(d, s.left, known, effects)
+        elseif predicates.presence(s.op) then
+            local name = s.left.text
+            if known[name] ~= ir.STRING_LOOKUP and known[name] ~= ir.INTEGER_LOOKUP or effects[name] ~= 0 then
+                tokens.reject(d.source, s.left.at, "expected a string lookup returning string? or i64?")
+            end
         elseif s.op == "call" then
             -- Tail transfers forward the leading ABI arguments unchanged.
             local target = masks[s.left.text] or 0

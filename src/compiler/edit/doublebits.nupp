@@ -1,0 +1,63 @@
+-- An f64 as the 64 bits that hold it, and back. The graph's f64
+-- operations take and give these bits in a word, as its f32 operations
+-- do the bits of an f32.
+
+const FRACTION: integer = 0xfffffffffffff
+const TOP: number = 4503599627370496.0
+
+local function scaled(x: number, by: integer): number
+    local result = x
+    for _ = 1, by do
+        result = result * 2
+    end
+    for _ = 1, -by do
+        result = result / 2
+    end
+
+    return result
+end
+
+-- The bits of an f64. Every NaN gives the one quiet NaN.
+export function encode(value: number): integer
+    local x = value
+    if x ~= x then
+        return 0x7ff8000000000000
+    end
+    local sign: integer = 0
+    if x < 0 or x == 0 and 1 / x < 0 then
+        sign, x = 1 << 63, -x
+    end
+    if x == 0 then
+        return sign
+    elseif x == math.huge then
+        return sign | 0x7ff << 52
+    end
+    local exponent: integer = 0
+    while x >= 2 do
+        x, exponent = x / 2, exponent + 1
+    end
+    while x < 1 and exponent > -1022 do
+        x, exponent = x * 2, exponent - 1
+    end
+    if x < 1 then
+        -- Below the least normal value the fraction has no leading one.
+        return sign | assert(math.tointeger(x * TOP))
+    end
+
+    return sign | (exponent + 1023) << 52 | assert(math.tointeger((x - 1) * TOP))
+end
+
+export function decode(bits: integer): number
+    local exponent = bits >> 52 & 0x7ff
+    local fraction = bits & FRACTION
+    local x: number
+    if exponent == 0x7ff then
+        x = fraction == 0 and math.huge or 0.0 / 0.0
+    elseif exponent == 0 then
+        x = scaled(fraction + 0.0, -1074)
+    else
+        x = scaled(1 + fraction / TOP, exponent - 1023)
+    end
+
+    return bits < 0 and -x or x
+end
