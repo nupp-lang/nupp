@@ -314,6 +314,11 @@ local function floatConstant(ctx: Context, origin: integer, s: Scope, x: number,
     return mark(ctx, apply(ctx, bitwise.BOR, word, word, "|", at), widths.F32)
 end
 
+-- The f32 a lane of a vector parameter holds, as a value of its own.
+export function lane(ctx: Context, word: integer, at: integer): integer
+    return mark(ctx, apply(ctx, bitwise.BOR, word, word, "|", at), widths.F32)
+end
+
 -- One side of an f32 operation. An integer literal becomes the f32
 -- nearest it, and nothing else converts without being asked.
 local function floatOperand(ctx: Context, origin: integer, s: Scope, v: integer, at: integer): integer
@@ -1076,6 +1081,24 @@ export function compare(
     at: integer,
     op: string
 ): (integer, integer, string)
+    local wideLeft = vector(ctx, origin, s, {left = left, right = left, op = ""})
+    local wideRight = vector(ctx, origin, s, {left = right, right = right, op = ""})
+    if wideLeft or wideRight then
+        -- Two vectors are equal when every lane is, so a NaN in any
+        -- lane makes them differ.
+        if op ~= "==" and op ~= "~=" then
+            tokens.reject(ctx.text, at, "vectors compare with == and ~= only, and this is " .. op)
+        elseif not (wideLeft and wideRight) or #wideLeft ~= #wideRight then
+            tokens.reject(ctx.text, at, "== and ~= compare two vectors of the same size")
+        end
+        local all: integer? = nil
+        for l, a in ipairs(assert(wideLeft)) do
+            local same = apply(ctx, bitwise.FEQ, a, assert(wideRight)[l], "f==", at)
+            all = all and apply(ctx, bitwise.BAND, all, same, "&", at) or same
+        end
+
+        return assert(all), constant(ctx, origin, s, 0, at), op == "~=" and "==" or "~="
+    end
     local x = readTyped(ctx, origin, s, left)
     local y = readTyped(ctx, origin, s, right)
     if kindOf(ctx, x) == widths.F32 or kindOf(ctx, y) == widths.F32 then

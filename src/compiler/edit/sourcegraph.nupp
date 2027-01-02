@@ -262,6 +262,12 @@ export function lower(
             if wide then
                 local e = a.args[i]
                 local held = e.op == "" and not e.left.index and frameVectors[e.left.text] or nil
+                -- A vector local, or a vector parameter since assigned,
+                -- is passed as the lanes it has now.
+                local lanes = infix.VECTORS[wide] and sourceoperands.vector(operandContext, at, s, e) or nil
+                if lanes then
+                    held = {type = "f32x" .. tostring(#lanes), words = lanes}
+                end
                 if held == nil or assert(held).type ~= wide then
                     tokens.reject(
                         d.source,
@@ -275,6 +281,10 @@ export function lower(
             elseif not p.span then
                 local given = a.args[i]
                 local other = given.op == "" and frameVectors[given.left.text] or nil
+                local size = given.op == "" and operandContext.vectors and operandContext.vectors[given.left.text]
+                if size and not other then
+                    other = {type = "f32x" .. tostring(size), words = {}}
+                end
                 if other then
                     tokens.reject(
                         d.source,
@@ -1307,9 +1317,22 @@ export function lower(
             local wide = p.vector
             if wide then
                 local lanes: {integer} = {}
+                local size = infix.VECTORS[wide]
                 for l = 1, assert(p.lanes) do
                     lanes[l] = next(widths.I64, p.at)
                     valuetypes.setLane(b, lanes[l], valuetypes.numbered(wide), l - 1)
+                    -- A vector parameter is a vector local from here on,
+                    -- each lane an f32 value of its own.
+                    if size then
+                        local name = p.name .. LANE_NAMES[l]
+                        scope.order[#scope.order + 1] = name
+                        scope.values[name] = sourceoperands.lane(operandContext, lanes[l], p.at)
+                    end
+                end
+                if size then
+                    local vectors = operandContext.vectors or {}
+                    operandContext.vectors = vectors
+                    vectors[p.name] = size
                 end
                 frameVectors[p.name] = {type = wide, words = lanes}
             elseif not p.element then
