@@ -8,6 +8,7 @@ import compiler.edit.encoding
 import compiler.edit.evaluator
 import compiler.edit.frame
 import compiler.edit.kernelnative
+import compiler.edit.kernelroutines
 import compiler.edit.kernelsource
 import compiler.edit.locationcheck
 import compiler.edit.machine
@@ -33,9 +34,9 @@ local function noLeaf(name: string, _: integer): integer
     error("unexpected call to " .. name)
 end
 
-local function graph(k: lane.Lane): graphinputs.Graph
-    local g = assert(kernelnative.shader(k))
-    control.verify(g, {})
+export function graph(k: lane.Lane, routines: boolean?): graphinputs.Graph
+    local g = assert(kernelnative.shader(k, nil, nil, routines))
+    control.verify(g, routines and kernelroutines.signatures() or {})
 
     return g
 end
@@ -142,10 +143,16 @@ end
 
 -- Runs one call on the native graph and on the lane evaluator and
 -- compares every word of the output block. Gives how many words.
-local function agrees(k: lane.Lane, g: graphinputs.Graph, inputs: {{number}}, data: evaluate.Data): integer
+export function agrees(
+    k: lane.Lane,
+    g: graphinputs.Graph,
+    inputs: {{number}},
+    data: evaluate.Data,
+    leaf: (function(string, integer): integer)?
+): integer
     local cells = layout(k, inputs, data)
     evaluator.remember(cells)
-    local value, site = evaluator.evaluate(g, 0, 0, noLeaf)
+    local value, site = evaluator.evaluate(g, 0, 0, leaf or noLeaf)
     assert(value == 0 and site == 0, ("%s stopped at %d"):format(k.name, site))
     local outputs = evaluate.shade(k, inputs, data)
     local starts, size = lane.offsets(k.outputs)

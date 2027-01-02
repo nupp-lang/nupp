@@ -1,0 +1,316 @@
+-- The f32 functions with no machine form, each as a native graph of
+-- its own that a kernel's loop or a shader function's call reaches with
+-- one leaf call: sine, cosine, tangent, the exponential, the natural
+-- logarithm, the arc tangents and a power.
+--
+-- A routine takes one word and gives one. The word holds the bits of
+-- its f32 argument, or of two: the first in the low half and the second
+-- in the high half. It widens them to f64, does the arithmetic of
+-- `compiler.gpu.mathf` operation for operation, and rounds to an f32
+-- once, so its answer is the lane evaluator's to the bit. It cannot
+-- fail, calls nothing and neither reads nor writes the task frame.
+import compiler.edit.doublebits
+import compiler.edit.graphinputs
+import compiler.edit.ir
+import compiler.edit.kernelgraph
+import compiler.edit.rows
+import compiler.gpu.lane
+import compiler.gpu.mathf
+
+local type State = kernelgraph.Builder
+const apply = kernelgraph.apply
+const constant = kernelgraph.constant
+const pick = kernelgraph.pick
+
+-- The name a routine is called by. No source name starts with `$`.
+const PREFIX = "$f32."
+const SIGN: integer = math.mininteger
+const INFINITY: integer = 0x7ff << 52
+const NAN: integer = 0x7ff8 << 48
+
+-- How many f32 arguments each routine takes, by the lane's name for it.
+const ARGUMENTS: {[string]: integer} = {sin = 1, cos = 1, tan = 1, exp = 1, log = 1, atan = 1, atan2 = 2, pow = 2}
+
+local function number(st: State, x: number): integer
+    return constant(st, doublebits.encode(x))
+end
+
+local function add(st: State, x: integer, y: integer): integer
+    return apply(st, "d+", x, y)
+end
+
+local function sub(st: State, x: integer, y: integer): integer
+    return apply(st, "d-", x, y)
+end
+
+local function mul(st: State, x: integer, y: integer): integer
+    return apply(st, "d*", x, y)
+end
+
+local function div(st: State, x: integer, y: integer): integer
+    return apply(st, "d/", x, y)
+end
+
+-- 1 when x is below y, and 0 when it is not or either is a NaN.
+local function less(st: State, x: integer, y: integer): integer
+    return apply(st, "d<", x, y)
+end
+
+local function whole(st: State, x: integer): integer
+    return apply(st, "d64", x, x)
+end
+
+local function counted(st: State, n: integer): integer
+    return apply(st, "i2d", n, n)
+end
+
+local function size(st: State, x: integer): integer
+    return apply(st, "&", x, constant(st, math.maxinteger))
+end
+
+-- 1 when the sign bit of x is set.
+local function negative(st: State, x: integer): integer
+    return apply(st, ">>", x, constant(st, 63))
+end
+
+-- x with its sign changed where the 0 or 1 in `flip` is 1.
+local function signed(st: State, x: integer, flip: integer): integer
+    return apply(st, "~", x, apply(st, "<<", flip, constant(st, 63)))
+end
+
+-- 1 when every bit of the word is zero.
+local function zero(st: State, x: integer): integer
+    local any = apply(st, "|", x, apply(st, "w-", constant(st, 0), x))
+
+    return apply(st, "~", negative(st, any), constant(st, 1))
+end
+
+local function series(st: State, coefficients: {number}, z: integer): integer
+    local p = number(st, coefficients[#coefficients])
+    for i = #coefficients - 1, 1, -1 do
+        p = add(st, mul(st, p, z), number(st, coefficients[i]))
+    end
+
+    return p
+end
+
+local function sineNear(st: State, r: integer): integer
+    local z = mul(st, r, r)
+    local w = mul(st, z, z)
+    local high = add(st, number(st, mathf.S3), mul(st, z, number(st, mathf.S4)))
+    local cube = mul(st, z, r)
+    local low = add(st, number(st, mathf.S1), mul(st, z, number(st, mathf.S2)))
+
+    return add(st, add(st, r, mul(st, cube, low)), mul(st, mul(st, cube, w), high))
+end
+
+local function cosineNear(st: State, r: integer): integer
+    local z = mul(st, r, r)
+    local w = mul(st, z, z)
+    local high = add(st, number(st, mathf.C2), mul(st, z, number(st, mathf.C3)))
+    local low = add(st, number(st, 1.0), mul(st, z, number(st, mathf.C0)))
+
+    return add(st, add(st, low, mul(st, w, number(st, mathf.C1))), mul(st, mul(st, w, z), high))
+end
+
+-- Half a step away from zero on the side x is on.
+local function half(st: State, x: integer): integer
+    return pick(st, less(st, x, number(st, 0.0)), number(st, -0.5), number(st, 0.5))
+end
+
+local function quarter(st: State, x: integer): (integer, integer)
+    local n = whole(st, add(st, mul(st, x, number(st, mathf.QUARTERS)), half(st, x)))
+    local count = counted(st, n)
+    local first = sub(st, x, mul(st, count, number(st, mathf.TURN_HIGH)))
+
+    return n, sub(st, first, mul(st, count, number(st, mathf.TURN_LOW)))
+end
+
+-- The value for an angle a quarter can be found for, else a NaN.
+local function near(st: State, x: integer, value: integer): integer
+    return pick(st, less(st, size(st, x), number(st, mathf.FAR)), value, constant(st, NAN))
+end
+
+local function wave(st: State, x: integer, shift: integer): integer
+    local n, r = quarter(st, x)
+    local q = apply(st, "w+", n, constant(st, shift))
+    local odd = apply(st, "&", q, constant(st, 1))
+    local value = pick(st, odd, cosineNear(st, r), sineNear(st, r))
+    local flip = apply(st, "&", apply(st, ">>", q, constant(st, 1)), constant(st, 1))
+
+    return near(st, x, signed(st, value, flip))
+end
+
+-- A zero keeps its sign through the sine and the tangent.
+local function kept(st: State, x: integer, value: integer): integer
+    return pick(st, zero(st, apply(st, "<<", x, constant(st, 1))), x, value)
+end
+
+local function tangent(st: State, x: integer): integer
+    local n, r = quarter(st, x)
+    local s, c = sineNear(st, r), cosineNear(st, r)
+    local odd = apply(st, "&", n, constant(st, 1))
+    local across = div(st, signed(st, c, constant(st, 1)), s)
+
+    return near(st, x, pick(st, odd, across, div(st, s, c)))
+end
+
+-- The bits of two to the k.
+local function power(st: State, k: integer): integer
+    return apply(st, "<<", apply(st, "w+", k, constant(st, 1023)), constant(st, 52))
+end
+
+local function exponential(st: State, x: integer): integer
+    local low, high = number(st, -mathf.STEEP), number(st, mathf.STEEP)
+    local held = pick(st, less(st, x, low), low, x)
+    held = pick(st, less(st, high, held), high, held)
+    local k = whole(st, add(st, mul(st, held, number(st, mathf.PER_LN2)), half(st, held)))
+    local r = sub(st, held, mul(st, counted(st, k), number(st, mathf.LN2)))
+    local first = apply(st, "~>>", k, constant(st, 1))
+    local rest = apply(st, "w-", k, first)
+
+    return mul(st, mul(st, series(st, mathf.EXP, r), power(st, first)), power(st, rest))
+end
+
+local function logarithm(st: State, x: integer): integer
+    local field = apply(st, "&", apply(st, ">>", x, constant(st, 52)), constant(st, 0x7ff))
+    local fraction = apply(st, "&", x, constant(st, 0xfffffffffffff))
+    local m = apply(st, "|", fraction, constant(st, 1023 << 52))
+    local large = less(st, number(st, mathf.ROOT2), m)
+    m = pick(st, large, mul(st, m, number(st, 0.5)), m)
+    local exponent = apply(st, "w+", apply(st, "w-", field, constant(st, 1023)), large)
+    local f = sub(st, m, number(st, 1.0))
+    local s = div(st, f, add(st, number(st, 2.0), f))
+    local scaled = mul(st, counted(st, exponent), number(st, mathf.LN2))
+    local value = add(st, scaled, mul(st, s, series(st, mathf.LOG, mul(st, s, s))))
+    value = pick(st, zero(st, apply(st, "~", field, constant(st, 0x7ff))), x, value)
+    value = pick(st, negative(st, x), constant(st, NAN), value)
+
+    return pick(st, zero(st, apply(st, "<<", x, constant(st, 1))), constant(st, INFINITY | SIGN), value)
+end
+
+local function arc(st: State, t: integer): integer
+    local one = number(st, 1.0)
+    local wide = less(st, number(st, mathf.EIGHTH), t)
+    local u = pick(st, wide, div(st, sub(st, t, one), add(st, t, one)), t)
+    local base = pick(st, wide, number(st, mathf.QUARTER_PI), number(st, 0.0))
+
+    return add(st, base, mul(st, u, series(st, mathf.ATAN, mul(st, u, u))))
+end
+
+local function arctangent(st: State, x: integer): integer
+    local a = size(st, x)
+    local value = arc(st, a)
+    local steep = less(st, number(st, 1.0), a)
+    local turned = sub(st, number(st, mathf.HALF_PI), arc(st, div(st, number(st, 1.0), a)))
+
+    return signed(st, pick(st, steep, turned, value), negative(st, x))
+end
+
+local function angle(st: State, y: integer, x: integer): integer
+    local a, b = size(st, y), size(st, x)
+    local steep = less(st, b, a)
+    local q = pick(st, steep, div(st, b, a), div(st, a, b))
+    q = pick(st, zero(st, apply(st, "|", a, b)), number(st, 0.0), q)
+    local endless = constant(st, INFINITY)
+    local both = apply(st, "|", apply(st, "~", a, endless), apply(st, "~", b, endless))
+    q = pick(st, zero(st, both), number(st, 1.0), q)
+    local value = arc(st, q)
+    value = pick(st, steep, sub(st, number(st, mathf.HALF_PI), value), value)
+    value = pick(st, negative(st, x), sub(st, number(st, mathf.PI), value), value)
+
+    return signed(st, value, negative(st, y))
+end
+
+local function raised(st: State, x: integer, y: integer): integer
+    local a = size(st, x)
+    local value = exponential(st, mul(st, y, logarithm(st, a)))
+    local n = whole(st, y)
+    local count = counted(st, n)
+    local one = constant(st, 1)
+    local same = apply(st, "&", apply(st, "~", less(st, count, y), one), apply(st, "~", less(st, y, count), one))
+    local large = apply(st, "~", less(st, size(st, y), number(st, mathf.WHOLE)), one)
+    local exact = apply(st, "&", same, apply(st, "~", large, one))
+    local flipped = signed(st, value, apply(st, "&", n, one))
+    local endless = zero(st, apply(st, "~", size(st, y), constant(st, INFINITY)))
+    local sized = apply(st, "|", zero(st, a), zero(st, apply(st, "~", a, constant(st, INFINITY))))
+    local below = pick(st, exact, flipped, pick(st, apply(st, "|", sized, large), value, constant(st, NAN)))
+    value = pick(st, negative(st, x), below, value)
+    local unit = zero(st, apply(st, "~", a, number(st, 1.0)))
+    local plain = apply(st, "|", endless, apply(st, "~", negative(st, x), one))
+    value = pick(st, apply(st, "&", unit, plain), number(st, 1.0), value)
+
+    return pick(st, zero(st, apply(st, "<<", y, one)), number(st, 1.0), value)
+end
+
+-- The name a lane's math call is reached by, or nil for a function
+-- that is not a routine.
+export function named(call: string): string?
+    return ARGUMENTS[call] and PREFIX .. call or nil
+end
+
+-- How many f32 arguments the routine of a lane's math call takes.
+export function arguments(call: string): integer
+    return assert(ARGUMENTS[call])
+end
+
+-- Every routine as the unary leaf a graph's verifier expects.
+export function signatures(): ir.Signatures
+    local result: ir.Signatures = {}
+    for call in pairs(ARGUMENTS) do
+        result[PREFIX .. call] = 1
+    end
+
+    return result
+end
+
+-- The routines a lane calls, by name, in name order.
+export function needed(k: lane.Lane): {string}
+    local seen: {[string]: boolean} = {}
+    local names: {string} = {}
+    for i, op in ipairs(k.operations) do
+        local name = op.kind == lane.CALL and named(k.names[i] or "") or nil
+        if name ~= nil and not seen[name] then
+            seen[name] = true
+            names[#names + 1] = name
+        end
+    end
+    table.sort(names)
+
+    return names
+end
+
+-- The native graph of a routine, by the name `named` gives.
+export function graph(name: string): graphinputs.Graph
+    local call = name:sub(#PREFIX + 1)
+    assert(name:sub(1, #PREFIX) == PREFIX and ARGUMENTS[call] ~= nil, "not a routine: " .. name)
+    local body: rows.Body = {
+        arity = 1,
+        blocks = {},
+        types = {ir.I64},
+        operations = {},
+        positions = {},
+        numbers = {},
+        names = {},
+        edges = {},
+        framed = true,
+        first = 1
+    }
+    local st: State = {g = {body = body, parameters = {}, arguments = {}}, constants = {}, nearby = {}, next = 1}
+    kernelgraph.open(st, {0})
+    local first = apply(st, "f64", apply(st, "&", 0, constant(st, 0xffffffff)), 0)
+    local second = apply(st, "f64", apply(st, ">>", 0, constant(st, 32)), 0)
+    local value = switch call do
+        case "sin" -> kept(st, first, wave(st, first, 0))
+        case "cos" -> wave(st, first, 1)
+        case "tan" -> kept(st, first, tangent(st, first))
+        case "exp" -> exponential(st, first)
+        case "log" -> logarithm(st, first)
+        case "atan" -> arctangent(st, first)
+        case "atan2" -> angle(st, first, second)
+        else -> raised(st, first, second)
+    end
+    kernelgraph.emit(st, ir.RETURN, 0, apply(st, "d32", value, value), 0, "", 0)
+
+    return st.g
+end
