@@ -817,11 +817,24 @@ if another operation in the caller can already fail.
 ### Borrow and failure contracts
 
 The supported helper takes one `Span<T>`, reads its length synchronously
-and returns an `i64`. Only `i64` elements are supported. It cannot read
-an element, resize the array, store the view, forward it or suspend.
-Both the source checker and the IR verifier enforce that restriction.
-A borrow passes the address of the length word shared by inline arrays
-and descriptors. A general span requires a data pointer as well.
+and returns an `i64`. A template can use the length without inspecting
+an element, resizing the array, storing the view, forwarding it or
+suspending. The source checker enforces those restrictions before
+specialization.
+
+The binder infers `i64` from an `Array<i64>` and `u8` from an
+`Array<u8>` or a leading `Span<u8>`. An explicit argument must match.
+For example, `size::<u8>(data)` and `size(data)` on the same byte
+array share one instance. Demand from cached and edited modules uses
+the same qualified name and element type. The resolver emits requested
+instances in declaration order, with `i64` before `u8` within a template.
+Removing the last caller of one type drops just that instance.
+
+The two representations need distinct call instructions. A word borrow
+passes the address of the length word shared by inline arrays and
+descriptors. A byte view passes the data pointer and length. The
+[span binding tests](../../../../tests/compiler/ir/spanbinding.nupp)
+exercise both representations and remove and restore demand on edit.
 
 The call clobbers volatile registers. The caller reloads its frame
 pointer and checks the returned status. The length facts used for bounds

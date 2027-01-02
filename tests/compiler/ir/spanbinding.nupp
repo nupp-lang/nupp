@@ -134,7 +134,55 @@ local function rejectExplicit(): nil
     reject("live.position::<i64>(values)")
 end
 
+local function byteInstances(): nil
+    local arrays = [[import live
+export function packed(data: Array<u8>): i64
+    local n = live.position::<u8>(data)
+    return n
+end
+export function forwarded(data: Span<u8>): i64
+    local n = live.position(data)
+    return n
+end]]
+    local mixed = arrays
+        .. "\n"
+        .. [[export function words(data: Array<i64>): i64
+    local n = live.position(data)
+    return n
+end]]
+    local files: modules.Sources = {app = mixed, live = TEMPLATE, slots = "export const COUNT: i64 = 8"}
+    local stage = modules.stage("app", files, {})
+    for _, text in ipairs({mixed, arrays, mixed}) do
+        files.app = text
+        stage = modules.stage("app", files, stage.units)
+        local ds = stage.declarations
+        local at = text == mixed and 2 or 1
+        assert(#ds == 2 * at + 1)
+        if at == 2 then
+            assert(ds[1].name == "live.position<i64>" and ds[1].span and not ds[1].byteSpan)
+            assert(ds[1].inputs[2] == "T=i64")
+            local word = ds[5].actions[1]
+            assert(word.span and not word.byteView and assert(word.callee).text == ds[1].name)
+        end
+        local bytes = ds[at]
+        assert(bytes.name == "live.position<u8>" and bytes.byteSpan and not bytes.span)
+        assert(bytes.inputs[2] == "T=u8" and bytes.arrayMask == 1)
+        for i = at + 1, at + 2 do
+            local call = ds[i].actions[1]
+            assert(call.byteView and not call.span and assert(call.callee).text == bytes.name)
+        end
+    end
+    files.app = arrays:gsub("::<u8>", "::<i64>")
+    assert.raises(
+        function()
+            modules.resolve("app", files)
+        end,
+        "expected u8"
+    )
+end
+
 function M.inferredInstances(): nil
+    byteInstances()
     explicitInstances()
     rejectExplicit()
     rejectUses()
