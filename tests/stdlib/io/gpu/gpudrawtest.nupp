@@ -45,6 +45,42 @@ export function tone(input: Toned): f32x4
 end
 ]]
 
+-- A vertex function for `BLUR`: it places a point and hands on the cell
+-- and the row the fragment function loads.
+const SPOT = [[
+local struct Placed
+    at: f32x2
+    cell: u32
+    row: u32
+end
+
+local struct Spot
+    @position at: f32x4
+    cell: u32
+    row: u32
+end
+
+@vertex
+export function spot(input: Placed): Spot
+    return Spot(at = f32x4(input.at, 0.0, 1.0), cell = input.cell, row = input.row)
+end
+]]
+
+-- A fragment function for `FADE`: every bit of the two integers the
+-- vertex function gives, as four numbers an f32 holds exactly.
+const SHOW = [[
+local struct Shaded
+    @position color: f32x4
+    tone: i32
+    mark: u32
+end
+
+@fragment
+export function show(input: Shaded): f32x4
+    return f32x4(f32(input.tone & 65535), f32(input.tone ~>> 16), f32(input.mark & 65535), f32(input.mark >> 16))
+end
+]]
+
 -- The quad's pair as a person writes it in WGSL, with the bindings the
 -- compiled pair has: the image it draws is the one the compiled pair
 -- must draw.
@@ -423,6 +459,215 @@ function M.aTexturedTriangleIsDrawn(): nil
     end
     -- Each texel has its own color, so a draw that sampled one place would fail.
     assert.eq(colors, size * size)
+    check(device.close(context))
+end
+
+local function nothing(): evaluate.Data
+    return {integers = {}, floats = {}, scalars = {}, reals = {}}
+end
+
+-- Points drawn one to a texel, which is how a device shows what a
+-- function gave for one vertex.
+local function pointsDrawn(
+    context: any,
+    stages: {Stage},
+    vertices: {{{number}}},
+    size: integer,
+    stride: integer
+): {integer}
+    local buffers: {any} = {}
+    local bound, modules = groups(context, stages, buffers)
+    local words, attributes, width = vertexBuffer(stages[1].k, vertices)
+    assert.eq(width, stride)
+    local drawn: {integer} = check(
+        drawing.draw(context, {
+            vertex = {wgsl = modules[1].text, entryPoint = modules[1].entry},
+            fragment = {wgsl = modules[2].text, entryPoint = modules[2].entry},
+            groups = bound,
+            vertices = words,
+            attributes = attributes,
+            stride = stride,
+            count = #vertices,
+            points = true,
+            width = size,
+            height = size,
+            float = true,
+            clear = {-1, -1, -1, -1}
+        })
+    )
+    assert.eq(#drawn, size * size * 4)
+    for _, buffer in ipairs(buffers) do
+        check(device.releasebuffer(context, buffer))
+    end
+
+    return drawn
+end
+
+-- A fragment function that loads texels by whole coordinates, one point
+-- to a texel of the target: each loads the cell and the row its vertex
+-- names, and the cell beside it. The image holds every value a channel
+-- byte has, and the last column's neighbor is past the image.
+function M.texelsAreLoadedWhereAPointNames(): nil
+    local spot = kernelsource.parseAll(SPOT)[1].lane
+    local blur = kernelsource.parseAll(gpusourcecases.BLUR)[1].lane
+    local size: integer = 8
+    local image: {number} = {}
+    for byte = 0, 255 do
+        image[byte + 1] = byte / 255
+    end
+    local material = nothing()
+    material.floats[1], material.scalars[1], material.reals[2] = image, size, 0.75
+    local vertices: {{{number}}} = {}
+    local want: {[integer]: {number}} = {}
+    local last: integer = 0
+    for y = 0, size - 1 do
+        for x = 0, size - 1 do
+            local cell, row = (x + y) % size, (y * 3 + 1) % size
+            last += cell == size - 1 and 1 or 0
+            local ndcX, ndcY = (x + 0.5) / (size / 2) - 1, 1 - (y + 0.5) / (size / 2)
+            local vertex: {{number}} = {{ndcX, ndcY}, {cell}, {row}}
+            vertices[#vertices + 1] = vertex
+            -- The CPU call of each function: the vertex function's gives
+            -- the place and the two numbers, the fragment function's the color.
+            local placed = kernelstagecases.called(spot, vertex, nothing())
+            assert(placed[1][1] == ndcX and placed[1][2] == ndcY and placed[1][4] == 1)
+            local spotted: {{number}} = {{x + 0.5, y + 0.5, 0, 1}, placed[2], placed[3]}
+            local color = kernelstagecases.called(blur, spotted, material)[1]
+            local evaluated = evaluate.shade(blur, spotted, material)[1]
+            for j = 1, 4 do
+                assert.eq(bits(color[j]), bits(evaluated[j]))
+            end
+            want[y * size + x] = color
+        end
+    end
+    -- Some points name the last column.
+    assert(last >= size)
+
+    local context = gpusupport.open()
+    local drawn = pointsDrawn(
+        context,
+        {
+            {k = spot, data = nothing(), counts = {}, offsets = {}},
+            {k = blur, data = material, counts = {}, offsets = {}}
+        },
+        vertices,
+        size,
+        16
+    )
+    local distinct: {[string]: boolean} = {}
+    local colors: integer = 0
+    for texel = 0, size * size - 1 do
+        local got: {string} = {}
+        local expected = assert(want[texel])
+        for j = 1, 4 do
+            local n = real(drawn[texel * 4 + j])
+            got[j] = ("%.5f"):format(n)
+            assert(
+                math.abs(n - expected[j]) < 1e-5,
+                ("texel %d lane %d: %.9g, the CPU call gives %.9g"):format(texel, j, n, expected[j])
+            )
+        end
+        local key = table.concat(got, " ")
+        if not distinct[key] then
+            distinct[key] = true
+            colors += 1
+        end
+    end
+    -- Each point names its own texel, so a draw that loaded one place
+    -- for every point would give one color.
+    assert.eq(colors, size * size)
+    check(device.close(context))
+end
+
+-- A vertex function with three returns, an i32 and a u32 among its
+-- inputs, its outputs and its uniforms. Each point lands on the texel
+-- its CPU call places it on, and carries the two integers that call
+-- gave, bit for bit, through a fragment function that shows them. The
+-- first return gives a point no w, which no device draws.
+function M.aVertexFunctionWithThreeReturnsPlacesPoints(): nil
+    local fade = kernelsource.parseAll(kernelstagecases.FADE)[1].lane
+    local show = kernelsource.parseAll(SHOW)[1].lane
+    local size: integer = 16
+    local data = nothing()
+    local tint: {number} = {1, 2, 2, 2}
+    data.floats[1], data.reals[2], data.scalars[3] = tint, 0.5, -3
+
+    local function center(texel: integer): number
+        return (texel + 0.5) / (size / 2) - 1
+    end
+
+    local tones: {integer} = {-7, 0, 2147483647, -2147483648, 65536, -65537}
+    local marks: {integer} = {0, 1, 4294967295, 2147483648, 12345, 65535}
+    -- Where each point is aimed, and the uv that sends it there.
+    local aims: {{number}} = {}
+    -- The second return doubles the base: a point right of the middle in the top two
+    -- rows.
+    for _, texel in ipairs({{8, 0}, {9, 1}, {10, 0}, {11, 1}, {12, 0}, {13, 1}}) do
+        local x, y = center(texel[1]), -center(texel[2])
+        aims[#aims + 1] = {texel[1], texel[2], y * y, x * x}
+    end
+    -- The third gives the tint and the uv as the place: a point on the diagonal.
+    for _, column in ipairs({8, 10, 12, 14, 15}) do
+        aims[#aims + 1] = {column, size - 1 - column, 1, 2 / center(column)}
+    end
+    -- The first gives no w.
+    aims[#aims + 1] = {-1, -1, 0.25, 0.75}
+
+    local vertices: {{{number}}} = {}
+    local want: {[integer]: {number}} = {}
+    local placedPoints: integer = 0
+    for i, aim in ipairs(aims) do
+        local tone, mark = tones[(i - 1) % #tones + 1], marks[(i * 5) % #marks + 1]
+        local vertex: {{number}} = {{0, 0, 0, 1}, {aim[3], aim[4]}, {tone}, {mark}}
+        vertices[i] = vertex
+        local placed = kernelstagecases.called(fade, vertex, data)
+        local evaluated = evaluate.shade(fade, vertex, data)
+        for j = 1, 4 do
+            assert.eq(bits(placed[1][j]), bits(evaluated[1][j]))
+        end
+        assert.eq(placed[2][1], assert(math.tointeger(evaluated[2][1])) & 0xffffffff)
+        assert.eq(placed[3][1], assert(math.tointeger(evaluated[3][1])) & 0xffffffff)
+        local w = placed[1][4]
+        if aim[1] < 0 then
+            assert.eq(w, 0)
+        else
+            assert(w > 0 and placed[1][3] >= 0 and placed[1][3] <= w, "a point outside the depth a device keeps")
+            local x = assert(math.tointeger(math.floor((placed[1][1] / w + 1) * size / 2)))
+            local y = assert(math.tointeger(math.floor((1 - placed[1][2] / w) * size / 2)))
+            assert(x == aim[1] and y == aim[2], ("point %d is placed on %d, %d"):format(i, x, y))
+            local shown: {{number}} = {{x + 0.5, y + 0.5, placed[1][3] / w, 1}, placed[2], placed[3]}
+            assert(want[y * size + x] == nil)
+            want[y * size + x] = kernelstagecases.called(show, shown, nothing())[1]
+            placedPoints += 1
+        end
+    end
+    assert.eq(placedPoints, 11)
+
+    local context = gpusupport.open()
+    local drawn = pointsDrawn(
+        context,
+        {{k = fade, data = data, counts = {}, offsets = {}}, {k = show, data = nothing(), counts = {}, offsets = {}}},
+        vertices,
+        size,
+        32
+    )
+    local shaded: integer = 0
+    for texel = 0, size * size - 1 do
+        local expected = want[texel]
+        for j = 1, 4 do
+            local word = drawn[texel * 4 + j]
+            if expected then
+                assert(
+                    word == bits(expected[j]),
+                    ("texel %d lane %d: %.9g, the CPU call gives %.9g"):format(texel, j, real(word), expected[j])
+                )
+            else
+                assert(word == bits(-1), ("texel %d is drawn: %.9g"):format(texel, real(word)))
+            end
+        end
+        shaded += expected ~= nil and 1 or 0
+    end
+    assert.eq(shaded, 11)
     check(device.close(context))
 end
 
