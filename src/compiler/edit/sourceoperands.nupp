@@ -55,7 +55,10 @@ export type Context = {
     spans: {[string]: HeldSpan}?,
     -- The element of each array of a 32-bit type, by owner. Such an
     -- array holds one word an element, as an Array<i64> does.
-    elements: {[integer]: integer}?
+    elements: {[integer]: integer}?,
+    -- How many lanes each vector local has, by name. Lane `x` of `v`
+    -- is the scalar value named `v.x`.
+    vectors: {[string]: integer}?
 }
 
 local function emit(
@@ -626,6 +629,10 @@ local function operand(ctx: Context, origin: integer, s: Scope, t: tokens.Token)
         return arrayOp(ctx, flow.LOAD, owner, index, -1, bracket)
     end
 
+    if ctx.vectors and ctx.vectors[t.text] and s.values[t.text] == nil then
+        tokens.reject(ctx.text, t.at, "a vector cannot be used as a scalar: read a lane with .x .y .z or .w")
+    end
+
     return typedScalar(ctx, origin, s, t)
 end
 
@@ -770,6 +777,25 @@ local function binary(
     return ranged(ctx, origin, s, apply(ctx, kind, x, y, op, at), width, at)
 end
 
+const LANES: {string} = {".x", ".y", ".z", ".w"}
+
+-- How many lanes a subtree has, or nil for a scalar one. Emits nothing.
+local function wide(ctx: Context, terms: tokens.Range, id: integer): integer?
+    local nodes = terms.syntax.nodes
+    local children = postorder.arity(nodes.shapes[id])
+    if children == 0 then
+        return ctx.vectors and ctx.vectors[tokens.term(terms, id).text]
+    elseif children == 3 then
+        return nil
+    end
+    local op = tokens.readTerm(terms, id)
+    if children == 1 then
+        return infix.VECTORS[op] or op == infix.NEGATE and wide(ctx, terms, id - 1) or nil
+    end
+
+    return wide(ctx, terms, nodes.first[id - 1] - 1) or wide(ctx, terms, id - 1)
+end
+
 -- Descend by subtree boundaries so an if can place its children in
 -- separate blocks. Evaluate ordinary operands strictly left to right.
 export function subtree(ctx: Context, origin: integer, s: Scope, terms: tokens.Range, id: integer): integer
@@ -781,6 +807,9 @@ export function subtree(ctx: Context, origin: integer, s: Scope, terms: tokens.R
         return operand(ctx, origin, s, tokens.term(terms, id))
     end
     local op, at = tokens.readTerm(terms, id)
+    if wide(ctx, terms, id) then
+        tokens.reject(ctx.text, at, "a vector cannot be used as a scalar: read a lane with .x .y .z or .w")
+    end
     if children == 1 then
         local x = subtree(ctx, origin, s, terms, id - 1)
         if op == infix.NEGATE then
@@ -800,6 +829,122 @@ export function subtree(ctx: Context, origin: integer, s: Scope, terms: tokens.R
     local right = bitwise.shifts(kind) and not ctx.counts[y] and tokens.term(terms, id - 1) or nil
 
     return binary(ctx, origin, s, kind, x, y, op, at, right)
+end
+
+local function lanesOfName(ctx: Context, s: Scope, t: tokens.Token, size: integer): {integer}
+    local list: {integer} = {}
+    for l = 1, size do
+        local v = s.values[t.text .. LANES[l]]
+        if v == nil then
+            tokens.reject(ctx.text, t.at, "the vector " .. t.text .. " is not in scope here")
+        end
+        list[l] = assert(v)
+    end
+
+    return list
+end
+
+-- Two values lane by lane. A scalar beside a vector goes to every lane.
+local function byLane(
+    ctx: Context,
+    origin: integer,
+    s: Scope,
+    x: {integer},
+    y: {integer},
+    op: string,
+    at: integer
+): {integer}
+    if op ~= "+" and op ~= "-" and op ~= "*" and op ~= "/" then
+        tokens.reject(ctx.text, at, "a vector takes + - * / and unary -, and this is " .. op)
+    elseif #x > 1 and #y > 1 and #x ~= #y then
+        tokens.reject(ctx.text, at, ("cannot mix f32x%d and f32x%d"):format(#x, #y))
+    end
+    local list: {integer} = {}
+    for l = 1, math.max(#x, #y) do
+        local a = floatOperand(ctx, origin, s, x[l] or x[1], at)
+        local b = floatOperand(ctx, origin, s, y[l] or y[1], at)
+        list[l] = floatBinary(ctx, origin, s, a, b, op, at)
+    end
+
+    return list
+end
+
+-- The lanes of a subtree `wide` gives a count for, or its one value.
+local function lanesOf(ctx: Context, origin: integer, s: Scope, terms: tokens.Range, id: integer): {integer}
+    if wide(ctx, terms, id) == nil then
+        return {subtree(ctx, origin, s, terms, id)}
+    end
+    local nodes = terms.syntax.nodes
+    local children = postorder.arity(nodes.shapes[id])
+    if children == 0 then
+        local t = tokens.term(terms, id)
+
+        return lanesOfName(ctx, s, t, assert(assert(ctx.vectors)[t.text]))
+    end
+    local op, at = tokens.readTerm(terms, id)
+    if children == 2 then
+        local x = lanesOf(ctx, origin, s, terms, nodes.first[id - 1] - 1)
+        local y = lanesOf(ctx, origin, s, terms, id - 1)
+
+        return byLane(ctx, origin, s, x, y, op, at)
+    elseif op == infix.NEGATE then
+        local list: {integer} = {}
+        for l, v in ipairs(lanesOf(ctx, origin, s, terms, id - 1)) do
+            list[l] = negate(ctx, origin, s, v, at)
+        end
+
+        return list
+    end
+    -- A constructor: the last lane is the right side of the last join.
+    local size = assert(infix.VECTORS[op])
+    local roots: {integer} = {}
+    local cursor = id - 1
+    for l = size, 2, -1 do
+        roots[l] = cursor - 1
+        cursor = nodes.first[cursor - 1] - 1
+    end
+    roots[1] = cursor
+    local list: {integer} = {}
+    for l = 1, size do
+        if wide(ctx, terms, roots[l]) then
+            tokens.reject(ctx.text, at, op .. " is made from its lanes, and one of these is a vector")
+        end
+        list[l] = floatOperand(ctx, origin, s, subtree(ctx, origin, s, terms, roots[l]), at)
+    end
+
+    return list
+end
+
+-- The lanes of an expression that is a vector, or nil for a scalar
+-- one, which is then not evaluated here.
+export function vector(ctx: Context, origin: integer, s: Scope, e: infix.Expression): {integer}?
+    local function size(t: tokens.Token): integer?
+        local terms = t.infix
+        if terms then
+            return wide(ctx, terms, terms.last)
+        end
+
+        return ctx.vectors and ctx.vectors[t.text]
+    end
+
+    local function lanes(t: tokens.Token): {integer}
+        local terms = t.infix
+        if terms then
+            return lanesOf(ctx, origin, s, terms, terms.last)
+        end
+        local count = size(t)
+
+        return count and lanesOfName(ctx, s, t, count) or {operand(ctx, origin, s, t)}
+    end
+
+    if e.op == "" then
+        return size(e.left) and lanes(e.left) or nil
+    elseif size(e.left) == nil and size(e.right) == nil then
+        return nil
+    end
+    local x = lanes(e.left)
+
+    return byLane(ctx, origin, s, x, lanes(e.right), e.op, assert(e.operatorAt))
 end
 
 local function readTyped(ctx: Context, origin: integer, s: Scope, t: tokens.Token): integer

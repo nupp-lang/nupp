@@ -29,6 +29,7 @@ local function cases(): {edgerecord.Case}
     floatcases.comparisons()
     floatcases.conversions()
     floatcases.saturating()
+    floatcases.vectors()
     widthcases.arrays()
 
     return edgerecord.taken()
@@ -58,7 +59,7 @@ export function run(target: native.Target, list: {edgerecord.Case}): nil
         if names[item.text] == nil then
             local name = "f" .. tostring(#parts + 1)
             names[item.text] = name
-            floats[item.text] = item.text:find("%): f32 ") ~= nil
+            floats[item.text] = item.text:find("%): f32%s") ~= nil
             assert(item.text:sub(1, 18) == "export function f(", item.text)
             parts[#parts + 1] = "export function " .. name .. item.text:sub(18)
         end

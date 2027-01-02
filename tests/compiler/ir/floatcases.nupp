@@ -300,6 +300,101 @@ end]]
     end
 end
 
+local function vectorFunction(body: string): string
+    return "export function f(x: f32, y: f32): f32\n" .. body .. "\nend"
+end
+
+const STEPPED = vectorFunction(
+    [[
+    local v = f32x4(x, y, x, y)
+    local i = 0
+    while i < 3 do
+        if v.x < y then
+            v = v * 2.0
+        else
+            v = v - f32x4(1.0, 0.5, y, 0)
+        end
+        i += 1
+    end
+    return v.x + v.y + v.z + v.w]]
+)
+
+const CHAINED = vectorFunction(
+    [[
+    local v = f32x3(x, y + 1.0, 2)
+    local w = v + v * 2.0
+    local u = -w / f32x3(y, y, 0.5)
+    v = u - v
+    return v.x * v.z + u.y]]
+)
+
+-- A vector local is its lanes: made from them, read by name, and
+-- added, subtracted, multiplied and divided lane by lane with a vector
+-- or with a scalar, which goes to every lane.
+export function vectors(): nil
+    check(vectorFunction("    local v = f32x2(x, y)\n    return v.x - v.y"), bits(1.5), bits(0.25), bits(1.25))
+    check(CHAINED, bits(1.5), bits(3.0), bits(38.0))
+    check(CHAINED, bits(-2.0), bits(0.5), bits(-205.0))
+    check(STEPPED, bits(1.0), bits(2.0), bits(17.0))
+    check(STEPPED, bits(4.0), bits(1.0), bits(2.5))
+    local scaled = vectorFunction("    local v = f32x2(x, y)\n    local w = 2.0 * v - 1\n    return w.x + w.y")
+    check(scaled, bits(0.25), bits(-3.0), bits(-7.5))
+    -- Each lane is its own f32: one divides by zero and the other does not.
+    local divided = "    local v = f32x2(x, y)\n    local w = v / f32x2(y, x)\n    return w."
+    check(vectorFunction(divided .. "x"), bits(1.0), bits(0.0), bits(1 / 0))
+    check(vectorFunction(divided .. "y"), bits(1.0), bits(0.0), bits(0.0))
+    check(vectorFunction(divided .. "x"), bits(0.0), bits(0.0), bits(NAN))
+    for _, text in ipairs({CHAINED, STEPPED, scaled}) do
+        encodes(select(2, lower(text)))
+        for _, target in ipairs({"arm64", "x86_64"}) do
+            local name: native.Target = target == "arm64" and "arm64" or "x86_64"
+            assert.eq(#session.compile(text, name, store.new(), nil, true, 1).entries, 1)
+        end
+    end
+end
+
+local function refusedByModule(text: string, message: string): nil
+    local compile: any = session.compile
+    local ok, problem = pcall(compile, text, "arm64", store.new(), nil, true, 1)
+    assert(not ok, "expected a refusal of " .. text)
+    assert(tostring(problem):find(message, 1, true), tostring(problem) .. " lacks " .. message)
+end
+
+export function vectorRefusals(): nil
+    local head = "    local v = f32x2(x, y)\n"
+    local scalar = "a vector cannot be used as a scalar: read a lane with .x .y .z or .w"
+    refusedByModule(vectorFunction(head .. "    return v + 1.0"), scalar)
+    refusedByModule(vectorFunction(head .. "    return v"), scalar)
+    refusedByModule(vectorFunction(head .. "    return f32x2(x, y) * 2.0"), scalar)
+    refusedByModule(
+        vectorFunction(head .. "    local w = v + f32x3(x, y, x)\n    return x"),
+        "cannot mix f32x2 and f32x3"
+    )
+    refusedByModule(
+        vectorFunction(head .. "    local w = v % v\n    return x"),
+        "a vector takes + - * / and unary -, and this is %"
+    )
+    refusedByModule(
+        vectorFunction(head .. "    local w = f32x2(v, x)\n    return x"),
+        "f32x2 is made from its lanes, and one of these is a vector"
+    )
+    refusedByModule(
+        vectorFunction(head .. "    local w: f32 = v * 2.0\n    return x"),
+        "w is annotated as a scalar, and this is an f32x2"
+    )
+    refusedByModule(vectorFunction(head .. "    v = x\n    return x"), "v is an f32x2, and this is not one")
+    refusedByModule(
+        vectorFunction(head .. "    v = f32x3(x, y, x)\n    return x"),
+        "v is an f32x2, and this is not one"
+    )
+    refusedByModule(vectorFunction(head .. "    return v.z"), "unknown integer v.z")
+    refusedByModule(
+        "export function f(x: f32, i: i32): f32\n    local v = f32x2(x, i)\n    return v.x\nend",
+        "cannot mix f32 and i32; convert it with f32(...)"
+    )
+    refusedByModule(vectorFunction("    local v = f32x2(x)\n    return x"), "expected ','")
+end
+
 export function refusals(): nil
     refused(
         "export function f(x: f32, y: i64): f32 return x + y end",

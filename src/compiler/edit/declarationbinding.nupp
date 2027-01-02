@@ -176,6 +176,10 @@ export function bind(
             end
             return t.text
         end
+        -- A lane of a vector local. Lowering knows whether the local is one.
+        if locals[root] and t.text:match("^[%a_][%w_]*%.[xyzw]$") then
+            return t.text
+        end
         if locals[root] and nameguards.nested(t.text) then
             tokens.reject(d.source, t.at, "expected a borrowed record field, got " .. t.text)
         end

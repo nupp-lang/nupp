@@ -33,6 +33,7 @@ import compiler.edit.emptiness
 local type Scope = lexicalscope.Scope
 local type FrameSpan = sourceoperands.HeldSpan
 const fork = lexicalscope.fork
+const LANE_NAMES: {string} = {".x", ".y", ".z", ".w"}
 
 export function lower(
     d: source.Declaration,
@@ -738,6 +739,24 @@ export function lower(
                 s.order[#s.order + 1] = key
                 s.values[key] = call(s, callee, x)
             else
+                local lanes = sourceoperands.vector(operandContext, at, s, e)
+                if lanes then
+                    if a.width or a.scalar then
+                        tokens.reject(
+                            d.source,
+                            at,
+                            ("%s is annotated as a scalar, and this is an f32x%d"):format(key, #lanes)
+                        )
+                    end
+                    local vectors = operandContext.vectors or {}
+                    operandContext.vectors = vectors
+                    vectors[key] = #lanes
+                    for l, v in ipairs(lanes) do
+                        local name = key .. LANE_NAMES[l]
+                        s.order[#s.order + 1], s.values[name] = name, v
+                    end
+                    return
+                end
                 local x = sourceoperands.bind(operandContext, at, s, e, a.width, a.scalar == true)
                 s.order[#s.order + 1] = key
                 s.values[key] = x
@@ -791,6 +810,15 @@ export function lower(
                 local item = callee and call(s, callee, x) or x
                 sourceoperands.bounds(operandContext, owner, index, bracket)
                 sourceoperands.arrayOp(operandContext, flow.STORE, owner, index, item, bracket)
+            elseif operandContext.vectors and operandContext.vectors[key] and s.values[key .. ".x"] ~= nil then
+                local size = assert(assert(operandContext.vectors)[key])
+                local lanes = not callee and sourceoperands.vector(operandContext, at, s, a.args[1]) or nil
+                if lanes == nil or #lanes ~= size then
+                    tokens.reject(d.source, at, ("%s is an f32x%d, and this is not one"):format(key, size))
+                end
+                for l, v in ipairs(assert(lanes)) do
+                    s.values[key .. LANE_NAMES[l]] = v
+                end
             elseif s.values[key] ~= nil then
                 local old = assert(s.values[key])
                 if callee then
@@ -1118,6 +1146,11 @@ export function lower(
                     local item = actions[j]
                     if item.kind == "write" then
                         written[item.key.text] = true
+                        -- A vector is carried as its lanes.
+                        local vectors = operandContext.vectors
+                        for l = 1, vectors and vectors[item.key.text] or 0 do
+                            written[item.key.text .. LANE_NAMES[l]] = true
+                        end
                     end
                 end
                 local header = #b.blocks
