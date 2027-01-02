@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 -- `nupp build` and `nupp run` over multi-file projects, driven through the
@@ -65,7 +66,7 @@ local function binaryManifest(fields: any): any
 end
 
 -- What a binary named `app` is called on this platform.
-local APP_FILE = package.config:sub(1, 1) == "\\" and "app.exe" or "app"
+local APP_FILE = registry.library.config:sub(1, 1) == "\\" and "app.exe" or "app"
 
 local M = {}
 

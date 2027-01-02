@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
@@ -448,7 +449,7 @@ function M.binary32BitsZerosAndNaNsAreCanonical(): nil
 end
 
 local function withFloatOracle(fn: any): any
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         assert.suite.skip("the C oracle fixture is POSIX-only")
     end
     local probe = os.execute("cc --version >/dev/null 2>&1")

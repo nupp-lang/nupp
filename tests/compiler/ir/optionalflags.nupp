@@ -1,0 +1,112 @@
+-- A boolean? parameter is a condition that passes only when it is true.
+import compiler.edit.control
+import compiler.edit.evaluator
+import compiler.edit.graphinputs
+import compiler.edit.ir
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.sourcegraph
+import compiler.edit.store
+
+const CODE = [[export function pick(b: boolean?): i64
+    local t = 10
+    if b then
+        t = 20
+    end
+    return t
+end
+export function three(b: boolean?): i64
+    if b == nil then return 0 end
+    local t = 1
+    if b then t = 2 end
+    return t
+end
+export function known(b: boolean?): i64
+    local t = 0
+    if b ~= nil then
+        t = 5
+        if b then t = 6 end
+    else
+        t = 4
+    end
+    return t
+end
+export function yes(a: i64): i64
+    local r = three(true)
+    return r + a
+end
+export function no(a: i64): i64
+    local r = three(false)
+    return r + a
+end
+export function none(a: i64): i64
+    local r = three(nil)
+    return r + a
+end]]
+
+local function unexpected(name: string, value: integer): integer
+    error("unexpected leaf " .. name .. " " .. value)
+end
+
+local function refused(misses: {string}, text: string, expected: string): nil
+    local ok, message = pcall(function(): nil
+        session.compile(text, "arm64", store.new(), nil, true, 1)
+    end)
+    if ok or not tostring(message):find(expected, 1, true) then
+        misses[#misses + 1] = expected .. " <= " .. tostring(message)
+    end
+end
+
+export function conditions(): nil
+    local ds = source.parse(CODE)
+    local helpers: {[string]: graphinputs.Graph} = {}
+    local graphs: {graphinputs.Graph} = {}
+    for i = 1, 3 do
+        assert(ds[i].optionalInput and ds[i].optionalFlag and #ds[i].parameters == 2)
+        graphs[i] = sourcegraph.lower(ds[i], {})
+        control.verify(graphs[i], {})
+        helpers[ds[i].name] = graphs[i]
+    end
+    -- The words are (0, 0) for nil, (0, 1) for false and (1, 1) for true.
+    local words: {{integer}} = {{0, 0}, {0, 1}, {1, 1}}
+    local expected: {{integer}} = {{10, 10, 20}, {0, 1, 2}, {4, 5, 6}}
+    for n = 1, 3 do
+        for state = 1, 3 do
+            local value, site = evaluator.evaluate(graphs[n], words[state][1], words[state][2], unexpected)
+            assert(site == 0 and value == expected[n][state], "function " .. n .. " state " .. state)
+        end
+    end
+    local signatures: ir.Signatures = {three = control.OPTIONAL_FLAG}
+    local results: {integer} = {2, 1, 0}
+    for n = 1, 3 do
+        local graph = sourcegraph.lower(ds[n + 3], signatures)
+        control.verify(graph, signatures)
+        for a = -2, 2 do
+            local value, site = evaluator.evaluate(graph, a, 0, unexpected, nil, helpers)
+            assert(site == 0 and value == results[n] + a, "caller " .. n .. " for " .. a)
+        end
+    end
+    session.compile(CODE, "arm64", store.new(), nil, true, 1)
+    session.compile(CODE, "x86_64", store.new(), nil, true, 1)
+
+    local misses: {string} = {}
+    local head = "export function f(b: boolean?): i64 "
+    local only = "a boolean? parameter has to be the only parameter for now"
+    refused(misses, "export function f(b: boolean?, y: i64): i64 return y end", only)
+    -- The name is not an integer anywhere.
+    refused(misses, head .. "return b end", "unknown")
+    refused(misses, head .. "local t = 0 if b then t = b end return t end", "unknown")
+    refused(misses, head .. "local t = 0 if b == nil then t = 1 end return t end", "has to return")
+    local tail = "\nexport function g(a: i64): i64 local r = three("
+    local literal = "pass true, false or nil to three: it takes a boolean?"
+    refused(misses, CODE .. tail .. "a) return r end", literal)
+    refused(misses, CODE .. tail .. "1) return r end", literal)
+    refused(misses, CODE .. tail .. "a > 0) return r end", "expected ')'")
+    local int = "export function h(x: i64?): i64 if x == nil then return 0 end return x end\n"
+    refused(
+        misses,
+        int .. "export function g(a: i64): i64 local r = h(true) return r end",
+        "true is not an i64: h takes an i64?"
+    )
+    assert(#misses == 0, table.concat(misses, "\n"))
+end

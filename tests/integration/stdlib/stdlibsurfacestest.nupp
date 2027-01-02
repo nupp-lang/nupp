@@ -4,6 +4,7 @@ import tests.helpers.stdlibcheck
 
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -342,18 +343,11 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
         )
     )
     assert.eq((diagsOf(table.concat({"import io.http", "http.client()",}, "\n"))), "NUPP2004:2")
-    assert.eq(
-        (diagsOf(table.concat({"const process = io", "process.new({args = {\"true\"}})",}, "\n"))),
-        "NUPP2004:2"
-    )
+    assert.eq((diagsOf(table.concat({"const process = io", "process.new({args = {\"true\"}})",}, "\n"))), "NUPP2004:2")
 
     assertClean(
         table.concat(
-            {
-                "const path = io",
-                "local source: io.Path = path.Path.of(\"src\", \"main.nupp\")",
-                "print(source)",
-            },
+            {"const path = io", "local source: io.Path = path.Path.of(\"src\", \"main.nupp\")", "print(source)",},
             "\n"
         )
     )
@@ -434,13 +428,13 @@ function M.bufferAppendsInAmortizedConstantTime(): nil
 end
 
 function M.theUtf8ModuleNeedsNoNativeModule(): nil
-    local loadedRock = package.loaded["lua-utf8"]
-    local loadedModule = package.loaded["utf8"]
-    package.loaded["lua-utf8"] = nil
-    package.loaded["utf8"] = nil
+    local loadedRock = registry.library.loaded["lua-utf8"]
+    local loadedModule = registry.library.loaded["utf8"]
+    registry.library.loaded["lua-utf8"] = nil
+    registry.library.loaded["utf8"] = nil
     local ok, problem = pcall(function()
         local utf8 = loader("utf8")
-        assert(package.loaded["lua-utf8"] == nil, "requiring the module opened no rock")
+        assert(registry.library.loaded["lua-utf8"] == nil, "requiring the module opened no rock")
         assert(utf8.truncate("A\226\130\172", 3) == "A", "never cuts through a codepoint")
     end)
     -- Put back what was there, not whichever instance the proof happened to
@@ -448,8 +442,8 @@ function M.theUtf8ModuleNeedsNoNativeModule(): nil
     -- of a module its callers already captured a first copy of, and nothing
     -- between queue pieces can undo that: `package.loaded` is restored by key,
     -- and the key would be pointing at the replacement.
-    package.loaded["lua-utf8"] = loadedRock
-    package.loaded["utf8"] = loadedModule
+    registry.library.loaded["lua-utf8"] = loadedRock
+    registry.library.loaded["utf8"] = loadedModule
     assert(ok, problem)
 end
 

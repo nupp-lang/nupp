@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
@@ -123,11 +124,11 @@ local function withModules(dir: any, names: any, callback: any): any
         local parsed = parser.parse(readFile(path), path)
         local diags = check.check(parsed, path, projectEnv(dir))
         assert(#diags == 0, diags[1] and diags[1].message)
-        package.loaded[name] = program.run(parsed, name, path)
+        registry.library.loaded[name] = program.run(parsed, name, path)
     end
     local ok, result = pcall(callback)
     for _, name in ipairs(names) do
-        package.loaded[name] = nil
+        registry.library.loaded[name] = nil
     end
     if not ok then
         error(result, 0)

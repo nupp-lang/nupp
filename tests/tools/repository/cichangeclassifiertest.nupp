@@ -8,6 +8,7 @@
 import assert
 import tests.helpers.byname
 import tests.helpers.chunks
+import tests.helpers.registry
 
 local loader: any = byname.load
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
@@ -29,7 +30,7 @@ local function compilerWorkflow(): ...any
 end
 
 local function workflowShellAvailable(): any
-    return package.config:sub(1, 1) ~= "\\"
+    return registry.library.config:sub(1, 1) ~= "\\"
         and os.execute("command -v bash >/dev/null && command -v jq >/dev/null") == 0
 end
 

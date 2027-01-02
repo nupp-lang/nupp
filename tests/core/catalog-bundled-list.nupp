@@ -4,6 +4,7 @@
 -- checkout NUPP_COMPILER_ROOT names, as reading one file does. Each check
 -- is a bit of the score.
 import nupp.compiler.bundledlist
+import nupp.internal.loading
 
 local score = 0
 local bit = 1
@@ -15,7 +16,7 @@ local function check(ok: boolean): nil
     bit = bit << 1
 end
 
-package.preload["nupp.embedded"] = function(): any
+loading.library().preload["nupp.embedded"] = function(): any
     return nil
 end
 local listed, found = pcall(bundledlist.list, "/prelude")

@@ -5,6 +5,7 @@ import tests.helpers.hotreload
 
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 
@@ -25,7 +26,7 @@ function M.aRawFfiDeclarationPassesItsTextToTheCall(): nil
         },
         "\n"
     )
-    local loaded = package.loaded
+    local loaded = registry.library.loaded
     local kept = loaded.ffi
     local calls: any = {}
     loaded.ffi = {
@@ -510,7 +511,7 @@ end
 
 -- base-passes: moved from `hotreloadtest.lua`, with this suite's helpers.
 function M.mappedNativeSymlinkRetargetRequiresRestart(): nil
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         return loader("assert").suite.skip("symbolic-link fixture is POSIX-only")
     end
     local dir = hotreload.temporaryProject({

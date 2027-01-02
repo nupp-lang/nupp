@@ -17,9 +17,6 @@ arithmetic overflowed holds both answers, `NAME 1 = 5 || NAME 1 raised overflow`
 `agrees` takes either from typed code and the first alone from plain code. What a call
 answers is worked out in limbs (`tests.compiler.checks.random.words`), never with the
 arithmetic under test.
-
-The functions run as a Lua file too (`lua`), where a `uint64` is an integer and every
-integer wraps.
 ]]
 import tests.compiler.checks.random.words
 
@@ -553,21 +550,6 @@ local function told(name: string, run: function(): string): nil
 end
 ]]
 
--- What a Lua file declares: the same `told`, with no types.
-const LUA_PROLOGUE = [[
-local log = {}
-
-local function told(name, run)
-    local ok, answer = pcall(run)
-    local text = tostring(answer)
-    if ok then
-        log[#log + 1] = name .. " = " .. text
-    else
-        log[#log + 1] = name .. " raised " .. (text:match("'(n[/%%]+0)'") or text)
-    end
-end
-]]
-
 local function typeOf(kind: Kind): string
     return switch kind do
         case "i" -> "integer"
@@ -612,9 +594,6 @@ export function unsigned(given: Expression): boolean
     return float ~= nil and float >= 0.0
 end
 
--- Whether what is written is a Lua file: it names no type.
-local untyped = false
-
 local writeValue: function(Expression): string
 
 local function writeAll(parts: {Expression}): string
@@ -644,12 +623,10 @@ writeValue = function(given: Expression): string
         case "negate" -> "(-" .. first .. ")"
         case "invert" -> "(~" .. first .. ")"
         case "shift" -> ("(%s %s %d)"):format(first, assert(op), assert(given.count))
-        case "cast" -> untyped and first or ("(%s as %s)"):format(first, typeOf(given.of))
+        case "cast" -> ("(%s as %s)"):format(first, typeOf(given.of))
         case "extreme" -> do
             local other = writeValue(parts[2])
-            local call = "math." .. assert(
-                op
-            ) .. "(" .. first .. ", " .. (untyped and other or "(" .. other .. " as any)") .. ")"
+            local call = "math." .. assert(op) .. "(" .. first .. ", (" .. other .. " as any))"
             yield "(" .. call .. " + 0.0)"
         end
         case "byte" -> do
@@ -662,7 +639,7 @@ writeValue = function(given: Expression): string
         case "default" -> do
             local other = writeValue(parts[2])
             -- The first is a number or nil, never false.
-            yield untyped and ("(%s or %s)"):format(first, other) or ("(%s %s %s)"):format(first, assert(op), other)
+            yield "(" .. first .. " " .. assert(op) .. " " .. other .. ")"
         end
         case "pick" -> ("(%s and %s or %s)"):format(first, writeValue(parts[2]), writeValue(parts[3]))
         case "missing" -> "(" .. first .. " == nil)"
@@ -706,7 +683,7 @@ end
 local function writeOne(out: {string}, statement: Statement, indent: string): nil
     local kind, names = statement.kind, statement.names
     if kind == "local" then
-        local type_ = (untyped or statement.inferred) and "" or ": " .. typeOf(statement.kinds[1])
+        local type_ = statement.inferred and "" or ": " .. typeOf(statement.kinds[1])
         out[#out + 1] = indent .. ("local %s%s = %s"):format(names[1], type_, writeValue(statement.values[1]))
     elseif kind == "assign" then
         out[#out + 1] = indent .. names[1] .. " = " .. writeValue(statement.values[1])
@@ -750,7 +727,7 @@ export function source(unit: Unit, out: {string}): nil
     for _, own in ipairs(unit.functions) do
         local params: {string}, results: {string} = {}, {}
         for index, kind in ipairs(own.params) do
-            params[index] = paramName(index) .. (untyped and "" or ": " .. typeOf(kind))
+            params[index] = paramName(index) .. ": " .. typeOf(kind)
         end
         for index, kind in ipairs(own.results) do
             results[index] = typeOf(kind)
@@ -758,9 +735,7 @@ export function source(unit: Unit, out: {string}): nil
         out[#out + 1] = ""
         out[
             #out + 1
-        ] = (
-            "local function %s(%s)%s"
-        ):format(own.name, table.concat(params, ", "), untyped and "" or ": " .. table.concat(results, ", "))
+        ] = ("local function %s(%s): %s"):format(own.name, table.concat(params, ", "), table.concat(results, ", "))
         writeBody(out, own.body, "    ")
         out[#out + 1] = "end"
         out[#out + 1] = ""
@@ -773,7 +748,7 @@ export function source(unit: Unit, out: {string}): nil
                 names[at] = "r" .. tostring(at)
                 texts[at] = "tostring(r" .. tostring(at) .. ")"
             end
-            out[#out + 1] = ("told(\"%s %d\", function()%s"):format(own.name, index, untyped and "" or ": string")
+            out[#out + 1] = ("told(\"%s %d\", function(): string"):format(own.name, index)
             out[
                 #out + 1
             ] = ("    local %s = %s(%s)"):format(table.concat(names, ", "), own.name, table.concat(given, ", "))
@@ -781,108 +756,6 @@ export function source(unit: Unit, out: {string}): nil
             out[#out + 1] = "end)"
         end
     end
-end
-
---- The functions of `unit` as a Lua file can hold them: a uint64 is an integer there, a
---- value keeps its width, and one that uses `continue`, has no answer so or calls a
---- function left out is left out.
-export function lua(unit: Unit): Unit
-    local made = Unit(functions = {})
-    local names: {[string]: boolean} = {}
-    local fits = true
-
-    local function kindOf(kind: Kind): Kind
-        return kind == "w" and "i" or kind
-    end
-
-    local function kindsOf(kinds: {Kind}): {Kind}
-        local out: {Kind} = {}
-        for index, kind in ipairs(kinds) do
-            out[index] = kindOf(kind)
-        end
-
-        return out
-    end
-
-    local function valueOf(given: Expression): Expression
-        fits = fits and (given.kind ~= "call" or names[assert(given.name)] == true)
-        local parts: {Expression} = {}
-        for index, part in ipairs(given.parts) do
-            parts[index] = valueOf(part)
-        end
-
-        return Expression(
-            kind = given.kind,
-            of = kindOf(given.of),
-            parts = parts,
-            value = given.value,
-            name = given.name,
-            op = given.op,
-            count = given.count
-        )
-    end
-
-    local function bodyOf(body: {Statement}): {Statement}
-        local out: {Statement} = {}
-        for index, each in ipairs(body) do
-            fits = fits and each.kind ~= "continue"
-            local values: {Expression} = {}
-            for at, value in ipairs(each.values) do
-                values[at] = valueOf(value)
-            end
-            out[
-                index
-            ] = Statement(
-                kind = each.kind == "width" and "local" or each.kind,
-                values = values,
-                body = bodyOf(each.body),
-                otherwise = bodyOf(each.otherwise),
-                names = each.names,
-                kinds = kindsOf(each.kinds),
-                first = each.first,
-                count = each.count,
-                step = each.step,
-                inferred = each.inferred
-            )
-        end
-
-        return out
-    end
-
-    for _, own in ipairs(unit.functions) do
-        fits = true
-        local whole = Function(
-            name = own.name,
-            params = kindsOf(own.params),
-            results = kindsOf(own.results),
-            body = bodyOf(own.body),
-            cases = own.cases
-        )
-        local functions = made.functions
-        functions[#functions + 1] = whole
-        local answered = fits and pcall(run, made, {}, function(): never
-            error("it has no answer", 0)
-        end)
-        if answered then
-            names[own.name] = true
-        else
-            functions[#functions] = nil
-        end
-    end
-
-    return made
-end
-
---- `units`, each what `lua` answers, as a Lua file that returns what it logged.
-export function luaSource(units: {Unit}): string
-    local out: {string} = {}
-    untyped = true
-    for _, unit in ipairs(units) do
-        source(unit, out)
-    end
-    untyped = false
-
-    return LUA_PROLOGUE .. table.concat(out, "\n") .. "\n\nreturn table.concat(log, \"\\n\")\n"
 end
 
 --- Marks the statements and values `unit` holds, by name, in `held`.

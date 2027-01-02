@@ -5,6 +5,7 @@ are held to. tests/helpers/sharedserver.nupp is the server.
 
 import serde.json
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local fs: any = loader("nupp.compiler.fs")
@@ -140,7 +141,7 @@ end
 export function inProcess(dir: any, options: any): ...any
     options = options or {}
     options.root = dir
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         options.listen = {host = "127.0.0.1", port = 0}
     else
         options.listen = {path = dir .. "/server.sock"}

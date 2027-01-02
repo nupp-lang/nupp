@@ -1,4 +1,5 @@
 import tests.helpers.byname
+import tests.helpers.registry
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.bundlefixture")
 local NUPP: any = fixture.NUPP
@@ -370,7 +371,7 @@ local STRESS_RUNS = NIGHTLY
 -- takes no input words, and has no perl to bound a run; the collector and
 -- the channel provider are the same Nupp there.
 local function stressRuns(dir: any): any
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         return
     end
     -- The launcher names the bundle. The bridge beside it takes the input

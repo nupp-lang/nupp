@@ -17,6 +17,7 @@ import tests.compiler.checks.passspans
 import tests.compiler.checks.passsums
 import tests.compiler.checks.passgraphs.{Graph, Outcome}
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local flatgraph: any = loader("nupp.compiler.llvm.flatgraph")
@@ -270,7 +271,7 @@ local function examine(first: integer, last: integer): nil
         path .. ".ll"
     }
     -- Windows keeps `floor` and `ceil` in the C library itself.
-    if package.config:sub(1, 1) == "/" then
+    if registry.library.config:sub(1, 1) == "/" then
         command[#command + 1] = "-lm"
     end
     start(command)

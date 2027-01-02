@@ -2,6 +2,7 @@
 -- Fixtures poison a local runner so every process must use the carried source.
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local M = {}
@@ -119,7 +120,7 @@ local function workerArtifactsIn(dir: any, suffix: any)
         if path:find("/reports-", 1, true) then
             -- Git Bash answers on Windows, in its own spelling of the drive; the
             -- files are opened natively.
-            if package.config:sub(1, 1) == "\\" then
+            if registry.library.config:sub(1, 1) == "\\" then
                 path = path:gsub("^/(%a)/", "%1:/")
             end
             paths[#paths + 1] = path

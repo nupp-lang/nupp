@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 
@@ -192,14 +193,14 @@ return models
 ]],
         },
         function(dir: any)
-            package.loaded.runtime_derive_models = nil
+            registry.library.loaded.runtime_derive_models = nil
             local output = dir .. "/output.txt"
             local errors = dir .. "/errors.txt"
             local command = (
                 "cd '%s' && '%s/bin/nupp' run main.nupp " .. "> '%s' 2> '%s'"
             ):format(dir, ROOT, output, errors)
             local status = os.execute(command)
-            package.loaded.runtime_derive_models = nil
+            registry.library.loaded.runtime_derive_models = nil
             assert.eq(status, 0, "nupp run derive exit status: " .. readFile(errors))
             assert.eq(
                 readFile(output),

@@ -15,7 +15,9 @@ SDL 3.4.0 or newer, which [](library) checks.
 and the SDL3 conformance check holds [](layoutinfo) to what it prints.
 ]]
 
-const WINDOWS = package.config:sub(1, 1) == "\\"
+import nupp.internal.loading
+
+const WINDOWS = loading.library().config:sub(1, 1) == "\\"
 
 cdef function dlopen(path: voidptr?, mode: int32): voidptr?
 cdef function dlsym(borrows library: voidptr?, name: string): voidptr?

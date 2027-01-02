@@ -2,6 +2,7 @@ import nupp.snapshot
 import tests.stdlib.snapshot.channelpolicy
 import tests.helpers.byname
 import tests.helpers.chunks
+import tests.helpers.registry
 
 -- Metatables exist only for `.lua` input, whose graphs the codec still saves.
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -725,7 +726,7 @@ function M.aCheckpointsPoliciesLoadWhenAValueNeedsThem(): nil
     local module = "tests.stdlib.snapshot.latepolicy"
     local key, name = module .. "\0runtime\0" .. "1", module .. ":Late"
     restorepolicies.adopt({key, name})
-    assert(package.loaded[module] == nil, "a checkpoint loads no module by itself")
+    assert(registry.library.loaded[module] == nil, "a checkpoint loads no module by itself")
     local carried: {string} = restorepolicies.carried()
     local at: integer? = nil
     for index = 1, #carried, 2 do

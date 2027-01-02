@@ -6,6 +6,7 @@ import nupp.runtime.filesystemfd
 import nupp.runtime.filesystemerror
 import nupp.runtime.provider.coretemporary
 import nupp.digest.digest
+import nupp.internal.loading
 
 const digests = digest
 
@@ -73,7 +74,7 @@ local function systemPath(path: string): string
     if canonical ~= nil then
         return canonical
     end
-    local pattern = package.config:sub(1, 1) == "\\" and "^(.*[/\\])([^/\\]+)$" or "^(.*/)([^/]+)$"
+    local pattern = loading.library().config:sub(1, 1) == "\\" and "^(.*[/\\])([^/\\]+)$" or "^(.*/)([^/]+)$"
     local parent, name = path:match(pattern)
     local base = filesystem.canonicalize(parent or ".")
     if base ~= nil then

@@ -78,6 +78,7 @@ export type Declaration = {
     byteSpan: boolean?,
     optionalResult: boolean?,
     optionalInput: boolean?,
+    optionalFlag: boolean?,
     nilResult: boolean?,
     arrayResult: string?,
     digest: boolean?,
@@ -625,6 +626,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             params[#params + 1] = param.text
             expect(c, ":")
             local plain = c.text == "i64" and not borrowedMap and not generic
+            local flagged = false
             if borrowedMap then
                 expect(c, "i64")
             elseif generic then
@@ -658,7 +660,10 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                     reject(text, param.at, "expected one or two leading string parameters")
                 end
             elseif take(c, "boolean") then
-                boolMask = boolMask | (1 << (#params - 1))
+                flagged = c.text == "?"
+                if not flagged then
+                    boolMask = boolMask | (1 << (#params - 1))
+                end
             elseif c.text == "Array" then
                 local bit = 1 << (#params - 1)
                 if tokens.arrayType(c) then
@@ -672,14 +677,19 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 parameterTypes = parameterTypes or {}
                 parameterTypes[#params] = typesyntax.namedType(c)
             end
-            if plain and c.text == "?" then
+            if (plain or flagged) and c.text == "?" then
                 -- An i64? arrives as two words: the value, then a tag
-                -- that is 0 for nil. Neither has a source name.
+                -- that is 0 for nil. Neither has a source name. A
+                -- boolean? is 1 for true, and 0 for false and for nil.
                 tokens.skip(c)
                 if #params ~= 1 or c.text ~= ")" then
-                    reject(text, param.at, "an i64? parameter has to be the only parameter for now")
+                    reject(
+                        text,
+                        param.at,
+                        (flagged and "a boolean?" or "an i64?") .. " parameter has to be the only parameter for now"
+                    )
                 end
-                optionalInput = {name = param, payload = "$payload0", present = "$present0"}
+                optionalInput = {name = param, payload = "$payload0", present = "$present0", flag = flagged or nil}
                 params[1], params[2] = optionalInput.payload, optionalInput.present
             end
         end
@@ -1187,6 +1197,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             byteSpan = byteSpan and true or nil,
             optionalResult = optionalResult or nil,
             optionalInput = optionalInput ~= nil or nil,
+            optionalFlag = optionalInput and optionalInput.flag,
             nilResult = nilResult or nil,
             arrayResult = slice and "bytes" or arrayResult,
             textSlice = slice or nil,

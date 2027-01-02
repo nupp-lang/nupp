@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.formatcli")
@@ -50,7 +51,7 @@ function M.writesTheProjectAndSaysWhatItChanged(): nil
 end
 
 function M.aFailedAtomicRewriteLeavesTheSourceWhole(): nil
-    if package.config:sub(1, 1) == "\\" then
+    if registry.library.config:sub(1, 1) == "\\" then
         assert.suite.skip("POSIX directory permissions provide this failure seam")
     end
     local dir = tempProject({["locked/messy.nupp"] = UNFORMATTED,})

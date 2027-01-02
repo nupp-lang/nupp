@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
@@ -463,8 +464,8 @@ function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
     local previous = corechunk.environmentInUse()
     corechunk.checkingRoot(root)
     local iface = compile(sized, "structsized.nupp", "structsized")
-    local preloaded = package.preload.structsized
-    package.preload.structsized = function()
+    local preloaded = registry.library.preload.structsized
+    registry.library.preload.structsized = function()
         return program.run(iface, "structsized")
     end
     local consumerEnv = envMod.new(HERE .. "/..", {memoryOnly = true, cache = false, nativeCompilerServices = false})
@@ -488,8 +489,8 @@ function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
     local diags = check.check(parsed, "structsizedbox.nupp", consumerEnv, {moduleName = "structsizedbox"})
     assert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].message) or ""))
     local ok, before, after, w = pcall(program.run, parsed, "structsizedbox")
-    legacy.rawset(package.preload, "structsized", preloaded)
-    package.loaded.structsized = nil
+    legacy.rawset(registry.library.preload, "structsized", preloaded)
+    registry.library.loaded.structsized = nil
     corechunk.useEnvironment(previous)
     loader("tests.helpers.scratchdir").remove(root)
     assert(ok, before)

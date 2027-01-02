@@ -830,6 +830,12 @@ end
 
 -- A module loaded from its source requires what it imports through the program's
 -- `require`, so what it loads by name goes the same way: the image may hold neither.
-libraryvalues.functions.package.loaded[
-    "nupp.internal.loading"
-] = {image = requirevalue, program = requirevalue, chunk = loadchunk, file = loadpath,}
+libraryvalues.functions.package.loaded["nupp.internal.loading"] = {
+    image = requirevalue,
+    program = requirevalue,
+    chunk = loadchunk,
+    file = loadpath,
+    library = function(): any
+        return libraryvalues.functions.package
+    end,
+}

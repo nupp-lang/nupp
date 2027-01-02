@@ -1,5 +1,6 @@
 import compiler.filepath
 import tests.helpers.byname
+import tests.helpers.registry
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.projectfixture")
@@ -114,7 +115,7 @@ function M.fileWalksTreatMissingDirectoriesAsEmpty(): nil
 end
 
 function M.stagedWritesKeepTheDestinationAfterStreamFailures(): nil
-    local loaded = package.loaded["nupp.compiler.fs"]
+    local loaded = registry.library.loaded["nupp.compiler.fs"]
     -- Through an untyped io, so a failing stream can stand in for a file.
     local stdio: any = io
     local open: any = stdio.open
@@ -146,7 +147,7 @@ function M.stagedWritesKeepTheDestinationAfterStreamFailures(): nil
 
             return stream
         end
-        package.loaded["nupp.compiler.fs"] = nil
+        registry.library.loaded["nupp.compiler.fs"] = nil
         local isolated = loader("nupp.compiler.fs")
         local wrote, reason = isolated.writeFile(dir .. "/output", "new\n")
         testAssert.eq(wrote, nil, "a failed stream write is reported")
@@ -160,7 +161,7 @@ function M.stagedWritesKeepTheDestinationAfterStreamFailures(): nil
         testAssert.eq(read(dir .. "/output"), "old\n", "a failed stream close publishes nothing")
     end)
     stdio.open = open
-    package.loaded["nupp.compiler.fs"] = loaded
+    registry.library.loaded["nupp.compiler.fs"] = loaded
     remove(dir)
     if not ok then
         error(failure, 0)

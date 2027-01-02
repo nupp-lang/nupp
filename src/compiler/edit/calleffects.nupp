@@ -116,7 +116,9 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
-        if callee and a.nilArgument and known[callee.text] ~= control.OPTIONAL_INPUT then
+        local optional = callee
+            and (known[callee.text] == control.OPTIONAL_INPUT or known[callee.text] == control.OPTIONAL_FLAG)
+        if callee and a.nilArgument and not optional then
             tokens.reject(d.source, callee.at, "nil is not an i64: " .. callee.text .. " does not take an i64?")
         end
         if a.sliceAt and (not callee or known[callee.text] ~= control.SPAN_WRITE) then
@@ -156,7 +158,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
             flags = flags | called
         elseif callee and (a.kind == "forwardBytes" or a.kind == "forwardWords") then
             flags = flags | forwardEffects(d, callee, known, effects)
-        elseif callee and known[callee.text] == control.OPTIONAL_INPUT then
+        elseif callee and optional then
             -- Two words go to a framed callee, as for a wide scalar call.
             local called = effects[callee.text] or 0
             if d.suspended or called & (FRAMED | SUSPENDS) ~= FRAMED then
