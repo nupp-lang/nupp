@@ -53,7 +53,9 @@ name-list       = name *(gap "," gap name) [gap ","]
 ;;; ------------------------------------------------------------------
 
 block           = *(stmt sep) (stmt / final-stmt) [gap ";"]
-sep             = separation / gap 1*(";" gap)
+; A statement starts on a line of its own or after a ";". A long comment
+; does not end the line, even one that holds a line break.
+sep             = inline (break / line-comment) gap / gap 1*(";" gap)
 
 ; What stands between an opening word and the word that closes it.
 body            = separation [block separation]
@@ -828,14 +830,11 @@ plain-name-whil = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
 ;    `continue` only inside a loop, `satisfies` only in an interface, and
 ;    an import only at the top of a file.
 ; 2. Two readings. ABNF alternatives have no order, so these choices
-;    are stated here. Where the next statement
-;    could also continue the one before it on the same line, it
-;    continues it: `x = a is (T)` tests, `x = f() or return E(a)`
-;    wraps, `local type A = B` declares an alias, `x = new T()`
-;    constructs, `x = comptime do ... end` is one expression, and
-;    `borrows(a)` or `yields(A) resumes(B)` after a signature belongs
-;    to the signature. A line break before the second part selects the
-;    other reading.
+;    are stated here. When both readings of `f(a<b,c>(d))` fit, the
+;    call with attached type arguments wins. `borrows(a)` or
+;    `yields(A) resumes(B)` after a signature belongs to the signature,
+;    not to a call that opens the body; a line break before it selects
+;    the call.
 ; 3. Long brackets of level 3 and up, `[===[`, follow the pattern of
 ;    levels 0 to 2 and are not written out. Of the long comments that
 ;    hold no line break, flat-comment writes out level 0.
