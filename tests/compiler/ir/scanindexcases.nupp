@@ -10,6 +10,7 @@ import compiler.edit.modules
 import compiler.edit.scanindex
 import compiler.edit.sourcegraph
 import compiler.edit.sourcetokens
+import compiler.edit.arenafactory
 import compiler.edit.tokenarena
 import compiler.edit.tokenrows
 import compiler.edit.workspace
@@ -91,7 +92,7 @@ local function valid(graphs: {graphinputs.Graph}, text: string, prefix: integer)
     end
     local count = sourcetokens.scan(text, words)
     assert(count >= 0)
-    local lazy = tokenarena.new(text)
+    local lazy = arenafactory.new(text)
     tokenarena.read(lazy, count + 1)
     local pending: {integer} = {}
     local seen: {[integer]: boolean} = {}

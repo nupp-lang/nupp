@@ -1,0 +1,139 @@
+-- Decide whether all field initializers can share a single allocation.
+-- Nullary calls are folded only from proved empty producers. Recording a
+-- read of each producer makes a changed proof invalidate its caller.
+import compiler.edit.arguments
+import compiler.edit.bindingreads
+import compiler.edit.constantbindings
+import compiler.edit.flow
+import compiler.edit.nametext
+import compiler.edit.source
+import compiler.edit.textlayout
+import compiler.edit.tokens
+
+export function emptyArray(d: source.Declaration): boolean
+    if #d.parameters ~= 0
+        or d.arrayResult ~= "i64"
+        or d.recordResult
+        or d.optionalResult
+        or d.suspended
+        or d.requires
+        or d.ensures
+        or #d.actions ~= 1
+        or #d.body ~= 1
+    then
+        return false
+    end
+    local init, ret = d.actions[1], d.body[1]
+    local value = ret.left
+
+    return init.kind == "list"
+        and #init.args == 0
+        and not init.byteArray
+        and ret.op == "return"
+        and value.text == init.key.text
+        and not value.index
+        and not value.infix
+        and not value.literal
+        and not value.widenByte
+end
+
+local function collection(ty: string): boolean
+    return ty == "Array<i64>" or ty == "HashMap<i64,i64>" or ty == "Array<string>" or ty == "HashMap<i64,string>"
+end
+
+export function bind(d: source.Declaration, names: constantbindings.Scope, reads: bindingreads.Set): nil
+    local result = d.resultType
+    if not d.textInput or #d.parameters ~= 1 or not result then
+        return
+    end
+    local layout = names.types[result.text]
+    if not layout or layout.kind ~= "record" then
+        return
+    end
+    local row = d.body[1]
+    if layout.generic
+        or d.parameterTypes
+        or d.boolMask
+        or d.arrayMask
+        or d.suspended
+        or d.optionalResult
+        or d.generic
+        or #d.actions ~= 0
+        or #d.body ~= 1
+        or not row
+        or not row.structItems
+        or layout.words < 1
+        or layout.words > flow.MAX_FIELDS
+        or #layout.fields ~= layout.words
+    then
+        tokens.reject(d.source, result.at, "expected a single record literal with one borrowed string input")
+    end
+    d.recordResult, d.recordSize, d.structFields = layout.key, layout.words, layout.fields
+    local items = assert(row.structItems)
+    arguments.checkStructItems(d, items, result.at)
+    local positions: {[string]: integer} = {}
+    for i, name in ipairs(layout.fields) do
+        if layout.offsets[i] ~= i - 1 then
+            tokens.reject(d.source, result.at, "expected one word per record field")
+        end
+        positions[name] = i
+    end
+    local plan: textlayout.Plan = {
+        width = layout.words,
+        field = 0,
+        arrays = 0,
+        child = 0,
+        childWidth = 0,
+        childArrays = 0
+    }
+    local payloads = assert(layout.payloads)
+    for _, item in ipairs(items) do
+        local value = item.value
+        local i = assert(positions[item.key.text])
+        local ty = layout.types[i]
+        local plain = not value.infix and not value.index and not value.literal and not value.widenByte
+        local target: string? = nil
+        if item.factory then
+            bindingreads.observe(reads, names, value.text)
+            target = names.functions[value.text]
+            if not plain or not target or nametext.head(value.text) == d.parameters[1] then
+                tokens.reject(d.source, value.at, "expected a visible empty constructor")
+            end
+        end
+        if plain and not target and ty == "string" and value.text == d.parameters[1] and plan.field == 0 then
+            plan.field = i
+        elseif plain
+            and collection(ty)
+            and (
+                not target and value.text == "{}"
+                or target and ty == "Array<i64>" and names.arrayProducers[target] == "empty-i64"
+            )
+        then
+            plan.arrays = plan.arrays | (1 << (i - 1))
+        elseif target and plan.child == 0 then
+            local child = payloads[ty]
+            local producer = names.recordProducers[target]
+            local empty = producer and producer.managed
+            if not child
+                or child.kind ~= "record"
+                or not producer
+                or producer.key ~= child.key
+                or producer.width ~= child.words
+                or not empty
+                or empty.child ~= 0
+            then
+                tokens.reject(d.source, value.at, "expected an empty constructor for " .. ty)
+            end
+            plan.child, plan.childWidth, plan.childArrays = i, child.words, empty.arrays
+        elseif not plain or target or ty ~= "i64" or value.text ~= "0" then
+            tokens.reject(d.source, value.at, "invalid initializer for field " .. item.key.text)
+        end
+    end
+    if plan.field == 0 then
+        tokens.reject(d.source, result.at, "expected one field initialized from the input string")
+    end
+    d.textInput, d.byteSpan, d.arrayMask = nil, true, 1
+    d.textField, d.textLayout = plan.field, plan
+    d.arrayResult, d.structured, d.resultType = "i64", true, nil
+    d.inputs[#d.inputs + 1] = "record-result:" .. layout.key .. ":" .. textlayout.key(plan)
+end

@@ -7,6 +7,7 @@ import compiler.edit.native
 import compiler.edit.packedfields
 import compiler.edit.sourcetokens
 import compiler.edit.task
+import compiler.edit.arenafactory
 import compiler.edit.tokenarena
 import compiler.edit.workspace
 import tests.compiler.ir.sourcetokencases
@@ -26,7 +27,7 @@ local function fixtures(): ({integer}, integer, {Literal})
     local count = sourcetokens.scan(SAMPLE, words)
     assert(count == 7)
     local trailer = prefix + count * 4
-    local clean = tokenarena.new(SAMPLE)
+    local clean = arenafactory.new(SAMPLE)
     local probes: {Literal} = {}
     local i: integer = 1
     while i <= count do

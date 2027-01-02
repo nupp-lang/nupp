@@ -65,6 +65,7 @@ export function start(d: source.Declaration): (graphinputs.Graph, integer)
         arrayResult = d.arrayResult,
         managedResult = d.managedResult,
         textField = d.textField,
+        textLayout = d.textLayout,
         recordResult = d.recordResult,
         recordSize = d.recordSize,
         aliasResult = d.aliasResult,

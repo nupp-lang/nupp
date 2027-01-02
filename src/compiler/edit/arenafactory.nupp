@@ -1,0 +1,31 @@
+-- Storage owned by a single token revision.
+import compiler.edit.names
+import compiler.edit.tokenrows
+
+export type Arena = {
+    text: string,
+    scratch: {integer},
+    rows: tokenrows.Columns,
+    literals: {[integer]: string},
+    values: {string},
+    identifiers: {integer},
+    recent: {[integer]: integer},
+    pool: names.Pool,
+    prefix: integer,
+    reused: integer
+}
+
+export function new(text: string): Arena
+    return {
+        text = text,
+        scratch = {},
+        rows = tokenrows.new(),
+        literals = {},
+        values = {},
+        identifiers = {},
+        recent = {},
+        pool = names.new(),
+        prefix = 0,
+        reused = 0
+    }
+end

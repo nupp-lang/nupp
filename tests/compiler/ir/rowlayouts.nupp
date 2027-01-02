@@ -172,8 +172,11 @@ local function cursorLayouts(): nil
     for _, name in ipairs({"tokenvalue", "names", "guardedges", "postorder", "tokenrows"}) do
         add(name, {})
     end
-    add("tokenarena", {"tokenrows", "names"})
-    add("tokens", {"tokenarena", "guardedges", "postorder", "tokenvalue"})
+    local factory = "compiler.edit.arenafactory"
+    local captured = realmodules.read(factory)
+    local constructor = assert(captured:find("export function new", 1, true))
+    files[factory] = captured:sub(1, constructor - 1)
+    add("tokens", {"arenafactory", "guardedges", "postorder", "tokenvalue"})
     add("guardpaths", {"tokens", "guardedges"})
     local stage = modules.stage("compiler.edit.guardpaths", files, {})
     local bound = assert(stage.units["compiler.edit.tokens"]).public.types
@@ -186,13 +189,21 @@ local function cursorLayouts(): nil
     )
     assert(assert(bound.Range).types[4] == "Map<i64,compiler.edit.tokens.Term>?")
     local cursor = assert(bound.Cursor)
+    local arenaLayout = assert(assert(stage.units[factory]).public.types.Arena)
+    assert(
+        table.concat(
+            arenaLayout.types,
+            " "
+        ) == "string Array<i64> compiler.edit.tokenrows.Columns HashMap<i64,string> Array<string> Array<i64>"
+        .. " HashMap<i64,i64> Array<i64> i64 i64"
+    )
     local arena: string? = nil
     for i, field in ipairs(cursor.fields) do
         if field == "arena" then
             arena = cursor.types[i]
         end
     end
-    assert(arena == "compiler.edit.tokenarena.Arena")
+    assert(arena == "compiler.edit.arenafactory.Arena")
     local input = assert(stage.units["compiler.edit.guardpaths"]).syntax.layouts[1]
     assert(input.types[5] == "(function():boolean)?")
 end

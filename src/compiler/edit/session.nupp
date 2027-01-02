@@ -276,7 +276,8 @@ local function identity(
         parts[#parts + 1] = "read-source-v1"
     end
     if d.recordResult then
-        local version = d.textField and "text-record-v1:"
+        local version = d.textLayout and "text-storage-v1:"
+            or d.textField and "text-record-v1:"
             or d.managedResult and d.managedResult.child == 0 and "empty-columns-v1:"
             or "owned-record-v1:"
         parts[#parts + 1] = version .. d.recordResult .. ":" .. tostring(d.recordSize)

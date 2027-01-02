@@ -18,6 +18,7 @@ import compiler.edit.scanrows
 import compiler.edit.source
 import compiler.edit.sourcegraph
 import compiler.edit.sourcetokens
+import compiler.edit.arenafactory
 import compiler.edit.tokenarena
 import compiler.edit.tokenrows
 import tests.compiler.ir.boundscheck
@@ -26,7 +27,7 @@ export const ROOT = "compiler.edit.sourcetokens"
 export const ENTRY = ROOT .. ".read"
 
 local function compare(text: string): nil
-    local arena = tokenarena.new(text)
+    local arena = arenafactory.new(text)
     local rows: {integer} = {99}
     local result = sourcetokens.scan(text, rows)
     assert(rows[1] == 99)

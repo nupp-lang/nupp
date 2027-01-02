@@ -6,6 +6,7 @@ import compiler.edit.calltargets
 import compiler.edit.modules
 import compiler.edit.selectionorder
 import compiler.edit.source
+import compiler.edit.arenafactory
 import compiler.edit.tokenarena
 import compiler.edit.workspace
 import tests.helpers.conformance
@@ -76,8 +77,8 @@ conformance.case(
     "incremental-compiler#revision-owned-tokens",
     "repeated names share a revision-local ID across lookahead",
     function(): nil
-        local old = tokenarena.new("key = key")
-        local edited = tokenarena.new("item = key")
+        local old = arenafactory.new("key = key")
+        local edited = arenafactory.new("item = key")
         tokenarena.read(old, 3)
         tokenarena.read(edited, 3)
         tokenarena.read(old, 1)
@@ -176,7 +177,7 @@ conformance.case("incremental-compiler#reusing-a-live-front-end", "a second targ
 end)
 
 conformance.case("incremental-compiler#cold-name-lookup", "word collisions preserve first use", function(): nil
-    local a = tokenarena.new("else emit else emit")
+    local a = arenafactory.new("else emit else emit")
     tokenarena.read(a, 5)
     assert.eq(table.concat(a.rows.nameIds, ","), "1,2,1,2,0")
     assert(a.values[1] == "else" and a.values[2] == "emit")

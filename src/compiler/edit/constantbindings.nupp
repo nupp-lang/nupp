@@ -12,6 +12,7 @@ import compiler.edit.mapliteral
 import compiler.edit.predicatecalls
 
 export type RecordProducer = {
+    singleText: boolean?,
     textField: integer?,
     managed: tokens.Managed?,
     key: string,
@@ -36,7 +37,13 @@ export function sameProducer(a: RecordProducer?, b: RecordProducer?): boolean
     if a == b then
         return true
     end
-    if not a or not b or a.key ~= b.key or a.width ~= b.width or a.textField ~= b.textField then
+    if not a
+        or not b
+        or a.key ~= b.key
+        or a.width ~= b.width
+        or a.textField ~= b.textField
+        or a.singleText ~= b.singleText
+    then
         return false
     end
     local left, right = a.managed, b.managed
