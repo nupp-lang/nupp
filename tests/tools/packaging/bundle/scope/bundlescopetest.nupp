@@ -45,7 +45,7 @@ end
         [
             "src/main.nupp"
         ] = [[
-const jobs = require("jobs")
+import jobs
 const suspensionHost = require("coroutine.host")
 const tasks = require("coroutine")
 

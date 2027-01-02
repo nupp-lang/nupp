@@ -76,7 +76,6 @@
     "guest:gcfinalizers": 268,
     "guest:gcoptions": 121,
     "guest:gcraise": 291,
-    "guest:gcwarn": 234,
     "guest:gcweak": 117,
     "guest:gotocontinue": 21,
     "guest:guestffi": 67,

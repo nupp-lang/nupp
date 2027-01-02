@@ -23,3 +23,30 @@ export function unknown(kind: string, text: string): string
 
     return head .. " does not exist in Nupp: " .. hint
 end
+
+-- Operators that always mean numbers or strings. A type cannot give
+-- them a method.
+const METHODS: {
+    [string]: string
+} = {
+    ["__mod"] = "%",
+    ["__pow"] = "^",
+    ["__idiv"] = "//",
+    ["__concat"] = "..",
+    ["__band"] = "&",
+    ["__bor"] = "|",
+    ["__bxor"] = "~",
+    ["__bnot"] = "~",
+    ["__shl"] = "<<",
+    ["__shr"] = ">>"
+}
+
+-- The diagnostic for declaring a method of a removed operator, or nil.
+export function method(text: string): string?
+    local op = METHODS[text]
+    if op == nil then
+        return nil
+    end
+
+    return text .. " does not exist in Nupp: " .. op .. " has no method, only +, -, *, / and unary - do"
+end

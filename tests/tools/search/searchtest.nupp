@@ -32,7 +32,7 @@ end
 ]==]
 
 local APP = [==[
-local gpu = require("foo.gpu")
+import foo.gpu
 local {install as setup} = require("foo.gpu")
 export function direct(): nil
     gpu.install()
@@ -117,7 +117,7 @@ end
 ]==]
 
 local POOL = [==[
-local shapes = require("shapes")
+import shapes
 export function drain(item: shapes.Closeable, file: shapes.File, other: shapes.Other, loose: any): nil
     item:close()
     file:close()
@@ -127,7 +127,7 @@ end
 ]==]
 
 local PUBLIC = [==[
-local shapes = require("shapes")
+import shapes
 export type Document = shapes.File
 export const LIMIT = shapes.LIMIT
 ]==]
@@ -478,7 +478,7 @@ function M.aBrokenFileIsNamedAndTheRestAnswered(): nil
     local files = {["shapes.nupp"] = SHAPES, ["pool.nupp"] = POOL}
     files[
         "bad.nupp"
-    ] = "local shapes = require(\"shapes\")\n"
+    ] = "import shapes\n"
         .. "export function f(x: shapes.File): nil\n    x:close()\n    local y: integer = \"no\"\nend\n"
     files["torn.nupp"] = "export function close(\n"
     local result = assert(opened(projectOf(files)).find("File.close", {}))

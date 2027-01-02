@@ -27,7 +27,7 @@ end
     [
         "src/main.nupp"
     ] = [[
-local shapes = require("shapes")
+import shapes
 
 local function helper(value: number): number
     return value + 1
@@ -391,7 +391,7 @@ end
 -- would take the names with it, and a reader would keep one that is gone.
 function M.aCDeclarationReachesTheFunctionsThatReadIt(): nil
     local source = [[
-local ffi = require("ffi")
+import ffi
 
 local function declare(): nil
     ffi.declare("int nupp_records_probe(int);")

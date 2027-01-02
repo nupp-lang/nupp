@@ -12,15 +12,15 @@ of what the parser can work out.
 
 ## Requirements
 
-- R1. A call's type arguments open with a `<` that touches the callee. A
-  `<` with space before it compares.
+- R1. Explicit type arguments on a call start with `::<` touching the
+  callee. Declarations and type applications still use `<...>`.
 - R2. After `as` and `is`, a type's marks touch the type, and a union or an
   intersection takes parentheses. Types in declarations are unchanged.
-- R3. The tokenizer records, for each token, whether it touches the token
-  before it and whether a line break comes before it. The parser reads
-  those facts only where an expression can end.
+- R3. The ABNF below defines where source may contain a gap, where it
+  may contain only a gap without a line break, and where it must touch.
+  A line break in a comment counts.
 - R4. The `(` of call arguments or annotation arguments is on the line of
-  the name before it.
+  the preceding callee, closing `>` or annotation name.
 - R5. A returned value starts on the line of its `return`.
 - R6. `@unsafe` in value position takes parentheses around the one
   expression it permits. Its block and function forms are unchanged.
@@ -31,22 +31,85 @@ of what the parser can work out.
 
 ## Design
 
+### Source grammar
+
+These ABNF productions describe the boundaries in this spec. They use
+RFC 5234 core rules and RFC 7405 case-sensitive strings. There is no
+implicit space. Adjacent symbols touch unless a production allows a gap.
+`inline` allows a gap without a line break. `gap` allows any gap. Both can
+be empty. `separation` requires whitespace or a comment.
+
+Each production in angle brackets stands for a complete source form
+without leading or trailing space or comments. Words match whole words,
+so `returning` is a name. A long comment runs to its first matching
+delimiter. A line comment cannot open with a long comment delimiter.
+The line comment rule here includes its break because it separates two
+forms. A final comment at the end of a file needs no break.
+
+```abnf
+inline        = *(horizontal / flat-comment)
+gap           = *(horizontal / break / comment)
+separation    = 1*(horizontal / break / comment)
+horizontal    = SP / HTAB / %x0B / %x0C
+break         = CRLF / LF CR / CR / LF
+flat-comment  = <a complete long comment containing no CR or LF>
+comment       = flat-comment / broken-comment / line-comment
+broken-comment = <a complete long comment containing a CR or LF>
+line-comment  = "--" *nonbreak break
+nonbreak      = %x00-09 / %x0B-0C / %x0E-FF
+
+call          = callee ["::" type-args] inline arguments
+type-args     = "<" gap type-arg *(gap "," gap type-arg) gap ">"
+arguments     = "(" gap [arg *(gap "," gap arg) gap] ")"
+annotation    = "@" name [inline annotation-args]
+annotation-args = "(" gap [attr *(gap "," gap attr) gap] ")"
+return-stmt   = %s"return" [inline values]
+values        = expr *(gap "," gap expr)
+unsafe-value  = %s"@unsafe" inline "(" gap expr gap ")"
+
+cast          = operand inline %s"as" gap target
+test          = operand inline %s"is" gap target
+target        = (type-base [type-args] / "(" gap type gap ")") *mark
+mark          = "*" / "?" / "[" gap extent gap "]"
+cast-product  = cast separation "*" gap factor
+
+callee        = <a complete expression that accepts a call suffix>
+name          = <an annotation name>
+arg           = <one call argument>
+attr          = <one annotation argument>
+expr          = <one expression>
+operand       = <the left operand at the precedence of as or is>
+factor        = <the right operand of multiplication>
+type-arg      = <one type argument>
+type          = <a full type, including unions and intersections>
+type-base     = <an unmarked type other than a union or intersection>
+extent        = <an array extent>
+```
+
+The productions apply at the point where the enclosing grammar expects
+that form. For example, `return-stmt` describes one statement, so
+`return` followed by a line starting with `-1` cannot return that value.
+The grammar makes no choice about how a compiler stores source positions.
+
 ### Type arguments on a call
 
 ```nupp
-local p = decode<Point>(bytes)     -- type arguments
-local q = f(a < b, c > (d))        -- two comparisons, two arguments
+local p = decode::<Point>(bytes)
+local n = reader:read::<u8>(4)
+local a = f(a<b,c>(d))
+local b = f(a::<b,c>(d))
 ```
 
-A `<` that touches the callee starts type arguments only when the list
-closes and call arguments follow it. Otherwise it compares, as every `<`
-with space before it does. A plain `a<b` compares.
+The first two calls supply a type explicitly. The third passes two
+comparisons, exactly as `f(a < b, c > (d))` does. The last passes one
+call to `a` with type arguments `b` and `c`. Neither reading needs a
+priority rule or knowledge of what the names mean.
 
-`f(a<b,c>(d))` fits both readings. The attached form takes the generic
-one, and the diagnostic for a mismatch offers `f((a < b), c > (d))`.
-
-Nested type arguments still close on `>>`, which the parser reads as two
-closers.
+The marker `::<` (turbofish) belongs only on a call with explicit type
+arguments. Inference still uses `decode(bytes)`. A declaration still
+writes `function decode<T>(...)`, and a type still writes `Box<T>`.
+In `decode::<Box<T>> (bytes)`, each `>` closes one list. The opening
+`(` shares a line with the final `>`.
 
 ### Types after `as` and `is`
 
@@ -70,14 +133,12 @@ parenthesized type takes the whole type grammar.
 
 ### Line breaks
 
-The tokenizer records two facts for each token: it touches the token
-before it, and a line break comes before it. A break inside a comment
-counts. The parser reads them in these places only:
+These forms depend on where the line ends.
 
 - **Arguments.** The `(` that opens call arguments or annotation arguments
-  is on the line of the name before it. A `(` that starts a line starts a
-  statement, so a bare `@inline` never takes arguments from the statement
-  below it.
+  shares a line with the end of the callee, its type arguments or the
+  annotation name. A bare `@inline` never takes arguments from the
+  statement below it.
 - **Return.** A returned value starts on the line of `return`. A `return`
   that ends its line returns nothing. `return (` may carry its value on
   the lines that follow.
@@ -90,10 +151,6 @@ holds wherever the enclosing `if` expression stands, a call's arguments
 included.
 
 The formatter keeps every break these rules read.
-
-A rule decided by the next token alone is not used. It reads `return`
-followed by a line starting `-1` as one statement, when the `return` was
-meant to end.
 
 ### `@unsafe` in value position
 
@@ -119,9 +176,9 @@ sum would widen the permission.
 ### What the new compiler reaches
 
 `src/compiler/edit` parses returns and calls, and of the annotations it
-reads `@noraise`, `@requires` and `@ensures`. It has no casts, no type arguments on a
-call and no `@unsafe`. The first phase builds the facts and the rules its
-grammar reaches. The second waits for the syntax it names.
+reads `@noraise`, `@requires` and `@ensures`. The generic span helper takes one
+element type. The full grammar also covers methods, nested types and
+multiple type arguments.
 
 ### Kept code
 
@@ -137,6 +194,14 @@ outside the old compiler, at `79181a4d7`.
 | `@unsafe` on an expression | 257 |
 | `const...` nodes | 0 |
 
+At cutover, insert `::` before the opening angle bracket of an explicit
+call, using the old syntax tree. Include method calls and type arguments
+stored on a qualified callee. Leave type applications, declarations,
+comments, strings and inferred calls alone. Review a site with a gap
+before the bracket, since the old parser could read two comparisons as
+one call. Keep sources read by the pinned seed in its syntax until they
+move.
+
 A cast whose target the old parser reads as a union or an intersection,
 such as `flags as T | MASK`, is parenthesized from that parser's tree
 before anything is reformatted. A fix by text could change what working
@@ -145,15 +210,15 @@ code means.
 <!-- task-graph -->
 ```mermaid
 graph TD
-  subgraph phase_syntax_boundaries_lines["syntax-boundaries-lines Line facts in the new compiler"]
-    syntax_boundaries_facts["syntax-boundaries-facts Record adjacency and line breaks per token (R3)"]
+  subgraph phase_syntax_boundaries_lines["syntax-boundaries-lines Line breaks in the new compiler"]
+    syntax_boundaries_facts["syntax-boundaries-facts Check source gaps against the ABNF (R3)"]
     syntax_boundaries_return["syntax-boundaries-return Start a returned value on its line (R5)"]
     syntax_boundaries_arguments["syntax-boundaries-arguments Keep an argument list on its name's line (R4)"]
     syntax_boundaries_removed["syntax-boundaries-removed Refuse const... (R7)"]
     syntax_boundaries_edits["syntax-boundaries-edits Hold edits to the fresh parse (R8)"]
   end
   subgraph phase_syntax_boundaries_types["syntax-boundaries-types Types inside expressions"]
-    syntax_boundaries_generic_calls["syntax-boundaries-generic-calls Attach a call's type arguments (R1)"]
+    syntax_boundaries_generic_calls["syntax-boundaries-generic-calls Use turbofish for explicit calls (R1)"]
     syntax_boundaries_casts["syntax-boundaries-casts Attach a cast's type marks (R2)"]
     syntax_boundaries_unsafe["syntax-boundaries-unsafe Parenthesize @unsafe values (R6)"]
     syntax_boundaries_edits_types["syntax-boundaries-edits-types Hold spacing edits to the fresh parse (R8)"]
@@ -175,11 +240,12 @@ graph TD
 
 ## Tasks
 
-- [ ] `syntax-boundaries-lines` Line facts in the new compiler (**PHASE**)
-  - [ ] `syntax-boundaries-facts` Record adjacency and line breaks per token (R3)
-    - Each token of `src/compiler/edit` carries whether it touches the
-      token before it and whether a line break precedes it, with a break
-      inside a comment counted, in in-process tests.
+- [ ] `syntax-boundaries-lines` Line breaks in the new compiler (**PHASE**)
+  - [ ] `syntax-boundaries-facts` Check source gaps against the ABNF (R3)
+    - In-process tests distinguish `f(x)`, `f (x)` and `f` followed by
+      `(x)` on the next line. The first two are calls. The third cannot
+      be one call. Repeat with a long comment in place of the space,
+      with and without a line break inside it.
   - [ ] `syntax-boundaries-return` Start a returned value on its line (R5)
     - Door: one-way: refuses source that packages outside this repository can hold.
     - A `return` whose value starts on a later line is refused with a
@@ -194,15 +260,17 @@ graph TD
     - `const...` is refused by `src/compiler/edit` with a message that says
       it does not exist, and a check finds none in its own source.
   - [ ] `syntax-boundaries-edits` Hold edits to the fresh parse (R8)
-    - Inserting one newline after `return`, and one space before a `<`,
-      gives the tree and the diagnostics of a fresh parse of the edited
-      text.
+    - Inserting a line break after `return` or before the `(` in `f(x)`
+      gives the tree and diagnostics of a fresh parse of the edited text.
+      Removing the break restores the original result.
 - [ ] `syntax-boundaries-types` Types inside expressions (**PHASE**)
-  - [ ] `syntax-boundaries-generic-calls` Attach a call's type arguments (R1)
-    - Door: one-way: changes what `f(a < b, c > (d))` means.
-    - `decode<Point>(bytes)` takes a type argument, and
-      `f(a < b, c > (d))` passes two arguments.
-    - A spaced `<` after a callee never starts type arguments.
+  - [ ] `syntax-boundaries-generic-calls` Use turbofish for explicit calls (R1)
+    - Door: one-way: explicit calls change from `f<T>(x)` to `f::<T>(x)`.
+    - `decode::<Point>(bytes)` and `reader:read::<u8>(4)` take type
+      arguments. `decode<Point>(bytes)` is refused.
+    - `f(a<b,c>(d))` passes two comparisons. `f(a::<b,c>(d))` passes one
+      call. Each example has one derivation in the grammar.
+    - Explicit and inferred calls with the same types share an instance.
   - [ ] `syntax-boundaries-casts` Attach a cast's type marks (R2)
     - Door: one-way: changes what `flags as T | MASK` means.
     - Each row of the design's table parses as its reading.
@@ -212,10 +280,12 @@ graph TD
     - `@unsafe read(p)` in value position is refused with a fix that wraps
       the operand alone.
   - [ ] `syntax-boundaries-edits-types` Hold spacing edits to the fresh parse (R8)
-    - Inserting one space before the `<` of a call's type arguments gives
-      the tree and the diagnostics of a fresh parse.
+    - Adding and removing `::` before the type arguments gives the tree
+      and diagnostics of a fresh parse, including for comparison pairs.
 - [ ] `syntax-boundaries-kept` Convert kept code (**PHASE**)
   - [ ] `syntax-boundaries-convert` Rewrite kept sites from the old tree
+    - Explicit calls gain `::` from their syntax nodes. No declaration
+      or type application changes.
     - Every cast or test whose target the old parser reads as a union or
       an intersection is parenthesized, from that parser's tree.
     - Every `@unsafe` on an expression wraps its operand alone.

@@ -63,18 +63,18 @@ end
 
 --- What a loop over an array steps: the index of each element, and the element.
 export record Steps<T>
-    @private array: Array<T>
-    @private at: integer
+    _array: Array<T>
+    _at: integer
 end
 
 function Steps.__next(self): (integer?, T?)
-    local at = self.at
-    if at >= self.array.count then
+    local at = self._at
+    if at >= self._array._count then
         return nil, nil
     end
-    self.at = at + 1
+    self._at = at + 1
 
-    return at, self.array.items[at + 1]
+    return at, self._array._items[at + 1]
 end
 
 --- An owning, growable list of values of one type, counted from 0.
@@ -82,43 +82,43 @@ export record Array<T>
     -- The elements, from 1, and nil past the last. Those of a struct type are kept side
     -- by side in storage of exactly `count` of them, which is read as a list is and
     -- gives a copy of what it holds.
-    @private items: {T}
-    @private count: integer
+    _items: {T}
+    _count: integer
     -- Whether `items` is such storage.
-    @private inline: boolean
+    _inline: boolean
 end
 
 --- An empty array for `count` elements to be pushed into.
 function Array.__literal<T>(count: integer): Array<T>
-    return Array(items = {}, count = 0, inline = false)
+    return Array(_items = {}, _count = 0, _inline = false)
 end
 
 function Array.__push(self, value: T): nil
-    local count = self.count
-    if self.inline then
-        storagecalls.resize(self.items, count + 1)
+    local count = self._count
+    if self._inline then
+        storagecalls.resize(self._items, count + 1)
     end
-    put(self.items, count, value)
-    self.count = count + 1
+    put(self._items, count, value)
+    self._count = count + 1
 end
 
 function Array.__index(self, at: integer): T
-    within(at, self.count)
+    within(at, self._count)
 
-    return self.items[at + 1]
+    return self._items[at + 1]
 end
 
 function Array.__newindex(self, at: integer, value: T): nil
-    within(at, self.count)
-    put(self.items, at, value)
+    within(at, self._count)
+    put(self._items, at, value)
 end
 
 function Array.__len(self): integer
-    return self.count
+    return self._count
 end
 
 function Array.__iter(self): Steps<T>
-    return Steps<T>(array = self, at = 0)
+    return Steps<T>(_array = self, _at = 0)
 end
 
 --- Adds `value` after the last element.
@@ -128,17 +128,17 @@ end
 
 --- Takes the last element out and answers it, or nil from an empty array.
 function Array.pop(exclusive self): T?
-    local count = self.count
+    local count = self._count
     if count == 0 then
         return nil
     end
-    local last = self.items[count]
-    if self.inline then
-        storagecalls.resize(self.items, count - 1)
+    local last = self._items[count]
+    if self._inline then
+        storagecalls.resize(self._items, count - 1)
     else
-        self.items[count] = (nil as any) as T
+        self._items[count] = (nil as any) as T
     end
-    self.count = count - 1
+    self._count = count - 1
 
     return last
 end
@@ -148,12 +148,12 @@ end
 ---
 --- @raises string when `at` is past the length or negative
 function Array.insert(exclusive self, at: integer, value: T): nil
-    local count = self.count
+    local count = self._count
     if at < 0 or at > count then
         error(("cannot insert at index %d of an array of length %d"):format(at, count), 2)
     end
-    local items = self.items
-    if self.inline then
+    local items = self._items
+    if self._inline then
         storagecalls.resize(items, count + 1)
         copied(items, at + 2, items, at + 1, count - at)
     else
@@ -161,17 +161,17 @@ function Array.insert(exclusive self, at: integer, value: T): nil
             items[index + 1] = items[index]
         end
     end
-    put(self.items, at, value)
-    self.count = count + 1
+    put(self._items, at, value)
+    self._count = count + 1
 end
 
 --- Takes the element at index `at` out, moves the ones after it down by one
 --- and answers it.
 function Array.remove(exclusive self, at: integer): T
-    within(at, self.count)
-    local items, count = self.items, self.count
+    within(at, self._count)
+    local items, count = self._items, self._count
     local taken = items[at + 1]
-    if self.inline then
+    if self._inline then
         copied(items, at + 1, items, at + 2, count - 1 - at)
         storagecalls.resize(items, count - 1)
     else
@@ -180,22 +180,22 @@ function Array.remove(exclusive self, at: integer): T
         end
         items[count] = (nil as any) as T
     end
-    self.count = count - 1
+    self._count = count - 1
 
     return taken
 end
 
 --- Takes every element out.
 function Array.clear(exclusive self): nil
-    local items = self.items
-    if self.inline then
+    local items = self._items
+    if self._inline then
         storagecalls.resize(items, 0)
     else
-        for index = self.count, 1, -1 do
+        for index = self._count, 1, -1 do
             items[index] = (nil as any) as T
         end
     end
-    self.count = 0
+    self._count = 0
 end
 
 --- A new array of the elements from index `first` up to but not `last`, which is
@@ -203,29 +203,29 @@ end
 ---
 --- @raises string when the two are out of order or outside the array
 function Array.slice(self, first: integer, last: integer?): Array<T>
-    local count = self.count
+    local count = self._count
     local stop = last or count
     if first < 0 or stop < first or stop > count then
         error(("cannot slice %d to %d of an array of length %d"):format(first, stop, count), 2)
     end
     local taken: {T} = {}
-    if self.inline then
-        taken = storagecalls.list(self.items, stop - first)
-        copied(taken, 1, self.items, first + 1, stop - first)
+    if self._inline then
+        taken = storagecalls.list(self._items, stop - first)
+        copied(taken, 1, self._items, first + 1, stop - first)
     else
         for index = first, stop - 1 do
-            put(taken, index - first, self.items[index + 1])
+            put(taken, index - first, self._items[index + 1])
         end
     end
 
-    return Array<T>(items = taken, count = stop - first, inline = self.inline)
+    return Array<T>(_items = taken, _count = stop - first, _inline = self._inline)
 end
 
 --- A new list of the elements, for a function that takes a `{T}`.
 function Array.toList(self): {T}
     local list: {T} = {}
-    for index = 1, self.count do
-        put(list, index - 1, self.items[index])
+    for index = 1, self._count do
+        put(list, index - 1, self._items[index])
     end
 
     return list
@@ -233,8 +233,8 @@ end
 
 --- The index of the first element equal to `value`, or nil.
 function Array.find(self, value: T): integer?
-    local items = self.items
-    for index = 1, self.count do
+    local items = self._items
+    for index = 1, self._count do
         if items[index] == value then
             return index - 1
         end
@@ -247,9 +247,9 @@ end
 --- whether its first argument comes before its second, and otherwise in their own
 --- order. Elements neither of which comes first keep the order they were in.
 function Array.sort(exclusive self, before: (function(T, T): boolean)?): nil
-    local items: {T}, spare: {T} = self.items, {}
-    local count = self.count
-    if self.inline then
+    local items: {T}, spare: {T} = self._items, {}
+    local count = self._count
+    if self._inline then
         spare = storagecalls.list(items, count)
     end
     local width: integer = 1
@@ -292,7 +292,7 @@ end
 --- The array over the list `items` of `count` elements, which nothing else holds:
 --- what the compiler writes for a literal.
 export function adopt(items: any, count: integer): any
-    return Array(items = items, count = count, inline = false)
+    return Array(_items = items, _count = count, _inline = false)
 end
 
 --- The array of structs like `like`'s that starts with the elements of the list
@@ -305,7 +305,7 @@ export function structs(like: any, given: {any}?): any
         items[index] = (given as {any})[index]
     end
 
-    return Array(items = items, count = count, inline = true)
+    return Array(_items = items, _count = count, _inline = true)
 end
 
 --- The elements of the array `array` as storage counted from 0, for a span to read:
@@ -314,9 +314,9 @@ end
 --- those. Answers their count too.
 export function elements(array: any, kind: integer?, like: any?): (any, integer)
     local source = array
-    if like ~= nil and not array.inline then
-        source = structs(like, array.items)
+    if like ~= nil and not array._inline then
+        source = structs(like, array._items)
     end
 
-    return storagecalls.lend(source.items, kind), source.count
+    return storagecalls.lend(source._items, kind), source._count
 end

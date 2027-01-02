@@ -10,6 +10,7 @@ The safe forms `a?.b` and `a?.[k]` differ only in what a nil receiver means -- a
 answer of nil rather than a diagnostic -- so they are the same handler.
 ]]
 import nupp.compiler.check.moduleaccess
+import nupp.compiler.check.privatenames
 import nupp.compiler.apiidentity
 import nupp.compiler.types.relations
 import nupp.compiler.types.generics
@@ -883,19 +884,7 @@ export function install(c: state.Checker): state.ExprHandlers
         else
             ft, fieldDef, fieldDefs, instanceModule = c.fieldType(base, memberName)
         end
-        local nominal = base.tag == "nominal" and base or nil
-        local declaration = nominal and (((nominal as types.Nominal).origin or nominal) as types.Nominal) or nil
-        if declaration
-            and declaration.privateFields
-            and declaration.privateFields[memberName]
-            and not (node as any).ofCompiler
-            and declaration.moduleName ~= c.result.moduleName
-        then
-            c.diag(
-                "NUPP2209",
-                member,
-                ("field %q is private to module %q"):format(memberName, declaration.moduleName or "?")
-            )
+        if privatenames.refuse(c, base, memberName, fieldDef, member, node) then
             return types.any
         end
         if not fieldDef and not writing then

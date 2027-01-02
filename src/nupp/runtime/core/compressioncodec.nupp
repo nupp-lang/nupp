@@ -245,40 +245,40 @@ end
 -- checked aliases and the closed/failed guards also protect erased callers.
 -- Only the stream the loaded library's layout selects is ever initialized.
 export record State is own.Closeable
-    @private wide: ZStream
-    @private narrow: ZStreamLLP64
-    @private llp64: boolean
-    @private encoding: boolean
-    @private closed: boolean = false
-    @private failed: boolean = false
-    @private finishing: boolean = false
-    @private ended: boolean = false
+    _wide: ZStream
+    _narrow: ZStreamLLP64
+    _llp64: boolean
+    _encoding: boolean
+    _closed: boolean = false
+    _failed: boolean = false
+    _finishing: boolean = false
+    _ended: boolean = false
 end
 
 function State.close(takes self): nil
-    if not self.closed then
-        if self.llp64 then
-            local _ = closeNarrow(self.narrow, self.encoding)
+    if not self._closed then
+        if self._llp64 then
+            local _ = closeNarrow(self._narrow, self._encoding)
         else
-            local _ = closeWide(self.wide, self.encoding)
+            local _ = closeWide(self._wide, self._encoding)
         end
-        self.closed = true
+        self._closed = true
     end
 end
 
 --- Starts the next stream with the same settings, as a concatenated gzip
 --- member does, keeping the allocated decoder state.
 function State.reset(exclusive self): nil
-    assert(not self.closed and not self.failed, "compression stream is closed or failed")
-    assert(not self.encoding, "only a decoder starts another stream")
+    assert(not self._closed and not self._failed, "compression stream is closed or failed")
+    assert(not self._encoding, "only a decoder starts another stream")
     local status: int32 = 0
-    if self.llp64 then
-        status = inflateReset(self.narrow)
+    if self._llp64 then
+        status = inflateReset(self._narrow)
     else
-        status = inflateReset(self.wide)
+        status = inflateReset(self._wide)
     end
     assert(status == 0, "compression reset failed: " .. status)
-    self.finishing, self.ended = false, false
+    self._finishing, self._ended = false, false
 end
 
 function State.advance(
@@ -289,13 +289,13 @@ function State.advance(
     room: uint32,
     flush: int32
 ): (integer, integer, integer, int32)
-    assert(not self.closed and not self.failed, "compression stream is closed or failed")
-    assert(not self.ended, "compression stream has finished")
-    assert(not self.finishing or flush == finishflush, "compression finish has started")
+    assert(not self._closed and not self._failed, "compression stream is closed or failed")
+    assert(not self._ended, "compression stream has finished")
+    assert(not self._finishing or flush == finishflush, "compression finish has started")
     -- zlib needs more than six bytes when starting a sync-flush marker.
     -- A smaller nonempty window can keep producing fresh empty markers.
     assert(
-        not self.encoding or flush ~= syncflush or room == 0 or room >= 7,
+        not self._encoding or flush ~= syncflush or room == 0 or room >= 7,
         "compression sync flush needs at least seven output bytes"
     )
     -- Callers slice their rooted ranges before entering this bounded step.
@@ -304,7 +304,7 @@ function State.advance(
     assert(room == 0 or output ~= nil, "compression output is missing")
     assert(flush == noflush or flush == syncflush or flush == finishflush, "invalid compression flush")
     if flush == finishflush then
-        self.finishing = true
+        self._finishing = true
     end
     if room == 0 then
         return 0, 0, needoutput, 0
@@ -312,16 +312,16 @@ function State.advance(
     local consumed: integer = 0
     local written: integer = 0
     local status: int32 = 0
-    if self.llp64 then
-        consumed, written, status = stepNarrow(self.narrow, self.encoding, input, count, output, room, flush)
+    if self._llp64 then
+        consumed, written, status = stepNarrow(self._narrow, self._encoding, input, count, output, room, flush)
     else
-        consumed, written, status = stepWide(self.wide, self.encoding, input, count, output, room, flush)
+        consumed, written, status = stepWide(self._wide, self._encoding, input, count, output, room, flush)
     end
     local progress, outcome = progressOf(written, room, status)
     if outcome ~= 0 then
-        self.failed = true
+        self._failed = true
     elseif progress == finished then
-        self.ended = true
+        self._ended = true
     end
 
     return consumed, written, progress, outcome
@@ -345,19 +345,19 @@ export function create(format: string, encoding: boolean, level: int32): State
     -- Initialize after constructing the owner: zlib internally retains the
     -- address of this stream, so copying an initialized C struct is invalid.
     local llp64 = narrowLayout()
-    local result = State(wide = ZStream(), narrow = ZStreamLLP64(), llp64 = llp64, encoding = encoding)
+    local result = State(_wide = ZStream(), _narrow = ZStreamLLP64(), _llp64 = llp64, _encoding = encoding)
     local status: int32 = 0
     if llp64 then
-        status = initialize(result.narrow, LLP64_BYTES, format, encoding, level)
+        status = initialize(result._narrow, LLP64_BYTES, format, encoding, level)
     else
-        status = initialize(result.wide, LP64_BYTES, format, encoding, level)
+        status = initialize(result._wide, LP64_BYTES, format, encoding, level)
     end
     if status ~= 0 then
-        result.closed = true
+        result._closed = true
         if llp64 then
-            local _ = closeNarrow(result.narrow, encoding)
+            local _ = closeNarrow(result._narrow, encoding)
         else
-            local _ = closeWide(result.wide, encoding)
+            local _ = closeWide(result._wide, encoding)
         end
         error("compression initialization failed: " .. status)
     end

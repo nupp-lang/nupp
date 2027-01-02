@@ -155,7 +155,7 @@ local SCALARS: {string} = {"uint8", "int8", "uint16", "int16", "uint32", "int32"
 local function arrayLike(value: any): boolean
     return type(rawget(value, "storagekind")) == "string"
         and type(rawget(value, "count")) == "number"
-        and type(rawget(value, "closed")) == "boolean"
+        and type(rawget(value, "_closed")) == "boolean"
 end
 
 local function regionLike(value: any): boolean
@@ -197,7 +197,7 @@ local function scalarOf(array: any): string?
     if rawget(array, "storagekind") ~= "packed" then
         return nil
     end
-    local pointer = rawget(array, "pointer")
+    local pointer = rawget(array, "_pointer")
     if pointer == nil then
         return nil
     end
@@ -207,9 +207,9 @@ local function scalarOf(array: any): string?
 end
 
 local function arrayRefusal(value: any, path: string): string?
-    if rawget(value, "closed") then
+    if rawget(value, "_closed") then
         return ("%s is a closed array"):format(path)
-    elseif rawget(value, "dispose") == allocatorstorage.dispose then
+    elseif rawget(value, "_dispose") == allocatorstorage.dispose then
         return ("%s is an array with allocator-backed storage, which cannot move between workers"):format(path)
     elseif scalarOf(value) == nil then
         return ("%s is an array whose elements cannot cross to another instance of the core"):format(path)
@@ -221,7 +221,7 @@ end
 local function writeArray(value: any): (string, integer)
     local name = scalarOf(value) as string
     local count = rawget(value, "count") as integer
-    local pointer = rawget(value, "pointer")
+    local pointer = rawget(value, "_pointer")
     local width = storage.descriptor(pointer).size as integer
     local data = storage.string(pointer, count * width)
     -- The sending owner is invalidated as its elements are written: the
@@ -242,7 +242,7 @@ local function readArray(bytes: string): any
     local arrays: any = loading.image("nupp.array")
     local made = arrays.alloc(storage.scalar(name as string), tonumber(count) as integer)
     if #data > 0 then
-        storage.copy(rawget(made, "pointer"), data, #data)
+        storage.copy(rawget(made, "_pointer"), data, #data)
     end
 
     return made
@@ -671,7 +671,7 @@ export function cleanup(value: any, depth: integer): nil
     end
     local attached = kind(value)
     if attached == "array" then
-        if not rawget(value, "closed") then
+        if not rawget(value, "_closed") then
             local arrays: any = loading.image("nupp.array")
             arrays.destroyarray(value)
         end

@@ -61,8 +61,8 @@ local function inspectFamily(scope: any, snapshot: inspection.ScopeSnapshot): ni
         end
     end
     const workers = scope.workerScope
-    if workers ~= nil and workers._inspect ~= nil then
-        workers:_inspect(snapshot, parent or inspection.identify(scope))
+    if workers ~= nil and workers.inspect ~= nil then
+        workers:inspect(snapshot, parent or inspection.identify(scope))
     end
 end
 

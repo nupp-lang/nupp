@@ -148,7 +148,7 @@ end
             [
                 "src/facade.nupp"
             ] = [[
-local model = require("model")
+import model
 local api = {}
 type api.Alias = model.Item
 api.Alias = model.Item
@@ -169,7 +169,7 @@ end
 
 function M.foreignMethodsKeepTheirDeclaredContract(): nil
     local provider = [[
-local model = require("model")
+import model
 export type Item = model.Item
 export const Item = model.Item
 
@@ -240,7 +240,7 @@ end
 
 return model
 ]],
-            ["src/use.nupp"] = "local model = require(\"model\")\n" .. "local hidden: model.Hidden\n",
+            ["src/use.nupp"] = "import model\n" .. "local hidden: model.Hidden\n",
         },
         function(dir)
             local env = projectEnv(dir)
@@ -269,8 +269,7 @@ return setmetatable(model, {})
 ]],
             [
                 "src/nupp/fixtures/use.nupp"
-            ] = "local model = require(\"nupp.fixtures.model\")\n"
-            .. "local w: model.Wrapped = model.Wrapped(id = 1)\n",
+            ] = "import nupp.fixtures.model\n" .. "local w: model.Wrapped = model.Wrapped(id = 1)\n",
         },
         function(dir)
             assert.eq(
@@ -305,7 +304,7 @@ return model
             [
                 "src/feature/use.nupp"
             ] = [[
-local model = require("model")
+import model
 
 local id: model.EntityId = 7
 local entity: model.Entity
@@ -394,9 +393,7 @@ function M.givesNoRequireAdviceWhenThereIsNothingToFix(): nil
             ] = "local mathutil = {}\n"
             .. "function mathutil.double(v: number): number return v * 2 end\n"
             .. "return mathutil\n",
-            [
-                "src/fixed.nupp"
-            ] = "local mathutil = require(\"lib.mathutil\")\n" .. "local a: number = mathutil.double(21)\n",
+            ["src/fixed.nupp"] = "import lib.mathutil\n" .. "local a: number = mathutil.double(21)\n",
             ["src/selfref.nupp"] = "local m = {}\nlocal x = selfref\nreturn m\n",
         },
         function(dir)
@@ -543,9 +540,9 @@ function M.cliRunsRequiredModulesAndTheirStructs(): nil
             [
                 "main.nupp"
             ] = [[
-local geometry = require("geometry")
-local mathutil = require("mathutil")
-local origins = require("origins")
+import geometry
+import mathutil
+import origins
 
 local doubled: number = mathutil.double(21)
 local point: geometry.Point = geometry.Point(3, 4)
@@ -610,7 +607,7 @@ function M.cliConstructsRecordsFromAnotherModule(): nil
             [
                 "main.nupp"
             ] = [[
-local shapes = require("geom.shapes")
+import geom.shapes
 
 local p: shapes.Point = shapes.Point(3, 4)
 local named: shapes.Named = shapes.Named(label = "origin", at = shapes.origin())
@@ -658,7 +655,7 @@ function M.cleanupIdentitySurvivesRepeatedModuleChecks(): nil
         {
             ["nupp.lua"] = "return { include = { \"src\" } }\n",
             ["main.nupp"] = [[
-local res = require("res")
+import res
 
 do
     local file = res.open()
@@ -718,8 +715,8 @@ function M.aPrivateCleanupCrossesIntoAConsumersDischarge(): nil
             [
                 "main.nupp"
             ] = [[
-local res = require("res")
-local use = require("use")
+import res
+import use
 
 print(use.slurp("input.txt"), res.closed)
 use.touch("input.txt")
@@ -757,7 +754,7 @@ return res
             [
                 "src/use.nupp"
             ] = [[
-local res = require("res")
+import res
 
 local use = {}
 
@@ -884,7 +881,7 @@ function M.anExportedComptimeAliasCrossesOnlyIntoComptimeCode(): nil
             [
                 "src/use.nupp"
             ] = [[
-const schema = require("schema")
+import schema
 
 local record User
     name: string
@@ -1248,17 +1245,17 @@ end
             [
                 "src/hall.nupp"
             ] = [[
-const turnstile = require("gate")
+import gate
 
 export function admit(): nil
-    local ticket: affine(turnstile.Ticket, turnstile.release) = turnstile.issue()
+    local ticket: affine(gate.Ticket, gate.release) = gate.issue()
     print(ticket.id)
 end
 ]],
             [
                 "src/booth.nupp"
             ] = [[
-local gate = require("gate")
+import gate
 
 export function admit(): nil
     local ticket: affine(gate.Ticket, gate.release) = gate.issue()
@@ -1313,7 +1310,7 @@ end
 return model
 ]],
             ["src/use.nupp"] = [[
-local model = require("model")
+import model
 
 local a = model.Account("Ada", 42)
 own.drop(a)
@@ -1337,7 +1334,7 @@ return 0
             -- and the wrong arguments are still the consumer's problem
             local badPath = dir .. "/src/use.nupp"
             local bad = parser.parse(
-                "local model = require(\"model\")\n" .. "local a = model.Account(1, 2)\n" .. "return a.balance\n",
+                "import model\n" .. "local a = model.Account(1, 2)\n" .. "return a.balance\n",
                 badPath
             )
             local badDiags = check.check(bad, badPath, projectEnv(dir))
@@ -1377,7 +1374,7 @@ return greet
             [
                 "src/use.nupp"
             ] = [[
-local greet = require("greet")
+import greet
 
 local record Person is greet.Greeter
     name: string
@@ -1420,7 +1417,7 @@ function Greeter.hello(self): string
 end
 ]],
             ["src/facade.nupp"] = [[
-local greet = require("greet")
+import greet
 export type Renamed = greet.Greeter
 ]],
             [

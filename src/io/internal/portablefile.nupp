@@ -21,7 +21,7 @@ if handles == nil then
 end
 
 local function opened(file: any): nil
-    if file.state.reaped then
+    if file._state.reaped then
         error("attempt to use a closed file", 3)
     end
 end
@@ -81,7 +81,7 @@ local close: @nosuspend function(file: any): (boolean?, string?) = function(file
     -- Writes have already reached the backend. Its close is the provider's
     -- non-suspending release operation; no write is deferred until cleanup.
     local release = file._backend.close as @nosuspend function(any): nil
-    file.state.reaped = true
+    file._state.reaped = true
     release(file._backend)
 
     return true
@@ -91,7 +91,7 @@ local function wrap(backend: any, mode: string): any
     local writable = string.sub(mode, 1, 1) ~= "r" or string.find(mode, "+", 1, true) ~= nil
     local readable = string.sub(mode, 1, 1) == "r" or string.find(mode, "+", 1, true) ~= nil
     local data: any = {
-        state = {reaped = false, filetext = false},
+        _state = {reaped = false, filetext = false},
         _backend = backend,
         _pending = "",
         _dirty = false,
@@ -115,13 +115,13 @@ local function wrap(backend: any, mode: string): any
 
             return data._backend:read(count)
         end
-        input.unread = function(_self: any, text: string): nil
+        input._unread = function(_self: any, text: string): nil
             data._pending = text .. data._pending
         end
         data.stdout = input
     end
     if writable then
-        local output: any = {closed = false, gone = false, filepending = "", filemode = "no"}
+        local output: any = {_closed = false, _gone = false, _filepending = "", _filemode = "no"}
         output.write = function(_self: any, text: string): (boolean, string?)
             opened(data)
             local ok, reason = rewind(data)
@@ -208,10 +208,10 @@ local function wrap(backend: any, mode: string): any
     meta.__index = data
     meta.__newindex = data
     meta.__tostring = function(): string
-        return data.state.reaped and "file (closed)" or "file (browser)"
+        return data._state.reaped and "file (closed)" or "file (browser)"
     end
     meta.__gc = function(): nil
-        if not data.state.reaped then
+        if not data._state.reaped then
             pcall(close, data)
         end
     end

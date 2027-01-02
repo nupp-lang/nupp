@@ -717,7 +717,7 @@ requestCancellation = function(owner: ScopeState, operation: string, reason: str
     end
     local workerScope = owner.workerScope
     if workerScope ~= nil then
-        workerScope:_cancelAll(reason)
+        workerScope:cancelAll(reason)
     end
 end
 
@@ -1151,8 +1151,8 @@ local function describeScope(owner: ScopeState, snapshot: inspection.ScopeSnapsh
         child = child.after as Child?
     end
     const workers = owner.workerScope
-    if workers ~= nil and workers._inspect ~= nil then
-        workers:_inspect(snapshot, inspection.identify(owner))
+    if workers ~= nil and workers.inspect ~= nil then
+        workers:inspect(snapshot, inspection.identify(owner))
     end
 end
 
@@ -1365,7 +1365,7 @@ local function awaitSlot(owner: ScopeState, operation: string): boolean
                 return false
             end
             if not watchAdmission(owner, operation, function(): boolean
-                return workerScope:_settleOldest()
+                return workerScope:settleOldest()
             end) then
                 return false
             end
@@ -1533,9 +1533,9 @@ local function workersImpl(owner: ScopeState): any
         }
         owner.settleHook = workersprovider.provider.settle
         owner.workerScope = workersprovider.provider.openscope(owner.deadline, observer)
-        owner.workerScope._channelOwner = owner.channelOwner
-        owner.workerScope._inspectTimes = owner.inspectTimes
-        owner.workerScope._observationms = owner.observationms
+        owner.workerScope.channelOwner = owner.channelOwner
+        owner.workerScope.inspectTimes = owner.inspectTimes
+        owner.workerScope.observationms = owner.observationms
     end
 
     return owner.workerScope
@@ -1603,10 +1603,10 @@ local function startWorker(scope: any, dedicated: boolean, fn: any, ...: any): a
     -- The provider's runtime keeps the callable first; the source order that puts it
     -- last is the checker's view, restored before lowering.
     local task: any
-    if workerScope._submit ~= nil then
+    if workerScope.submit ~= nil then
         -- dispatchWorker owns failed-submission cleanup across admission and
         -- handoff. Do not repeat the provider's argument scan and error guard.
-        task = workerScope:_submit(dedicated, fn, ...)
+        task = workerScope:submit(dedicated, fn, ...)
     elseif dedicated then
         task = workerScope:worker(fn, ...)
     else
@@ -1662,7 +1662,7 @@ local function channelImpl(scope: any, messages: integer, bytes: integer): (any,
     if owner.channelOwner == nil then
         owner.channelOwner = {}
         if owner.workerScope ~= nil then
-            owner.workerScope._channelOwner = owner.channelOwner
+            owner.workerScope.channelOwner = owner.channelOwner
         end
     end
 

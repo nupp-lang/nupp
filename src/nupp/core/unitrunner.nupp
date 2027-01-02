@@ -20,10 +20,26 @@ import nupp.compiler.vm.nativecleanup
 import nupp.core.transportbundle
 import nupp.compiler.pe
 import nupp.compiler.backend.list
+import nupp.compiler.backend.backend
+import nupp.internal.loading
+import nupp.compiler.backend.nativegraph.{Result}
+const _LOADS_NUPP_COMPILER_BACKEND_NATIVEGRAPH = "@requires-dynamically nupp.compiler.backend.nativegraph"
 
-local records = require("nupp.compiler.backend.backend")
+local records = backend
 local backends = list
-local sink = require("nupp.compiler.backend.nativegraph")
+local sink = loading.image(
+    "nupp.compiler.backend.nativegraph"
+) as {
+    compilerGraph: function(
+        g: any,
+        name: string,
+        owner: any,
+        resolved: any?,
+        context: any?,
+        target: string?,
+        specialize: any?
+    ): Result
+}
 
 -- Cache keys use the build's content digest, which the CLI answers natively:
 -- SHA-256 in Nupp ran at about 75 KB/s here, and hashing the lowering's 2 MB

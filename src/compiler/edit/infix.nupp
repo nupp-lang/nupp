@@ -1,5 +1,6 @@
 -- Adopted precedence, lowest first. All supported binary operators associate left.
 import compiler.edit.operatorclass
+import compiler.edit.guardedges
 import compiler.edit.guardpaths
 import compiler.edit.statementrows
 import compiler.edit.nameguards
@@ -56,7 +57,13 @@ end
 -- The scanner gives `//` and `~>>` as two adjacent tokens.
 local function operator(c: tokens.Cursor): (string, integer?)
     local text = c.text
-    if text == "?" then
+    if text == "^" then
+        tokens.reject(
+            c.source,
+            c.at,
+            "^ is defined on floats only and is not built yet: use math.i64.pow for an integer power"
+        )
+    elseif text == "?" then
         tokens.rejectTernary(c)
     end
     if text == "/" or text == "~" then
@@ -94,7 +101,7 @@ local function choice(c: tokens.Cursor, first: integer, depth: integer, read: De
     end
     local at = c.at
     tokens.skip(c)
-    local paths = guardpaths.new()
+    local paths = guardedges.new()
     guardpaths.parse(c, paths, 32, false, function(negate: integer): nil
         local start = c.at
         if c.text == "true" or c.text == "false" then
@@ -346,7 +353,11 @@ end
 export function comparison(c: Cursor): Expression
     local left = parse(c)
     if not operatorclass.comparison(c.text) then
-        reject(c.source, c.at, "expected a signed comparison")
+        reject(
+            c.source,
+            c.at,
+            "expected a comparison: only a boolean or an optional is a condition, so compare an i64, as in x ~= 0"
+        )
     end
     local op = advance(c)
 
@@ -421,6 +432,17 @@ end
 
 -- Use the graph for a guard chain in any arm or for statements
 -- following early returns. A decision tree can only continue with a return.
+-- `@tail` before a return asks for a jump to the function it calls.
+export function tailMark(c: Cursor): boolean
+    if c.text ~= "@" then
+        return false
+    end
+    local look = tokens.lookahead(c)
+    tokens.skip(look)
+
+    return look.text == "tail"
+end
+
 local function needsStatements(c: Cursor): boolean
     local peek = tokens.lookahead(c)
     local depth = 0
@@ -445,7 +467,7 @@ local function needsStatements(c: Cursor): boolean
         end
     until depth == 0 and peek.text ~= "if"
 
-    return peek.text ~= "return" and peek.text ~= "end"
+    return peek.text ~= "return" and peek.text ~= "end" and not tailMark(peek)
 end
 
 -- A leading tree of returns can keep the decision representation. If any
@@ -470,7 +492,7 @@ local function decisionPrefix(c: Cursor): boolean
         expect(peek, "then")
     end
 
-    return peek.text == "return" and not needsStatements(c)
+    return (peek.text == "return" or tailMark(peek)) and not needsStatements(c)
 end
 
 -- Lookahead may scan tokens that the parser will use later. Discard its
@@ -579,7 +601,52 @@ local function scalarArm(c: Cursor, body: {tokens.Statement}, edges: statementro
     return id
 end
 
+local tree: function(
+    Cursor,
+    {tokens.Statement},
+    statementrows.Columns,
+    integer,
+    string?,
+    boolean?,
+    boolean?,
+    boolean?
+): integer
+
 export function statement(
+    c: Cursor,
+    body: {tokens.Statement},
+    edges: statementrows.Columns,
+    depth: integer,
+    parameter: string?,
+    textResult: boolean?,
+    continuation: boolean?,
+    booleanResult: boolean?
+): integer
+    if continuation or not tailMark(c) then
+        return tree(c, body, edges, depth, parameter, textResult, continuation, booleanResult)
+    end
+    local at = c.at
+    tokens.skip(c)
+    tokens.skip(c)
+    if c.text ~= "return" then
+        tokens.reject(c.source, at, "@tail goes before a return")
+    end
+    local id = tree(c, body, edges, depth, parameter, textResult, continuation, booleanResult)
+    -- A call in return position with its arguments in place is the one
+    -- return that leaves no work behind it.
+    if body[id].op ~= "call" then
+        tokens.reject(
+            c.source,
+            at,
+            "@tail needs a return that can be a jump: return f(a, b) with plain names as arguments"
+        )
+    end
+    body[id].tail = at
+
+    return id
+end
+
+tree = function(
     c: Cursor,
     body: {tokens.Statement},
     edges: statementrows.Columns,
@@ -674,7 +741,11 @@ export function statement(
             item.op, edges.operators[id] = "boolean", boolean.at
         else
             if not operatorclass.comparison(c.text) then
-                tokens.reject(c.source, c.at, "expected a signed comparison")
+                tokens.reject(
+                    c.source,
+                    c.at,
+                    "expected a comparison: only a boolean or an optional is a condition, so compare an i64, as in x ~= 0"
+                )
             end
             local op = tokens.advance(c)
             item.op, edges.operators[id] = op.text, op.at

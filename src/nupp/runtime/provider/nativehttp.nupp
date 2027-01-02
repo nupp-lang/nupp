@@ -31,11 +31,14 @@ import nupp.io.http.internal.transport
 import nupp.io.internal.bytes
 import nupp.runtime.storage
 import nupp.internal.loading
+const _LOADS_NUPP_IO = "@requires-dynamically nupp.io"
 
 const _LOADS_SPAN = "@requires-dynamically nupp.mem.span"
 
--- Kept as a require: an import of nupp.io would bind `io`, the built-in library's name.
-local privateIo = require("nupp.io")
+-- Loaded by name: an import of nupp.io would bind `io`, the built-in library's name.
+local privateIo = loading.image(
+    "nupp.io"
+) as {toError: function(reason: string | io.Error | nil, kind: string?): io.Error?}
 local spanText: function(borrows source: const uint8[?], count: integer): string = storage.string as any
 local http = {}
 local redirectState: any = metatable.weak("k")
@@ -385,19 +388,19 @@ end
 --- ```
 record http.Body is io.Reader
 
-    @private _client: BodyClient
-    @private _transfer: NativeTransfer
-    @private _closed: boolean
-    @private _reading: boolean
+    _client: BodyClient
+    _transfer: NativeTransfer
+    _closed: boolean
+    _reading: boolean
 
-    @private _next: function(self: http.Body, count: integer): (string?, string?)
+    _next: function(self: http.Body, count: integer): (string?, string?)
 
     --- Cancels whatever is still being produced and marks the body closed.
     ---
     --- The half of `close` that does not consume the owner, which is what the
     --- response's own teardown runs.
     --- @param self this body
-    @private release: function(self: http.Body): nil
+    _release: function(self: http.Body): nil
 
     drop: @nosuspend function(takes self: http.Body): nil
 end
@@ -512,7 +515,7 @@ end
 --- @return true
 --- @return nothing
 function http.Body.close(takes self): nil
-    self:release()
+    self:_release()
 end
 
 function http.Body._next(self: http.Body, count: integer): (string?, string?)
@@ -543,7 +546,7 @@ function http.Body._next(self: http.Body, count: integer): (string?, string?)
     end
 end
 
-function http.Body.release(self: http.Body): nil
+function http.Body._release(self: http.Body): nil
     if self._closed then
         return
     end
@@ -638,12 +641,12 @@ record http.Response is contracts.Response
     --- The response's bytes, owned by this response.
     body: http.Body
 
-    @private _packed: string
-    @private _values: {[string]: {string}}?
-    @private _headers: {[string]: string}?
-    @private _closed: boolean
+    _packed: string
+    _values: {[string]: {string}}?
+    _headers: {[string]: string}?
+    _closed: boolean
 
-    @private _decode: function(self: http.Response): nil
+    _decode: function(self: http.Response): nil
     drop: @nosuspend function(takes self: http.Response): nil
 end
 
@@ -800,15 +803,15 @@ end
 --- A client is worth keeping: connections, the TLS session cache and the default
 --- headers all live on it, so one client per program beats one per request.
 record http.Client is BodyClient, contracts.Client
-    @private _native: NativeClient
-    @private _options: any
-    @private _source: suspension.Source?
-    @private _sourceUsers: integer
-    @private _closed: boolean
+    _native: NativeClient
+    _options: any
+    _source: suspension.Source?
+    _sourceUsers: integer
+    _closed: boolean
 
-    @private _retainSource: function(self: http.Client, context: suspension.Context): nil
+    _retainSource: function(self: http.Client, context: suspension.Context): nil
 
-    @private _releaseSource: function(self: http.Client): nil
+    _releaseSource: function(self: http.Client): nil
 end
 
 --- Opens a connection pool.

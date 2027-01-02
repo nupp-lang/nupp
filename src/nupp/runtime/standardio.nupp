@@ -243,7 +243,7 @@ end
 
 local function requireOpenFile(value: any): nil
     local child = fileHandle(value)
-    if child and child.state.reaped then
+    if child and child._state.reaped then
         error("attempt to use a closed file", 3)
     end
 end
@@ -568,7 +568,7 @@ local function fileType(...: any): any
     local value: any = (...)
     local child = fileHandle(value)
     if child then
-        return child.state.reaped and "closed file" or "file"
+        return child._state.reaped and "closed file" or "file"
     end
 
     return luaType(...)

@@ -13,8 +13,8 @@ local M = {}
 
 function M.recheckingADerivedDeclarationIsIdempotent(): nil
     local source = [[
-local editor = require("tests.fixtures.deriveeditor")
-@derive(types.debug, editor.derive)
+import tests.fixtures.deriveeditor
+@derive(types.debug, deriveeditor.derive)
 local record Stable
     value: integer = 0
 end
@@ -49,8 +49,8 @@ end
 function M.givesEveryGeneratedMemberADistinctSemanticIdentity(): nil
     local _, diagnostics, parsed = compile(
         [[
-local editor = require("tests.fixtures.deriveeditor")
-@derive(editor.derive)
+import tests.fixtures.deriveeditor
+@derive(deriveeditor.derive)
 local record Identified value: integer end
 ]]
     )

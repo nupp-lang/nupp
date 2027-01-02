@@ -47,17 +47,17 @@ export record Document
     --- applies.
     @readonly kind: internal.value.Kind
 
-    @private @readonly text: string?
-    @private @readonly flag: boolean?
-    @private @readonly time: internal.value.Timestamp?
-    @private @readonly integerValue: internal.value.Integer?
-    @private @readonly decimalValue: internal.value.Decimal?
-    @private @readonly floatValue: internal.value.Float?
-    @private @readonly atomValue: internal.value.Atom?
-    @private @readonly entries: {MapEntry}?
-    @private @readonly elements: {Document}
-    @private @readonly fields: {Entry}
-    @private @readonly source: internal.value.Context?
+    @readonly _text: string?
+    @readonly _flag: boolean?
+    @readonly _time: internal.value.Timestamp?
+    @readonly _integerValue: internal.value.Integer?
+    @readonly _decimalValue: internal.value.Decimal?
+    @readonly _floatValue: internal.value.Float?
+    @readonly _atomValue: internal.value.Atom?
+    @readonly _entries: {MapEntry}?
+    @readonly _elements: {Document}
+    @readonly _fields: {Entry}
+    @readonly _source: internal.value.Context?
 end
 
 --- Returns how many values the document holds directly.
@@ -68,11 +68,11 @@ end
 --- @return the count
 function Document.size(self): integer
     if self.kind == "structure" or self.kind == "union" then
-        return #self.fields
+        return #self._fields
     elseif self.kind == "map" then
-        return #(self.entries as {MapEntry})
+        return #(self._entries as {MapEntry})
     else
-        return #self.elements
+        return #self._elements
     end
 end
 
@@ -81,7 +81,7 @@ end
 --- @return the element
 --- @raises string when no element is at the index
 function Document.at(self, index: integer): Document
-    local value = self.elements[index]
+    local value = self._elements[index]
     if value == nil then
         error("document index out of range", 2)
     end
@@ -95,7 +95,7 @@ end
 --- @param name the member name
 --- @return the member's value, or nil when no member has the name
 function Document.get(self, name: string): Document?
-    for _, field in ipairs(self.fields) do
+    for _, field in ipairs(self._fields) do
         if field.name == name then
             return field.value
         end
@@ -108,7 +108,7 @@ end
 --- @raises string when the document is not a string
 function Document.string(self): string
     assert(self.kind == "string", "document is not a string")
-    return self.text as string
+    return self._text as string
 end
 
 --- Returns the lexeme a `numbertoken` document holds.
@@ -116,14 +116,14 @@ end
 --- @raises string when the document is not a number token
 function Document.numbertoken(self): string
     assert(self.kind == "numbertoken", "document is not a number token")
-    return self.text as string
+    return self._text as string
 end
 
 --- Returns the value a `bool` document holds.
 --- @raises string when the document is not a boolean
 function Document.bool(self): boolean
     assert(self.kind == "bool", "document is not a boolean")
-    return self.flag as boolean
+    return self._flag as boolean
 end
 
 --- Returns the fixed-width integer an `integer` document holds.
@@ -131,7 +131,7 @@ end
 --- @raises string when the document is not an integer
 function Document.integer(self): internal.value.Integer
     assert(self.kind == "integer", "document is not an integer")
-    return self.integerValue as internal.value.Integer
+    return self._integerValue as internal.value.Integer
 end
 
 --- Returns the exact decimal a `decimal` document holds.
@@ -139,7 +139,7 @@ end
 --- @raises string when the document is not a decimal
 function Document.decimal(self): internal.value.Decimal
     assert(self.kind == "decimal", "document is not a decimal")
-    return self.decimalValue as internal.value.Decimal
+    return self._decimalValue as internal.value.Decimal
 end
 
 --- Returns the float a `float` document holds.
@@ -147,7 +147,7 @@ end
 --- @raises string when the document is not a float
 function Document.float(self): internal.value.Float
     assert(self.kind == "float", "document is not a float")
-    return self.floatValue as internal.value.Float
+    return self._floatValue as internal.value.Float
 end
 
 --- Returns the binary data a `bytes` document holds.
@@ -155,7 +155,7 @@ end
 --- @raises string when the document is not bytes
 function Document.bytes(self): string
     assert(self.kind == "bytes", "document is not bytes")
-    return self.text as string
+    return self._text as string
 end
 
 --- Returns the integer a `biginteger` document holds.
@@ -163,14 +163,14 @@ end
 --- @raises string when the document is not a big integer
 function Document.biginteger(self): string
     assert(self.kind == "biginteger", "document is not a big integer")
-    return self.text as string
+    return self._text as string
 end
 
 --- Returns the timestamp a `timestamp` document holds.
 --- @raises string when the document is not a timestamp
 function Document.timestamp(self): internal.value.Timestamp
     assert(self.kind == "timestamp", "document is not a timestamp")
-    return self.time as internal.value.Timestamp
+    return self._time as internal.value.Timestamp
 end
 
 --- Returns a snapshot of the atom an `atom` document holds.
@@ -179,7 +179,7 @@ end
 --- @raises string when the document is not an atom
 function Document.atom(self): internal.value.Atom
     assert(self.kind == "atom", "document is not an atom")
-    return (self.atomValue as internal.value.Atom):snapshot()
+    return (self._atomValue as internal.value.Atom):snapshot()
 end
 
 --- Returns the entry at a position in a `map` document.
@@ -189,7 +189,7 @@ end
 --- @raises string when no entry is at the index
 function Document.entry(self, index: integer): MapEntry
     assert(self.kind == "map", "document is not a map")
-    return (assert((self.entries as {MapEntry})[index], "document entry out of range"))
+    return (assert((self._entries as {MapEntry})[index], "document entry out of range"))
 end
 
 --- Returns the member at a position in a `structure` or `union` document.
@@ -199,14 +199,14 @@ end
 --- @raises string when no member is at the index
 function Document.field(self, index: integer): Entry
     assert(self.kind == "structure" or self.kind == "union", "document has no named members")
-    return (assert(self.fields[index], "document member out of range"))
+    return (assert(self._fields[index], "document member out of range"))
 end
 
 --- Returns the contents of a `document` boundary.
 --- @raises string when the document is not a boundary
 function Document.document(self): Document
     assert(self.kind == "document", "document is not a boundary")
-    return self.elements[1]
+    return self._elements[1]
 end
 
 --- Returns the context the document carries.
@@ -215,7 +215,7 @@ end
 --- [](serde.document.withcontext) attaches one to any document.
 --- @return the context, or nil when the document has none
 function Document.context(self): internal.value.Context?
-    return self.source
+    return self._source
 end
 
 local root = Member(name = "$document")
@@ -228,7 +228,7 @@ local record Fields is internal.value.Members<Member, Document>
 end
 
 function Fields.apply(self, borrows value: Document, exclusive writer: internal.value.Writer<Member>): nil
-    for _, field in ipairs(value.fields) do
+    for _, field in ipairs(value._fields) do
         write(field.value, Member(name = field.name), writer)
     end
 end
@@ -237,7 +237,7 @@ local record Elements is internal.value.Members<Member, Document>
 end
 
 function Elements.apply(self, borrows value: Document, exclusive writer: internal.value.Writer<Member>): nil
-    for _, child in ipairs(value.elements) do
+    for _, child in ipairs(value._elements) do
         write(child, element, writer)
     end
 end
@@ -254,7 +254,7 @@ local record Entries is internal.value.Members<Member, Document>
 end
 
 function Entries.apply(self, borrows value: Document, exclusive writer: internal.value.Writer<Member>): nil
-    for _, entry in ipairs(value.entries as {MapEntry}) do
+    for _, entry in ipairs(value._entries as {MapEntry}) do
         writer:writeentry(entry.key, one, entry.value, one)
     end
 end
@@ -265,38 +265,38 @@ write = function(borrows value: Document, member: Member, exclusive writer: inte
     if value.kind == "null" then
         writer:writenull(member)
     elseif value.kind == "bool" then
-        writer:writebool(member, value.flag as boolean)
+        writer:writebool(member, value._flag as boolean)
     elseif value.kind == "string" then
-        writer:writestring(member, value.text as string)
+        writer:writestring(member, value._text as string)
     elseif value.kind == "numbertoken" then
-        writer:writenumbertoken(member, value.text as string)
+        writer:writenumbertoken(member, value._text as string)
     elseif value.kind == "bytes" then
-        writer:writebytes(member, value.text as string)
+        writer:writebytes(member, value._text as string)
     elseif value.kind == "timestamp" then
-        writer:writetimestamp(member, value.time as internal.value.Timestamp)
+        writer:writetimestamp(member, value._time as internal.value.Timestamp)
     elseif value.kind == "integer" then
-        writer:writeinteger(member, value.integerValue as internal.value.Integer)
+        writer:writeinteger(member, value._integerValue as internal.value.Integer)
     elseif value.kind == "decimal" then
-        writer:writedecimal(member, value.decimalValue as internal.value.Decimal)
+        writer:writedecimal(member, value._decimalValue as internal.value.Decimal)
     elseif value.kind == "float" then
-        local item = value.floatValue as internal.value.Float
+        local item = value._floatValue as internal.value.Float
         writer:writefloat(member, item.value, item.width)
     elseif value.kind == "biginteger" then
-        writer:writebiginteger(member, value.text as string)
+        writer:writebiginteger(member, value._text as string)
     elseif value.kind == "atom" then
-        writer:writeatom(member, value.atomValue as internal.value.Atom)
+        writer:writeatom(member, value._atomValue as internal.value.Atom)
     elseif value.kind == "document" then
         writer:writedocument(member, value:document(), shared)
     elseif value.kind == "map" then
         writer:writemap(member, value:size(), value, entries)
     elseif value.kind == "tuple" then
-        writer:writetuple(member, #value.elements, value, elements)
+        writer:writetuple(member, #value._elements, value, elements)
     elseif value.kind == "union" then
         writer:writeunion(member, value, fields)
     elseif value.kind == "structure" then
         writer:writestruct(member, value, fields)
     elseif value.kind == "list" then
-        writer:writelist(member, #value.elements, value, elements)
+        writer:writelist(member, #value._elements, value, elements)
     else
         error("unsupported document kind: " .. value.kind, 2)
     end
@@ -394,17 +394,17 @@ read = function(exclusive reader: internal.value.DocumentReader): Document
 
     return Document(
         kind = kind,
-        text = text,
-        flag = flag,
-        time = time,
-        integerValue = integerValue,
-        decimalValue = decimalValue,
-        floatValue = floatValue,
-        atomValue = atomValue,
-        entries = mapEntries,
-        elements = items,
-        fields = members,
-        source = source
+        _text = text,
+        _flag = flag,
+        _time = time,
+        _integerValue = integerValue,
+        _decimalValue = decimalValue,
+        _floatValue = floatValue,
+        _atomValue = atomValue,
+        _entries = mapEntries,
+        _elements = items,
+        _fields = members,
+        _source = source
     )
 end
 
@@ -444,7 +444,7 @@ function Adapter.discard(self, takes value: Document): nil
 end
 
 function Adapter.context(self, borrows document: Document): internal.value.Context?
-    return document.source
+    return document._source
 end
 
 function Adapter.contents(self): internal.value.Binding<Document>
@@ -469,24 +469,24 @@ end
 
 --- A string.
 export function string(value: string): Document
-    return Document(kind = "string", text = value, elements = {}, fields = {})
+    return Document(kind = "string", _text = value, _elements = {}, _fields = {})
 end
 
 --- A number kept as the lexeme it was written as, such as a JSON number too
 --- large for any integer width.
 export function numbertoken(value: string): Document
     json.values.numbertoken(value)
-    return Document(kind = "numbertoken", text = value, elements = {}, fields = {})
+    return Document(kind = "numbertoken", _text = value, _elements = {}, _fields = {})
 end
 
 --- A document boundary around contents, for a document-valued member.
 export function boundary(value: Document): Document
-    return Document(kind = "document", elements = {value}, fields = {})
+    return Document(kind = "document", _elements = {value}, _fields = {})
 end
 
 --- A null.
 export function null(): Document
-    return Document(kind = "null", elements = {}, fields = {})
+    return Document(kind = "null", _elements = {}, _fields = {})
 end
 
 --- A list.
@@ -496,7 +496,7 @@ export function list(values: {Document}): Document
         copy[index] = value
     end
 
-    return Document(kind = "list", elements = copy, fields = {})
+    return Document(kind = "list", _elements = copy, _fields = {})
 end
 
 --- A structure, from its members in order.
@@ -523,27 +523,27 @@ export function object(values: {Entry}): Document
         copy[index] = value
     end
 
-    return Document(kind = "structure", elements = {}, fields = copy)
+    return Document(kind = "structure", _elements = {}, _fields = copy)
 end
 
 --- A boolean.
 export function bool(value: boolean): Document
-    return Document(kind = "bool", flag = value, elements = {}, fields = {})
+    return Document(kind = "bool", _flag = value, _elements = {}, _fields = {})
 end
 
 --- A fixed-width integer.
 export function integer(value: internal.value.Integer): Document
-    return Document(kind = "integer", integerValue = value, elements = {}, fields = {})
+    return Document(kind = "integer", _integerValue = value, _elements = {}, _fields = {})
 end
 
 --- An exact decimal.
 export function decimal(value: internal.value.Decimal): Document
-    return Document(kind = "decimal", decimalValue = value, elements = {}, fields = {})
+    return Document(kind = "decimal", _decimalValue = value, _elements = {}, _fields = {})
 end
 
 --- A float with its width.
 export function float(value: internal.value.Float): Document
-    return Document(kind = "float", floatValue = value, elements = {}, fields = {})
+    return Document(kind = "float", _floatValue = value, _elements = {}, _fields = {})
 end
 
 --- An integer of unbounded size, from its decimal text.
@@ -554,23 +554,23 @@ export function biginteger(value: string): Document
         "invalid big integer"
     )
 
-    return Document(kind = "biginteger", text = value, elements = {}, fields = {})
+    return Document(kind = "biginteger", _text = value, _elements = {}, _fields = {})
 end
 
 --- Binary data.
 export function bytes(value: string): Document
-    return Document(kind = "bytes", text = value, elements = {}, fields = {})
+    return Document(kind = "bytes", _text = value, _elements = {}, _fields = {})
 end
 
 --- A timestamp.
 export function timestamp(value: internal.value.Timestamp): Document
     assert(value.nanos >= 0 and value.nanos < 1000000000, "invalid timestamp nanos")
-    return Document(kind = "timestamp", time = value, elements = {}, fields = {})
+    return Document(kind = "timestamp", _time = value, _elements = {}, _fields = {})
 end
 
 --- A model-defined atom, snapshotted so the document owns it.
 export function atom(borrows value: internal.value.Atom): Document
-    return Document(kind = "atom", atomValue = value:snapshot(), elements = {}, fields = {})
+    return Document(kind = "atom", _atomValue = value:snapshot(), _elements = {}, _fields = {})
 end
 
 --- A tuple: a list whose length is part of its shape.
@@ -580,12 +580,12 @@ export function tuple(values: {Document}): Document
         copy[index] = value
     end
 
-    return Document(kind = "tuple", elements = copy, fields = {})
+    return Document(kind = "tuple", _elements = copy, _fields = {})
 end
 
 --- A union: the one member that is set.
 export function union(name: string, value: Document): Document
-    return Document(kind = "union", elements = {}, fields = {Entry(name = name, value = value)})
+    return Document(kind = "union", _elements = {}, _fields = {Entry(name = name, value = value)})
 end
 
 --- A map whose keys are documents.
@@ -596,24 +596,24 @@ export function map(values: {MapEntry}): Document
         copy[index] = value
     end
 
-    return Document(kind = "map", elements = {}, fields = {}, entries = copy)
+    return Document(kind = "map", _elements = {}, _fields = {}, _entries = copy)
 end
 
 --- The same document with a context attached.
 export function withcontext(value: Document, context: internal.value.Context): Document
     return Document(
         kind = value.kind,
-        text = value.text,
-        flag = value.flag,
-        time = value.time,
-        integerValue = value.integerValue,
-        decimalValue = value.decimalValue,
-        floatValue = value.floatValue,
-        atomValue = value.atomValue,
-        entries = value.entries,
-        elements = value.elements,
-        fields = value.fields,
-        source = context
+        _text = value._text,
+        _flag = value._flag,
+        _time = value._time,
+        _integerValue = value._integerValue,
+        _decimalValue = value._decimalValue,
+        _floatValue = value._floatValue,
+        _atomValue = value._atomValue,
+        _entries = value._entries,
+        _elements = value._elements,
+        _fields = value._fields,
+        _source = context
     )
 end
 

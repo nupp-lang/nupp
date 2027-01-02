@@ -16,7 +16,7 @@ local M = {}
 function M.aRawFfiDeclarationPassesItsTextToTheCall(): nil
     local source = table.concat(
         {
-            "local ffi = require(\"ffi\")",
+            "import ffi",
             "local function declare(): nil",
             "   ffi.declare(\"int hot_raw(int value);\")",
             "end",
@@ -190,7 +190,7 @@ function M.sessionIgnoresUnrelatedDeclarationChanges(): nil
     local dir = hotreload.temporaryProject({
         ["model.nupp"] = "local model = {}\ntype model.Watched = number\nreturn model\n",
         ["other.nupp"] = "local other = {}\ntype other.Unused = number\nreturn other\n",
-        ["main.nupp"] = "local model = require(\"model\")\nlocal value: model.Watched = 1\nreturn value\n",
+        ["main.nupp"] = "import model\nlocal value: model.Watched = 1\nreturn value\n",
     })
     local mainPath = dir .. "/main.nupp"
     local otherPath = dir .. "/other.nupp"

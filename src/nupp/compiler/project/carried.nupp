@@ -35,7 +35,6 @@ export const implementations: {
     ["io.net.tls"] = "/io/net/tls.nupp",
     ["nupp.runtime.standardcoroutine"] = "/nupp/runtime/standardcoroutine.nupp",
     ["region"] = "/region.nupp",
-    ["warn"] = "/warn.nupp",
     ["errors"] = "/errors.nupp",
     ["types"] = "/types/init.nupp",
     ["types.derive"] = "/types/derive.nupp",

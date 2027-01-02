@@ -264,7 +264,7 @@ function M.lspOperationsMatchTheirOwnSchemas(): nil
         ] = "local lib = {}\n\n--- Double a value.\n"
         .. "function lib.double(n: integer): integer\n    return n * 2\nend\n\n"
         .. "return lib\n",
-        ["main.nupp"] = "local lib = require(\"lib\")\nreturn lib.double(21)\n"
+        ["main.nupp"] = "import lib\nreturn lib.double(21)\n"
     })
     -- Each operation carries its own grammar and so its own schema; the group
     -- has none of its own to give.

@@ -73,7 +73,7 @@ end
 -- without being imported, this one says a binding names a module nothing wants.
 function M.aRequireNothingUsesNamesItsModule(): nil
     local at = assertFlagged([[
-local strutil = require("strutil")
+import strutil
 
 return 1
 ]])
@@ -233,7 +233,7 @@ function M.anFfiIntrinsicCountsAsUsingTheRequire(): nil
     -- the program indexing a nil global -- while still checking clean.
     assertQuiet(
         [[
-const ffi = require("ffi")
+import ffi
 
 local M = {}
 
@@ -250,7 +250,7 @@ end
 function M.otherFfiEntryPointsCountToo(): nil
     assertQuiet(
         [[
-const ffi = require("ffi")
+import ffi
 
 local M = {}
 
@@ -271,7 +271,7 @@ end
 function M.aRequireArgumentIsAUseOfWhatItReads(): nil
     assertQuiet(
         [[
-local names = require("names")
+import names
 
 local M = {}
 

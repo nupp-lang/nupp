@@ -19,6 +19,32 @@ const hasSpanDestination = control.hasSpanDestination
 const scanPair = control.scanPair
 const scalarPair = control.scalarPair
 
+-- The bytes a body lowered from a kernel reads and writes, by address.
+-- A test lays out its spans here before it evaluates such a body.
+local memory: {[integer]: integer} = {}
+
+export function remember(cells: {[integer]: integer}): nil
+    memory = cells
+end
+
+local function peek(address: integer, size: integer): integer
+    local value: integer = 0
+    for j = size - 1, 0, -1 do
+        value = value << 8 | assert(memory[address + j], "a read outside the laid-out memory")
+    end
+
+    return value
+end
+
+local function poke(address: integer, size: integer, value: integer): integer
+    for j = 0, size - 1 do
+        assert(memory[address + j], "a write outside the laid-out memory")
+        memory[address + j] = value >> j * 8 & 0xff
+    end
+
+    return value
+end
+
 local function helperSite(caller: Graph, callee: Graph, site: integer): integer
     local distance = assert(caller.slot, "missing caller slot") - assert(callee.slot, "missing helper slot")
     assert(distance > 0, "expected a helper before its caller")
@@ -38,6 +64,24 @@ local function validateFlags(words: {integer}, mask: integer?): nil
             assert(mask & (1 << (i - 1)) == 0 or word == 0 or word == 1, "expected a boolean field")
         end
     end
+end
+
+local function stagedInputs(g: Graph, values: {integer}, at: integer, arity: integer): (integer?, integer?)
+    assert(arity >= 2 and arity <= 4)
+    local operations = g.body.operations
+    local third: integer?, fourth: integer? = nil, nil
+    if arity >= 3 then
+        local input = operations[at - arity + 2]
+        assert(input.kind == flow.CALL_INPUT and input.y == 3)
+        third = values[input.x + 1]
+    end
+    if arity == 4 then
+        local input = operations[at - 1]
+        assert(input.kind == flow.CALL_INPUT and input.y == 4)
+        fourth = values[input.x + 1]
+    end
+
+    return third, fourth
 end
 
 local function interpret(
@@ -251,6 +295,14 @@ local function interpret(
                     case "f<=" -> floatbits.decode(a) <= floatbits.decode(c) and 1 or 0
                     case "f==" -> floatbits.decode(a) == floatbits.decode(c) and 1 or 0
                     case "f32" -> floatbits.encode(a + 0.0)
+                    case "w+" -> a + c
+                    case "w-" -> a - c
+                    case "w*" -> a * c
+                    case "peek64" -> peek(a + c * 8, 8)
+                    case "peek32" -> peek(a + c * 4, 4)
+                    case "peek8" -> peek(a + c, 1)
+                    case "poke32" -> poke(a, 4, c)
+                    case "poke8" -> poke(a, 1, c)
                     else -> error("invalid bit operation")
                 end
             elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
@@ -424,9 +476,14 @@ local function interpret(
             then
                 local child = assert(assert(helpers)[b.names[i]])
                 local nullary = k == flow.RESULT_CALL and op.x == -1
+                local scalarBytes = k == flow.RESULT_CALL and op.y >= 0
                 local span = flow.spanProducer(k)
                 local size: integer?, last: integer? = nil, nil
-                if k == flow.TEXT_RANGE then
+                if scalarBytes then
+                    assert(op.x >= 0 and child.arrayResult == "bytes" and not child.byteSpan)
+                    assert(not child.optionalResult and not child.pairResult)
+                    size, last = stagedInputs(g, values, i, child.body.arity)
+                elseif k == flow.TEXT_RANGE then
                     assert(g.textReader and child.textSlice and not child.optionalResult)
                     size, last = values[op.x + 1], values[op.y + 1]
                 elseif span then
@@ -444,7 +501,7 @@ local function interpret(
                         nullary and 0
                         or last and 4
                         or (size or k == flow.SPAN_WORD_PRODUCER) and 3
-                        or (span or flow.wordProducer(k)) and 2
+                        or (scalarBytes or span or flow.wordProducer(k)) and 2
                         or 1
                     )
                     and not child.recordWidths
@@ -472,7 +529,9 @@ local function interpret(
                     data = {arrays[op.x]}
                 else
                     assert(not child.arrayParams)
-                    if not nullary then
+                    if scalarBytes then
+                        input, other = values[op.x + 1], values[op.y + 1]
+                    elseif not nullary then
                         input = values[op.x + 1]
                     end
                 end
@@ -735,8 +794,7 @@ local function interpret(
                     )
                     first = values[op.x + 1]
                 end
-                local third = arity >= 3 and values[b.operations[i - arity + 2].x + 1] or nil
-                local fourth = arity == 4 and values[b.operations[i - 1].x + 1] or nil
+                local third, fourth = stagedInputs(g, values, i, arity)
                 local result, site, _, extra = interpret(
                     child,
                     first,
@@ -846,12 +904,7 @@ export function evaluateArray(
         validateBytes(data[1])
     elseif g.arrayResult == "bytes" and g.body.arity >= 2 then
         assert(
-            not g.arrayParams
-            and not arguments
-            and math.type(x) == "integer"
-            and math.type(y) == "integer"
-            and (z == nil or math.type(z) == "integer")
-            and (w == nil or math.type(w) == "integer"),
+            not g.arrayParams and not arguments and math.type(x) == "integer" and math.type(y) == "integer",
             "expected i64 arguments for bytes conversion"
         )
     end

@@ -248,6 +248,8 @@ end
 -- patterns.
 const RULES: {Rule} = {
     rule("^docs/", {"docs"}),
+    -- The grammar's checker and cases, which `required-ci` runs on the seed.
+    rule("^scripts/grammar/", {"docs"}),
     rule("%.md$", {"docs"}, nil, {"^specs/"}),
     -- Design specs are outside the documentation target's sources and pages.
     rule("^specs/.*%.md$", {"specs"}),
@@ -537,7 +539,7 @@ const RULES: {Rule} = {
         "scripts/wgpu-native",
         "scripts/wgpu-native.mjs",
         "scripts/wgpu-native.pins.json",
-    }),
+    }, {"^scripts/grammar/"}),
     rule("^nupp%.lua$", {"everything"}),
     rule("^package%.nupp$", {"everything"}),
 }

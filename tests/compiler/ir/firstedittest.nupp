@@ -23,12 +23,14 @@ import tests.compiler.ir.slicecases
 import tests.compiler.ir.lexemes
 import tests.compiler.ir.arenacases
 import tests.compiler.ir.spanwords
+import tests.compiler.ir.tailcases
 import tests.compiler.ir.textkeys
 import tests.compiler.ir.commandcases
 import tests.compiler.ir.locationcases
 import tests.compiler.ir.fieldio
 import tests.compiler.ir.packedcases
 import tests.compiler.ir.immediatecases
+import tests.compiler.ir.bytecallcases
 import tests.compiler.ir.branchcases
 import tests.compiler.ir.splicecases
 import tests.compiler.ir.slotcases
@@ -88,9 +90,12 @@ import tests.compiler.ir.bitops
 import tests.compiler.ir.infixcases
 import tests.compiler.ir.divisioncases
 import tests.compiler.ir.floatcases
+import tests.compiler.ir.kernelnativecases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
+import tests.compiler.ir.guardedgecases
+import tests.compiler.ir.guardorder
 import tests.compiler.ir.ifvalues
 import tests.compiler.ir.ifpredicates
 import tests.compiler.ir.linefacts
@@ -99,6 +104,7 @@ import tests.compiler.ir.keptlengths
 import tests.compiler.ir.assertreasons
 import tests.compiler.ir.requirescases
 import tests.compiler.ir.ensurescases
+import tests.compiler.ir.resultfacts
 import tests.compiler.ir.moduleedits
 import tests.compiler.ir.iteration
 import tests.compiler.ir.bancases
@@ -1318,7 +1324,9 @@ M.literalBoundsProofs = literalbounds.certificates
 M.literalBoundsCleanup = literalbounds.cleanup
 M.zeroBasedIteration = iteration.adoption
 M.rangeLoops = iteration.ranges
+M.numericLoops = iteration.numeric
 M.removedNames = bancases.programs
+M.tailMarks = tailcases.marks
 M.removedNamesInSource = bancases.sources
 M.sourceLoopValues = sourceloops.values
 M.sourceLoopMultiply = sourceloops.multiply
@@ -1402,6 +1410,8 @@ M.procedures = procedures.adoption
 M.recordProcedures = recordprocedures.adoption
 M.postorderExpressions = postordercases.adoption
 M.logicalGuards = logicalguards.adoption
+M.guardEdges = guardedgecases.run
+M.guardOrder = guardorder.run
 M.ifValues = ifvalues.run
 M.ifPredicates = ifpredicates.run
 M.lineFacts = linefacts.run
@@ -1410,8 +1420,14 @@ M.keptLengths = keptlengths.run
 M.assertReasons = assertreasons.run
 M.requiresCases = requirescases.run
 M.ensuresCases = ensurescases.run
+M.resultFacts = resultfacts.run
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
+M.kernelMapsAndGathers = kernelnativecases.mapsAndGathers
+M.kernelIntegerBodies = kernelnativecases.integerBodies
+M.kernelBooleanSpans = kernelnativecases.booleanSpans
+M.kernelEntryChecks = kernelnativecases.entryChecks
+M.kernelEncoded = kernelnativecases.encoded
 M.floatPatterns = floatcases.patterns
 M.floatArithmetic = floatcases.arithmetic
 M.floatComparisons = floatcases.comparisons
@@ -1489,6 +1505,7 @@ M.setSharing = setsharing.adoption
 M.fieldInputOutput = fieldio.adoption
 M.packedFields = packedcases.adoption
 M.nativeImmediates = immediatecases.adoption
+M.scalarByteCalls = bytecallcases.adoption
 M.branchBytes = branchcases.adoption
 M.branchPlacement = branchcases.placement
 M.templateSplicing = splicecases.adoption

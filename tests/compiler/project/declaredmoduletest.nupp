@@ -404,10 +404,8 @@ end
 function M.cyclesKeepTheirTypesWithoutModuleLines(): nil
     withProject(
         {
-            [
-                "src/a.nupp"
-            ] = [[
-const b = require("b")
+            ["src/a.nupp"] = [[
+import b
 export function fromA(value: integer): integer
    return b.fromB(value)
 end
@@ -415,7 +413,7 @@ end
             [
                 "src/b.nupp"
             ] = [[
-const a = require("a")
+import a
 export function fromB(value: integer): integer
    return value + 1
 end
@@ -441,10 +439,8 @@ end
 function M.recursiveChecksUsePublishedInterfacesInsteadOfAny(): nil
     withProject(
         {
-            [
-                "src/a.nupp"
-            ] = [[
-const b = require("b")
+            ["src/a.nupp"] = [[
+import b
 export function fromA(value: integer): integer
    return b.fromB(value)
 end
@@ -452,7 +448,7 @@ end
             [
                 "src/b.nupp"
             ] = [[
-const a = require("a")
+import a
 export function fromB(value: integer): integer
    return value + 1
 end
@@ -667,10 +663,8 @@ end
 function M.eagerCallsIntoAnInitializingModuleAreRejected(): nil
     withProject(
         {
-            [
-                "src/a.nupp"
-            ] = [[
-const b = require("b")
+            ["src/a.nupp"] = [[
+import b
 export function fromA(value: integer): integer
    return value + 1
 end
@@ -678,7 +672,7 @@ end
             [
                 "src/b.nupp"
             ] = [[
-const a = require("a")
+import a
 const tooEarly: integer = a.fromA(1)
 export function fromB(value: integer): integer
    return value + tooEarly
@@ -940,9 +934,9 @@ export const Token = implementation.Token
             [
                 "src/app.nupp"
             ] = [[
-local facade = require("library.facade")
-local process = require("library.model.child")
-export const token: facade.Token = facade.Token(value = process.answer)
+import library.facade
+import library.model.child
+export const token: facade.Token = facade.Token(value = child.answer)
 ]],
         },
         function(dir)
@@ -1064,14 +1058,10 @@ end
 
 function M.stagedDeclarationsReuseTheirRegisteredNominalIdentity(): nil
     withProject(
-        {
-            [
-                "src/app.nupp"
-            ] = [[
-const schema = require("schema")
+        {["src/app.nupp"] = [[
+import schema
 export const message: schema.Message = schema.Message(value = 42)
-]]
-        },
+]]},
         function(dir)
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local staged = dir .. "/build/cache/runtime-source"
@@ -1109,7 +1099,7 @@ end
             [
                 "src/draw.nupp"
             ] = [[
-const shapes = require("shapes")
+import shapes
 
 export function labelOf(layer: shapes.Canvas.Layer): string
     return layer.label
@@ -1152,7 +1142,7 @@ export record Holder
 end
 
 export function callOut(kind: Holder.Kind): string
-    const second = require("second")
+    import second
     return second.take(kind) .. second.takeAgain(kind)
 end
 ]],
@@ -1464,7 +1454,7 @@ export nupp.mem.indexed.{Range, range}
             [
                 "src/main.nupp"
             ] = [[
-local span = require("bytes.span")
+import bytes.span
 export struct Cell value: int32 end
 export function work(exclusive output: span.WriteSpan<Cell>): nil
     const values = output
@@ -1533,8 +1523,8 @@ end
                 local callerPath = dir .. "/src/consumer.nupp"
                 local caller = parser.parse(
                     [[
-local main = require("main")
-local span = require("bytes.span")
+import main
+import bytes.span
 const storage = carray(main.Cell, 2)
 main.fill(storage, 2)
 const values = span.writecarray(storage, 2)
@@ -1558,7 +1548,7 @@ return result
             assert(ok, problem)
             local invalid = parser.parse(
                 [[
-local span = require("bytes.span")
+import bytes.span
 const rows = span.range(1, 1, {})
 ]],
                 "invalid-span-consumer.nupp"

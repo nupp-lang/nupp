@@ -126,7 +126,7 @@ function M.memAndUtilRefusalsCarryTheLibraryPrefix(): nil
             loader("nupp.runtime.standardtable").Array.bytes(-1)
         end,
         span = function()
-            spans.fromcarray(array.scalar(array.int32, 1).pointer, -1)
+            spans.fromcarray(array.scalar(array.int32, 1)._pointer, -1)
         end,
         indexed = function()
             loader("bytes.span").range(0, 1)
@@ -173,7 +173,7 @@ end
 
 function M.wasmViewsLowerThroughTheOpaqueCheckedSurface(): nil
     local source = [[
-local span = require("bytes.span")
+import bytes.span
 local array = table.Array
 local struct Sample
    value: float
@@ -222,29 +222,12 @@ end
 
 function M.aComputedRequireArgumentIsChecked(): nil
     assert.eq(
-        (
-            diagsOf(
-                table.concat(
-                    {
-                        "local registry = require(\"serde.json\")",
-                        "return require(registry.encodevalue(\"module.name\"))",
-                    },
-                    "\n"
-                )
-            )
-        ),
+        (diagsOf(table.concat({"import serde.json", "return require(registry.encodevalue(\"module.name\"))",}, "\n"))),
         "",
         "a computed name of the right type checks"
     )
     assert.eq(
-        (
-            diagsOf(
-                table.concat(
-                    {"local registry = require(\"serde.json\")", "return require(registry.absent(\"data.json\"))",},
-                    "\n"
-                )
-            )
-        ),
+        (diagsOf(table.concat({"import serde.json", "return require(registry.absent(\"data.json\"))",}, "\n"))),
         "NUPP2004:2",
         "a field no value has is reported inside the call"
     )
@@ -455,7 +438,7 @@ function M.nativeFeatureOverridesAreTriState(): nil
     assert(resolved["native.json"], "an absent override remains automatic")
     assert(resolved["runtime.path"], "true adds an undetected feature")
 
-    local external = buildNative.sourceEffects("local json = require(\"serde.json\")", "rock.lua", sharedEnv)
+    local external = buildNative.sourceEffects("import serde.json", "rock.lua", sharedEnv)
     assert(external["native.json"], "bundled Lua contributes its native effects")
 end
 
@@ -550,33 +533,23 @@ end
 
 function M.moduleRequireTyped(): nil
     assertClean(
-        table.concat(
-            {
-                "local geom = require(\"fixtures.geom\")",
-                "local p = geom.make(1, 2)",
-                "local d: number = geom.dist2(p)",
-            },
-            "\n"
-        )
+        table.concat({"import fixtures.geom", "local p = geom.make(1, 2)", "local d: number = geom.dist2(p)",}, "\n")
     )
-    assert.eq(
-        (diagsOf(table.concat({"local geom = require(\"fixtures.geom\")", "geom.make(\"a\", 2)",}, "\n"))),
-        "NUPP2006:2"
-    )
-    assert.eq((diagsOf(table.concat({"local geom = require(\"fixtures.geom\")", "geom.nope()",}, "\n"))), "NUPP2004:2")
+    assert.eq((diagsOf(table.concat({"import fixtures.geom", "geom.make(\"a\", 2)",}, "\n"))), "NUPP2006:2")
+    assert.eq((diagsOf(table.concat({"import fixtures.geom", "geom.nope()",}, "\n"))), "NUPP2004:2")
 end
 
 function M.moduleRequiresCheckedCBinding(): nil
     assertClean(
         [[
-local clib = require("fixtures.clib")
+import fixtures.clib
 local length = clib.length
 local direct: uint64 = clib.length("Nupp")
 local aliased: uint64 = length("Nupp")
 ]]
     )
-    assert.eq((diagsOf("local clib = require(\"fixtures.clib\")\nclib.length(42)")), "NUPP2006:2")
-    assert.eq((diagsOf("local clib = require(\"fixtures.clib\")\nclib.strlen(\"hi\")")), "NUPP2004:2")
+    assert.eq((diagsOf("import fixtures.clib\nclib.length(42)")), "NUPP2006:2")
+    assert.eq((diagsOf("import fixtures.clib\nclib.strlen(\"hi\")")), "NUPP2004:2")
 end
 
 function M.anUnresolvedModuleIsUnknown(): nil

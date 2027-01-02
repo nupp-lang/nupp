@@ -12,12 +12,12 @@ end
 
 export record Layout
 
-    @private @readonly _offset: integer
-    @private _shape: {integer}
-    @private _strides: {integer}
-    @private @readonly _extent: integer
-    @private @readonly _dense: boolean
-    @private @readonly _injective: boolean
+    @readonly _offset: integer
+    _shape: {integer}
+    _strides: {integer}
+    @readonly _extent: integer
+    @readonly _dense: boolean
+    @readonly _injective: boolean
 
     @readonly count: integer
 end

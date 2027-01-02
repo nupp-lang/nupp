@@ -22,6 +22,7 @@ export type Operands = {
     kind: integer,
     x: integer,
     y: integer,
+    words: {integer}?,
     bytes: boolean
 }
 
@@ -133,7 +134,13 @@ export function operands(
         end
         return {kind = flow.TEXT_PRODUCER, x = assert(inputOwner), y = -1, bytes = true}
     end
-    if frozen and not pair and ctx.byteSpan and inputOwner and (inputOwner == 1 or ctx.immutable[inputOwner]) then
+    if frozen
+        and not pair
+        and #a.args <= 2
+        and ctx.byteSpan
+        and inputOwner
+        and (inputOwner == 1 or ctx.immutable[inputOwner])
+    then
         local words = #a.args == 2 and owner(ctx, names, a.args[2])
         if words then
             if ctx.byteArrays[words] or leaves and actual ~= control.SPAN_WORD_BYTES then
@@ -147,6 +154,18 @@ export function operands(
         end
         local size = #a.args == 2 and evaluate(a.args[2]) or -1
         return {kind = flow.SPAN_PRODUCER, x = inputOwner, y = size, bytes = true}
+    end
+    if frozen and not pair and #a.args >= 2 then
+        if leaves and actual ~= control.bytesSignature(nil, #a.args) then
+            tokens.reject(ctx.source, callee.at, "expected a matching scalar producer returning bytes")
+        end
+        -- Evaluate every operand before allocating the destination or staging
+        -- registers.
+        local words: {integer} = {}
+        for i, argument in ipairs(a.args) do
+            words[i] = evaluate(argument)
+        end
+        return {kind = flow.RESULT_CALL, x = words[1], y = words[2], words = words, bytes = true}
     end
     if #a.args == 2 then
         if bytes then

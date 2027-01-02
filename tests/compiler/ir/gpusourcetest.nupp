@@ -12,6 +12,7 @@ import compiler.gpu.evaluate
 import compiler.gpu.lane
 import compiler.gpu.wgsl
 import tests.compiler.ir.gpusourcecases
+import tests.helpers.paths
 
 local M = {}
 
@@ -380,6 +381,185 @@ function M.aShaderFunctionReturnsEarlyAndPicksLanes(): nil
         "n = 2"
     )
     refused(body("    return f32x4(input.at.xyzwx)"), "f32x4 has lanes x to w, up to four at a time", "xyzwx")
+end
+
+function M.aShaderFunctionHoldsAStructAndWritesALane(): nil
+    local text = "local struct Vertex\n    @location(2) position: f32x3\n    @builtin(vertex_index) index: u32\n    tone: f32\nend\n"
+        .. "local struct Out\n    @position clip: f32x4\n    @location(4) tone: f32\n    shade: f32x3\nend\n"
+        .. "@vertex\nfunction place(input: Vertex, turn: f32x4x4): Out\n"
+        .. "    local out: Out = Out(clip = turn * f32x4(input.position, 1.0), tone = input.tone, shade = turn[3].xyz)\n"
+        .. "    if input.index > 1 then\n        out.tone = out.tone * 2\n        out.clip.y = turn[1].y + out.clip.w\n    end\n"
+        .. "    out.shade.z = f32(input.index)\n"
+        .. "    local axis = turn[0]\n    axis.w = 9.0\n"
+        .. "    out.clip = out.clip + axis\n"
+        .. "    return out\nend\n"
+    local k = kernelsource.parseAll(text)[1].lane
+    local shader = wgsl.emit(k).text
+    has(
+        shader,
+        "  @location(2) position: vec3<f32>,\n  @builtin(vertex_index) index: u32,\n  @location(3) tone: f32,\n"
+    )
+    has(shader, "  @builtin(position) clip: vec4<f32>,\n  @location(4) tone: f32,\n  @location(5) shade: vec3<f32>,\n")
+    has(shader, " = v3[3];\n")
+    -- Scale by 2, then move by (1, 2, 3), column-major.
+    local turn: {number} = {2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 1, 2, 3, 1}
+
+    local function run(index: integer): string
+        local out = evaluate.shade(k, {{1, 1, 1}, {index}, {0.5}}, {
+            integers = {},
+            floats = {[1] = turn},
+            scalars = {},
+            reals = {}
+        })
+
+        return table.concat(out[1], " ") .. " | " .. table.concat(out[2], " ") .. " | " .. table.concat(out[3], " ")
+    end
+
+    -- clip = (3, 4, 5, 1) + (2, 0, 0, 9)
+    assert.eq(run(0), table.concat({5.0, 4.0, 5.0, 10.0}, " ") .. " | 0.5 | " .. table.concat({1.0, 2.0, 0.0}, " "))
+    -- clip.y = 2 + 1 first.
+    assert.eq(run(2), table.concat({5.0, 3.0, 5.0, 10.0}, " ") .. " | 1.0 | " .. table.concat({1.0, 2.0, 2.0}, " "))
+
+    local function body(lines: string): string
+        return "local struct Out\n    @position clip: f32x4\n    uv: f32x2\nend\n@vertex\nfunction f(input: Out, m: f32x4x4): Out\n"
+            .. lines
+            .. "\nend\n"
+    end
+
+    refused(
+        body("    return Out(clip = m[4], uv = input.uv)"),
+        "a matrix column is read by a number from 0 to 3",
+        "[4]"
+    )
+    refused(body("    local out = Out(clip = m[0])\n    return out"), "the result has no value for uv", "Out(clip")
+    refused(
+        body("    local out = Out(clip = m[0], uv = input.uv)\n    out.uv.z = 1.0\n    return out"),
+        "one lane of f32x2 is written at a time",
+        "z = 1.0"
+    )
+    refused(
+        body("    local out = Out(clip = m[0], uv = input.uv)\n    out.st = 1.0\n    return out"),
+        "out has no field st here",
+        "st = 1.0"
+    )
+    refused(
+        "local struct Out\n    @position clip: f32x4\n    @location(1) a: f32\n    @location(1) b: f32\nend\n"
+        .. "@vertex\nfunction f(input: Out): Out\n    return Out(clip = input.clip, a = 1.0, b = 2.0)\nend\n",
+        "two fields share location 1",
+        "f(input"
+    )
+end
+
+function M.aKernelReadsAndWritesASpanOfStructs(): nil
+    local k = kernel(gpusourcecases.STEP)
+    assert.eq(k.gather, true)
+    local starts, size, alignment = lane.offsets(assert(k.parameters[1].fields))
+    assert.eq(table.concat(starts, " "), "0 12 16 28 32")
+    assert.eq(size, 48)
+    assert.eq(alignment, 16)
+    local text = wgsl.emit(k).text
+    has(
+        text,
+        "struct Element_1 {\n  position: vec3<f32>,\n  age: f32,\n  velocity: vec3<f32>,\n  kind: u32,\n  alive: u32,\n}\n"
+    )
+    has(text, "var<storage, read_write> storage_1: array<Element_1>;")
+    has(text, "var<storage, read> storage_2: array<Element_2>;")
+    has(text, "].alive != 0u;")
+    has(text, "].alive = u32(")
+
+    local function blank(): {[string]: {number}}
+        return {
+            position = {9, 9, 9, 9, 9, 9, 9, 9, 9},
+            age = {9, 9, 9},
+            velocity = {9, 9, 9, 9, 9, 9, 9, 9, 9},
+            kind = {9, 9, 9},
+            alive = {9, 9, 9}
+        }
+    end
+
+    local from: {
+        [string]: {number}
+    } = {
+        position = {0, 0, 0, 1, 1, 1, 2, 2, 2},
+        age = {0.5, 1.75, 0.0},
+        velocity = {1, 2, 3, 0, -4, 0, 2, 8, 2},
+        kind = {5, 6, 7},
+        alive = {1, 1, 0}
+    }
+    local to = blank()
+    -- The first follows the second, the second a particle that is not
+    -- alive, and the third one that is not there.
+    evaluate.run(k, {
+        integers = {[3] = {1, 2, 3}},
+        floats = {},
+        scalars = {},
+        reals = {[4] = 0.5},
+        fields = {[1] = to, [2] = from}
+    })
+    assert.eq(table.concat(assert(to.position), " "), table.concat({0.5, 1.0, 1.5, 1.0, -1.0, 1.0, 3.0, 6.0, 3.0}, " "))
+    assert.eq(table.concat(assert(to.age), " "), table.concat({0.5, 1.125, 0.25}, " "))
+    assert.eq(
+        table.concat(assert(to.velocity), " "),
+        table.concat({1.0, -4.0, 3.0, 0.0, -4.0, 0.0, 2.0, 8.0, 2.0}, " ")
+    )
+    assert.eq(table.concat(assert(to.kind), " "), "7 6 7")
+    assert.eq(table.concat(assert(to.alive), " "), "1 0 0")
+
+    local function body(lines: string): string
+        return "local struct Pair\n    a: f32\n    b: u32\nend\n@gpu\nexport function f(exclusive out: Span<Pair>, xs: Span<Pair>): nil\n"
+            .. "    assert(#xs == #out)\n    for i in range(#out) do\n"
+            .. lines
+            .. "\n    end\nend\n"
+    end
+
+    refused(body("        out[i].a = xs[i].c"), "Pair has no field c", "c\n    end")
+    refused(body("        out[i].c = 1.0"), "Pair has no field c", "c = 1.0")
+    refused(body("        out[i] = xs[i].a"), "expected a Pair to store", "xs[i].a")
+    refused(
+        body("        local p = xs[i]\n        out[i].a = p + 1.0"),
+        "a Pair is a struct here: read one of its fields",
+        "p + 1.0"
+    )
+    refused(
+        body("        local p: Pair = xs[i].a\n        out[i] = p"),
+        "expected a Pair, such as Pair(field = value, ...)",
+        "xs[i].a"
+    )
+    refused(
+        body("        local p = Pair(a = 1.0, b = u32(2))\n        p = xs[i].b\n        out[i] = p"),
+        "expected a Pair",
+        "xs[i].b"
+    )
+    -- A struct built in place, copied whole and assigned whole.
+    local pair = kernel(
+        body(
+            "        local p = Pair(a = xs[i].a * 2, b = xs[i].b)\n        local q = p\n        if q.b > 3 then\n            q = xs[i]\n        end\n        out[i] = q"
+        )
+    )
+    local out: {[string]: {number}} = {a = {0, 0}, b = {0, 0}}
+    evaluate.run(pair, {
+        integers = {},
+        floats = {},
+        scalars = {},
+        reals = {},
+        fields = {[1] = out, [2] = {a = {1.5, 2.5}, b = {3, 4}}}
+    })
+    assert.eq(table.concat(assert(out.a), " "), table.concat({3.0, 2.5}, " "))
+    assert.eq(table.concat(assert(out.b), " "), "3 4")
+end
+
+-- The user document shows these cases and no kernel of its own, so what
+-- it shows is what the tests above compile.
+function M.theUserDocumentShowsCompiledCases(): nil
+    local file = assert(io.open(paths.root .. "/docs/learn/performance/ahead-of-time/gpu.md", "rb"))
+    local text = file:read("a"):gsub("\r\n", "\n")
+    file:close()
+    for _, case in ipairs({gpusourcecases.BRIGHTEN, gpusourcecases.ROOTS, gpusourcecases.STEP, gpusourcecases.QUAD}) do
+        has(text, "```nupp:fragment\n" .. case:gsub("^\n", "") .. "```\n")
+    end
+    local _, shown = text:gsub("```nupp:fragment\n", "")
+    -- Those four and the calling side.
+    assert.eq(shown, 5)
 end
 
 function M.aModuleKeepsItsKernelsApart(): nil

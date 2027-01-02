@@ -6,11 +6,16 @@ import nupp.compiler.vm.nativeframecontract
 import nupp.compiler.vm.nativephysical
 import nupp.compiler.vm.nativeservice
 import nupp.compiler.vm.nativeunit
+import nupp.internal.loading
+const _LOADS_NUPP_COMPILER_GPU_VERIFY = "@requires-dynamically nupp.compiler.gpu.verify"
 
 --- The closed-block graph's verifier: each block's operations, operands,
 --- classes and edges, and a guest graph's structure.
 
-local gpuVerify = require("nupp.compiler.gpu.verify")
+local gpuVerify = loading.image("nupp.compiler.gpu.verify") as {
+    entry: function(g: any): nil,
+    operation: function(g: any, name: string, args: any, result: integer): nil
+}
 
 local classes = graphsignatures.classes
 local dense = graphsignatures.dense

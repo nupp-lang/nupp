@@ -144,7 +144,7 @@ local record Coordinate
 end
 
 export record Point
-   @private coordinate: Coordinate
+   _coordinate: Coordinate
    x: number
 end
 ]],

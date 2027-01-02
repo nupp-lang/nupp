@@ -26,17 +26,17 @@ import nupp.tools.build.workspaceinterfaces
 import nupp.compiler.stable
 import nupp.compiler.project.libraries
 import nupp.compiler.diagnostics
+import nupp.tools.build.tasks
+import nupp.tools.build.modules
+import nupp.tools.build.platform
+import nupp.tools.build.progress
+import nupp.compiler.project.incremental
+const _LOADS_NUPP_TOOLS_CLI_REPORT = "@requires-dynamically nupp.tools.cli.report"
 
-const {type Stats} = require("nupp.tools.build.modules")
-const {type Inc} = require("nupp.compiler.project.incremental")
-
-const {type Failure as ProjectFailure, type Graph as ProjectGraph} = require("nupp.tools.build.projectgraph")
-local tasks = require("nupp.tools.build.tasks")
-local modules = require("nupp.tools.build.modules")
-local buildPlatform = require("nupp.tools.build.platform")
+local buildPlatform = platform
 local libraryConfig = libraries
 local materializeObserve = observe
-local progressMod = require("nupp.tools.build.progress")
+local progressMod = progress
 
 --- What a build was asked for, over and above what the manifest says.
 ---
@@ -79,7 +79,7 @@ export type BuildOptions = {
     testBuild: boolean?,
 
     --- How many modules were checked, generated and reused.
-    stats: Stats?,
+    stats: modules.Stats?,
 
     --- When to say what the run is doing and what it cost: "always", "never", or
     --- "auto", which means only when standard error is a terminal. Absent, the answer
@@ -216,8 +216,10 @@ local function say(opts: {diagnostics: {any}?}?, code: string, text: string): ni
     local diagnosticsValue = (opts as {diagnostics: {any}?}).diagnostics as {any}
     diagnosticsValue[
         #diagnosticsValue + 1
-    ] = require(
-        "nupp.tools.cli.report"
+    ] = (
+        loading.image(
+            "nupp.tools.cli.report"
+        ) as {runDiagnostic: function(code: string, msg: string, help: string?, file: string?): any}
     ).runDiagnostic(code, message, nil, code == "NUPP0002" and packagemanifest.named(".") or nil)
 end
 
@@ -240,7 +242,7 @@ export function retireOutputs(previous: {string}, outputs: {[string]: boolean}, 
     end
 end
 
-local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem: ProjectFailure?): nil
+local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem: projectgraph.Failure?): nil
     local diagnosticsValue = opts.diagnostics
     if problem ~= nil and diagnosticsValue ~= nil then
         diagnosticsValue[#diagnosticsValue + 1] = problem
@@ -249,14 +251,14 @@ local function sayManifest(opts: {diagnostics: {any}?}, reason: string?, problem
     end
 end
 
-local buildWorkspace: function(root: string, opts: BuildOptions, graph: ProjectGraph<manifest.Config>): integer
+local buildWorkspace: function(root: string, opts: BuildOptions, graph: projectgraph.Graph<manifest.Config>): integer
 
 local function buildOne(
     root: string?,
     opts: BuildOptions?,
     knownConfig: manifest.Config?,
     workspace: workspaceinterfaces.Context?
-): (integer, workspaceinterfaces.Snapshot?, Inc?)
+): (integer, workspaceinterfaces.Snapshot?, incremental.Inc?)
     root, opts = root or ".", (opts or {}) as BuildOptions
     -- Started before the manifest is read, because a build takes as long as it takes
     -- from where the caller asked for one, and a reader timing it with a wristwatch is
@@ -843,10 +845,10 @@ local function buildOne(
     return 0
 end
 
-buildWorkspace = function(root: string, opts: BuildOptions, graph: ProjectGraph<manifest.Config>): integer
+buildWorkspace = function(root: string, opts: BuildOptions, graph: projectgraph.Graph<manifest.Config>): integer
     local exported: {[string]: workspaceinterfaces.Snapshot} = {}
     local reached: {[string]: workspaceinterfaces.Owners} = {}
-    local producers: {[string]: Inc} = {}
+    local producers: {[string]: incremental.Inc} = {}
     local compiled, reused = 0, 0
     -- Each kind's counts summed over the members, in the order kinds first appear.
     local queryCounts: {any} = {}
@@ -1084,10 +1086,10 @@ export function runTask(root: string?, name: string, args: {string}?): integer
         io.stderr:write(tostring(err) .. "\n");
         return 1
     end
-    local tasks = config.tasks or {}
+    local tasksValue = config.tasks or {}
     -- The guard below is what decides whether there is a task at all; the cast only
     -- says that indexing a map of them yields one.
-    local task = tasks[name] as manifest.Task
+    local task = tasksValue[name] as manifest.Task
     if type(task) ~= "table" or type(task.argv) ~= "table" then
         io.stderr:write("nupp: no task named " .. tostring(name) .. "; see `nupp task --list`\n")
         return 1
@@ -1182,7 +1184,7 @@ export function clean(root: string?, opts: CleanOptions?): integer
                     "nupp.tools.build.package"
                 ).binaryOutput(".", target, target.name or opts.target, outDir, selectedPlatform)
                 candidates[#candidates + 1] = raw
-                if require("nupp.tools.build.platform").isPosix(selectedPlatform) then
+                if platform.isPosix(selectedPlatform) then
                     candidates[#candidates + 1] = raw .. ".tar"
                 end
             end
@@ -1230,9 +1232,9 @@ export function clean(root: string?, opts: CleanOptions?): integer
         say(opts, "NUPP0002", tostring(err) .. "\n");
         return 1
     end
-    local tasks = opts.target and {described} or described.tasks
+    local tasksValue = opts.target and {described} or described.tasks
     local candidates: {[string]: boolean} = {}
-    for _, task in ipairs(tasks) do
+    for _, task in ipairs(tasksValue) do
         local path, pathErr = safeCleanPath(task.outDir)
         if not path then
             say(opts, "NUPP0002", "nupp: refusing to clean " .. pathErr .. "\n")

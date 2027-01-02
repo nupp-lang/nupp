@@ -1,6 +1,6 @@
 -- This module hands itself to `types.derive.helper`. A module does not import itself,
 -- and one written with `export` has no other name for itself yet.
-const derivewitness = require("tests.fixtures.derivewitness")
+import tests.fixtures.derivewitness
 const derive2 = require("types.derive")
 
 @annotation(targets = {"field", "record"})

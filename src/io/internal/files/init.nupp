@@ -12,9 +12,10 @@ import io.internal.files.messages
 import io.internal
 import bytes.span.{Span}
 import nupp.runtime.bindings.files
+import io.internal.files.path
 
 -- Its own modules, whose names this file uses for something else.
-local pathModule = require("io.internal.files.path")
+local pathModule = path
 
 local provider: contracts.Provider = files
 
@@ -49,12 +50,12 @@ local function described(
     return kind, size, modified, readonly, nil
 end
 
-local function shown(path: any): string
-    if type(path) == "string" then
-        return path as string
+local function shown(pathValue: any): string
+    if type(pathValue) == "string" then
+        return pathValue as string
     end
 
-    return path:tostring() as string
+    return pathValue:tostring() as string
 end
 
 export function setappid(neworganization: string, newapp: string): nil
@@ -95,24 +96,24 @@ export function appdir(which: messages.AppDir): (internal.path.Path?, io.Error?)
     return value, io.toError(reason)
 end
 
-export function exists(path: Path): (boolean?, io.Error?)
-    return answered(provider.exists(path))
+export function exists(pathValue: Path): (boolean?, io.Error?)
+    return answered(provider.exists(pathValue))
 end
 
-export function stat(path: Path, nofollow: boolean?): (messages.FileKind?, integer?, number?, boolean?, io.Error?)
-    return described(provider.stat(path, nofollow ~= true))
+export function stat(pathValue: Path, nofollow: boolean?): (messages.FileKind?, integer?, number?, boolean?, io.Error?)
+    return described(provider.stat(pathValue, nofollow ~= true))
 end
 
-export function readlink(path: Path): (internal.path.Path?, io.Error?)
-    return answered(provider.readLink(path))
+export function readlink(pathValue: Path): (internal.path.Path?, io.Error?)
+    return answered(provider.readLink(pathValue))
 end
 
 export function symlink(target: Path, link: Path, kind: ("file" | "directory")?): (boolean, io.Error?)
     return answered(provider.createSymlink(target, link, kind))
 end
 
-export function mkdir(path: Path): (boolean, io.Error?)
-    return answered(provider.createDirectory(path))
+export function mkdir(pathValue: Path): (boolean, io.Error?)
+    return answered(provider.createDirectory(pathValue))
 end
 
 -- Unlike `os.list`, a directory that cannot be opened answers nil and the reason,
@@ -130,8 +131,8 @@ export function glob(pattern: string): ({internal.path.Path}?, io.Error?)
     return answered(provider.glob(pattern))
 end
 
-export function writeatomic(path: Path, borrows bytes: string | Span<uint8>): (boolean, io.Error?)
-    return answered(provider.writeAtomic(path, bytes))
+export function writeatomic(pathValue: Path, borrows bytes: string | Span<uint8>): (boolean, io.Error?)
+    return answered(provider.writeAtomic(pathValue, bytes))
 end
 
 export function copy(from: Path, to: Path): (boolean, io.Error?)

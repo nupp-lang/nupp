@@ -20,6 +20,10 @@ export const F32X4X4: integer = 12
 -- Parameter types only. Neither is a value.
 export const TEXTURE: integer = 13
 export const SAMPLER: integer = 14
+-- The element of a span of structs. Not a value: a LOAD or a STORE of
+-- such a span names one field, in the operation's name, and has that
+-- field's type.
+export const STRUCT: integer = 15
 
 -- Kinds the portable IR already has keep its numbers.
 --
@@ -119,15 +123,21 @@ export type Parameter = {
     name: string,
     type: integer,
     span: boolean,
-    writable: boolean
+    writable: boolean,
+    -- The struct a span of structs holds: its name and its fields in
+    -- order. A field's builtin and location mean nothing here.
+    shape: string?,
+    fields: {Field}?
 }
 -- One field of a stage's input or output. A builtin is WGSL's name for
 -- it, such as position or vertex_index, and empty for a numbered
--- location. Locations count the other fields in order.
+-- location. Locations count the other fields in order, and a field
+-- that gives its own location moves the count to it.
 export type Field = {
     name: string,
     type: integer,
-    builtin: string
+    builtin: string,
+    location: integer?
 }
 -- The proof that a gather read is inside its span, as the bounds pass
 -- hands it over. It names the LOAD it is for, the span parameter whose
@@ -210,6 +220,56 @@ export function layout(t: integer): (integer, integer)
     end
 
     return 4, 4
+end
+
+-- Why a span of structs cannot be bound, or nil.
+local function structure(p: Parameter): string?
+    local fields = p.fields or {}
+    local seen: {[string]: boolean} = {}
+    for _, f in ipairs(fields) do
+        if seen[f.name] then
+            return "two fields of " .. p.name .. "'s struct are named " .. f.name
+        end
+        seen[f.name] = true
+        if not (numeric(f.type) or lanes(f.type) > 0 or f.type == BOOL or f.type == F32X4X4) then
+            return "field " .. f.name .. " of " .. p.name .. "'s struct has a type a span cannot hold"
+        end
+    end
+    if #fields == 0 then
+        return "the struct of span " .. p.name .. " has no fields"
+    end
+
+    return nil
+end
+
+-- Where each field of a struct starts, then the struct's size and
+-- alignment in bytes, as a device shares it with the host: a field
+-- starts at the next multiple of its alignment, and the struct's size is
+-- a multiple of its widest. A boolean field is a u32 there.
+export function offsets(fields: {Field}): ({integer}, integer, integer)
+    local starts: {integer} = {}
+    local bytes: integer = 0
+    local widest: integer = 4
+    for j, f in ipairs(fields) do
+        local size, alignment = layout(f.type)
+        bytes = (bytes + alignment - 1) // alignment * alignment
+        widest = alignment > widest and alignment or widest
+        starts[j] = bytes
+        bytes += size
+    end
+
+    return starts, (bytes + widest - 1) // widest * widest, widest
+end
+
+-- The field of a span of structs by name, or nil.
+export function field(p: Parameter, name: string?): Field?
+    for _, f in ipairs(p.fields or {}) do
+        if f.name == name then
+            return f
+        end
+    end
+
+    return nil
 end
 
 -- Whether a parameter is a value in the body: a scalar, a vector or a
@@ -747,6 +807,10 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
         if typeOf(op.x) ~= F32X2 or typeOf(op.result) ~= F32X4 then
             return "a sample reads an f32x4 at an f32x2"
         end
+    elseif kind == EXTRACT and typeOf(op.x) == F32X4X4 then
+        if typeOf(op.result) ~= F32X4 or op.y < 0 or op.y >= 4 then
+            return "a column read names one of a matrix's four columns"
+        end
     elseif kind == EXTRACT then
         if typeOf(op.result) ~= F32 or op.y < 0 or op.y >= lanes(typeOf(op.x)) then
             return "a lane read names a lane the vector has"
@@ -773,11 +837,19 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
         if typeOf(op.x) ~= U32 then
             return "a span index must be u32"
         end
+        local element = p.type
+        if element == STRUCT then
+            local f = field(p, k.names[i])
+            if f == nil then
+                return "an access to a span of structs names one of its fields"
+            end
+            element = f.type
+        end
         if kind == STORE then
             if position ~= primary or op.x ~= 0 then
                 return "a kernel writes only its own element of its output"
             end
-            if typeOf(op.y) ~= p.type then
+            if typeOf(op.y) ~= element then
                 return "a stored value must have the span's element type"
             end
         else
@@ -793,7 +865,7 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
                     return problem
                 end
             end
-            if typeOf(op.result) ~= p.type then
+            if typeOf(op.result) ~= element then
                 return "a loaded value has the span's element type"
             end
         end
@@ -818,6 +890,23 @@ local function operation(k: Lane, i: integer, op: Operation, primary: integer): 
     return nil
 end
 
+-- The location of each field of a stage's inputs or outputs, and -1 for
+-- a built-in.
+export function locations(list: {Field}): {integer}
+    local result: {integer} = {}
+    local following: integer = 0
+    for j, f in ipairs(list) do
+        if f.builtin ~= "" then
+            result[j] = -1
+        else
+            result[j] = f.location or following
+            following = result[j] + 1
+        end
+    end
+
+    return result
+end
+
 -- What is wrong with a vertex or fragment lane's inputs and outputs.
 local function signature(k: Lane): string?
     local position = false
@@ -826,6 +915,15 @@ local function signature(k: Lane): string?
             if not numeric(f.type) and lanes(f.type) == 0 then
                 return "field " .. f.name .. " is not i32, u32, f32 or a vector"
             end
+        end
+    end
+    for _, list in ipairs({k.inputs, k.outputs}) do
+        local taken: {[integer]: boolean} = {}
+        for _, at in ipairs(locations(list)) do
+            if at >= 0 and taken[at] then
+                return "two fields share location " .. tostring(at)
+            end
+            taken[at] = true
         end
     end
     for j, f in ipairs(k.inputs) do
@@ -869,6 +967,13 @@ export function verify(k: Lane): (string?, integer?)
     end
     for _, p in ipairs(k.parameters) do
         local known = numeric(p.type) or lanes(p.type) > 0 or p.type == BOOL or p.type == F32X4X4 and not p.span
+        if p.type == STRUCT and p.span and k.stage == COMPUTE then
+            local problem = structure(p)
+            if problem then
+                return problem, nil
+            end
+            known = true
+        end
         if k.stage ~= COMPUTE then
             known = not p.span and (known or p.type == F32X4X4 or p.type == TEXTURE or p.type == SAMPLER)
         end
@@ -926,9 +1031,10 @@ export function joined(vertex: Lane, fragment: Lane): string?
     if #vertex.outputs ~= #fragment.inputs then
         return "the fragment function takes another number of fields than the vertex function returns"
     end
+    local from, to = locations(vertex.outputs), locations(fragment.inputs)
     for j, f in ipairs(vertex.outputs) do
         local g = fragment.inputs[j]
-        if f.name ~= g.name or f.type ~= g.type or f.builtin ~= g.builtin then
+        if f.name ~= g.name or f.type ~= g.type or f.builtin ~= g.builtin or from[j] ~= to[j] then
             return "field "
                 .. f.name
                 .. " of the vertex result does not match field "

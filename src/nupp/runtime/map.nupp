@@ -29,22 +29,22 @@ end
 --- What a loop over a `HashMap` steps: each key, and its value. The loop may change
 --- values and take keys out.
 export record Entries<K, V> is Steps<K, V>
-    @private slots: Slots
-    @private at: integer
+    _slots: Slots
+    _at: integer
 
     -- How many entries there were at the start, gaps included.
-    @private used: integer
+    _used: integer
 end
 
 function Entries.__next(self): (K?, V)
-    local slots = self.slots
-    local at = hashentries.following(slots, self.at, self.used)
+    local slots = self._slots
+    local at = hashentries.following(slots, self._at, self._used)
     if at ~= nil then
-        self.at = at
+        self._at = at
 
         return slots.keys[at] as K, slots.values[at] as V
     end
-    self.at = self.used
+    self._at = self._used
 
     return nil, (nil as any) as V
 end
@@ -75,16 +75,16 @@ end
 
 --- A map that keeps its keys in the order they were first added.
 export record HashMap<K, V> is Map<K, V>, Ordered
-    @private slots: Slots
+    _slots: Slots
 end
 
 --- An empty map.
 function HashMap.__literal<K, V>(count: integer): HashMap<K, V>
-    return HashMap<K, V>(slots = hashentries.empty())
+    return HashMap<K, V>(_slots = hashentries.empty())
 end
 
 function HashMap.__index(self, key: K): V?
-    local slots = self.slots
+    local slots = self._slots
     local at = hashentries.place(slots, key)
     if at == nil then
         return nil
@@ -94,19 +94,19 @@ function HashMap.__index(self, key: K): V?
 end
 
 function HashMap.__newindex(self, key: K, value: V): nil
-    hashentries.put(self.slots, key, value, "a map key")
+    hashentries.put(self._slots, key, value, "a map key")
 end
 
 function HashMap.__len(self): integer
-    return self.slots.count
+    return self._slots.count
 end
 
 function HashMap.__iter(self): Steps<K, V>
-    return Entries<K, V>(slots = self.slots, at = 0, used = self.slots.used)
+    return Entries<K, V>(_slots = self._slots, _at = 0, _used = self._slots.used)
 end
 
 function HashMap.contains(self, key: K): boolean
-    return hashentries.place(self.slots, key) ~= nil
+    return hashentries.place(self._slots, key) ~= nil
 end
 
 --- Always `"insertion"`.
@@ -115,18 +115,18 @@ function HashMap.order(self): Order
 end
 
 function HashMap.remove(self, key: K): V?
-    return hashentries.take(self.slots, key) as V?
+    return hashentries.take(self._slots, key) as V?
 end
 
 function HashMap.clear(self): nil
-    hashentries.clear(self.slots)
+    hashentries.clear(self._slots)
 end
 
 --- The value of `key`, which `make` makes and the map stores first when it doesn't
 --- hold the key. `make` is called with the key, once, and only then: a key the
 --- map holds costs one lookup. A `make` that raises stores nothing.
 function HashMap.getorinsert(self, key: K, make: function(K): V): V
-    local slots = self.slots
+    local slots = self._slots
     local at = hashentries.place(slots, key)
     if at ~= nil then
         return slots.values[at] as V
@@ -146,5 +146,5 @@ export function of(keys: {any}, values: {any}, count: integer): any
         hashentries.put(slots, keys[at], values[at], "a map key")
     end
 
-    return HashMap<any, any>(slots = slots)
+    return HashMap<any, any>(_slots = slots)
 end

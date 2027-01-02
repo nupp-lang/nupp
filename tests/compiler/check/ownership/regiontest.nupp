@@ -10,7 +10,7 @@ local HERE: any = loader("tests.helpers.paths").tests
 local M = {}
 
 local LEVEL = [[
-local region = require("region")
+import region
 local record Enemy
     hp: integer
     target: Enemy?

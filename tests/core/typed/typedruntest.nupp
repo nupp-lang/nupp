@@ -1026,7 +1026,7 @@ function M.aClosureThatTakesItsCapturesIsCalledThroughItsOwner(): nil
         return
     end
     local head = [[
-local own = require("own")
+import own
 local closed: {integer} = {}
 local record Resource is own.Closeable
     value: integer

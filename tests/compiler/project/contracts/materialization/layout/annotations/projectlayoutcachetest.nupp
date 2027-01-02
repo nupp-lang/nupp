@@ -19,7 +19,7 @@ return {include = {"src"}, build = {outDir = "out", entries = {"main"}}}
         [
             "src/main.nupp"
         ] = [[
-local models = require("models")
+import models
 const UserCodec: types.reflect.FieldCodec<models.User> = comptime do
     return types.reflect.fieldcodec(types.reflect(models.User))
 end

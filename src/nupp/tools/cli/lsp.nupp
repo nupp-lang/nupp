@@ -22,6 +22,8 @@ import nupp.tools.lsp
 import nupp.tools.search.report
 import nupp.tools.cli.error
 import nupp.tools.build.manifest
+import nupp.internal.loading
+const _LOADS_NUPP_TOOLS_CLI_REPORT = "@requires-dynamically nupp.tools.cli.report"
 
 local type CodeActionContext = {
     diagnostics: {any},
@@ -162,7 +164,17 @@ end
 
 -- Every operation takes a root and a format; the rest differ, so each operation
 -- declares its own and the ones it does not declare are simply not its options.
-local reportMod = require("nupp.tools.cli.report")
+local reportMod = loading.image("nupp.tools.cli.report") as {
+    MANIFEST: string,
+    TOOL_FAILED: string,
+    DIAGNOSTICS: table,
+    LOCATION: table,
+    OK: table,
+    RANGE: table,
+    failure: function(schema: any, diagnostics: {any}, fields: {[string]: any}?): integer,
+    runDiagnostic: function(code: string, msg: string, help: string?, file: string?): any,
+    write: function(value: unknown): nil
+}
 
 -- One symbol, as inspect describes it and as the symbol searches list it.
 local SYMBOL = {

@@ -76,7 +76,7 @@ export function resolve(moduleName: string, member: string, outlined: {[string]:
 end
 
 export function enlist(scope: any, task: any): nil
-    local last = scope._last
+    local last = scope.last
     task._scope = scope
     task._listed = true
     task._before = last
@@ -84,10 +84,10 @@ export function enlist(scope: any, task: any): nil
     if last ~= nil then
         last._after = task
     else
-        scope._first = task
+        scope.first = task
     end
-    scope._last = task
-    scope._registered = scope._registered + 1
+    scope.last = task
+    scope.registered = scope.registered + 1
 end
 
 export function delist(task: any): nil
@@ -100,22 +100,22 @@ export function delist(task: any): nil
     if before ~= nil then
         before._after = after
     else
-        scope._first = after
+        scope.first = after
     end
     if after ~= nil then
         after._before = before
     else
-        scope._last = before
+        scope.last = before
     end
     task._listed = false
     task._before = nil
     task._after = nil
-    scope._registered = scope._registered - 1
+    scope.registered = scope.registered - 1
 end
 
 export function listed(borrows scope: Scope): {any}
     local tasks: {any} = {}
-    local task = scope._first
+    local task = scope.first
     while task ~= nil do
         tasks[#tasks + 1] = task
         task = task._after

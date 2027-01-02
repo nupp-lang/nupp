@@ -17,8 +17,7 @@ frame loop's rules are tested here and not only on a machine with a display.
 import nupp.window.contracts
 import nupp.window.surfaces
 import nupp.window.types
-
-local pump = require("nupp.window.pump")
+import nupp.window.pump
 
 const DEFAULT_WIDTH = 800
 const DEFAULT_HEIGHT = 600
@@ -52,11 +51,11 @@ end
 
 function Window.nextFrame(borrows self): number?
     local scheduled = self.scheduled
-    local pump = self.pump
-    return pump:next(self, || -> do
+    local pumpValue = self.pump
+    return pumpValue:next(self, || -> do
         local nextTime = table.remove(scheduled, 1)
         if nextTime ~= nil then
-            pump:pass(nextTime)
+            pumpValue:pass(nextTime)
         end
     end)
 end

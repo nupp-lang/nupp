@@ -1617,10 +1617,10 @@ function M.internalNuppSuitesKeepTheirPackageNamespace(): nil
     write(
         dir .. "/tests/nupp/test/ownedtest.nupp",
         [[
-local implementation = require("nupp.fixture")
+import nupp.fixture
 local M = {}
 function M.readsPrivateModule(): nil
-    assert(implementation.answer == 42)
+    assert(fixture.answer == 42)
 end
 return M
 ]]
@@ -1636,8 +1636,8 @@ return M
     write(
         dir .. "/tests/publictest.nupp",
         [[
-local implementation = require("nupp.fixture")
-return {refused = function(): nil assert(implementation.answer == 42) end}
+import nupp.fixture
+return {refused = function(): nil assert(fixture.answer == 42) end}
 ]]
     )
     local refused, refusal = capturedRun(

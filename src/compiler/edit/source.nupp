@@ -2,6 +2,7 @@
 -- into the revision, including the minus sign on a signed literal.
 import compiler.edit.statementrows
 import compiler.edit.regionrows
+import compiler.edit.removed
 import compiler.edit.declarationrows
 import compiler.edit.nametext
 import compiler.edit.textslice
@@ -178,6 +179,7 @@ export function requireScalarGraph(d: Declaration): nil
     for _, a in ipairs(d.actions) do
         local arrayAction = (arrayPair or d.recordArrays or d.arrayResult) and statements.arrayMethod(a.kind)
             or d.arrayResult and (a.kind == "list" or a.kind == "alias")
+            or a.kind == "arrayCall" and a.immutable and not a.stringResult and not d.optionalResult
         if (not SCALAR_ACTIONS[a.kind] and not arrayAction) or a.span then
             reject(d.source, a.key.at, "expected a scalar statement in this graph")
         end
@@ -485,6 +487,10 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         end
         expect(c, "function")
         local fn = name(c)
+        local gone = removed.method(fn.text)
+        if gone then
+            reject(text, fn.at, gone)
+        end
         if known[fn.text] then
             reject(text, fn.at, "duplicate function " .. fn.text)
         end
@@ -964,6 +970,13 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         if structured or noraise or ensures or #actions > 0 then
             for _, s in ipairs(body) do
                 if s.op == "call" then
+                    if s.tail then
+                        reject(
+                            text,
+                            s.tail,
+                            "@tail cannot be a jump here: this function keeps a frame for its statements or its contract"
+                        )
+                    end
                     reject(text, s.left.at, "expected a scalar return after local statements")
                 end
             end

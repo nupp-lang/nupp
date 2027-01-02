@@ -50,21 +50,21 @@ export function encode(entries: {Entry}): string
 end
 
 export record Reader
-    @private @readonly bytes: string
-    @private position: integer
-    @private count: integer
+    @readonly _bytes: string
+    _position: integer
+    _count: integer
 end
 
 function Reader.next(self): Entry?
-    local bytes, position = self.bytes, self.position
+    local bytes, position = self._bytes, self._position
     if position > #bytes then
         return nil
     end
     if #bytes - position + 1 < 7 then
         error("truncated binary field header", 2)
     end
-    self.count += 1
-    if self.count > 100000 then
+    self._count += 1
+    if self._count > 100000 then
         error("binary field count exceeded", 2)
     end
     local number = bytes:byte(position) * 256 + bytes:byte(position + 1)
@@ -83,7 +83,7 @@ function Reader.next(self): Entry?
     if position + size - 1 > #bytes then
         error("truncated binary field value", 2)
     end
-    self.position = position + size
+    self._position = position + size
 
     return Entry(field = Field(number = number, wire = wire), bytes = bytes:sub(position, position + size - 1))
 end
@@ -92,7 +92,7 @@ export function reader(bytes: string): Reader
     if bytes:sub(1, 4) ~= "NB1\0" then
         error("unsupported binary fixture version", 2)
     end
-    return Reader(bytes = bytes, position = 5, count = 0)
+    return Reader(_bytes = bytes, _position = 5, _count = 0)
 end
 
 export function identity(field: serde.WireField): Field

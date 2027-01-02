@@ -45,9 +45,10 @@ import nupp.core.lowering.own.typed.state.{Layout, Lowering}
 import nupp.core.lowering.own.typed.reading.{Graph}
 import nupp.core.lowering.own.typed.crossing.{Crossing}
 import nupp.core.ir.points.{Point}
+import nupp.core.lowering.own.typed.crossing
 
 -- Its own modules, whose names this file uses for something else.
-local crossingModule = require("nupp.core.lowering.own.typed.crossing")
+local crossingModule = crossing
 
 -- Those that only pass on what they are given.
 const PASSING: {
@@ -323,12 +324,12 @@ local function enter(l: Lowering, block: integer, number: integer): nil
     if l.crossing == nil then
         return
     end
-    local crossing = l.crossing as Crossing
-    for _, id in ipairs(crossing.entering[block] or {}) do
+    local crossingValue = l.crossing as Crossing
+    for _, id in ipairs(crossingValue.entering[block] or {}) do
         if l.constants[id] ~= nil then
             continue
         end
-        local name = (crossing.names[block] as {[integer]: integer})[id] as integer
+        local name = (crossingValue.names[block] as {[integer]: integer})[id] as integer
         if name == -block then
             local parts: {integer} = {}
             for index, kind in ipairs(state.partsOf(l, reading.typeOf(l.g, id))) do
@@ -457,9 +458,9 @@ export function lower(g: Graph, layout: Layout, id: integer): ir.Function
     end
     local seen = reached(l, from)
     if #found > 0 then
-        local crossing = crossingModule.of(g, seen, waits)
-        if next(crossing.entering) ~= nil then
-            l.crossing = crossing
+        local crossingValue = crossingModule.of(g, seen, waits)
+        if next(crossingValue.entering) ~= nil then
+            l.crossing = crossingValue
         end
     end
     local resumes = #found > 0 and state.named(l) or 0

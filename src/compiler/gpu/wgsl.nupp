@@ -56,9 +56,11 @@ end
 -- word, as `io.gpu` lays a span of booleans out. Each element of an
 -- output is written by its own invocation, so two of them can be
 -- writing one word: the word is atomic.
-local function stored(p: lane.Parameter): string
+local function stored(p: lane.Parameter, position: integer): string
     if p.type == lane.BOOL then
         return p.writable and "atomic<u32>" or "u32"
+    elseif p.type == lane.STRUCT then
+        return ("Element_%d"):format(position)
     end
 
     return typeName(p.type)
@@ -154,13 +156,12 @@ export function emit(k: lane.Lane): Module
 
     local function fields(name: string, list: {lane.Field}): nil
         line("struct " .. name .. " {")
-        local location: integer = 0
-        for _, f in ipairs(list) do
+        local places = lane.locations(list)
+        for j, f in ipairs(list) do
             local mark = ("@builtin(%s)"):format(f.builtin)
             if f.builtin == "" then
                 -- A device cannot interpolate an integer.
-                mark = ("@location(%d)"):format(location) .. (lane.integral(f.type) and " @interpolate(flat)" or "")
-                location += 1
+                mark = ("@location(%d)"):format(places[j]) .. (lane.integral(f.type) and " @interpolate(flat)" or "")
             end
             line(("  %s %s: %s,"):format(mark, f.name, typeName(f.type)))
         end
@@ -170,6 +171,17 @@ export function emit(k: lane.Lane): Module
     local group = k.stage == lane.FRAGMENT and 1 or 0
     local buffers: integer = 0
     if k.stage == lane.COMPUTE then
+        -- Each span of structs declares its own, named by its position:
+        -- a struct's name in the source could be one this text uses.
+        for i, p in ipairs(k.parameters) do
+            if p.type == lane.STRUCT then
+                line("struct " .. stored(p, i) .. " {")
+                for _, f in ipairs(assert(p.fields)) do
+                    line(("  %s: %s,"):format(f.name, f.type == lane.BOOL and "u32" or typeName(f.type)))
+                end
+                line("}")
+            end
+        end
         for pass = 1, 2 do
             for i, p in ipairs(k.parameters) do
                 if p.span and p.writable == (pass == 2) then
@@ -177,7 +189,7 @@ export function emit(k: lane.Lane): Module
                     line(
                         (
                             "@group(0) @binding(%d) var<storage, %s> storage_%d: array<%s>;"
-                        ):format(buffers, p.writable and "read_write" or "read", i, stored(p))
+                        ):format(buffers, p.writable and "read_write" or "read", i, stored(p, i))
                     )
                     buffers += 1
                 end
@@ -285,6 +297,11 @@ export function emit(k: lane.Lane): Module
         return table.concat(parts, ", ")
     end
 
+    -- The element type of the span operation i reads or writes.
+    local function held(i: integer): integer
+        return k.parameters[assert(math.tointeger(k.numbers[i]))].type
+    end
+
     local function element(i: integer, op: lane.Operation): string
         local position = assert(math.tointeger(k.numbers[i]))
 
@@ -387,10 +404,21 @@ export function emit(k: lane.Lane): Module
                     "textureSampleLevel(texture_%d, sampler_%d, %s, 0.0f);"
                 ):format(assert(math.tointeger(k.numbers[i])), op.y, value(op.x))
             )
+        elseif kind == lane.EXTRACT and k.types[op.x + 1] == lane.F32X4X4 then
+            line(target .. ("%s[%d];"):format(value(op.x), op.y))
         elseif kind == lane.EXTRACT then
             line(target .. value(op.x) .. "." .. ("xyzw"):sub(op.y + 1, op.y + 1) .. ";")
         elseif kind == lane.SPLAT then
             line(target .. typeName(t) .. "(" .. value(op.x) .. ");")
+        elseif (kind == lane.LOAD or kind == lane.STORE) and held(i) == lane.STRUCT then
+            local place = element(i, op) .. "." .. assert(k.names[i])
+            if kind == lane.LOAD then
+                line(target .. place .. (t == lane.BOOL and " != 0u;" or ";"))
+            elseif k.types[op.y + 1] == lane.BOOL then
+                line(place .. " = u32(" .. value(op.y) .. ");")
+            else
+                line(place .. " = " .. value(op.y) .. ";")
+            end
         elseif kind == lane.LOAD and t == lane.BOOL then
             local word, shift = byte(i, op)
             line(target .. ("((%s >> %s) & 0xffu) != 0u;"):format(word, shift))

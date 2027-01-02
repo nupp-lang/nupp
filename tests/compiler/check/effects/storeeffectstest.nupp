@@ -496,7 +496,7 @@ end
     worker.openDocument(
         path,
         [[
-local producer = require("producer")
+import producer
 export function attach(child: producer.Cell, owner: producer.Cell): nil
     producer.link(owner, child)
 end

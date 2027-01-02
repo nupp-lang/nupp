@@ -34,7 +34,7 @@ function M.anOrdinaryScopeInstallsAndRestores(): nil
         table.concat(
             {
                 "local s = require(\"nupp.suspension\")",
-                "local host = require(\"coroutine.host\")",
+                "import coroutine.host",
                 HANDLER,
                 "local before = s.handled()",
                 "local inside = false",
@@ -159,7 +159,7 @@ function M.nestedInstallationsRestoreTheOuterHandler(): nil
         table.concat(
             {
                 "local s = require(\"nupp.suspension\")",
-                "local host = require(\"coroutine.host\")",
+                "import coroutine.host",
                 HANDLER,
                 "local outer: boolean?, inner: boolean?, restored: boolean?",
                 "do local first = host.install(h) ;",
