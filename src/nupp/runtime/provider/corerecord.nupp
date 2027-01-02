@@ -2,25 +2,25 @@
 
 import nupp.internal.loading
 
---@requires-dynamically nupp.runtime.provider.corereflection
+-- @requires-dynamically nupp.runtime.provider.corereflection
 -- `nupp.runtime.provider.corereflection`, loaded when first wanted.
 local function loadedReflection(): any
     return loading.image("nupp.runtime.provider.corereflection") as any
 end
 
---@requires-dynamically nupp.runtime.provider.corenamespace
+-- @requires-dynamically nupp.runtime.provider.corenamespace
 -- `nupp.runtime.provider.corenamespace`, loaded when first wanted.
 local function loadedNamespaces(): any
     return loading.image("nupp.runtime.provider.corenamespace") as any
 end
 
---@requires-dynamically nupp.runtime.setoperators
+-- @requires-dynamically nupp.runtime.setoperators
 -- `nupp.runtime.setoperators`, loaded when first wanted.
 local function loadedSetOperators(): any
     return loading.image("nupp.runtime.setoperators") as any
 end
 
---@requires-dynamically nupp.runtime.protocol
+-- @requires-dynamically nupp.runtime.protocol
 -- `nupp.runtime.protocol`, loaded when first wanted.
 local function loadedProtocol(): any
     return loading.image("nupp.runtime.protocol") as any
