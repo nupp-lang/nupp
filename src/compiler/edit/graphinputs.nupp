@@ -340,14 +340,17 @@ export function checkField(g: Graph, arg: integer, path: integer, flag: boolean?
     assert(offset < width and (flag and flags or mask) & (1 << offset) ~= 0, "wrong record field type")
 end
 
--- Every slot of an array-only record is a stable descriptor reference.
--- SETFIELD cannot replace one. Growth can change the buffer and length,
--- so callers reload both through the descriptor after each call.
+-- A scalar or flag store cannot replace an array descriptor. Field
+-- masks are disjoint, including for two aliases of the same record.
+-- A call may still change the buffer and length through the descriptor.
 export function stableDescriptors(g: Graph, arg: integer): boolean
     local width = assert(assert(g.recordWidths)[arg])
     local arrays = g.recordArrays and g.recordArrays[arg] or 0
     local maps = g.recordMaps and g.recordMaps[arg] or 0
-    return maps == 0 and arrays == (1 << width) - 1
+    local scalars = assert(assert(g.recordScalars)[arg])
+    local flags = g.recordFlags and g.recordFlags[arg] or 0
+
+    return arrays ~= 0 and maps == 0 and (arrays | scalars | flags) == (1 << width) - 1
 end
 
 -- A layout key includes its declaration identity. Equal field shapes
@@ -407,6 +410,8 @@ local function records(g: Graph, arity: integer, suspended: boolean): nil
         assert(math.type(bits) == "integer" and bits > 0 and bits & assert(arrays[arg]) == bits, "invalid map fields")
     end
     if keys[1] and keys[1] == keys[2] then
+        assert(widths[1] == widths[2] and scalars[1] == scalars[2] and flags[1] == flags[2])
+        assert(arrays[1] == arrays[2], "inconsistent array fields on aliasable records")
         assert(strings[1] == strings[2], "inconsistent string fields on aliasable records")
         assert(maps[1] == maps[2], "inconsistent map fields on aliasable records")
     end
