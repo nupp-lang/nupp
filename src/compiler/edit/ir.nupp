@@ -18,7 +18,7 @@ export const TEXT_EQ: integer = 39
 export const TEXT_LITERAL: integer = 40
 -- A lookup reads one borrowed string and returns a tagged integer
 -- or a nullable pointer to static text. The branch consumes only its tag.
-export const LOOKUP_PRESENT: integer = 41
+export const LOOKUP_PRESENT: integer = 50
 export const STRING_LOOKUP: integer = -76
 export const INTEGER_LOOKUP: integer = -77
 export const CALL: integer = opcodes.CALL

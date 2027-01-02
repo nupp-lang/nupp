@@ -1623,8 +1623,9 @@ Only literal maps with no writable alias qualify. A private, nonempty
 literal can infer its value type from the first constant. The remaining
 values must agree. An empty map and an exported map need a declared type.
 Expansion counts one block per key, one per distinct result and one
-for the miss. The 65-block budget fits 32 keys with distinct results
-or 63 keys with one shared result. Keys and distinct string results
+for the miss. The 129-block budget fits 64 keys with distinct results
+or 127 keys with one shared result. The 37 operators in the compiler
+use 75 blocks, including a miss. Keys and distinct string results
 each have a separate 512-byte budget. Each target still checks its
 final slot size.
 

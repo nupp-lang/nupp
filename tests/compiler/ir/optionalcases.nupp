@@ -258,19 +258,19 @@ local function sharedExits(): nil
     end
 
     -- Both shapes fill the same budget including the miss.
-    for _, text in ipairs({tableSource(32, 32), tableSource(63, 1)}) do
+    for _, text in ipairs({tableSource(64, 64), tableSource(127, 1)}) do
         local declaration = modules.resolve("app", {app = text})[1]
-        assert(#declaration.body == 65)
-        assert(lookup(declaration, "k32") == 0)
+        assert(#declaration.body == 129)
+        assert(lookup(declaration, "k64") == 0)
         assert(lookup(declaration, "missing") == nil)
     end
-    local shared = tableSource(63, 1)
-    assert(lookup(modules.resolve("app", {app = shared})[1], "k63") == 0)
-    for _, bad in ipairs({tableSource(63, 2), tableSource(64, 1), tableSource(33, 33)}) do
+    local shared = tableSource(127, 1)
+    assert(lookup(modules.resolve("app", {app = shared})[1], "k127") == 0)
+    for _, bad in ipairs({tableSource(127, 2), tableSource(128, 1), tableSource(65, 65)}) do
         local failure = assert.raises(function()
             modules.resolve("app", {app = bad})
         end)
-        assert(tostring(failure):find("map lookup exceeds 65 blocks", 1, true))
+        assert(tostring(failure):find("map lookup exceeds 129 blocks", 1, true))
     end
     local long = tableSource(1, 1):gsub("k1", string.rep("z", 513))
     local problem = assert.raises(function()

@@ -61,8 +61,8 @@ export type ConstantMap = {
     values: {[string]: string}
 }
 -- One comparison per key, one exit per distinct result and one miss.
--- Keep the worst case of 32 distinct pairs while rewarding shared exits.
-const MAX_BLOCKS: integer = 65
+-- Keep the worst case of 64 distinct pairs while rewarding shared exits.
+const MAX_BLOCKS: integer = 129
 const MAX_KEY_BYTES: integer = 512
 const MAX_VALUE_BYTES: integer = 512
 
@@ -78,7 +78,7 @@ export function expand(
     -- forward target even when the decision planner has no budget left.
     local count = #map.keys
     if count > MAX_BLOCKS - 2 then
-        reject(text, at, "map lookup exceeds 65 blocks")
+        reject(text, at, "map lookup exceeds 129 blocks")
     end
     local remainingKeys, remainingValues = MAX_KEY_BYTES, MAX_VALUE_BYTES
     local outcomes = names.new()
@@ -97,7 +97,7 @@ export function expand(
         assert(target > count and target <= last + 1)
         if target > last then
             if target >= MAX_BLOCKS then
-                reject(text, at, "map lookup exceeds 65 blocks")
+                reject(text, at, "map lookup exceeds 129 blocks")
             end
             last = target
             local hit: tokens.Token = {text = value, at = at}
