@@ -104,6 +104,58 @@ export function orbit(exclusive out: Span<f32x3>, points: Span<f32x3>, weights: 
 end
 ]]
 
+-- The integer edges: a square that wraps, and each shift by any count.
+export const EDGES = [[
+@gpu
+export function edges(exclusive out: Span<i32>, xs: Span<i32>, counts: Span<u32>): nil
+    assert(#xs == #out)
+    assert(#counts == #out)
+    for i in range(#out) do
+        local x = xs[i]
+        local n = counts[i]
+        local square = math.i32.wrapmul(x, x)
+        local up = x << n
+        local down = x >> n
+        local kept = x ~>> n
+        out[i] = math.i32.wrapadd(math.i32.wrapsub(square, up), math.i32.wrapadd(down, kept))
+    end
+end
+]]
+
+-- Counted loops, as the emitter before this one was tested: a literal
+-- count, bounds from parameters that are read once, a range that is
+-- empty or ends at the top of u32, and loops inside loops.
+export const COUNTED = [[
+@gpu
+export function counted(exclusive out: Span<u32>, xs: Span<u32>, first: u32, last: u32): nil
+    assert(#xs == #out)
+    for i in range(#out) do
+        local value = xs[i]
+        for turn in range(64) do
+            value = math.u32.wrapadd(value, 1)
+        end
+        local low = first
+        local high = last
+        for cursor in range(low, high) do
+            value = math.u32.wrapadd(value, 1)
+            if cursor == 4294967294 then
+                value = math.u32.wrapadd(value, 1000)
+            end
+            high = 0
+            low = 7
+            local inner: u32 = 0
+            while inner < 3 do
+                inner = math.u32.wrapadd(inner, 1)
+                for again in range(1, 3) do
+                    value = math.u32.wrapadd(value, 10)
+                end
+            end
+        end
+        out[i] = value
+    end
+end
+]]
+
 -- A span of structs: each particle moves, ages, and follows its leader.
 export const STEP = [[
 local struct Particle

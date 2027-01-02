@@ -53,7 +53,9 @@ name-list       = name *(gap "," gap name) [gap ","]
 ;;; ------------------------------------------------------------------
 
 block           = *(stmt sep) (stmt / final-stmt) [gap ";"]
-sep             = separation / gap 1*(";" gap)
+; A statement starts on a line of its own or after a ";". A long comment
+; does not end the line, even one that holds a line break.
+sep             = inline (break / line-comment) gap / gap 1*(";" gap)
 
 ; What stands between an opening word and the word that closes it.
 body            = separation [block separation]
@@ -502,14 +504,22 @@ hex-exponent    = "p" ["+" / "-"] dec-digits
 dec-digits      = DIGIT *(DIGIT / "_")
 hex-digits      = HEXDIG *(HEXDIG / "_")
 
-string          = DQUOTE *(string-char / escape) DQUOTE
-string-char     = %x00-09 / %x0B-0C / %x0E-21 / %x23-5B / %x5D-10FFFF
+; A decimal escape takes as many digits as it can, up to three, so one
+; of fewer than three digits is followed by something other than a digit.
+string          = DQUOTE *(string-char / escape) [short-tail] DQUOTE
+short-tail      = short-escape [(plain-char / escape)
+                                *(string-char / escape) [short-tail]
+                                / short-tail]
+short-escape    = "\" 1*2DIGIT
+string-char     = DIGIT / plain-char
+plain-char      = %x00-09 / %x0B-0C / %x0E-21 / %x23-2F / %x3A-5B
+                / %x5D-10FFFF
 escape          = "\" (%s"a" / %s"b" / %s"f" / %s"n" / %s"r" / %s"t" / %s"v"
                        / "\" / DQUOTE / "'" / break
                        / %s"z" *(horizontal / break)
                        / %s"x" 2HEXDIG
                        / %s"u{" 1*HEXDIG "}"
-                       / 1*3DIGIT)
+                       / 3DIGIT)
 
 ; A backtick string splices each ${expr}. A "$" that no "{" follows is
 ; text.
@@ -520,7 +530,7 @@ template-text   = template-char
                 / 1*"$" (template-plain / template-escape)
 template-char   = template-plain / "{"
 template-plain  = %x00-23 / %x25-5B / %x5D-5F / %x61-7A / %x7C-10FFFF
-template-escape = escape / "\`" / "\$"
+template-escape = escape / short-escape / "\`" / "\$"
 
 ; A long bracket closes at the first closer of its own level. Levels 0
 ; to 2 are written out (note 3).
@@ -820,14 +830,11 @@ plain-name-whil = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
 ;    `continue` only inside a loop, `satisfies` only in an interface, and
 ;    an import only at the top of a file.
 ; 2. Two readings. ABNF alternatives have no order, so these choices
-;    are stated here. Where the next statement
-;    could also continue the one before it on the same line, it
-;    continues it: `x = a is (T)` tests, `x = f() or return E(a)`
-;    wraps, `local type A = B` declares an alias, `x = new T()`
-;    constructs, `x = comptime do ... end` is one expression, and
-;    `borrows(a)` or `yields(A) resumes(B)` after a signature belongs
-;    to the signature. A line break before the second part selects the
-;    other reading.
+;    are stated here. When both readings of `f(a<b,c>(d))` fit, the
+;    call with attached type arguments wins. `borrows(a)` or
+;    `yields(A) resumes(B)` after a signature belongs to the signature,
+;    not to a call that opens the body; a line break before it selects
+;    the call.
 ; 3. Long brackets of level 3 and up, `[===[`, follow the pattern of
 ;    levels 0 to 2 and are not written out. Of the long comments that
 ;    hold no line break, flat-comment writes out level 0.
@@ -835,8 +842,8 @@ plain-name-whil = (%x41-5A / "_" / DIGIT / %x61-64 / %x66-7A) *name-char
 ;    `(|x| -> x) or f`, not `|x| -> x or f`, to apply `or` to it.
 ; 5. Words need a separator. `not(x)`, `f()end` and `1and 2` are not
 ;    derivable; write `not (x)`, `f() end` and `1 and 2`.
-; 6. A decimal escape in a string takes as many digits as it can, up to
-;    three.
+; 6. A decimal escape in a backtick string takes as many digits as it
+;    can, up to three. The rules for a quoted string say so themselves.
 ;
 ; Left out, because no spec defines the form: a binding as a condition
 ; (`if x = e then`, `while const x = e do`), the imaginary suffix `2i`,
