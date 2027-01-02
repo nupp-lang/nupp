@@ -1,4 +1,5 @@
 -- Verify the production signing gate and SHA-256 page helper on both targets.
+import assert
 import bench.arrayprobes
 import bench.decoderprobes
 import bench.realmodules
@@ -106,23 +107,36 @@ local function run(target: native.Target, base: string): nil
     local probe: {macho.Probe} = {}
     local expected = ""
     for _, range in ipairs({
-        {1, 4},
-        {2, #text - 1},
-        {#text + 1, #text},
-        {1, 0},
-        {0, 2},
+        {0, 3},
+        {1, #text - 2},
+        {#text, #text - 1},
+        {0, -1},
+        {3, 2},
+        {0, #text - 1},
+        {#text - 1, #text - 1},
+        {0, 0},
+        {-1, 1},
+        {0, -2},
         {math.mininteger, 0},
         {3, 1},
-        {1, #text + 1}
+        {0, #text},
+        {0, math.mininteger},
+        {0, math.maxinteger},
+        {math.maxinteger, math.maxinteger - 1},
+        {#text, #text},
+        {#text + 1, #text}
     }) do
         local first, last = range[1], range[2]
         local evaluated, site = evaluator.evaluateArray(model, 0, 0, unreachable, {octets}, nil, first, last)
         probe[#probe + 1] = digestProbe(text, first, last)
-        if first < 1 or last < first - 1 or last > #text then
+        if first < 0 or last < first - 1 or last >= #text then
             assert(#evaluated == 0 and site == 1)
+            assert.raises(function()
+                adhocdigest.page(text, first, last)
+            end)
             expected ..= arrayprobes.record(0, task.BOUNDS, 1) .. string.rep("\0", 40)
         else
-            local hash = bytes.digest("sha256"):compute(text:sub(first, last))
+            local hash = bytes.digest("sha256"):compute(text:sub(first + 1, last + 1))
             assert(adhocdigest.page(text, first, last) == hash)
             assert(site == 0 and storage.pack(evaluated) == hash)
             expected ..= arrayprobes.record(#hash, task.DONE, 0) .. packedfields.wide(assert(hash:byte(1))) .. hash

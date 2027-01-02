@@ -179,14 +179,14 @@ function gpu.Context._allocate<T>(
 ): affine(types.Buffer<T>) borrows (self)
     local width = storage.sizeOf(element)
     live(self)
-    if count < 1 or count > 268435456 // width or count % 1 ~= 0 then
+    if count < 0 or count > 268435456 // width or count % 1 ~= 0 then
         error("nupp: browser GPU buffer count is outside the portable limit", 3)
     end
-    local answer = response.await(
-        "gpu",
-        {operation = "runtime-create-buffer", bytes = count * width,},
-        destroyOrphanBuffer
-    )
+    -- An empty buffer is a value like any other: it holds no element,
+    -- and its allocation keeps room for one because a device has no
+    -- buffer of no bytes.
+    local bytes = math.max(count, 1) * width
+    local answer = response.await("gpu", {operation = "runtime-create-buffer", bytes = bytes,}, destroyOrphanBuffer)
 
     local handle = answerHandle(answer, "buffer")
     rememberHandle(self._buffers, handle, "buffer")
@@ -196,13 +196,7 @@ function gpu.Context._allocate<T>(
         anchor = self,
         context = self,
         width = width,
-        state = types.Allocation(
-            context = self,
-            handle = handle,
-            bytes = count * width,
-            released = false,
-            choice = nil
-        ),
+        state = types.Allocation(context = self, handle = handle, bytes = bytes, released = false, choice = nil),
         offset = 0,
         capacity = count,
         root = true,
@@ -382,10 +376,19 @@ function gpu.Binding.dispatchwords(borrows self, scalars: {uint32}): nil
     })
 end
 
+-- Whether a live buffer of this context holds no element, so a copy to
+-- or from it moves no bytes.
+local function empty<T>(borrows context: gpu.Context, borrows buffer: types.Buffer<T>): boolean
+    return buffer.context == context and not buffer.state.released and buffer.count == 0
+end
+
 function gpu.Context.upload<T>(borrows self, borrows bufferValue: api.Buffer<T>, borrows source: Span<T>): nil
     local buffer = own.borrow(bufferValue as types.Buffer<T>)
     live(self)
     local pointer, count = source:ref()
+    if empty(self, buffer) and count == 0 then
+        return
+    end
     if buffer.context ~= self or buffer.state.released or not buffer:isdense() then
         error("nupp: browser GPU upload buffer is unavailable in this context", 2)
     end
@@ -410,6 +413,9 @@ end
 function gpu.Context.enqueuedownload<T>(borrows self, borrows bufferValue: api.Buffer<T>): nil
     local buffer = own.borrow(bufferValue as types.Buffer<T>)
     live(self)
+    if empty(self, buffer) then
+        return
+    end
     if buffer.context ~= self or buffer.state.released or not buffer:isdense() then
         error("nupp: browser GPU download buffer is unavailable in this context", 2)
     end
@@ -434,6 +440,9 @@ function gpu.Context.readdownloaded<T>(
     local buffer = own.borrow(bufferValue as types.Buffer<T>)
     live(self)
     local pointer, count = destination:ref()
+    if empty(self, buffer) and count == 0 then
+        return
+    end
     if buffer.context ~= self or buffer.state.released or not buffer:isdense() then
         error("nupp: browser GPU download buffer is unavailable in this context", 2)
     end

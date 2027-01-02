@@ -76,6 +76,9 @@ export const TEXT_RECORD_CALL: integer = 121
 export const SPAN_WORD_PRODUCER: integer = 122
 -- Pass a borrowed word array and one scalar. The result is an i64.
 export const WORD_VALUE: integer = 123
+-- Borrow an inclusive slice of span 1. x and y are both SSA bounds.
+-- The number column holds the separate mutable word descriptor.
+export const SLICE_WRITE: integer = 124
 
 export function spanProducer(kind: integer): boolean
     return kind == SPAN_PRODUCER

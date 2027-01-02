@@ -645,10 +645,16 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.y)
                 assert(arithmetic.classify(b.names[cursor]) == k and flow.site(b, cursor) > 0)
                 assert(not b.cleanup or #assert(assert(b.cleanup)[cursor]) == 0)
-            elseif k == flow.SPAN_WRITE then
+            elseif k == flow.SPAN_WRITE or k == flow.SLICE_WRITE then
                 local input, output = b.numbers[cursor], op.y
                 assert(g.byteSpan and not g.waits and leaves[b.names[cursor]] == SPAN_WRITE)
-                if input == 1 then
+                if k == flow.SLICE_WRITE then
+                    output = b.numbers[cursor]
+                    assert(flow.site(b, cursor) > 0 and paramsByOwner[1] == 1)
+                    use(op.x)
+                    use(op.y)
+                    use(1)
+                elseif input == 1 then
                     assert(op.x == 1)
                     use(1)
                 else

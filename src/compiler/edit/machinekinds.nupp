@@ -50,6 +50,7 @@ export function arrayCall(kind: integer): boolean
         or kind == opcodes.WORD_VALUE
         or kind == opcodes.BUFFER_CALL
         or kind == opcodes.SPAN_WRITE
+        or kind == opcodes.SLICE_WRITE
         or arrayProducer(kind)
         or arrayTest(kind)
         or forwardWords(kind)

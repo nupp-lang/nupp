@@ -158,7 +158,11 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
     local fieldIndex: integer, lastRecordUse = 0, 0
     if owned > 0 or g.byteSpan or f.facts.calls then
         for at, op in ipairs(g.body.operations) do
-            if machinekinds.stagedCall(op.kind) or op.kind == flow.RECORD_CALL or op.kind == flow.SPAN_WRITE then
+            if machinekinds.stagedCall(op.kind)
+                or op.kind == flow.RECORD_CALL
+                or op.kind == flow.SPAN_WRITE
+                or op.kind == flow.SLICE_WRITE
+            then
                 checkedCalls[op.result] = at
             elseif machinekinds.ownedField(op.kind) then
                 fields[#fields + 1] = at
@@ -473,7 +477,14 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 assert(staged == 0, "interrupted scalar call setup")
             end
             if ins.kind == machine.RANGE_OFFSET then
-                assert(j < #block and (block[j + 1].kind == flow.SCAN_RANGE or block[j + 1].kind == flow.TEXT_RANGE))
+                assert(
+                    j < #block
+                    and (
+                        block[j + 1].kind == flow.SCAN_RANGE
+                        or block[j + 1].kind == flow.TEXT_RANGE
+                        or block[j + 1].kind == flow.SLICE_WRITE
+                    )
+                )
                 assert(ins.x >= 0 and g.body.types[ins.x + 1] == ir.I64 and ins.y == -1 and ins.result == -1)
                 assert(ins.owner == 0 and ins.immediate == nil)
             elseif ins.kind == flow.PAIR_CALL or ins.kind == flow.RESULT_CALL then
@@ -564,6 +575,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 assert(p.arrays[ins.owner] ~= nil, "borrow requires array storage")
                 if ins.kind == flow.SCAN
                     or ins.kind == flow.SCAN_RANGE
+                    or ins.kind == flow.SLICE_WRITE
                     or ins.kind == flow.DECODE
                     or ins.kind == flow.TEXT_RECORD
                     or ins.kind == flow.SPAN_PROVIDER
@@ -572,7 +584,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 then
                     assert(g.byteSpan and not g.waits and ins.owner == 1 and params[1] == 1)
                     assert(ins.y == 1 and ins.immediate == nil and g.body.types[2] == ir.I64)
-                    if ins.kind == flow.SCAN_RANGE or ins.kind == flow.DECODE then
+                    if ins.kind == flow.SCAN_RANGE or ins.kind == flow.SLICE_WRITE or ins.kind == flow.DECODE then
                         assert(s.left ~= B, "fourth argument overlaps span length register")
                     end
                     if ins.kind == flow.TEXT_RECORD then
@@ -635,7 +647,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                         if unpacked then
                             assert(block[j + 2].result == cursor)
                         end
-                    elseif ins.kind == flow.SCAN_RANGE then
+                    elseif ins.kind == flow.SCAN_RANGE or ins.kind == flow.SLICE_WRITE then
                         assert(j > 1 and block[j - 1].kind == machine.RANGE_OFFSET)
                     else
                         assert(j < #block and ins.scanOptional == (block[j + 1].kind == flow.PRESENCE))
@@ -683,17 +695,24 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                     else
                         assert(ins.x >= 0 and ins.x == op.y and g.body.types[ins.x + 1] == ir.I64)
                     end
-                elseif ins.kind == flow.SPAN_WRITE then
+                elseif ins.kind == flow.SPAN_WRITE or ins.kind == flow.SLICE_WRITE then
                     local at = assert(checkedCalls[ins.result], "unexpected span writer")
                     checkedCalls[ins.result] = nil
                     local op = g.body.operations[at]
-                    assert(op.kind == ins.kind and ins.name == g.body.names[at] and ins.owner == g.body.numbers[at])
-                    assert(ins.x == op.x and ins.secondOwner == op.y and not g.waits and g.byteSpan)
-                    assert(op.y > 1 and op.y <= allocated and (params[op.y] or growing[op.y]))
-                    assert(not (g.byteArrays and g.byteArrays[op.y]) and not records[op.y])
-                    if ins.owner == 1 then
-                        assert(ins.x == 1 and params[1] == 1 and s.left ~= 0)
+                    assert(at > sourceBlock.first and at < last)
+                    assert(op.kind == ins.kind and ins.name == g.body.names[at] and not g.waits and g.byteSpan)
+                    local output = assert(ins.secondOwner)
+                    assert(output > 1 and output <= allocated and (params[output] or growing[output]))
+                    assert(not (g.byteArrays and g.byteArrays[output]) and not records[output])
+                    if ins.kind == flow.SLICE_WRITE then
+                        assert(output == g.body.numbers[at] and ins.site == flow.site(g.body, at))
+                        assert(block[j - 1].x == op.x and ins.x == op.y and s.left ~= 0 and s.right ~= 0)
                     else
+                        assert(ins.x == op.x and output == op.y and ins.owner == g.body.numbers[at])
+                    end
+                    if ins.owner == 1 and ins.kind == flow.SPAN_WRITE then
+                        assert(ins.x == 1 and params[1] == 1 and s.left ~= 0)
+                    elseif ins.owner ~= 1 then
                         assert(ins.x == -1 and s.left == 0 and not results[ins.owner])
                         assert(ins.owner > 1 and ins.owner <= allocated and not params[ins.owner])
                         assert(assert(g.byteArrays)[ins.owner] and not records[ins.owner])

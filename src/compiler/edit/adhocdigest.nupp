@@ -1,8 +1,10 @@
--- Hash a checked inclusive slice of the image without materializing it.
+-- Hash a checked zero-based inclusive image slice without materializing it.
 import bytes.span
 import compiler.edit.seeddigest
 
 export function page(data: string, first: integer, last: integer): string
+    assert(first >= 0 and last >= first - 1 and last < #data, "span slice out of bounds")
     local view = span.fromstring(data)
-    return seeddigest.computeSpan(view:slice(first, last))
+
+    return seeddigest.computeSpan(view:slice(first + 1, last + 1))
 end
