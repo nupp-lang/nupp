@@ -41,10 +41,10 @@ function M.aMapKernelPrintsOneEntryPoint(): nil
 @group(0) @binding(1) var<storage, read_write> storage_1: array<u32>;
 struct Uniforms {
   count: u32,
-  count_1: u32,
   count_2: u32,
-  offset_1: u32,
+  count_1: u32,
   offset_2: u32,
+  offset_1: u32,
   param_3: u32,
 }
 @group(0) @binding(2) var<uniform> uniforms: Uniforms;
@@ -119,6 +119,21 @@ end
 function M.aGatherKernelReadsByAComputedIndex(): nil
     assert.eq((lane.verify(gpulanes.classify(false))), "a map kernel reads only its own element")
     has(wgsl.emit(gpulanes.classify(true)).text, "  v4 = storage_3[uniforms.offset_3 + v3];\n")
+    -- The uniform block is in the order a device binds the buffers, which
+    -- is not the parameters' order: each span that is only read, then the
+    -- output. A view that starts past its buffer's first element, or a
+    -- table of another length, reads the wrong word otherwise.
+    local module = wgsl.emit(gpulanes.classify(true))
+    has(
+        module.text,
+        "  count: u32,\n  count_2: u32,\n  count_3: u32,\n  count_1: u32,\n"
+        .. "  offset_2: u32,\n  offset_3: u32,\n  offset_1: u32,\n}\n"
+    )
+    for _, slot in ipairs(module.slots) do
+        assert.eq(slot.binding, ({2, 0, 1})[slot.parameter])
+        assert.eq(slot.word, 1 + slot.binding)
+    end
+    assert.eq(module.uniformWords, 7)
     local classes: {integer} = {}
     for i = 1, 256 do
         classes[i] = 0
@@ -554,6 +569,27 @@ function M.aTestOnThePathProvesARead(): nil
     local out: {integer} = {0, 0}
     local ok = pcall(run, gpulanes.brighten(lane.WRAPADD), {}, {[1] = out, [2] = {1}})
     assert.eq(ok, false)
+end
+
+function M.aSpanOfBooleansTakesAByteAnElement(): nil
+    local k = gpulanes.flip()
+    assert.eq(lane.verify(k), nil)
+    local text = wgsl.emit(k).text
+    has(text, "var<storage, read> storage_2: array<u32>;\n")
+    has(text, "var<storage, read_write> storage_1: array<atomic<u32>>;\n")
+    has(
+        text,
+        "  v2 = ((storage_2[(uniforms.offset_2 + v0) / 4u] >> (((uniforms.offset_2 + v0) % 4u) * 8u)) & 0xffu) != 0u;\n"
+    )
+    has(
+        text,
+        "  atomicAnd(&storage_1[(uniforms.offset_1 + v0) / 4u], ~(0xffu << (((uniforms.offset_1 + v0) % 4u) * 8u)));\n"
+        .. "  atomicOr(&storage_1[(uniforms.offset_1 + v0) / 4u], u32(v6) << (((uniforms.offset_1 + v0) % 4u) * 8u));\n"
+    )
+    -- Any byte but zero is true, and a stored boolean is 0 or 1.
+    local out: {integer} = {7, 7, 7, 7, 7}
+    run(k, {10}, {[1] = out, [2] = {0, 1, 255, 1, 0}, [3] = {50, 50, 3, 9, 10}})
+    assert.eq(table.concat(out), "10111")
 end
 
 function M.theVerifierRefusesAStageItCannotPrint(): nil

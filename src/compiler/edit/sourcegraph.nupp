@@ -30,6 +30,20 @@ export function lower(
     masks: {[string]: integer}?,
     recordInputs: {[string]: string}?
 ): control.Graph
+    if d.ensures
+        and (
+            d.arrayResult
+            or d.pairResult
+            or d.optionalResult
+            or d.nilResult
+            or d.textSlice
+            or d.resultType
+            or d.boolResult
+            or d.generic
+        )
+    then
+        tokens.reject(d.source, d.ensuresAt or d.first, "@ensures is supported on a single integer result for now")
+    end
     local g, lengthWord = graphbuilder.start(d)
     local actions, regions = d.actions, d.ranges
     if d.textSlice then
@@ -127,6 +141,25 @@ export function lower(
         local no = edge()
 
         return flip and no or yes, flip and yes or no
+    end
+
+    -- A float comparison returns a boolean word and a new comparison
+    -- against zero. Assertions and contracts must use that operator.
+    local function assertions(s: Scope, tests: {infix.Expression}): nil
+        for _, test in ipairs(tests) do
+            local left, right, op = sourceoperands.compare(
+                operandContext,
+                at,
+                s,
+                test.left,
+                test.right,
+                test.operatorAt or at,
+                test.op
+            )
+            local name, x, y, flip = ir.comparison(op, left, right)
+            local predicate = flip and (name == "lt" and "ge" or "ne") or name
+            emit(flow.ASSERT, x, y, predicate, at, -1)
+        end
     end
 
     local function bound(s: Scope, name: string): boolean
@@ -249,20 +282,7 @@ export function lower(
             if s.values[key] ~= nil or s.arrays[key] ~= nil then
                 tokens.reject(d.source, at, "cannot call a local value")
             end
-            for _, test in ipairs(a.args) do
-                local left, right, op = sourceoperands.compare(
-                    operandContext,
-                    at,
-                    s,
-                    test.left,
-                    test.right,
-                    test.operatorAt or at,
-                    test.op
-                )
-                local name, x, y, flip = ir.comparison(op, left, right)
-                local predicate = flip and (name == "lt" and "ge" or "ne") or name
-                emit(flow.ASSERT, x, y, predicate, at, -1)
-            end
+            assertions(s, a.args)
         elseif a.recordCall or callee and leaves and control.takesRecord(leaves[callee.text]) then
             local e = a.args[1]
             local target = assert(callee)
@@ -603,6 +623,17 @@ export function lower(
             -- carries zero solely for the native task protocol.
             tag = d.nilResult and 0 or ir.ABSENT
         end
+        local ensures = d.ensures
+        if ensures then
+            if s.values.result ~= nil or s.arrays.result ~= nil then
+                tokens.reject(d.source, at, "a local named result hides the result in @ensures")
+            end
+            -- The postcondition is tested on the value about to be
+            -- returned, after everything else the return evaluates.
+            local within = lexicalscope.fork(s, true)
+            within.values.result = first
+            assertions(within, ensures)
+        end
         if second then
             local extra = sourceoperands.read(operandContext, at, s, second)
             emit(flow.SECOND, extra, 0, "", second.at, -1)
@@ -859,8 +890,9 @@ export function lower(
             booleans[key] = args[word]
         elseif not recordWidths or not recordWidths[i] then
             scope.order[#scope.order + 1], scope.values[key] = key, args[word]
-            local kind = d.scalarTypes and d.scalarTypes[i]
-            if kind then
+            local maskBits = d.scalarMask
+            local kind = maskBits and widths.parameter(maskBits, i - 1)
+            if kind and kind ~= widths.I64 then
                 local scalars = b.scalars or {}
                 b.scalars = scalars
                 scalars[args[word]] = kind

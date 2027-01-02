@@ -79,8 +79,8 @@ export type Declaration = {
     textReader: boolean?,
     textResult: boolean?,
     parameterTypes: {[integer]: tokens.Token}?,
-    -- The i32 and u32 parameters and result, by the numbers in widths.nupp.
-    scalarTypes: {[integer]: integer}?,
+    -- Two bits per i32, u32 or f32 parameter. The result keeps its type ID.
+    scalarMask: integer?,
     scalarResult: integer?,
     resultType: tokens.Token?,
     structInputs: boolean?,
@@ -99,6 +99,10 @@ export type Declaration = {
     span: boolean?,
     structured: boolean?,
     noraise: boolean?,
+    -- The comparisons of the `@ensures` lines, owed at each return, and
+    -- where the first line is.
+    ensures: {infix.Expression}?,
+    ensuresAt: integer?,
     name: string,
     public: boolean,
     parameters: {string},
@@ -371,22 +375,25 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         -- A contract line is kept as the place its predicate starts. The
         -- predicate is parsed once the parameters it names are known.
         local requiresAt: {integer}, requiresFrom: {integer} = {}, {}
+        local ensuresAt: {integer}, ensuresFrom: {integer} = {}, {}
         while c.text == "@" do
             local look = tokens.lookahead(c)
             tokens.skip(look)
-            if look.text == "ensures" then
-                reject(text, look.at, "@ensures is not supported yet")
-            elseif look.text ~= "requires" then
+            if look.text ~= "requires" and look.text ~= "ensures" then
                 break
             end
             tokens.accept(c, look)
             local key = advance(c)
             expect(c, "(")
-            requiresAt[#requiresAt + 1], requiresFrom[#requiresFrom + 1] = key.at, c.ordinal
+            if key.text == "requires" then
+                requiresAt[#requiresAt + 1], requiresFrom[#requiresFrom + 1] = key.at, c.ordinal
+            else
+                ensuresAt[#ensuresAt + 1], ensuresFrom[#ensuresFrom + 1] = key.at, c.ordinal
+            end
             local depth: integer = 1
             while depth > 0 do
                 if c.text == "" then
-                    reject(text, key.at, "expected ')' to close @requires")
+                    reject(text, key.at, "expected ')' to close @" .. key.text)
                 elseif c.text == "(" then
                     depth += 1
                 elseif c.text == ")" then
@@ -395,11 +402,12 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 tokens.skip(c)
             end
         end
+        local contractAt = requiresAt[1] or ensuresAt[1]
         local noraise, public, constant = tokens.declarationPrefix(c)
-        if #requiresAt > 0 then
+        if contractAt then
             if constant or c.text ~= "function" then
-                reject(text, requiresAt[1], "expected @requires on a function")
-            elseif noraise then
+                reject(text, contractAt, "expected a contract on a function")
+            elseif noraise and #requiresAt > 0 then
                 -- The check at entry can fail. A caller that proves the
                 -- predicate needs the unchecked entry, which does not exist yet.
                 reject(text, requiresAt[1], "@requires on a @noraise function is not supported yet")
@@ -489,7 +497,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         expect(c, "(")
         local params: {string} = {}
         local parameterTypes: {[integer]: tokens.Token}? = nil
-        local scalarTypes: {[integer]: integer}? = nil
+        local scalarMask: integer? = nil
         local firstNode = #c.syntax.nodes.tokens
         local arrayMask: integer, byteMask: integer, boolMask: integer = 0, 0, 0
         local textInput: string? = nil
@@ -565,8 +573,8 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 end
                 arrayMask = arrayMask | bit
             elseif widths.named(c.text) then
-                local types = scalarTypes or {}
-                types[#params], scalarTypes = assert(widths.named(advance(c).text)), types
+                local kind = assert(widths.named(advance(c).text))
+                scalarMask = (scalarMask or 0) | widths.bits(kind, #params - 1)
             elseif not take(c, "i64") then
                 parameterTypes = parameterTypes or {}
                 parameterTypes[#params] = typesyntax.namedType(c)
@@ -613,7 +621,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 reject(text, c.at, "an optional i32 or u32 result is not supported yet")
             end
         end
-        if (scalarTypes or scalarResult) and (suspended or generic or textInput or borrowedMap) then
+        if (scalarMask or scalarResult) and (suspended or generic or textInput or borrowedMap) then
             reject(text, fn.at, "i32 and u32 need a synchronous function of scalars, arrays or a byte span")
         end
         local nilResult = not pairResult and not booleanResult and not textResult and take(c, "nil")
@@ -710,6 +718,10 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         end
         local booleanGuards = boolMask ~= 0 and not booleanResult
         local body: {tokens.Statement} = {}
+        local ensures: {infix.Expression}? = nil
+        if #ensuresAt > 0 and seen.result then
+            reject(text, ensuresAt[1], "a parameter named result hides the result in @ensures")
+        end
         local edges = statementrows.new()
         local builder: statements.Builder = {}
         local actions: {Action}, inputs: {string} = {}, {}
@@ -754,23 +766,37 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                     end
                 end
             end
-            if #requiresAt > 0 then
-                reject(text, requiresAt[1], "@requires is not supported on a boolean function yet")
+            if contractAt then
+                reject(text, contractAt, "a contract is not supported on a boolean function yet")
             end
             body = predicates.parse(c, edges, params, boolMask, textInput)
         else
-            if #requiresAt > 0 and (textInput or textResult) then
-                reject(text, requiresAt[1], "@requires is not supported on a string function yet")
+            if contractAt and (textInput or textResult) then
+                reject(text, contractAt, "a contract is not supported on a string function yet")
             end
             if not textInput and not textResult then
-                if #requiresAt > 0 then
+                if contractAt then
                     local resume = c.ordinal
                     for n, from in ipairs(requiresFrom) do
                         tokens.position(c, from)
                         statements.requirement(c, requiresAt[n], actions, builder)
                     end
+                    for n, from in ipairs(ensuresFrom) do
+                        -- Each return owes these comparisons. An `or` would
+                        -- need a branch at every return.
+                        local owed: {Action} = {}
+                        tokens.position(c, from)
+                        statements.requirement(c, ensuresAt[n], owed, {})
+                        if #owed ~= 1 then
+                            reject(text, ensuresAt[n], "`or` in @ensures is not supported yet")
+                        end
+                        ensures = ensures or {}
+                        for _, test in ipairs(owed[1].args) do
+                            ensures[#ensures + 1] = test
+                        end
+                    end
                     tokens.position(c, resume)
-                    requiresAt = {}
+                    contractAt = nil
                 end
                 structured, complete = statements.sequence(c, layouts, inputs, actions, builder, 0, arrayPredicate)
             end
@@ -880,7 +906,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 then
                     reject(text, fn.at, "expected a byte span followed by i64 or Array<i64> for a bytes result")
                 end
-            elseif #params ~= 1 and (#params < 2 or #params > 4 or bytesPair or arrayMask ~= 0 or scalarTypes) then
+            elseif #params ~= 1 and (#params < 2 or #params > 4 or bytesPair or arrayMask ~= 0 or scalarMask) then
                 reject(text, fn.at, "expected one to four i64 parameters or one array for a bytes result")
             end
         end
@@ -909,7 +935,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
         end
         local forwarding = #actions == 0 and #body == 1 and body[1].op == "call" and not noraise
         -- The typed forms are lowered only by the graph.
-        local typed = scalarTypes ~= nil or scalarResult ~= nil or c.typedScalars == true
+        local typed = scalarMask ~= nil or scalarResult ~= nil or c.typedScalars == true
         local children = c.syntax.nodes.children
         for i = firstNode + 1, #children do
             typed = typed or children[i] == 1
@@ -926,7 +952,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             or arrayResult ~= nil
             or arrayMask ~= 0 and not forwarding
             or wide and (#actions > 0 or suspended)
-        if structured or noraise or #actions > 0 then
+        if structured or noraise or ensures or #actions > 0 then
             for _, s in ipairs(body) do
                 if s.op == "call" then
                     reject(text, s.left.at, "expected a scalar return after local statements")
@@ -960,7 +986,7 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             wordMapMask = borrowedMap and 1 or nil,
             pairResult = pairResult or nil,
             parameterTypes = parameterTypes,
-            scalarTypes = scalarTypes,
+            scalarMask = scalarMask,
             scalarResult = scalarResult,
             resultType = resultType,
             suspended = suspended or nil,
@@ -975,8 +1001,10 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             body = body,
             text = text:sub(first, last),
             source = text,
-            structured = structured or noraise,
+            structured = structured or noraise or ensures ~= nil,
             noraise = noraise,
+            ensures = ensures,
+            ensuresAt = ensures and ensuresAt[1] or nil,
             actions = actions,
             inputs = inputs,
             first = first

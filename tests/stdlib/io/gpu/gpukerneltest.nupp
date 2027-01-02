@@ -6,6 +6,7 @@
 -- NUPP_REQUIRE_GPU turns a missing adapter from a skip into a failure.
 import assert
 import compiler.edit.kernelsource
+import compiler.edit.kernelvalue
 import compiler.gpu.evaluate
 import compiler.gpu.lane
 import compiler.gpu.routines
@@ -86,10 +87,8 @@ local function onDevice(context: any, k: lane.Lane, data: evaluate.Data): {integ
             spans += 1
         end
     end
-    local nth: integer = 0
     for position, p in ipairs(k.parameters) do
         if p.span then
-            nth += 1
             local list = words(k, data, position)
             assert(#list > 0, "an empty span has no buffer to bind")
             local bytes = #list * 4
@@ -118,9 +117,9 @@ local function onDevice(context: any, k: lane.Lane, data: evaluate.Data): {integ
                     bytes
                 )
             )
-            -- count, a count for each span in parameter order, then their offsets.
-            uniforms[nth] = #list
-            uniforms[spans + nth] = 0
+            -- count, a count for each span in binding order, then their offsets.
+            uniforms[1 + slot] = #list
+            uniforms[1 + spans + slot] = 0
             if position == output then
                 uniforms[0], count, outputBuffer = #list, #list, buffer
             end
@@ -473,6 +472,101 @@ function M.sortRunsOnTheDevice(): nil
         plansAgree(context, plan, {[keys] = sample(count, 8), [values] = order}, {sortedKeys, sortedValues, keys})
     end
     check(device.close(context))
+end
+
+-- The calling side a program writes: the kernel value from the build
+-- step, compiled on a context, bound to resident buffers and dispatched
+-- with its scalars. The output is compared with the CPU evaluator's.
+local function valueAgrees(text: string, data: evaluate.Data, arguments: {any}, slack: number?): nil
+    local gpu: any = loader("io.gpu.device")
+    local array: any = loader("nupp.array")
+    local generated: any = loader("nupp.gpu.internal").generated
+    local kernel = kernelsource.parseAll(text)[1]
+    local k = kernel.lane
+    local s = assert(kernelvalue.specify(kernel))
+    local value: any = generated(
+        s.shader,
+        s.entrypoint,
+        s.readonly,
+        s.writable,
+        s.countSource,
+        s.uniformBytes,
+        s.threads,
+        s.uniforms
+    )
+    local context: any = gpu.open()
+    local buffers: {any} = {}
+    local output = assert(lane.output(k))
+    local outputBuffer: any, count: integer = nil, 0
+    for position, p in ipairs(k.parameters) do
+        if p.span then
+            local list = words(k, data, position)
+            local buffer: any = context:buffer(array.uint32, #list)
+            local staged: any = array.scalar(array.uint32, #list)
+            local span: any = staged:write()
+            for i, word in ipairs(list) do
+                span:set(i, word)
+            end
+            context:upload(buffer, staged:read())
+            buffers[#buffers + 1] = buffer
+            if position == output then
+                outputBuffer, count = buffer, #list
+            end
+        end
+    end
+    local compiled: any = value:compile(context)
+    local binding: any = compiled:bind(table.unpack(buffers))
+    binding:dispatch(table.unpack(arguments))
+    local result: any = array.scalar(array.uint32, count)
+    context:download(outputBuffer, result:write())
+    local expected = copy(data)
+    assert(evaluate.run(k, expected) == nil)
+    local read: any = result:read()
+    for i = 1, count do
+        local got: integer = read:get(i)
+        if k.parameters[output].type == lane.F32 then
+            local want = assert(expected.floats[output])[i]
+            assert(
+                math.abs(real(got) - want) <= (slack or 0),
+                ("%s element %d: %s, not %s"):format(k.name, i, real(got), want)
+            )
+        else
+            local want = assert(expected.integers[output])[i] & 0xffffffff
+            assert(got == want, ("%s element %d: %d, not %d"):format(k.name, i, got, want))
+        end
+    end
+    binding:close()
+    compiled:close()
+    context:close()
+end
+
+function M.aKernelValueCompilesBindsAndDispatches(): nil
+    -- A skip when the machine has no adapter.
+    check(device.close(gpusupport.open()))
+    local size: integer = 3001
+    local pixels: {integer} = {}
+    local blank: {integer} = {}
+    local light: {number} = {}
+    local dark: {number} = {}
+    for i = 1, size do
+        pixels[i] = (i * 2654435761) & 0xffffffff
+        blank[i] = 0
+        light[i] = math.f32.narrow((i % 97) / 40 - 0.75)
+        dark[i] = 0.0
+    end
+    for _, amount in ipairs({0, 5, 4294967295}) do
+        valueAgrees(
+            gpusourcecases.BRIGHTEN,
+            {integers = {blank, pixels}, floats = {}, scalars = {[3] = amount}, reals = {}},
+            {amount}
+        )
+    end
+    valueAgrees(
+        gpusourcecases.SHADE,
+        {integers = {}, floats = {dark, light}, scalars = {[4] = 2}, reals = {[3] = 1.5}},
+        {1.5, 2},
+        1e-6
+    )
 end
 
 return M

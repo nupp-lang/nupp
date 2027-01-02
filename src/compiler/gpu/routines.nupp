@@ -68,8 +68,12 @@ export function release(p: Plan, id: integer): nil
 end
 
 -- How many bytes a device holds a buffer in: a vector of three lanes is
--- laid out in sixteen.
+-- laid out in sixteen, and a boolean in one.
 export function bytes(p: Plan, id: integer): integer
+    if p.types[id] == lane.BOOL then
+        -- A byte an element, in whole words.
+        return (p.count + 3) // 4 * 4
+    end
     local size, alignment = lane.layout(p.types[id])
 
     return p.count * ((size + alignment - 1) // alignment * alignment)

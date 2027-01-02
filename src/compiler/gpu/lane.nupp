@@ -868,7 +868,7 @@ export function verify(k: Lane): (string?, integer?)
         end
     end
     for _, p in ipairs(k.parameters) do
-        local known = numeric(p.type) or lanes(p.type) > 0 or p.type == BOOL and not p.span
+        local known = numeric(p.type) or lanes(p.type) > 0 or p.type == BOOL or p.type == F32X4X4 and not p.span
         if k.stage ~= COMPUTE then
             known = not p.span and (known or p.type == F32X4X4 or p.type == TEXTURE or p.type == SAMPLER)
         end
@@ -913,4 +913,29 @@ export function verify(k: Lane): (string?, integer?)
     end
 
     return nil, nil
+end
+
+-- Why a fragment lane cannot follow a vertex lane in one pipeline, or
+-- nil. What the vertex function returns is what the fragment function
+-- takes: the same fields by name and type in the same order, which
+-- gives each the same location.
+export function joined(vertex: Lane, fragment: Lane): string?
+    if vertex.stage ~= VERTEX or fragment.stage ~= FRAGMENT then
+        return "a pipeline is a vertex function and a fragment function"
+    end
+    if #vertex.outputs ~= #fragment.inputs then
+        return "the fragment function takes another number of fields than the vertex function returns"
+    end
+    for j, f in ipairs(vertex.outputs) do
+        local g = fragment.inputs[j]
+        if f.name ~= g.name or f.type ~= g.type or f.builtin ~= g.builtin then
+            return "field "
+                .. f.name
+                .. " of the vertex result does not match field "
+                .. g.name
+                .. " the fragment function takes"
+        end
+    end
+
+    return nil
 end

@@ -95,6 +95,7 @@ import tests.compiler.ir.assertionchains
 import tests.compiler.ir.keptlengths
 import tests.compiler.ir.assertreasons
 import tests.compiler.ir.requirescases
+import tests.compiler.ir.ensurescases
 import tests.compiler.ir.moduleedits
 import tests.compiler.ir.iteration
 import tests.compiler.ir.bancases
@@ -1403,6 +1404,7 @@ M.assertionChains = assertionchains.adoption
 M.keptLengths = keptlengths.run
 M.assertReasons = assertreasons.run
 M.requiresCases = requirescases.run
+M.ensuresCases = ensurescases.run
 M.infixFailures = infixcases.failureOrder
 M.infixConstants = infixcases.constants
 M.floatPatterns = floatcases.patterns
