@@ -8,13 +8,14 @@
 -- register parameters are not read and have names no source can write.
 import compiler.edit.tokens
 import compiler.edit.widths
+import compiler.gpu.lane
 
 export type Parameter = {
     name: string,
     at: integer,
     -- The element type of a span, or nil for a scalar.
     element: string?,
-    -- The width of a scalar, or of a span's element.
+    -- The width of a scalar, or of a span's element where it has one.
     kind: integer,
     exclusive: boolean
 }
@@ -57,12 +58,13 @@ export function parse(c: tokens.Cursor, text: string): {Parameter}
         local kind = widths.I64
         if tokens.take(c, "Span") then
             tokens.expect(c, "<")
-            local held = tokens.advance(c)
-            local width = widths.named(held.text)
-            if width == nil then
-                tokens.reject(text, held.at, "expected a span of i32, u32 or f32 beside another typed span")
+            local held = tokens.name(c)
+            if held.text == "u8" or held.text == "i64" then
+                tokens.reject(text, held.at, ("a span of %s cannot be beside a typed span"):format(held.text))
             end
-            element, kind = held.text, assert(width)
+            -- A boolean, a vector or a struct is held only to be passed on,
+            -- so it has no width here.
+            element, kind = held.text, widths.named(held.text) or widths.I64
             tokens.expect(c, ">")
         elseif exclusive then
             tokens.reject(text, param.at, "only a span parameter is exclusive")
@@ -81,6 +83,45 @@ export function parse(c: tokens.Cursor, text: string): {Parameter}
     end
 
     return list
+end
+
+-- The elements a span holds that are not a struct, by the name source
+-- gives each.
+const ELEMENTS: {
+    [integer]: string
+} = {
+    [lane.I32] = "i32",
+    [lane.U32] = "u32",
+    [lane.F32] = "f32",
+    [lane.BOOL] = "boolean",
+    [lane.F32X2] = "f32x2",
+    [lane.F32X3] = "f32x3",
+    [lane.F32X4] = "f32x4",
+}
+
+-- What source calls the element of a span an `@gpu` function takes.
+export function element(p: lane.Parameter): string
+    return p.type == lane.STRUCT and assert(p.shape) or assert(ELEMENTS[p.type])
+end
+
+-- Whether a span of `name` can be handed to some `@gpu` function: the
+-- name of a number type a span holds, or of a struct one of `kernels`
+-- takes a span of.
+export function held(name: string, kernels: {[string]: lane.Lane}?): boolean
+    for _, known in pairs(ELEMENTS) do
+        if known == name then
+            return true
+        end
+    end
+    for _, k in pairs(kernels or {}) do
+        for _, p in ipairs(k.parameters) do
+            if p.span and p.shape == name then
+                return true
+            end
+        end
+    end
+
+    return false
 end
 
 -- The argument words of the list.

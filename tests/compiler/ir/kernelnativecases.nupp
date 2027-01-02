@@ -948,8 +948,16 @@ export function calledFromOrdinaryCode(): nil
             "only a span parameter is exclusive"
         },
         {
-            "export function run(flags: Span<boolean>): i64\n    return 1\nend\n",
-            "expected a span of i32, u32 or f32 beside another typed span"
+            "export function run(flags: Span<Pixel>): i64\n    return 1\nend\n",
+            "flags is a span of Pixel, which is not i32, u32, f32, boolean, a vector of f32 or a struct an @gpu function of this module takes"
+        },
+        {
+            "export function run(flags: Span<u32>, bytes: Span<u8>): i64\n    return 1\nend\n",
+            "a span of u8 cannot be beside a typed span"
+        },
+        {
+            "export function run(exclusive out: Span<u32>, pixels: Span<boolean>, amount: u32): nil\n    brighten(out, pixels, amount)\nend\n",
+            "pixels of brighten is not a span of boolean"
         },
         {
             "export function run(x: i64, y: i64): i64\n    brighten(x)\n    return y\nend\n",
