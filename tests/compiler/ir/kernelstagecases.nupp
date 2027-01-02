@@ -1,0 +1,352 @@
+-- A `@vertex` or `@fragment` function lowered to the native graph as
+-- one call, against the lane evaluator on the same inputs.
+import assert
+import compiler.edit.allocation
+import compiler.edit.control
+import compiler.edit.graphinputs
+import compiler.edit.encoding
+import compiler.edit.evaluator
+import compiler.edit.frame
+import compiler.edit.kernelnative
+import compiler.edit.kernelsource
+import compiler.edit.locationcheck
+import compiler.edit.machine
+import compiler.edit.native
+import compiler.gpu.binding
+import compiler.gpu.evaluate
+import compiler.gpu.lane
+import compiler.gpu.wgsl
+import tests.compiler.ir.gpusourcecases
+
+-- Where the argument words sit in the evaluator's memory.
+const ARGUMENTS: integer = evaluator.FRAME + frame.KERNEL_ARGUMENTS * 8
+const INPUT: integer = 0x10000
+const OUTPUT: integer = 0x20000
+const UNIFORM: integer = 0x30000
+const SPANS: integer = 0x40000
+
+-- What an output block holds before the call, so a byte the call does
+-- not write is seen.
+const UNWRITTEN: integer = 0xa5
+
+local function noLeaf(name: string, _: integer): integer
+    error("unexpected call to " .. name)
+end
+
+local function graph(k: lane.Lane): graphinputs.Graph
+    local g = assert(kernelnative.shader(k))
+    control.verify(g, {})
+
+    return g
+end
+
+local function put(cells: {[integer]: integer}, address: integer, size: integer, value: integer): nil
+    for j = 0, size - 1 do
+        cells[address + j] = value >> j * 8 & 0xff
+    end
+end
+
+local function get(cells: {[integer]: integer}, address: integer): integer
+    local value: integer = 0
+    for j = 3, 0, -1 do
+        value = value << 8 | assert(cells[address + j])
+    end
+
+    return value
+end
+
+-- The words of one value of a stage's block.
+local function words(t: integer, value: {number}): {integer}
+    local list: {integer} = {}
+    for j, n in ipairs(value) do
+        list[j] = lane.float(t) and binding.bits(n) or assert(math.tointeger(n)) & 0xffffffff
+    end
+
+    return list
+end
+
+-- How many elements the span at a position holds.
+local function elements(p: lane.Parameter, data: evaluate.Data, position: integer): integer
+    if p.type == lane.STRUCT then
+        local f = assert(p.fields)[1]
+
+        return #assert(assert(assert(data.fields)[position])[f.name]) // math.max(1, lane.lanes(f.type))
+    elseif lane.float(p.type) then
+        return #assert(data.floats[position]) // math.max(1, lane.lanes(p.type))
+    end
+
+    return #assert(data.integers[position])
+end
+
+-- Lays one call out as the native entry takes it: the three blocks,
+-- the spans as a device holds them and each texture as bytes, with the
+-- argument words in the task frame. A texture's channels are whole
+-- counts of 255ths, which a byte holds exactly.
+local function layout(k: lane.Lane, inputs: {{number}}, data: evaluate.Data): {[integer]: integer}
+    local cells: {[integer]: integer} = {}
+    local starts = lane.offsets(k.inputs)
+    for j, f in ipairs(k.inputs) do
+        for l, word in ipairs(words(f.type, inputs[j])) do
+            put(cells, INPUT + starts[j] + (l - 1) * 4, 4, word)
+        end
+    end
+    local _, size = lane.offsets(k.outputs)
+    for at = 0, size - 1 do
+        cells[OUTPUT + at] = UNWRITTEN
+    end
+    local counts: {[integer]: integer} = {}
+    local word: integer = 3
+    local free: integer = SPANS
+    for position, p in ipairs(k.parameters) do
+        if p.span then
+            local count = elements(p, data, position)
+            counts[position] = count
+            for i, n in ipairs(binding.packed(k, data, position)) do
+                put(cells, free + (i - 1) * 4, 4, n)
+            end
+            put(cells, ARGUMENTS + word * 8, 8, free)
+            put(cells, ARGUMENTS + word * 8 + 8, 8, count)
+            word += 2
+            free += count * 64 + 64
+        elseif p.type == lane.TEXTURE then
+            local texels, width = assert(data.floats[position]), assert(data.scalars[position])
+            for i, channel in ipairs(texels) do
+                local byte = assert(math.tointeger(channel * 255), "a channel that is a count of 255ths")
+                cells[free + i - 1] = byte
+            end
+            put(cells, ARGUMENTS + word * 8, 8, free)
+            put(cells, ARGUMENTS + word * 8 + 8, 8, width)
+            put(cells, ARGUMENTS + word * 8 + 16, 8, #texels // 4 // width)
+            word += 3
+            free += #texels + 64
+        end
+    end
+    assert.eq(word, kernelnative.stageWords(k))
+    -- The block the shader reads, so the two agree on where each
+    -- parameter sits.
+    local module = wgsl.emit(k)
+    for i, n in ipairs(binding.uniforms(k, module, data, counts, {}, 0)) do
+        put(cells, UNIFORM + (i - 1) * 4, 4, n)
+    end
+    put(cells, ARGUMENTS, 8, INPUT)
+    put(cells, ARGUMENTS + 8, 8, OUTPUT)
+    put(cells, ARGUMENTS + 16, 8, module.uniformWords > 0 and UNIFORM or 0)
+
+    return cells
+end
+
+-- Whether the bits are a NaN's.
+local function unordered(word: integer): boolean
+    return word & 0x7f800000 == 0x7f800000 and word & 0x7fffff ~= 0
+end
+
+-- Runs one call on the native graph and on the lane evaluator and
+-- compares every word of the output block. Gives how many words.
+local function agrees(k: lane.Lane, g: graphinputs.Graph, inputs: {{number}}, data: evaluate.Data): integer
+    local cells = layout(k, inputs, data)
+    evaluator.remember(cells)
+    local value, site = evaluator.evaluate(g, 0, 0, noLeaf)
+    assert(value == 0 and site == 0, ("%s stopped at %d"):format(k.name, site))
+    local outputs = evaluate.shade(k, inputs, data)
+    local starts, size = lane.offsets(k.outputs)
+    local written: {[integer]: boolean} = {}
+    local compared: integer = 0
+    for j, f in ipairs(k.outputs) do
+        for l, want in ipairs(words(f.type, outputs[j])) do
+            local at = starts[j] + (l - 1) * 4
+            local got = get(cells, OUTPUT + at)
+            assert(
+                got == want or lane.float(f.type) and unordered(got) and unordered(want),
+                (
+                    "%s %s lane %d: the native graph gives %d, the lane evaluator %d"
+                ):format(k.name, f.name, l - 1, got, want)
+            )
+            written[at] = true
+            compared += 1
+        end
+    end
+    -- The padding of the block is not written.
+    for at = 0, size - 4, 4 do
+        assert(written[at] or get(cells, OUTPUT + at) == UNWRITTEN * 0x01010101, "a write to the block's padding")
+    end
+
+    return compared
+end
+
+local function empty(): evaluate.Data
+    return {integers = {}, floats = {}, scalars = {}, reals = {}}
+end
+
+-- A vertex function with a matrix in its uniform block, and a fragment
+-- function that samples a texture, on both arms of its test.
+export function aQuad(): nil
+    local kernels = kernelsource.parseAll(gpusourcecases.QUAD)
+    local project, paint = kernels[1].lane, kernels[2].lane
+    local projected, painted = graph(project), graph(paint)
+    assert.eq(kernelnative.stageWords(project), 3)
+    assert.eq(kernelnative.stageWords(paint), 6)
+    local move: {number} = {2, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1}
+    local compared: integer = 0
+    for i = 0, 11 do
+        local at: {number} = {i / 4 - 1, (i * 7 % 5) / 2, i % 3 - 1.5}
+        local uv: {number} = {i / 11, (i * 5 % 12) / 11}
+        local data = empty()
+        data.floats[1] = move
+        compared += agrees(project, projected, {at, uv}, data)
+    end
+    assert.eq(compared, 12 * 6)
+
+    local width: integer, height: integer = 5, 3
+    local image: {number} = {}
+    for texel = 0, width * height - 1 do
+        for j = 1, 4 do
+            image[texel * 4 + j] = (texel * 37 + j * 11) % 256 / 255
+        end
+    end
+    -- Inside, on each edge, outside on every side, and a v past 2 for
+    -- the other arm.
+    local places: {number} = {-0.5, 0, 0.1, 0.2, 0.39999, 0.4, 0.5, 0.79, 0.8, 0.999, 1, 1.5, 2.25}
+    for _, u in ipairs(places) do
+        for _, v in ipairs(places) do
+            local data = empty()
+            data.floats[1] = {0.5, 1, 2, 1}
+            data.floats[2] = image
+            data.scalars[2] = width
+            agrees(paint, painted, {{0, 0, 0, 1}, {u, v}}, data)
+        end
+    end
+end
+
+-- Every value a channel byte holds reads as the f32 the lane evaluator
+-- narrows its 255th to.
+export function everyChannelByte(): nil
+    local k = kernelsource.parseAll(gpusourcecases.BLUR)[1].lane
+    local g = graph(k)
+    local image: {number} = {}
+    for byte = 0, 255 do
+        image[byte + 1] = byte / 255
+    end
+    -- 8 texels across and 8 down.
+    for row = 0, 9 do
+        for column = 0, 9, 3 do
+            local data = empty()
+            data.floats[1] = image
+            data.scalars[1] = 8
+            data.reals[2] = 0.75
+            agrees(k, g, {{0, 0, 0, 1}, {column}, {row}}, data)
+        end
+    end
+end
+
+-- A vertex function that reads a span of structs and a span of f32 by
+-- an index that arrives with the vertex, inside each span and past it.
+export function spansOfAStage(): nil
+    local k = kernelsource.parseAll(gpusourcecases.SCATTER)[1].lane
+    local g = graph(k)
+    assert.eq(kernelnative.stageWords(k), 7)
+    for instance = 0, 3 do
+        local data = empty()
+        data.floats[2] = {0.5, 4}
+        data.reals[3] = 2
+        data.fields = {[1] = {center = {1, 2, 3, -1, 0.5, 0, 4, 4, 4}, weight = {0.5, 0.75, 2}, lit = {1, 0, 1}}}
+        assert.eq(agrees(k, g, {{1, -2, 0.5}, {instance}}, data), 5)
+    end
+    -- No blob and no fade at all.
+    local none = empty()
+    none.floats[2] = {}
+    none.reals[3] = -1.5
+    none.fields = {[1] = {center = {}, weight = {}, lit = {}}}
+    agrees(k, g, {{0.25, 0.5, 4}, {0}}, none)
+end
+
+const FADE = [[
+local struct Pixel
+    at: f32x4
+    uv: f32x2
+    tone: i32
+    mark: u32
+end
+
+local struct Shaded
+    @position color: f32x4
+    tone: i32
+    mark: u32
+end
+
+@vertex
+function fade(input: Pixel, tint: f32x4, cut: f32, lift: i32): Shaded
+    local base = tint.zyx * input.uv.xyx
+    if input.uv.x < cut then
+        return Shaded(color = f32x4(base, 0.0), tone = math.i32.wrapsub(input.tone, lift), mark = input.mark)
+    elseif input.uv.y < cut then
+        base = base * 2
+    else
+        return Shaded(color = f32x4(tint.wz, input.uv), tone = math.i32.wrapsub(0, input.tone), mark = math.u32.wrapadd(input.mark, 1))
+    end
+    return Shaded(color = f32x4(math.sqrt(base.yx), 1.0, tint.w), tone = lift, mark = math.u32.wrapadd(input.mark, input.mark))
+end
+]]
+
+-- Three returns, each of which writes the whole output block, with an
+-- i32 and a u32 among the inputs, the outputs and the uniforms.
+export function earlyReturns(): nil
+    local k = kernelsource.parseAll(FADE)[1].lane
+    local g = graph(k)
+    local places: {{number}} = {{0.25, 0.75}, {0.75, 0.25}, {0.75, 0.75}, {0.5, 0.5}}
+    local tones: {number} = {-7, 0, 2147483647}
+    for _, at in ipairs(places) do
+        for _, tone in ipairs(tones) do
+            local data = empty()
+            data.floats[1] = {1, 2, 3, 4}
+            data.reals[2] = 0.5
+            data.scalars[3] = -3
+            local inputs: {{number}} = {{0, 0, 0, 1}, at, {tone}, {tone % 2 * 4294967295}}
+            agrees(k, g, inputs, data)
+        end
+    end
+end
+
+local function stage(body: string): lane.Lane
+    local text = "local struct In\n    @position at: f32x4\n    uv: f32x2\nend\n@fragment\n"
+        .. "function paint(input: In, gain: f32): f32x4\n"
+        .. body
+        .. "\nend\n"
+
+    return kernelsource.parseAll(text)[1].lane
+end
+
+-- What is refused says why, and the loop form and the call form each
+-- take only their own kind of function.
+export function refusals(): nil
+    local none, problem = kernelnative.shader(stage("    return f32x4(math.sin(input.uv.x) * gain)"))
+    assert(none == nil)
+    assert.eq(problem, "math.sin has no native form in a kernel yet")
+    local loop, why = kernelnative.lower(stage("    return f32x4(gain)"))
+    assert(loop == nil)
+    assert.eq(why, "only a compute kernel runs as a loop")
+    local call, reason = kernelnative.shader(kernelsource.parseAll(gpusourcecases.BRIGHTEN)[1].lane)
+    assert(call == nil)
+    assert.eq(reason, "only a vertex or a fragment function runs as one call")
+end
+
+-- Both targets select, place and encode each call.
+export function encoded(): nil
+    local lanes: {lane.Lane} = {}
+    for _, text in ipairs({gpusourcecases.QUAD, gpusourcecases.SCATTER, gpusourcecases.BLUR, FADE}) do
+        for _, kernel in ipairs(kernelsource.parseAll(text)) do
+            lanes[#lanes + 1] = kernel.lane
+        end
+    end
+    assert.eq(#lanes, 5)
+    for _, k in ipairs(lanes) do
+        local g = graph(k)
+        for _, name in ipairs({"arm64", "x86_64"}) do
+            local target: native.Target = name == "arm64" and "arm64" or "x86_64"
+            local f = machine.select(g, target, control.verify(g, {}))
+            for _, plan in ipairs({allocation.allocate(f), allocation.allocate(f, 4)}) do
+                locationcheck.check(f, plan)
+                assert(#encoding.encode(f, plan, 0, {}).code > 0, name)
+            end
+        end
+    end
+end

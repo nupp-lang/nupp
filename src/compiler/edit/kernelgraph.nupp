@@ -1,0 +1,225 @@
+-- The pieces a kernel's native lowering is written with: the state of
+-- one graph being built, its blocks, constants and operations, and the
+-- integer forms every lane type shares.
+import compiler.edit.bitwise
+import compiler.edit.control
+import compiler.edit.flow
+import compiler.edit.graphinputs
+import compiler.edit.ir
+import compiler.gpu.lane
+
+-- A texture of a shader function: where its texels start, its width
+-- and height, and each less one as an integer and as an f32.
+export type Texture = {
+    texels: integer,
+    width: integer,
+    height: integer,
+    column: integer,
+    row: integer,
+    across: integer,
+    down: integer,
+    right: integer,
+    bottom: integer
+}
+export type State = {
+    g: graphinputs.Graph,
+    k: lane.Lane,
+    -- The native value of each lane value.
+    values: {[integer]: integer},
+    -- The native value of each lane of a lane value that is a vector
+    -- or a matrix.
+    lanes: {[integer]: {integer}},
+    -- The constants the entry block defines, which every block may
+    -- use, and the ones the block being written defines.
+    constants: {[integer]: integer},
+    nearby: {[integer]: integer},
+    next: integer,
+    -- Where an entry check points when it stops the call.
+    refusal: integer?,
+    -- For each texture parameter of a shader function, what `texture` defines.
+    textures: {[integer]: Texture}
+}
+
+export function fresh(st: State): integer
+    local v = st.next
+    st.next += 1
+    st.g.body.types[v + 1] = ir.I64
+
+    return v
+end
+
+export function open(st: State, params: {integer}): nil
+    local b = st.g.body
+    st.g.parameters[#st.g.parameters + 1] = params
+    st.nearby = {}
+    b.blocks[#b.blocks + 1] = {first = #b.operations, count = 0}
+end
+
+export function emit(st: State, kind: integer, result: integer, x: integer, y: integer, name: string, n: integer): nil
+    local b = st.g.body
+    local i = #b.operations + 1
+    b.blocks[#b.blocks].count += 1
+    b.operations[i] = {kind = kind, result = result, x = x, y = y}
+    -- Each operation is its own failure site.
+    local at = kind == flow.ASSERT and st.refusal or assert(b.first) + i - 1
+    b.positions[i], b.names[i], b.numbers[i] = at, name, n
+end
+
+export function constant(st: State, n: integer): integer
+    local known = st.constants[n] or st.nearby[n]
+    if known ~= nil then
+        return known
+    end
+    local v = fresh(st)
+    emit(st, ir.CONSTANT, v, 0, 0, "", n)
+    if #st.g.body.blocks == 1 then
+        st.constants[n] = v
+    else
+        st.nearby[n] = v
+    end
+
+    return v
+end
+
+export function apply(st: State, name: string, x: integer, y: integer): integer
+    local v = fresh(st)
+    emit(st, assert(bitwise.classify(name)), v, x, y, name, 0)
+
+    return v
+end
+
+export function edge(st: State, dest: integer, args: {integer}): nil
+    local e = #st.g.arguments + 1
+    st.g.body.edges[e], st.g.arguments[e] = dest, args
+end
+
+export function jump(st: State, dest: integer, args: {integer}): nil
+    emit(st, control.JUMP, 0, 0, #st.g.arguments, "", 0)
+    edge(st, dest, args)
+end
+
+-- Goes to `yes` when x `name` y holds.
+export function test(
+    st: State,
+    x: integer,
+    y: integer,
+    name: string,
+    yes: integer,
+    yesArgs: {integer},
+    no: integer,
+    noArgs: {integer}
+): nil
+    local v = st.next
+    st.next += 1
+    st.g.body.types[v + 1] = ir.BOOL
+    emit(st, ir.COMPARE, v, x, y, name, 0)
+    emit(st, ir.BRANCH, 0, v, #st.g.arguments, "", 0)
+    edge(st, yes, yesArgs)
+    edge(st, no, noArgs)
+end
+
+-- 1 when the word is negative, else 0.
+export function negative(st: State, x: integer): integer
+    return apply(st, ">>", x, constant(st, 63))
+end
+
+-- 1 when x is not zero, for an x of at most 33 bits.
+export function nonzero(st: State, x: integer): integer
+    local low = apply(st, "&", x, constant(st, 0xffffffff))
+    return negative(st, apply(st, "w-", constant(st, 0), low))
+end
+
+-- All ones when the 0 or 1 in x is 1, else zero.
+export function mask(st: State, x: integer): integer
+    return apply(st, "w-", constant(st, 0), x)
+end
+
+-- The value as its type holds it: an i32 sign-extended, a u32 zero-extended.
+export function wrap(st: State, t: integer, x: integer): integer
+    if t == lane.I32 then
+        local shift = constant(st, 32)
+        return apply(st, "~>>", apply(st, "<<", x, shift), shift)
+    end
+
+    return apply(st, "&", x, constant(st, 0xffffffff))
+end
+
+export function compare(st: State, name: string, x: integer, y: integer): integer
+    if name == "lt" then
+        return negative(st, apply(st, "w-", x, y))
+    elseif name == "le" then
+        return apply(st, "~", negative(st, apply(st, "w-", y, x)), constant(st, 1))
+    end
+    local differs = nonzero(st, apply(st, "~", x, y))
+
+    return name == "ne" and differs or apply(st, "~", differs, constant(st, 1))
+end
+
+export function shift(st: State, kind: integer, t: integer, x: integer, y: integer): integer
+    -- 1 when the count is past the width.
+    local past = negative(st, apply(st, "w-", constant(st, 31), y))
+    local low = apply(st, "&", y, constant(st, 31))
+    if kind == lane.ASHR and t == lane.I32 then
+        -- Past the width every bit is the sign, which a count of 31 gives.
+        local count = apply(st, "&", apply(st, "|", low, mask(st, past)), constant(st, 31))
+        return apply(st, "~>>", x, count)
+    end
+    local keep = apply(st, "w-", past, constant(st, 1))
+    if kind == lane.SHL then
+        return apply(st, "&", wrap(st, t, apply(st, "<<", x, low)), keep)
+    end
+    local moved = apply(st, ">>", apply(st, "&", x, constant(st, 0xffffffff)), low)
+
+    return apply(st, "&", wrap(st, t, moved), keep)
+end
+
+export function saturate(st: State, t: integer, x: integer): integer
+    if t == lane.U32 then
+        -- A negative i32 becomes 0.
+        return apply(st, "&", x, apply(st, "w-", negative(st, x), constant(st, 1)))
+    end
+    local most = constant(st, 2147483647)
+    local past = negative(st, apply(st, "w-", most, x))
+    local kept = apply(st, "&", x, apply(st, "w-", past, constant(st, 1)))
+
+    return apply(st, "|", kept, apply(st, "&", mask(st, past), most))
+end
+
+export function integral(t: integer): boolean
+    return t == lane.I32 or t == lane.U32 or t == lane.BOOL
+end
+
+-- A type a word holds here: the integers, and an f32 as its bits.
+export function held(t: integer): boolean
+    return integral(t) or t == lane.F32
+end
+
+export const SIGN: integer = 0x80000000
+
+-- How many words hold one value of a type.
+export function width(t: integer): integer
+    if t == lane.F32X4X4 then
+        return 16
+    end
+
+    return math.max(1, lane.lanes(t))
+end
+
+-- The native values of a lane value: one, or one for each lane.
+export function parts(st: State, v: integer): {integer}
+    local list = st.lanes[v]
+    if list ~= nil then
+        return list
+    end
+    local one: integer = assert(st.values[v], "a value no block has defined")
+
+    return {one}
+end
+
+export function define(st: State, v: integer, list: {integer}): nil
+    if width(st.k.types[v + 1]) == 1 then
+        st.values[v] = list[1]
+    else
+        st.lanes[v] = list
+    end
+end
