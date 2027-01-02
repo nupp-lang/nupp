@@ -337,7 +337,7 @@ local function quiet(name: string, callees: Graphs?, visiting: {[string]: boolea
     for at, op in ipairs(body.operations) do
         if callsOut(g, at) then
             answer = answer and quiet(body.names[at], callees, visiting)
-        elseif op.kind >= flow.NEW and op.kind <= flow.SPAN_WORD_PRODUCER and not QUIET[op.kind] then
+        elseif op.kind >= flow.NEW and op.kind <= flow.SLICE_WRITE and not QUIET[op.kind] then
             answer = false
         end
     end
@@ -585,9 +585,10 @@ local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: 
             local n = assert(g.arrays)[owner]
             setRange(s, -owner, n, n)
         end
-    elseif k == flow.DECODE or k == flow.SPAN_WRITE then
-        invalidate(s, y, false, false)
-        setRange(s, -y, 0, maxLength(g, y))
+    elseif k == flow.DECODE or k == flow.SPAN_WRITE or k == flow.SLICE_WRITE then
+        local output = k == flow.SLICE_WRITE and b.numbers[at] or y
+        invalidate(s, output, false, false)
+        setRange(s, -output, 0, maxLength(g, output))
     elseif k == flow.ARRAY_PRODUCER
         or flow.spanProducer(k)
         or k == flow.RESULT_CALL
@@ -727,7 +728,7 @@ export function check(g: graphinputs.Graph, facts: bounds.Facts, signatures: ir.
             leaves[b.names[at]] = assert(assert(signatures)[b.names[at]])
         elseif op.kind == flow.FORWARD_BYTES then
             leaves[b.names[at]] = control.OPTIONAL_BYTES
-        elseif op.kind == flow.SPAN_WRITE then
+        elseif op.kind == flow.SPAN_WRITE or op.kind == flow.SLICE_WRITE then
             leaves[b.names[at]] = control.SPAN_WRITE
         elseif op.kind == flow.DECODE then
             leaves[b.names[at]] = g.byteArrays and g.byteArrays[op.y] and control.DECODE

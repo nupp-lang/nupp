@@ -96,21 +96,16 @@ export function x64(provider: integer, result: integer): string
     return storage.pack(output)
 end
 
--- Convert a one-based inclusive slice to the adapter's half-open ABI.
--- A minimum integer underflows on decrement. Pass -1 so the adapter
--- rejects it as out of bounds before adjusting the borrowed pointer.
+-- Convert a zero-based inclusive slice to the adapter's half-open ABI.
+-- An overflowing endpoint becomes negative. The adapter rejects it
+-- before adjusting the borrowed pointer.
 export function fromSlice(arch: integer): string
     local output: {integer} = {}
     if arch == 1 then
-        local _decrement = word(output, 0xf1000463)
-        local _underflow = word(output, 0xda9f7063)
+        local _stop = word(output, 0x91000484) -- add x4, x4, #1
     else
         -- The compiler frame uses r9 for its second extra operand.
-        local _last = instruction(output, 0x4d89c8) -- mov r8, r9
-        local _subtract = instruction(output, 0x4883e901)
-        local _noOverflow = instruction(output, 0x7107)
-        local _move = instruction(output, 0x48c7c1)
-        local _invalid = word(output, -1)
+        local _stop = instruction(output, 0x4d8d4101) -- lea r8, [r9 + 1]
     end
 
     return storage.pack(output)

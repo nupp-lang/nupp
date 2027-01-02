@@ -775,7 +775,9 @@ now unpacks that pair and appends the bytes to a
   share the same terminal row across repeated lookahead. The
   [native scanner](../../../../src/compiler/edit/sourcetokens.nupp)
   reads a source snapshot and writes token kinds, byte ranges,
-  interned name IDs and shared, decoded literals. The parser can
+  interned name IDs and shared, decoded literals. It borrows each
+  identifier directly from the snapshot during lookup. Only quoted
+  tokens need a scratch buffer for decoding. The parser can
   consume those rows and reuse the resulting arena for the next edit.
   The [import scanner](unified-backend.md#import-headers) now compiles
   for both targets. Discovery and parsing use its token roles and ranges.

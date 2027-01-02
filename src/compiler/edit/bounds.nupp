@@ -321,7 +321,7 @@ export function keeps(g: graphinputs.Graph, kept: {[string]: boolean}?): boolean
                 return false
             end
         elseif k >= flow.NEW
-            and k <= flow.SPAN_WORD_PRODUCER
+            and k <= flow.SLICE_WRITE
             and k ~= flow.LOAD
             and k ~= flow.STORE
             and k ~= flow.BOUNDS
@@ -367,10 +367,11 @@ local function step(
     elseif k == flow.LIST then
         local size = assert(g.arrays)[owner]
         resize(s, owner, size, g.fieldViews and g.fieldViews[owner] and flow.MAX_LENGTH or size)
-    elseif k == flow.DECODE or k == flow.SPAN_WRITE then
+    elseif k == flow.DECODE or k == flow.SPAN_WRITE or k == flow.SLICE_WRITE then
         -- The borrowed source span cannot alias the destination. Even
         -- an absent result can leave partial output in the destination.
-        resize(s, y, 0, maxLength(g, y))
+        local output = k == flow.SLICE_WRITE and owner or y
+        resize(s, output, 0, maxLength(g, output))
     elseif k == flow.MANAGED_CALL
         or k == flow.RESULT_CALL
         or k == flow.ARRAY_PRODUCER
@@ -749,7 +750,8 @@ export function failure(
     local met = entryOnly and facts.met
     for i, op in ipairs(g.body.operations) do
         local k = op.kind
-        if k == flow.BOUNDS and not facts.removed[i]
+        if k == flow.SLICE_WRITE
+            or k == flow.BOUNDS and not facts.removed[i]
             or k == flow.TEXT_RECORD
             or k == flow.SPAN_PROVIDER
             or k == flow.ASSERT and not facts.safe[i]

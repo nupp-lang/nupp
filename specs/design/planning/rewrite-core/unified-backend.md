@@ -2996,12 +2996,24 @@ ranges for diagnostics. There is no literal data on this path.
 The parser accepts only successful scans.
 
 The scanner reuses the parser's lexer, escape decoder and UTF-8
-validator. One scratch buffer holds the bytes of the current name
-or decoded literal. A synchronous helper can borrow that local
-buffer as a read-only span while writing to a separate word array.
-The encoder takes an inline array's address or loads a growing
-array's current data pointer. The call can change the destination's
-length. The bounds pass retains length facts for the input.
+validator. Only decoded literals need a scratch buffer. For a name,
+the scanner passes `text:slice(first, stop - 1)` to the same dictionary
+as before. The helper borrows the snapshot for one synchronous call.
+Repeated names no longer take a trip through a byte array.
+
+The slice has zero-based, inclusive endpoints. For a span of length
+`n`, the native call checks `0 <= first <= last + 1 <= n` before
+advancing the pointer. The encoder adds one to the last index in a
+machine word, then uses two unsigned comparisons. The last index
+`-1` produces zero. Adding one to the largest signed index produces
+an unsigned value above any valid length. A reversed range is empty
+only when `first == last + 1`, including at either end of the span.
+
+A bad range fails at `slice` before the helper can change its output.
+A successful call preserves length facts for the source and forgets
+them for the separate word array. The verifier checks both indices,
+the source position and the destination. The location checker also
+checks the first index staged in x3 or rcx against the original IR.
 
 The name table compares all the bytes of a key before reusing its ID.
 For invalid literal bytes, the scanner maps the first bad
@@ -3011,6 +3023,20 @@ checks each kind, boundary, name ID, decoded value and diagnostic
 position. The [signed driver](../../../../bench/first-edit/sourcetokens.nupp)
 reads the lexer module from disk, counts its tokens, checks literal
 sharing and verifies releases on ARM64 and x64.
+
+On the MBP, replacing the copy loop reduced the scanner from 1,132
+to 1,076 bytes on ARM64 and from 1,478 to 1,378 on x64. The 30
+functions reachable from the file reader fell from 12,588 to 12,532
+bytes and from 13,920 to 13,820. The lexer source has 746 tokens
+and no quoted strings. The signed reader released three allocations
+instead of four on this input.
+
+Six alternating batches of 150 file reads and scans took a median
+12.93 ms before and 12.71 ms after on ARM64, 21.41 and 20.80 ms
+under Rosetta. Each batch includes one launch. Across four fresh
+stores per version, median resolution and compilation time rose from
+357 to 380 ms on ARM64 and fell from 397 to 376 ms on x64. These
+small samples establish the size reduction. Timing varied across runs.
 
 `source.parseScanned` builds the same cursor as a fresh parse.
 It reads each distinct literal once, recovers names from the snapshot
@@ -3174,17 +3200,17 @@ seven alternating 300-call batches measured 13.40 μs for a borrowed
 16 KiB page and 17.72 μs for a copied substring using the same provider.
 
 The replacement recognizes the page helper's digest of a checked
-inclusive span slice. Its entry converts the bounds to the range
-adapter's half-open interval. It rejects a decrement overflow before
-advancing the pointer. The range adapter fits in the existing digest
-slot's trailing padding, so the shared stubs and transfer offsets
-retain their widths. Images that only hash whole spans retain their
-original digest stub bytes. The
+zero-based inclusive span slice. Its entry adds one to the last
+index to form the range adapter's exclusive end. The adapter rejects
+a wrapped end before advancing the pointer. The range adapter fits
+in the digest slot's trailing padding, so the shared stubs and
+transfer offsets retain their widths. Images that only hash whole
+spans retain their original digest stub bytes. The
 [signed signing probes](../../../../bench/first-edit/adhoclayout.nupp)
 check the gate's result and all 32 digest bytes on both targets,
 including empty ranges and invalid signed offsets. The gate emits
-332 bytes on ARM64 and 337 on x64. The range entry emits 12 and
-21 bytes, respectively, excluding the existing shared adapter.
+332 bytes on ARM64 and 337 on x64. The range entry emits 8 and
+9 bytes, respectively, excluding the existing shared adapter.
 
 Image assembly, orchestration and publication still run on the seed.
 

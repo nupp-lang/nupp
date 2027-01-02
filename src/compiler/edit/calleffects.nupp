@@ -113,6 +113,9 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
     local wide = #d.parameters + (d.byteSpan and 1 or 0) > 2
     for _, a in ipairs(d.actions) do
         local callee = a.callee
+        if a.sliceAt and (not callee or known[callee.text] ~= control.SPAN_WRITE) then
+            tokens.reject(d.source, a.sliceAt, "expected a synchronous (Span<u8>, Array<i64>) helper")
+        end
         if callee and control.recordProducer(known[callee.text]) and not a.recordResult then
             tokens.reject(d.source, callee.at, "owned records require an inferred local binding")
         elseif callee and a.region then
@@ -253,7 +256,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 end
                 growth = true
             elseif a.byteCall and known[name] == control.SPAN_WRITE then
-                if not d.byteSpan or not synchronous or #a.args ~= 2 or a.unpack then
+                if not d.byteSpan or not synchronous or #a.args ~= (a.sliceAt and 4 or 2) or a.unpack then
                     tokens.reject(d.source, callee.at, "expected a synchronous (Span<u8>, Array<i64>) helper")
                 end
                 growth = true
@@ -329,6 +332,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
             end
         end
         if a.key.bracket
+            or a.sliceAt
             or a.kind == "assert"
             or mayFail(a.second)
             or region and (mayFail(region.test.left) or mayFail(region.test.right))
