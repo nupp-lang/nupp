@@ -29,6 +29,7 @@ local function cases(): {edgerecord.Case}
     floatcases.comparisons()
     floatcases.conversions()
     floatcases.saturating()
+    widthcases.arrays()
 
     return edgerecord.taken()
 end
@@ -95,7 +96,8 @@ export function run(target: native.Target, list: {edgerecord.Case}): nil
                 end
                 values += 1
             else
-                ok = (status == task.OVERFLOW or status == task.ASSERTION) and site == item.site + shift
+                ok = (status == task.OVERFLOW or status == task.ASSERTION or status == task.BOUNDS)
+                    and site == item.site + shift
                 traps += 1
             end
             assert(

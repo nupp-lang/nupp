@@ -10,6 +10,10 @@ const I64 = 7
 export const U8: integer = 8
 export const BYTES: integer = 9
 export const OPTIONAL: integer = 10
+-- The 32-bit elements an array may also hold.
+export const I32: integer = 13
+export const U32: integer = 14
+export const F32: integer = 15
 
 const symbols: {
     [string]: integer
@@ -23,6 +27,9 @@ const symbols: {
     ["i64"] = I64,
     ["u8"] = U8,
     ["bytes"] = BYTES,
+    ["i32"] = I32,
+    ["u32"] = U32,
+    ["f32"] = F32,
     ["?"] = OPTIONAL
 }
 
@@ -46,7 +53,7 @@ export function step(state: integer, token: integer): integer
     local expected = state & 15
     local tail = state >> 4
     if expected == ELEMENT then
-        if token == U8 then
+        if token == U8 or token >= I32 then
             return tail
         end
         expected = I64

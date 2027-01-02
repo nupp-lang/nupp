@@ -702,7 +702,12 @@ local function parseCursor(c: Cursor, previous: Module?): Module
                 params[#params] = hidden
             elseif c.text == "Array" then
                 local bit = 1 << (#params - 1)
-                if tokens.arrayType(c) then
+                local at = c.at
+                local bytes, element = tokens.arrayType(c)
+                if element then
+                    reject(text, at, ("an Array<%s> is a local for now, and cannot be a parameter"):format(element))
+                end
+                if bytes then
                     byteMask = byteMask | bit
                 end
                 arrayMask = arrayMask | bit
@@ -787,7 +792,12 @@ local function parseCursor(c: Cursor, previous: Module?): Module
             and not take(c, "i64")
         then
             if c.text == "Array" then
-                arrayResult = tokens.arrayType(c) and "u8" or "i64"
+                local at = c.at
+                local bytes, element = tokens.arrayType(c)
+                if element then
+                    reject(text, at, ("an Array<%s> is a local for now, and cannot be a result"):format(element))
+                end
+                arrayResult = bytes and "u8" or "i64"
             elseif take(c, "bytes") then
                 arrayResult = "bytes"
             else

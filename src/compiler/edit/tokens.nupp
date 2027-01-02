@@ -362,8 +362,9 @@ export function alternative(c: Cursor): boolean?
     return nil
 end
 
-local function signature(c: Cursor, state: integer): (boolean?, boolean)
+local function signature(c: Cursor, state: integer): (boolean?, boolean, string?)
     local optional, bytes = false, false
+    local element: string? = nil
     while state ~= 0 do
         local code = signaturetypes.classify(c.text) or 0
         state = signaturetypes.step(state, code)
@@ -376,11 +377,13 @@ local function signature(c: Cursor, state: integer): (boolean?, boolean)
             optional = true
         elseif code == signaturetypes.BYTES or code == signaturetypes.U8 then
             bytes = true
+        elseif code >= signaturetypes.I32 then
+            element = c.text
         end
         skip(c)
     end
 
-    return optional, bytes
+    return optional, bytes, element
 end
 
 -- A nil return means that no result pair begins at the cursor.
@@ -436,9 +439,11 @@ export function optionalArrayType(c: Cursor): boolean
     return true
 end
 
-export function arrayType(c: Cursor): boolean
-    local _, bytes = signature(c, signaturetypes.ARRAY)
-    return bytes
+-- Whether the array holds bytes, and the name of its element when
+-- that is one of the 32-bit types.
+export function arrayType(c: Cursor): (boolean, string?)
+    local _, bytes, element = signature(c, signaturetypes.ARRAY)
+    return bytes, element
 end
 
 local function builtin(path: string): boolean
