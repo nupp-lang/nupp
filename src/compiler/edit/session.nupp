@@ -492,26 +492,6 @@ local function retarget(g: graphinputs.Graph, facts: bounds.Facts, index: Index)
     return moved
 end
 
-local function needsProofs(d: source.Declaration): boolean
-    if d.noraise or d.arrayMask or d.recordWidths or #d.parameters == 1 and not d.suspended then
-        return true
-    end
-    for _, a in ipairs(d.actions) do
-        if a.kind == "list"
-            or a.kind == "arrayCall"
-            or a.kind == "assert"
-            or a.kind == "while" and not d.suspended
-            or a.unpack
-            or a.byteCall
-            or a.byteView
-        then
-            return true
-        end
-    end
-
-    return false
-end
-
 local function callees(d: source.Declaration, index: Index): ir.Signatures
     local known = index.known
     local leaves: ir.Signatures = {}
@@ -813,18 +793,14 @@ local function checkOmitted(
     flags: integer
 ): (integer, boolean?, boolean)
     revision.checked[#revision.checked + 1] = d.name
-    if d.structured and needsProofs(d) then
+    -- Every structured function has its proofs run, so that no proof
+    -- depends on an annotation.
+    if d.structured then
         local _, checked = prepare(revision, d, index, cache, nil, false, true, index.safeCalls)
         return FRAMED | (checked.fails and FAILS or 0), checked.directRecord, checked.keeps == true
     end
     local start = os.monotonic()
-    if d.structured then
-        local leaves = callees(d, index)
-        local graph = sourcegraph.lower(d, leaves, index.structures, index.masks, index.recordInputs, index.kernels)
-        control.verify(graph, leaves)
-    else
-        ir.verify(ir.check(d.source, d, index.known), index.known)
-    end
+    ir.verify(ir.check(d.source, d, index.known), index.known)
     revision.lowerMs += os.monotonic() - start
 
     return flags, nil, false
@@ -1070,7 +1046,7 @@ local function compileBodies(
         local prepared: graphinputs.Graph? = nil
         local verified: control.Facts? = nil
         local old = previous and previous.entries[i]
-        if d.structured and needsProofs(d) then
+        if d.structured then
             local graph, checked, facts = prepare(revision, d, index, cache, key, code ~= nil, share, index.safeCalls)
             prepared, directRecord, verified = graph, checked.directRecord, facts
             keepsLengths = checked.keeps == true and flags & SUSPENDS == 0

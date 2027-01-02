@@ -255,6 +255,11 @@ export function sameCode(): nil
             local proved = session.compile("@noraise\n" .. with, target as any, store.new(), nil, true, 1)
             assert(#bare.entries == 1 and #proved.entries == 1)
             assert(proved.entries[1].code == bare.entries[1].code, ("%s case %d differs"):format(target, n))
+            -- Nor does the proof wait for `@noraise`: the plain function is
+            -- compiled to the same bytes.
+            local plainly = session.compile(plain, target as any, store.new(), nil, true, 1)
+            assert(plainly.entries[1].code == bare.entries[1].code, ("%s plain case %d differs"):format(target, n))
+            assert(assert(plainly.effects.run) & session.FAILS == 0)
         end
         local open = PLAIN[1]:gsub("        return x\n", "        assert(x < 5)\n        return x\n", 1)
         local kept = session.compile(open, target as any, store.new(), nil, true, 1)
