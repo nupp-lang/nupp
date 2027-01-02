@@ -2944,6 +2944,73 @@ also checked failure of the allocation and overflow of the header
 addition. These measurements cover construction alone. Filling
 the arena and using its string collections are separate work.
 
+### Passing record strings to span readers
+
+The [line-break query](../../../../src/compiler/edit/tokengap.nupp)
+takes a token ordinal, its columns and the arena that holds the source.
+It reads the current start and the previous stop. An empty gap returns
+zero. Otherwise it passes the source and both offsets to
+[`lineBreak`](../../../../src/compiler/edit/tokenstep.nupp). A newline
+inside a comment counts. The first token starts its search at byte zero.
+
+A synchronous helper can borrow a string field as `Span<u8>` with
+one or two integer arguments and return an integer. The field supplies
+a pointer and byte length for the duration of the call. No string
+copy, claim or cleanup is needed. The caller keeps the record live.
+
+The [graph](../../../../src/compiler/edit/control.nupp) keeps the
+descriptor owner on each scan. A span parameter already has its
+length in the second argument word. A field borrow loads both words
+from the descriptor. The [verifier](../../../../src/compiler/edit/graphinputs.nupp)
+checks the argument, field slot and immutable byte storage. After
+allocation, the [location checker](../../../../src/compiler/edit/locationcheck.nupp)
+matches the selected call back to its owner, target and offsets.
+On x64, the first offset of a range is already in `rcx` when the
+encoder fetches the descriptor. Loading it through `rdi` preserves
+that offset.
+
+The [tests](../../../../tests/compiler/ir/fieldspancases.nupp) put a
+mutable array next to the string, exchange the fields, corrupt the
+descriptor reference and compare the evaluator with the source.
+A failed range check inside the helper reports the helper's site.
+
+One worker on the M5 Pro MBP compiled 43 functions from the
+query and its imports, with the sources in memory. Changing the
+empty-gap guard selected one function. Undo selected and checked
+none and restored the same bytes.
+
+| Target | All bodies, bytes | Query bytes | Fresh, ms | Edit, ms | Undo, ms | 10,000 calls, ms |
+|---|---:|---:|---:|---:|---:|---:|
+| ARM64 | 16,076 | 340 | 371.09 | 3.99 | 1.10 | 6.79 |
+| x64 via Rosetta | 17,439 | 322 | 360.29 | 3.72 | 1.08 | 15.25 |
+
+Compile times are single observations. The last column includes
+process launch and argument setup for eight-byte gaps. It gives the
+median of five runs after warmup.
+
+A separate comparison uses prebuilt descriptors and excludes launch.
+It runs the emitted query, previous-stop reader and byte scan with
+their linked call distances. Their bodies total 680 bytes on ARM64
+and 645 bytes on x64. Apple Clang 21 at `-O2` compiled the same
+work in one translation unit into 336 and 251 bytes. Clang
+could inline the helpers. The driver linked separately without LTO.
+
+Each cell gives median nanoseconds per query over 11 alternating
+batches of 10,000 calls after warmup. Nonempty gaps end in LF.
+
+| Gap bytes | Nupp ARM64 | Clang ARM64 | Nupp Rosetta | Clang Rosetta |
+|---:|---:|---:|---:|---:|
+| 0 | 6.01 | 2.43 | 6.91 | 3.13 |
+| 1 | 6.75 | 3.13 | 8.13 | 4.17 |
+| 32 | 27.79 | 14.95 | 28.48 | 19.59 |
+| 256 | 194.79 | 107.00 | 195.59 | 143.78 |
+| 4096 | 2749.12 | 1451.49 | 2717.20 | 1532.43 |
+
+On the 32-byte input the query takes 1.86 times as long as Clang on
+ARM64 and 1.46 times as long under Rosetta. The ARM64 scan
+still checks the index against the full length on every byte, even
+though the entry assertion bounds the stop offset.
+
 ### Integer map storage
 
 A [local keyed literal](../../../../tests/compiler/ir/maplocals.nupp)
