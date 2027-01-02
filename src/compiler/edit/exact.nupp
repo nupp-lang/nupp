@@ -218,6 +218,11 @@ export function bits(text: string, op: tokens.Token, left: string, right: string
     if op.text == "<<" or op.text == ">>" then
         return shift(text, op, left, right)
     end
+    -- The operator table also names what only a function body computes,
+    -- such as `/` and `~>>`.
+    if op.text ~= "&" and op.text ~= "|" and op.text ~= "~" then
+        tokens.reject(text, op.at, "a constant is not computed with " .. op.text)
+    end
     local a, b = binary(left), binary(right)
     local out: {integer} = {}
     for i = 1, math.max(#a, #b) do
@@ -227,7 +232,6 @@ export function bits(text: string, op: tokens.Token, left: string, right: string
         elseif op.text == "|" then
             out[i] = x | y
         else
-            assert(op.text == "~")
             out[i] = x ~ y
         end
     end
