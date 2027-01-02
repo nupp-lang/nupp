@@ -294,7 +294,7 @@ function M.actionsAndJsonDiagnosticsAreMachineReadable(): nil
    build = {
       default = "app",
       targets = {app = {kind = "modules", entries = {"point"}}},
-   },
+   }
 )
 ]],
         ["point.nupp"] = "local shapes = {}\nrecord Point\n" .. "    x: number\nend\nreturn shapes\n",

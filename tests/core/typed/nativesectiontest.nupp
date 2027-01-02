@@ -334,7 +334,7 @@ return Manifest(
       outDir = "build",
       default = "app",
       targets = { app = { kind = "binary", stub = "nupp", entries = { "nupp.probe" } } },
-   },
+   }
 )
 ]]
 

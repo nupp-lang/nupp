@@ -22,7 +22,7 @@ local MANIFEST = [[return Manifest(
       outDir = "build",
       default = "app",
       targets = { app = { kind = "modules", entries = { "sample" } } },
-   },
+   }
 )
 ]]
 

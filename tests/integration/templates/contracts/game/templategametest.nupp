@@ -53,7 +53,7 @@ function M.aGameShapedManifestNeedsNoFieldsTheBuildDoesNotHave(): nil
                   },
                },
             },
-            tasks = {play = {description = "Run it", argv = {"nupp", "run", "src/main.nupp"}}},
+            tasks = {play = {description = "Run it", argv = {"nupp", "run", "src/main.nupp"}}}
          )
       ]],
         ["src/main.nupp"] = "return {}",

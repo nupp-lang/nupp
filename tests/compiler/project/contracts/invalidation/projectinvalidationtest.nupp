@@ -114,7 +114,7 @@ function M.checkSurvivesADamagedCache(): nil
 return Manifest(
    edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
+   build = {outDir = "out", entries = {"main"}}
 )
 ]],
         ["src/main.nupp"] = table.concat({"import lib", "local value: string = lib.answer()", "return value",}, "\n"),
@@ -204,7 +204,7 @@ function M.ownershipContractsAndCleanupsInvalidateIncrementalInterfaces(): nil
 return Manifest(
    edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
+   build = {outDir = "out", entries = {"main"}}
 )
 ]],
         ["src/main.nupp"] = "import lib\nreturn lib\n",

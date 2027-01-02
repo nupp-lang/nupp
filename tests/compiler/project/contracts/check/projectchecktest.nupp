@@ -85,7 +85,7 @@ function M.checkReusesUnchangedModulesAndStillReportsThem(): nil
 return Manifest(
    edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
+   build = {outDir = "out", entries = {"main"}}
 )
 ]],
         ["src/main.nupp"] = table.concat({"import lib", "local value: number = lib.answer()", "return value",}, "\n"),
@@ -168,7 +168,7 @@ function M.warmChecksSeeABodyOnlyGuaranteeChange(): nil
 return Manifest(
    edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
+   build = {outDir = "out", entries = {"main"}}
 )
 ]],
         ["src/main.nupp"] = table.concat({"import dep local D = dep", "@noalloc do D.work() end",}, "\n"),
@@ -300,7 +300,7 @@ function M.warmRuntimeCheckUsesRecordedRuntimeDependencies(): nil
 return Manifest(
    edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
+   build = {outDir = "out", entries = {"main"}}
 )
 ]],
         ["src/main.nupp"] = [[
@@ -338,7 +338,7 @@ function M.checkOfNamedFilesReusesAndReportsOnlyThem(): nil
 return Manifest(
    edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
+   build = {outDir = "out", entries = {"main"}}
 )
 ]],
         ["src/main.nupp"] = table.concat({"import lib", "local value: number = lib.answer()", "return value",}, "\n"),
@@ -540,7 +540,7 @@ function M.aFieldRenameRechecksTheModuleThatReadsIt(): nil
 return Manifest(
    edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
+   build = {outDir = "out", entries = {"main"}}
 )
 ]],
         ["src/main.nupp"] = "import reader\nreturn reader.value()\n",
@@ -577,7 +577,7 @@ local function aChangedRecordRechecksTheReader(files: any, read: any, edit: any)
 return Manifest(
    edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
+   build = {outDir = "out", entries = {"main"}}
 )
 ]]
     files["src/main.nupp"] = "import reader\nreturn reader.value()\n"

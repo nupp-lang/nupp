@@ -31,7 +31,7 @@ return Manifest(
       tiny = {kind = "c", sources = {"native/tiny.c"},
          bindings = {header = "native/tiny.h"}},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
 )
 ]],
         ["src/main.nupp"] = "return true\n",
@@ -70,7 +70,7 @@ return Manifest(
    dependencies = {
       tiny = {kind = "c", linkage = "static", sources = {"native/tiny.c"}},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
 )
 ]],
         ["src/main.nupp"] = "return true\n",
@@ -115,7 +115,7 @@ return Manifest(
       tiny = {kind = "c", linkage = "both", sources = {"native/tiny.c"},
          bindings = {header = "native/tiny.h"}},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
 )
 ]],
         ["src/main.nupp"] = "import tiny\nreturn tiny.tiny_add(2, 3)\n",
@@ -160,7 +160,7 @@ return Manifest(
       bindings = {header = "native/tiny.h"}, artifacts = {
          [%q] = {static = {path = %q, sha256 = %q, size = %d}},
       }}},
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
 )
 ]=]
         ):format(host, archive, hash.sha256(bytes), #bytes),

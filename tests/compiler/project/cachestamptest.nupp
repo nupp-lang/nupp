@@ -95,7 +95,7 @@ end
 -- The core names a chunk for the source it was built from, which every compiler shares.
 -- Stamped with that file, or with its absence, one compiler read another's records.
 function M.aCompilerIsNotStampedWithASourceFile(): nil
-    local dir = tempProject({["fingerprint.nupp"] = "return 1\n", ["package.nupp"] = "return 1\n"})
+    local dir = tempProject({["fingerprint.nupp"] = "return 1\n", ["compiler.bundle"] = "return 1\n"})
     local digest: any = loader("nupp.compiler.hash").digest
 
     local function stamp(source: string?): string
@@ -106,10 +106,10 @@ function M.aCompilerIsNotStampedWithASourceFile(): nil
         assert(stamp(source) ~= stamp(source), source .. " names no compiler, and two were stamped alike")
     end
     assert(stamp(nil) ~= stamp(nil), "two compilers that cannot name themselves were stamped alike")
-    local bundle = "@" .. dir .. "/package.nupp"
+    local bundle = "@" .. dir .. "/compiler.bundle"
     local before = stamp(bundle)
     assert(before == stamp(bundle), "one bundle was stamped two ways")
-    local file = assert(io.open(dir .. "/package.nupp", "wb"))
+    local file = assert(io.open(dir .. "/compiler.bundle", "wb"))
     file:write("return 2\n")
     file:close()
     assert(before ~= stamp(bundle), "a changed bundle kept its stamp")

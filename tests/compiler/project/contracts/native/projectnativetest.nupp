@@ -60,21 +60,21 @@ function M.workspaceBinaryUsesItsTransitiveDependencyAndPicksUpPrivateEdits(): n
     edition = 1,
     include = {"src"},
     build = {kind = "binary", stub = "nupp", entries = {"main"}},
-    dependencies = {bridge = {kind = "project", path = "../bridge"}},
+    dependencies = {bridge = {kind = "project", path = "../bridge"}}
 )]],
         [
             "bridge/package.nupp"
         ] = [[return Manifest(
     edition = 1,
     include = {"src"},
-    dependencies = {model = {kind = "project", path = "../model"}},
+    dependencies = {model = {kind = "project", path = "../model"}}
 )]],
         [
             "model/package.nupp"
         ] = [[return Manifest(
     edition = 1,
     include = {"src"},
-    libraries = {physics = {search = {"native"}}},
+    libraries = {physics = {search = {"native"}}}
 )]],
         ["model/native/physics.c"] = "",
         ["app/src/main.nupp"] = [[
@@ -134,7 +134,7 @@ function M.logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches(): nil
     edition = 1,
     include = {"src"},
     libraries = {physics = {search = {"native"}}, unused = {search = {"not-built"}}},
-    build = {kind = "binary", stub = "nupp", entries = {"main"}, outDir = "out", output = "dist/app"},
+    build = {kind = "binary", stub = "nupp", entries = {"main"}, outDir = "out", output = "dist/app"}
 )]],
         [
             "src/binding.nupp"

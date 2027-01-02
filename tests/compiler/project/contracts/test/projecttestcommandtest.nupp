@@ -20,7 +20,7 @@ return Manifest(
    edition = 1,
    include = {"src"},
    build = {outDir = "out", entries = {"main"}},
-   test = {argv = {"sh", "test.sh"}},
+   test = {argv = {"sh", "test.sh"}}
 )
 ]],
         ["src/main.nupp"] = "return true\n",
@@ -44,7 +44,7 @@ return Manifest(
       default = "app",
       targets = {app = {outDir = "out", entries = {"main"}}},
    },
-   test = {build = "app"},
+   test = {build = "app"}
 )
 ]],
         ["src/main.nupp"] = "return true\n",

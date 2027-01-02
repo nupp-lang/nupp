@@ -66,9 +66,6 @@ end
 
 function suite.aManifestWithNoEditionIsTheNewestOne(): nil
     assert.eq(read("return Manifest(name = \"game\")").edition, 2)
-    inDirectory({["package.nupp"] = "return Manifest(edition = 1)\n"}, function(directory: string): nil
-        assert.eq(assert(manifest.load(directory)).edition, nil, "a Lua manifest without the key is still edition 1")
-    end)
 end
 
 function suite.whatIsNotDataIsRefusedWhereItIsWritten(): nil

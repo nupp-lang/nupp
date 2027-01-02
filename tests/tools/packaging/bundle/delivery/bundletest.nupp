@@ -1762,7 +1762,7 @@ return Manifest(
    include = {"src"},
    build = {default = "app", targets = {app = {
       kind = "binary", stub = "nupp", entries = {"app.main"}, outDir = "build",
-   }}},
+   }}}
 )
 ]],
         [
@@ -1813,7 +1813,7 @@ return Manifest(
    include = {"src"},
    build = {default = "app", targets = {app = {
       kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
-   }}},
+   }}}
 )
 ]],
     })
@@ -1844,7 +1844,7 @@ return Manifest(
    include = {"src"},
    build = {default = "app", targets = {app = {
       kind = "binary", entries = {"main"}, stub = "third-party-host",
-   }}},
+   }}}
 )
 ]],
         ["src/main.nupp"] = "return 42\n",
@@ -1866,7 +1866,7 @@ return Manifest(
    include = {"src"},
    build = {default = "app", targets = {app = {
       kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
-   }}},
+   }}}
 )
 ]],
         ["src/picks.nupp"] = [[

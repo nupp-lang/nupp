@@ -159,7 +159,7 @@ return Manifest(
          },
       },
       default = "app",
-   },
+   }
 )
 ]],
         ["asset.txt"] = "resource from overridden output",
@@ -329,7 +329,7 @@ function M.buildTakesNoPositionalArguments(): nil
         ] = [[return Manifest(
    edition = 1,
    include = {"src"},
-   build = {targets = {docs = {kind = "docs", sources = {"src"}, outDir = "site"}}},
+   build = {targets = {docs = {kind = "docs", sources = {"src"}, outDir = "site"}}}
 )]],
         ["src/mini.nupp"] = "function value(): number return 1 end\n",
         ["docs/home.md"] = "# Home\n",
@@ -505,7 +505,7 @@ return Manifest(
    },
    test = {build = "app", argv = {"luajit", "tests/run.lua"},
       env = {MODE = "test"}},
-   selfHost = {target = "app", bootstrap = "scripts/find-stage0"},
+   selfHost = {target = "app", bootstrap = "scripts/find-stage0"}
 )
 ]],
         ["out/app/main.lua"] = "return true\n",
@@ -560,7 +560,7 @@ return Manifest(
       description = "Run the release tool", cwd = "tools",
       argv = {"nupp", "run", "release.nupp"},
    }},
-   selfHost = {target = "app", bootstrap = "scripts/find-stage0"},
+   selfHost = {target = "app", bootstrap = "scripts/find-stage0"}
 )
 ]],
     })
@@ -641,7 +641,7 @@ function M.cliListsTheDefaultTestAction(): nil
 return Manifest(
    edition = 1,
    include = {"src"},
-   build = {entries = {"main"}},
+   build = {entries = {"main"}}
 )
 ]],
         ["src/main.nupp"] = "return true\n",
@@ -665,7 +665,7 @@ return Manifest(
    build = {
       default = "missing",
       targets = {app = {entries = {"app.main"}}},
-   },
+   }
 )
 ]],
     })
@@ -691,7 +691,7 @@ return Manifest(
       outDir = "build",
       default = "app",
       targets = { app = {kind = "binary", stub = "nupp", entries = {"app.main"}} },
-   },
+   }
 )
 ]]
 
@@ -745,7 +745,7 @@ return Manifest(
    include = {"src"},
    build = {targets = {app = {
       kind = "binary", stub = "nupp", entries = {"app.main"}, sources = {"src/app"},
-   }}},
+   }}}
 )
 ]],
         ["src/app/main.nupp"] = "return require(\"shared.answer\")\n",

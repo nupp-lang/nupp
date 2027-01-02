@@ -23,7 +23,7 @@ return Manifest(
    include = {"src"},
    tasks = {
       greet = {argv = {"sh", "greet.sh"}},
-   },
+   }
 )
 ]],
         ["greet.sh"] = "printf hi > task-ran\n",
@@ -45,7 +45,7 @@ return Manifest(
    build = {entries = {"main"}},
    tasks = {
       greet = {cwd = "tools", argv = {"sh", "greet.sh"}},
-   },
+   }
 )
 ]],
         ["src/main.nupp"] = "return true\n",
@@ -79,7 +79,7 @@ function M.taskWorkingDirectoryMustBeANonEmptyString(): nil
 return Manifest(
    edition = 1,
    build = {entries = {"main"}},
-   tasks = {greet = {cwd = "", argv = {"echo", "hi"}}},
+   tasks = {greet = {cwd = "", argv = {"echo", "hi"}}}
 )
 ]],
     })
@@ -101,7 +101,7 @@ return Manifest(
       targets = {app = {entries = {"main"}}}},
    tasks = {
       greet = {build = "app", argv = {"sh", "greet.sh"}},
-   },
+   }
 )
 ]],
         ["src/main.nupp"] = "return true\n",
@@ -120,7 +120,7 @@ function M.namedTaskAppendsTrailingArgsToItsArgv(): nil
 return Manifest(
    edition = 1,
    include = {"src"},
-   tasks = {greet = {argv = {"sh", "greet.sh"}}},
+   tasks = {greet = {argv = {"sh", "greet.sh"}}}
 )
 ]],
         ["greet.sh"] = [[

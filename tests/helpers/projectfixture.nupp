@@ -117,7 +117,7 @@ return Manifest(
       tiny = {kind = "c", sources = {"native/tiny.c"},
          bindings = {header = "native/tiny.h"}},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
 )
 ]],
         ["src/main.nupp"] = "import tiny\nreturn tiny.tiny_add(2, 3)\n",

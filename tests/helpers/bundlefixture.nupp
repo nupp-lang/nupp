@@ -96,7 +96,7 @@ return Manifest(
             resources = { "src/app/data/*.txt" },
          },
       },
-   },
+   }
 )
 ]]
 

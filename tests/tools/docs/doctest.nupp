@@ -4127,7 +4127,7 @@ function M.docsBuildTargetWritesSiteAndMarkdown(): nil
    build = {default = "docs", targets = {
       docs = {kind = "docs", sources = {"src"}, format = "both",
          outDir = "site", title = "Example API"},
-   }},
+   }}
 )
 ]],
         ["src/math.nupp"] = SOURCE,
@@ -4735,7 +4735,7 @@ function M.siteMatchesTheNuppdocPageModel(): nil
                source = "docs/math-overview.md"},
          },
       },
-   }},
+   }}
 )
 ]],
         -- The hero and the showcase are the page's own Markdown, between markers,
@@ -6672,7 +6672,7 @@ function M.aMovedPageLeavesAStubWhereItUsedToAnswer(): nil
                source = "docs/math-overview.md", redirects = {"library/math"}},
          },
       },
-   }},
+   }}
 )
 ]],
         ["docs/guide.md"] = "# Guide\n\nSetup instructions.\n",

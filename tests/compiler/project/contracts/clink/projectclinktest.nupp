@@ -28,7 +28,7 @@ return Manifest(
       tiny = {kind = "c", dependencies = {"core"}, sources = {"native/tiny.c"},
          bindings = {header = "native/tiny.h"}},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
 )
 ]],
         ["src/main.nupp"] = "import tiny\nreturn tiny.tiny_add(2, 3)\n",
@@ -93,7 +93,7 @@ return Manifest(
    dependencies = {
       tiny = {kind = "c", load = "m", bindings = {header = "native/tiny.h"}},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
 )
 ]],
         ["src/main.nupp"] = "return true\n",
@@ -124,7 +124,7 @@ return Manifest(
          },
       }},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
 )
 ]],
         [
@@ -185,7 +185,7 @@ return Manifest(
          },
       }},
    },
-   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
+   build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}}
 )
 ]],
         ["src/main.nupp"] = "return true\n",

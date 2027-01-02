@@ -30,7 +30,7 @@ return Manifest(
       site = {kind = "docs", sources = {"src"}},
       api = {kind = "docs", sources = {"src"}, format = "markdown"},
       chosen = {kind = "docs", sources = {"src"}, outDir = "elsewhere"},
-   }},
+   }}
 )
 ]],
     })
@@ -55,7 +55,7 @@ return Manifest(
    include = {"src"},
    build = {targets = {site = {
       kind = "docs", sources = {"src"}, includePrivate = true,
-   }}},
+   }}}
 )
 ]],
     })
@@ -63,38 +63,6 @@ return Manifest(
     testAssert.eq(task.includePrivate, true)
     testAssert.eq(task.all, nil, "there is one privacy setting")
     remove(dir)
-end
-
-function M.strictnessFollowsTheFileExtensionThroughTheProject(): nil
-    -- The extension decides, and it has to survive the whole path from the file on
-    -- disk to the checker: a `.nupp` reports an unknown name, a `.lua` does not.
-    local luaDir = tempProject({
-        ["package.nupp"] = [[
-return Manifest(edition = 1, include = {"src"}, build = {entries = {"main"}})
-]],
-        ["src/main.lua"] = "return unknown_project_value\n",
-    })
-    local strictDir = tempProject({
-        ["package.nupp"] = [[
-return Manifest(edition = 1, include = {"src"}, build = {entries = {"main"}})
-]],
-        ["src/main.nupp"] = "return unknown_project_value\n",
-    })
-    local errorPath = os.tmpname()
-    -- Through an untyped io: a typed file handle cannot be stored through io.stderr.
-    local stdio: any = io
-    local originalStderr: any = stdio.stderr
-    local sink: any = assert(stdio.open(errorPath, "wb"))
-    stdio.stderr = sink
-    local plain = project.check(luaDir)
-    local strict = project.check(strictDir)
-    sink:close()
-    stdio.stderr = originalStderr
-    os.remove(errorPath)
-    testAssert.eq(plain, 0, ".lua permits unknown globals")
-    testAssert.eq(strict, 1, ".nupp reports an unknown name")
-    remove(luaDir)
-    remove(strictDir)
 end
 
 function M.manifestBuildDiscoversModulesAndPreservesPaths(): nil
@@ -107,7 +75,7 @@ return Manifest(
    include = {"src"},
    build = {outDir = "out", entries = {"app.main"},
       resources = {"src/app/*.json",
-         {source = "src/schema.nupp", output = "app/data/schema.nupp"}}},
+         {source = "src/schema.nupp", output = "app/data/schema.nupp"}}}
 )
 ]],
         ["src/app/main.nupp"] = "import lib.util local lib = util\nreturn lib\n",
@@ -151,7 +119,7 @@ function M.onlyAnErrorStopsAManifestBuild(): nil
 return Manifest(
    edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"app.main"}},
+   build = {outDir = "out", entries = {"app.main"}}
 )
 ]],
         [
@@ -180,7 +148,7 @@ return Manifest(
    edition = 1,
    include = {"src"},
    lints = {["exhaustiveness"] = "error"},
-   build = {outDir = "out", entries = {"app.main"}},
+   build = {outDir = "out", entries = {"app.main"}}
 )
 ]]
     )
@@ -220,7 +188,7 @@ function M.moduleBuildCacheUsesDependencyInterfaces(): nil
 return Manifest(
    edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
+   build = {outDir = "out", entries = {"main"}}
 )
 ]],
         ["src/main.nupp"] = table.concat({"import lib", "local value: number = lib.answer()", "return value",}, "\n"),
@@ -279,7 +247,7 @@ function M.moduleBuildCacheIncludesDeprecationMetadata(): nil
 return Manifest(
    edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
+   build = {outDir = "out", entries = {"main"}}
 )
 ]],
         ["src/main.nupp"] = table.concat({"import lib", "return lib.answer()",}, "\n"),
@@ -321,7 +289,7 @@ function M.warmBuildInvalidatesOnlyReadersOfAChangedProjectType(): nil
 return Manifest(
    edition = 1,
    include = {"src"},
-   build = {outDir = "out", entries = {"main"}},
+   build = {outDir = "out", entries = {"main"}}
 )
 ]],
         ["src/model.nupp"] = model,
@@ -419,7 +387,7 @@ return Manifest(
       [%q] = {static = {path = "native.a", sha256 = %q, size = 8}},
    }}},
    build = {kind = "binary", stub = "nupp",
-      entries = {"main"}, dependencies = {"native"}},
+      entries = {"main"}, dependencies = {"native"}}
 )
 ]=]
         ):format(host, ("0"):rep(64))

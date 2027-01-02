@@ -278,7 +278,7 @@ function M.manifestValidationRejectsInvalidReferencesAndCycles(): nil
 return Manifest(
    edition = 1,
    dependencies = {native = {kind = "c", sources = {"native.c"}}},
-   build = {entries = {"main"}, dependencies = {"missing"}},
+   build = {entries = {"main"}, dependencies = {"missing"}}
 )
 ]],
     })
@@ -297,7 +297,7 @@ return Manifest(
       first = {kind = "c", dependencies = {"second"}},
       second = {kind = "c", dependencies = {"first"}},
    },
-   build = {entries = {"main"}},
+   build = {entries = {"main"}}
 )
 ]],
     })
@@ -515,7 +515,7 @@ return Manifest(
          default = {description = "The task named default"},
          other = {entries = {"other.main"}},
       },
-   },
+   }
 )
 ]],
     })
@@ -699,7 +699,7 @@ return Manifest(
       pages = {{path = "", title = "H", layout = "home", source = "i.md",
          redirects = {"old"}}, {glob = {"docs/**.md"}, base = "docs",
          exclude = {"docs/style.md"}}},
-   }}},
+   }}}
 )
 ]]
     })

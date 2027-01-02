@@ -640,7 +640,7 @@ local function exportProject(source: any): any
     manifest:write([[return Manifest(
    edition = 1,
    include = {"src"},
-   build = {entries = {"game"}},
+   build = {entries = {"game"}}
 )
 ]])
     manifest:close()
@@ -711,7 +711,7 @@ function M.exportCEmitsTheCanonicalTypedHeader(): nil
         [[return Manifest(
    edition = 1,
    include = {"src"},
-   build = {entries = {"game"}, layoutTarget = "x86_64-unknown-linux-gnu"},
+   build = {entries = {"game"}, layoutTarget = "x86_64-unknown-linux-gnu"}
 )
 ]]
     )
