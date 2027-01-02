@@ -27,19 +27,39 @@ export function start(name: string, parameters: {lane.Parameter}, gather: boolea
         names = {},
         proved = {},
         reads = {},
+        classes = {},
+        least = {},
         operands = {},
         edges = {},
         arguments = {},
         params = {},
         regions = {}
     }
-    for _, p in ipairs(parameters) do
+    local output = lane.output(k)
+    for position, p in ipairs(parameters) do
         if lane.scalar(p) then
             k.types[#k.types + 1] = p.type
+        elseif p.span and not gather and output ~= nil then
+            -- A map kernel reads every span at its own element.
+            k.classes[position] = output
         end
     end
 
     return k
+end
+
+-- Says two spans have one length, which whoever runs the kernel holds
+-- them to.
+export function same(k: lane.Lane, a: integer, b: integer): nil
+    local from, to = lane.class(k, a), lane.class(k, b)
+    if from ~= to then
+        k.classes[from] = to
+    end
+end
+
+-- Says a span has at least this many elements.
+export function atLeast(k: lane.Lane, position: integer, count: integer): nil
+    k.least[position] = count
 end
 
 export function value(k: lane.Lane, t: integer): integer

@@ -88,6 +88,7 @@ local function scanStep(combine: integer, t: integer): lane.Lane
         {build.span("out", t, true), build.span("input", t, false), build.scalar("distance", U32)},
         true
     )
+    build.same(k, 2, 1)
     build.open(k, {})
     local own = build.access(k, lane.LOAD, 2, t, 0, 0)
     local far = build.compare(k, "le", 1, 0)
@@ -109,6 +110,7 @@ local function shift(t: integer): lane.Lane
         {build.span("out", t, true), build.span("input", t, false), build.scalar("first", t)},
         true
     )
+    build.same(k, 2, 1)
     build.open(k, {})
     local zero = build.constant(k, U32, 0)
     local one = build.constant(k, U32, 1)
@@ -146,6 +148,8 @@ local function take(t: integer): lane.Lane
         {build.span("out", t, true), build.span("source", t, false), build.span("index", U32, false)},
         true
     )
+    build.same(k, 2, 1)
+    build.same(k, 3, 1)
     build.open(k, {})
     local at = build.access(k, lane.LOAD, 3, U32, 0, 0)
     local inside = build.compare(k, "lt", at, build.access(k, lane.LENGTH, 2, U32, 0, 0))
@@ -179,6 +183,7 @@ local function source(rest: boolean): lane.Lane
         {build.span("out", U32, true), build.span("sums", U32, false)},
         true
     )
+    build.same(k, 2, 1)
     build.open(k, {})
     local length = build.access(k, lane.LENGTH, 2, U32, 0, 0)
     local zero = build.constant(k, U32, 0)
@@ -202,9 +207,12 @@ local function source(rest: boolean): lane.Lane
     local body = build.open(k, {})
     -- Both are at most the largest count, so the sum does not wrap.
     local reach = build.emit(k, lane.WRAPADD, U32, low, stride)
-    local fits = build.compare(k, "le", reach, length)
-    local at = build.select(k, U32, fits, build.emit(k, lane.WRAPSUB, U32, reach, one), zero)
-    -- Inside: one less than a reach tested against the length, else 0.
+    -- The last index the reach covers. The stride is not zero here, so
+    -- the reach is at least one and fits when that index is inside.
+    local covered = build.emit(k, lane.WRAPSUB, U32, reach, one)
+    local fits = build.compare(k, "lt", covered, length)
+    local at = build.select(k, U32, fits, covered, zero)
+    -- Inside: tested against the length, else 0.
     local count = build.read(k, 2, U32, at)
     if rest then
         count = build.select(k, U32, flagged, count, build.emit(k, lane.WRAPSUB, U32, reach, count))
