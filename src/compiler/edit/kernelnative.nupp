@@ -441,6 +441,162 @@ local function wide(st: State, i: integer, span: {integer}): string?
     return nil
 end
 
+-- The bits of 1.0, 2.0 and 3.0, and of 2^23, from which every f32 is whole.
+const ONE: integer = 0x3f800000
+const TWO: integer = 0x40000000
+const THREE: integer = 0x40400000
+const WHOLE: integer = 0x4b000000
+
+-- a where the 0 or 1 in test is 1, else b.
+local function pick(st: State, test: integer, a: integer, b: integer): integer
+    local chosen = mask(st, test)
+    local other = apply(st, "~", chosen, constant(st, -1))
+
+    return apply(st, "|", apply(st, "&", a, chosen), apply(st, "&", b, other))
+end
+
+-- Each is the lane evaluator's form, so a NaN and an equal pair choose
+-- the same operand there and here.
+local function least(st: State, x: integer, y: integer): integer
+    return pick(st, apply(st, "f<", y, x), y, x)
+end
+
+local function most(st: State, x: integer, y: integer): integer
+    return pick(st, apply(st, "f<", x, y), y, x)
+end
+
+-- The whole number at or below x, or at or above it. A value of 2^23
+-- or more is whole already, and so that a NaN and an infinity pass
+-- through, the test is of what is below 2^23.
+local function whole(st: State, x: integer, up: boolean): integer
+    local size = apply(st, "&", x, constant(st, 2147483647))
+    local small = apply(st, "f<", size, constant(st, WHOLE))
+    local near = apply(st, "f32", apply(st, "i64", x, x), x)
+    local one = constant(st, ONE)
+    local moved: integer
+    if up then
+        moved = pick(st, apply(st, "f<", near, x), apply(st, "f+", near, one), near)
+    else
+        moved = pick(st, apply(st, "f<", x, near), apply(st, "f-", near, one), near)
+    end
+
+    return pick(st, small, moved, x)
+end
+
+local function root(st: State, x: integer): integer
+    return apply(st, "sqrt", x, x)
+end
+
+local function dot(st: State, x: {integer}, y: {integer}): integer
+    local terms: {integer} = {}
+    for j, part in ipairs(x) do
+        terms[j] = apply(st, "f*", part, y[j])
+    end
+
+    return sum(st, terms)
+end
+
+-- One lane of a math call that works lane by lane, or nil.
+local function lanewise(st: State, name: string, x: integer, y: integer, z: integer): integer?
+    local zero, one = constant(st, 0), constant(st, ONE)
+    if name == "abs" then
+        return apply(st, "&", x, constant(st, 2147483647))
+    elseif name == "floor" or name == "ceil" then
+        return whole(st, x, name == "ceil")
+    elseif name == "fract" then
+        return apply(st, "f-", x, whole(st, x, false))
+    elseif name == "sqrt" then
+        return root(st, x)
+    elseif name == "inversesqrt" then
+        return apply(st, "/", one, root(st, x))
+    elseif name == "min" then
+        return least(st, x, y)
+    elseif name == "max" then
+        return most(st, x, y)
+    elseif name == "clamp" then
+        return least(st, most(st, x, y), z)
+    elseif name == "step" then
+        return pick(st, apply(st, "f<", y, x), zero, one)
+    elseif name == "mix" then
+        local rest = apply(st, "f-", one, z)
+
+        return apply(st, "f+", apply(st, "f*", x, rest), apply(st, "f*", y, z))
+    elseif name == "smoothstep" then
+        local ratio = apply(st, "/", apply(st, "f-", z, x), apply(st, "f-", y, x))
+        local t = least(st, most(st, ratio, zero), one)
+        local curve = apply(st, "f-", constant(st, THREE), apply(st, "f*", constant(st, TWO), t))
+
+        return apply(st, "f*", apply(st, "f*", t, t), curve)
+    end
+
+    return nil
+end
+
+-- A math call on whole vectors, in the order the lane evaluator rounds
+-- it, or nil for a function that works lane by lane.
+local function joined(st: State, name: string, x: {integer}, y: {integer}): {integer}?
+    local list: {integer} = {}
+    if name == "dot" then
+        return {dot(st, x, y)}
+    elseif name == "length" then
+        return {root(st, dot(st, x, x))}
+    elseif name == "normalize" then
+        local size = root(st, dot(st, x, x))
+        for j, part in ipairs(x) do
+            list[j] = apply(st, "/", part, size)
+        end
+
+        return list
+    elseif name == "distance" then
+        for j, part in ipairs(x) do
+            list[j] = apply(st, "f-", part, y[j])
+        end
+
+        return {root(st, dot(st, list, list))}
+    elseif name == "reflect" then
+        local twice = apply(st, "f*", constant(st, TWO), dot(st, y, x))
+        for j, part in ipairs(x) do
+            list[j] = apply(st, "f-", part, apply(st, "f*", twice, y[j]))
+        end
+
+        return list
+    elseif name == "cross" then
+        for j = 0, 2 do
+            local a, b = (j + 1) % 3 + 1, (j + 2) % 3 + 1
+            list[j + 1] = apply(st, "f-", apply(st, "f*", x[a], y[b]), apply(st, "f*", x[b], y[a]))
+        end
+
+        return list
+    end
+
+    return nil
+end
+
+-- A math call, or nil where the function has no native form: sin, cos,
+-- tan, exp, log, atan2 and pow.
+local function called(st: State, i: integer): {integer}?
+    local k = st.k
+    local name = assert(k.names[i])
+    local operands = assert(k.operands[i])
+    local x = parts(st, operands[1])
+    local y = operands[2] and parts(st, operands[2]) or x
+    local z = operands[3] and parts(st, operands[3]) or x
+    local all = joined(st, name, x, y)
+    if all ~= nil then
+        return all
+    end
+    local list: {integer} = {}
+    for j, part in ipairs(x) do
+        local one = lanewise(st, name, part, y[j], z[j])
+        if one == nil then
+            return nil
+        end
+        list[j] = one
+    end
+
+    return list
+end
+
 -- One lane operation that is not a terminator, or why it has no native form yet.
 local function operation(st: State, i: integer, spans: {[integer]: {integer}}): string?
     local k = st.k
@@ -473,7 +629,13 @@ local function operation(st: State, i: integer, spans: {[integer]: {integer}}): 
             return nil
         end
     elseif kind == lane.CALL then
-        return "math." .. (k.names[i] or "") .. " has no native form in a kernel yet"
+        local list = called(st, i)
+        if list == nil then
+            return "math." .. (k.names[i] or "") .. " has no native form in a kernel yet"
+        end
+        define(st, op.result, list)
+
+        return nil
     elseif kind == lane.APPLY then
         return "a helper function has no native form in a kernel yet"
     elseif kind == lane.TEXEL or kind == lane.SAMPLE then
@@ -634,7 +796,7 @@ export function lower(k: lane.Lane, origin: integer?, refusal: integer?): (graph
     end
     -- The constants every block may use are defined here, where they
     -- reach every block.
-    for _, n in ipairs({0, 1, 2, 31, 32, 63, -1, 0xffffffff, 2147483647, SIGN}) do
+    for _, n in ipairs({0, 1, 2, 31, 32, 63, -1, 0xffffffff, 2147483647, SIGN, ONE, TWO, THREE, WHOLE}) do
         constant(st, n)
     end
     for i, op in ipairs(k.operations) do
