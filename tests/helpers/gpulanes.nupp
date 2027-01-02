@@ -89,6 +89,8 @@ export function classify(gather: boolean): lane.Lane
         },
         gather
     )
+    build.same(k, 2, 1)
+    build.atLeast(k, 3, 256)
     build.open(k, {})
     local byte = build.access(k, lane.LOAD, 2, lane.U32, 0, 0)
     local mask = build.constant(k, lane.U32, 255)

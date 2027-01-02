@@ -162,6 +162,14 @@ export type Lane = {
     names: {[integer]: string},
     proved: {[integer]: boolean},
     reads: {[integer]: Read},
+    -- The spans that share a length. A span parameter's entry names
+    -- another span of its length class, and a span with no entry is the
+    -- root of its own. Whoever runs the kernel refuses spans that differ
+    -- in length inside a class.
+    classes: {[integer]: integer},
+    -- The fewest elements a span parameter can have, 0 when it has no
+    -- entry. Whoever runs the kernel refuses a shorter one.
+    least: {[integer]: integer},
     operands: {[integer]: {integer}},
     edges: {integer},
     arguments: {{integer}},
@@ -288,9 +296,270 @@ local function loopDepth(k: Lane, block: integer): integer
     return depth
 end
 
+-- The root of a span parameter's length class.
+export function class(k: Lane, position: integer): integer
+    local root = position
+    for _ = 1, #k.parameters do
+        local above = k.classes[root]
+        if above == nil or above == root then
+            break
+        end
+        root = above
+    end
+
+    return root
+end
+
+-- The fewest elements every span of a length class has.
+export function fewest(k: Lane, root: integer): integer
+    local most: integer = 0
+    for position, p in ipairs(k.parameters) do
+        local declared = k.least[position] or 0
+        if p.span and declared > most and class(k, position) == root then
+            most = declared
+        end
+    end
+
+    return most
+end
+
+-- A comparison whose answer is known where a read stands: it holds on
+-- the taken side of an enclosing branch or of a select.
+local type Known = {
+    name: string,
+    x: integer,
+    y: integer,
+    holds: boolean
+}
+local type Proof = {
+    k: Lane,
+    -- The operation that makes each value.
+    makers: {[integer]: integer},
+    -- The block each block parameter belongs to, and its place there.
+    joins: {[integer]: {integer}},
+    primary: integer,
+    budget: integer
+}
+
+-- How many steps one read's proof may take before it is refused.
+const PROOF_STEPS: integer = 4096
+
+local function wholeOf(pr: Proof, v: integer): integer?
+    local i = pr.makers[v]
+    if i == nil or pr.k.operations[i].kind ~= CONSTANT then
+        return nil
+    end
+
+    return math.tointeger(pr.k.numbers[i] or 0)
+end
+
+-- The length class a value is the length of.
+local function measured(pr: Proof, v: integer): integer?
+    local i = pr.makers[v]
+    if i == nil or pr.k.operations[i].kind ~= LENGTH then
+        return nil
+    end
+
+    return class(pr.k, math.tointeger(pr.k.numbers[i] or 0) or 0)
+end
+
+-- The last operation of a block, numbered from one.
+local function last(k: Lane, block: integer): (Operation, integer)
+    local b = k.blocks[block]
+
+    return k.operations[b.first + b.count], b.first + b.count
+end
+
+-- What a short-circuit `and` or `or` says of its sides. Its result is a
+-- parameter of the block that ends an IF with no other side: the skipped
+-- edge hands over a value the test has already settled, so a result
+-- that differs from it came through the arm, where the test held.
+local function learnJoined(pr: Proof, v: integer, holds: boolean): (integer?, integer?)
+    local k = pr.k
+    local place = pr.joins[v]
+    if place == nil then
+        return nil, nil
+    end
+    local block, slot = place[1], place[2]
+    for _, r in ipairs(k.regions) do
+        if r.kind == IF and r.finish == block and r.alternate == block and r.header + 1 < block then
+            local branch = last(k, r.header)
+            local jump = last(k, block - 1)
+            if branch.kind ~= BRANCH or jump.kind ~= JUMP or k.edges[branch.y + 2] ~= block - 1 then
+                return nil, nil
+            end
+            local skipped = (k.arguments[branch.y + 2] or {})[slot]
+            local through = (k.arguments[jump.y + 1] or {})[slot]
+            local maker = pr.makers[branch.x]
+            local settled: boolean? = nil
+            if skipped == branch.x then
+                settled = false
+            elseif maker ~= nil and k.operations[maker].kind == NOT and k.operations[maker].x == skipped then
+                settled = true
+            end
+            if skipped == nil or through == nil or settled == nil or settled == holds then
+                return nil, nil
+            end
+
+            return branch.x, through
+        end
+    end
+
+    return nil, nil
+end
+
+local function learn(pr: Proof, known: {Known}, v: integer, holds: boolean): nil
+    local i = pr.makers[v]
+    if i == nil then
+        local test, through = learnJoined(pr, v, holds)
+        if test ~= nil and through ~= nil then
+            learn(pr, known, test, true)
+            learn(pr, known, through, holds)
+        end
+
+        return
+    end
+    local op = pr.k.operations[i]
+    if op.kind == NOT and pr.k.types[op.x + 1] == BOOL then
+        learn(pr, known, op.x, not holds)
+    elseif op.kind == COMPARE and pr.k.types[op.x + 1] == U32 then
+        known[#known + 1] = {name = pr.k.names[i] or "", x = op.x, y = op.y, holds = holds}
+    end
+end
+
+-- What is known in a block: the test of each region it is inside, on
+-- the side the block is on.
+local function knownIn(pr: Proof, block: integer): {Known}
+    local k = pr.k
+    local known: {Known} = {}
+    for _, r in ipairs(k.regions) do
+        local branch = last(k, r.header)
+        if branch.kind == BRANCH then
+            if r.header < block and block < (r.kind == LOOP and r.finish or r.alternate) then
+                learn(pr, known, branch.x, true)
+            elseif r.kind == IF and r.alternate <= block and block < r.finish then
+                learn(pr, known, branch.x, false)
+            end
+        end
+    end
+
+    return known
+end
+
+-- Whether u32 `d` is at most u32 `i`.
+local function atMost(pr: Proof, known: {Known}, d: integer, i: integer): boolean
+    local n = wholeOf(pr, d)
+    if n == 0 then
+        return true
+    end
+    for _, f in ipairs(known) do
+        if f.holds and (f.name == "le" or f.name == "lt") and f.x == d and f.y == i then
+            return true
+        end
+        if not f.holds and f.name == "lt" and f.x == i and f.y == d then
+            return true
+        end
+        if n == 1 then
+            -- One is at most anything that is not zero.
+            local zeroX, zeroY = wholeOf(pr, f.x) == 0, wholeOf(pr, f.y) == 0
+            local about = f.x == i and zeroY or f.y == i and zeroX
+            if about and (f.name == "ne" and f.holds or f.name == "eq" and not f.holds) then
+                return true
+            end
+            if f.name == "lt" and f.holds and zeroX and f.y == i then
+                return true
+            end
+            if f.name == "le" and not f.holds and f.x == i and zeroY then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+-- Whether u32 value `v` is below the length of every span in a length
+-- class, from what is known and from how the value is made. These are
+-- the forms a front end's bounds pass can hand over:
+--
+-- * the element index, against the output's class;
+-- * a value tested against a length of the class on this path;
+-- * a constant below the class's fewest elements;
+-- * a select whose sides are each inside given its condition;
+-- * a mask, a right shift, a division or a remainder of a value that is
+--   inside, or by a bound that is;
+-- * `i - d` where `i` is inside and `d` is at most `i`, and a length
+--   less a constant it is known to reach.
+local function below(pr: Proof, known: {Known}, v: integer, root: integer): boolean
+    local k = pr.k
+    pr.budget -= 1
+    if pr.budget < 0 or k.types[v + 1] ~= U32 then
+        return false
+    end
+    local occupied = k.stage == COMPUTE and root == class(k, pr.primary)
+    if v == 0 and occupied then
+        return true
+    end
+    for _, f in ipairs(known) do
+        if f.holds and f.name == "lt" and f.x == v and measured(pr, f.y) == root then
+            return true
+        end
+        if not f.holds and f.name == "le" and f.y == v and measured(pr, f.x) == root then
+            return true
+        end
+    end
+    local i = pr.makers[v]
+    if i == nil then
+        return false
+    end
+    local op = k.operations[i]
+    local kind = op.kind
+    local fewestHere = fewest(k, root)
+    occupied = occupied or fewestHere > 0
+    if kind == CONSTANT then
+        local n = wholeOf(pr, v)
+
+        return n ~= nil and n >= 0 and (n < fewestHere or n == 0 and occupied)
+    elseif kind == SELECT then
+        local sides = k.operands[i] or {}
+        if #sides ~= 2 then
+            return false
+        end
+        local yes, no = table.clone(known), table.clone(known)
+        learn(pr, yes, op.x, true)
+        learn(pr, no, op.x, false)
+
+        return below(pr, yes, sides[1], root) and below(pr, no, sides[2], root)
+    elseif kind == BAND then
+        return below(pr, known, op.x, root) or below(pr, known, op.y, root)
+    elseif kind == SHR or kind == DIV then
+        return below(pr, known, op.x, root)
+    elseif kind == MOD then
+        local n = wholeOf(pr, op.y)
+        if measured(pr, op.y) == root or n ~= nil and n >= 1 and n <= fewestHere then
+            return true
+        end
+
+        return below(pr, known, op.x, root)
+    elseif kind == SUB or kind == WRAPSUB then
+        local checked = kind == SUB and pr.k.proved[i] == true
+        local n = wholeOf(pr, op.y)
+        if measured(pr, op.x) == root and n ~= nil and n >= 1 then
+            if n <= fewestHere or n == 1 and occupied or checked then
+                return true
+            end
+        end
+
+        return (checked or atMost(pr, known, op.y, op.x)) and below(pr, known, op.x, root)
+    end
+
+    return false
+end
+
 -- A shader cannot fail on a read outside a span: a device gives some
--- other element or zero. So a read at a computed index is in a lane only
--- with the proof that it is inside.
+-- other element or zero. So a read is in a lane only with the proof
+-- that it is inside, and the proof is worked out again here rather than
+-- taken on the record's word.
 local function readProof(read: Read?, i: integer, owner: integer): string?
     if read == nil then
         return "a shader cannot trap: prove this index is inside the span"
@@ -302,6 +571,47 @@ local function readProof(read: Read?, i: integer, owner: integer): string?
         return "the read proof is for a length the span no longer has"
     elseif read.width ~= INDEX_WIDTH then
         return "the read proof is for an index of another width"
+    end
+
+    return nil
+end
+
+local function makers(k: Lane): {[integer]: integer}
+    local made: {[integer]: integer} = {}
+    for i, op in ipairs(k.operations) do
+        if op.result ~= 0 and op.kind ~= STORE and not terminator(op.kind) then
+            made[op.result] = i
+        end
+    end
+
+    return made
+end
+
+-- The reason a read in a block is not shown to be inside its span.
+local function readInside(pr: Proof, block: integer, i: integer, op: Operation): string?
+    local position = math.tointeger(pr.k.numbers[i] or 0) or 0
+    pr.budget = PROOF_STEPS
+    if below(pr, knownIn(pr, block), op.x, class(pr.k, position)) then
+        return nil
+    elseif op.x == 0 then
+        return "a span read at the element index has the output's length: put it in the output's length class"
+    end
+
+    return "the read proof does not hold: nothing on this path puts the index below the span's length"
+end
+
+local function lengthClasses(k: Lane): string?
+    for position, other in pairs(k.classes) do
+        local p, q = k.parameters[position], k.parameters[other]
+        if p == nil or q == nil or not p.span or not q.span then
+            return "a length class names a span parameter"
+        end
+    end
+    for position, n in pairs(k.least) do
+        local p = k.parameters[position]
+        if p == nil or not p.span or n < 0 then
+            return "a fewest length is for a span parameter and is not negative"
+        end
     end
 
     return nil
@@ -572,6 +882,17 @@ export function verify(k: Lane): (string?, integer?)
             return "a value's type is outside the GPU subset", nil
         end
     end
+    local problem = lengthClasses(k)
+    if problem then
+        return problem, nil
+    end
+    local joins: {[integer]: {integer}} = {}
+    for block, list in ipairs(k.params) do
+        for slot, v in ipairs(list) do
+            joins[v] = {block, slot}
+        end
+    end
+    local pr: Proof = {k = k, makers = makers(k), joins = joins, primary = primary, budget = 0}
     for b, block in ipairs(k.blocks) do
         if loopDepth(k, b) > MAX_LOOP_DEPTH then
             return "loops nest deeper than " .. tostring(MAX_LOOP_DEPTH), block.first + 1
@@ -582,6 +903,9 @@ export function verify(k: Lane): (string?, integer?)
                 return "a block ends in exactly one terminator", i
             end
             local problem = operation(k, i, op, primary)
+            if problem == nil and op.kind == LOAD then
+                problem = readInside(pr, b, i, op)
+            end
             if problem then
                 return problem, i
             end

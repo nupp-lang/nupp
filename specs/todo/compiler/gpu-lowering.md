@@ -156,6 +156,26 @@ There are two shapes.
   pass or is refused. A pass over a tree held in flat arrays, reading a
   node's parent or child by index, is this shape.
 
+The kernel's verifier does not take a read's proof on its word. A lane
+says which spans share a length (a length class, from the leading
+asserts) and the fewest elements a span can have, and whoever runs the
+kernel refuses spans that break either. From those the verifier works
+each read out again, and accepts an index that is:
+
+- the element index, for a span in the output's length class;
+- tested below a length of the span's class on the path to the read,
+  by an `if`, a loop test, or the left side of an `and`;
+- a constant below the fewest elements the class can have;
+- a select whose two sides are each inside, given its condition;
+- a mask, right shift, division or remainder of an index that is
+  inside, or by a bound that is;
+- `i - d`, where `i` is inside and a test shows `d` is at most `i`.
+
+An index in no such form is refused, whatever the bounds pass recorded
+for it. A loop invariant the tests do not state, such as the two ends of
+a search staying in order, is outside these forms: the kernel tests the
+index it reads instead.
+
 Inside a kernel: locals, arithmetic, comparisons, the math functions, `if`, bounded `for` and
 `while` up to a declared nesting depth, and direct calls to other `@gpu`
 functions, which become WGSL functions. Refused, each with a diagnostic

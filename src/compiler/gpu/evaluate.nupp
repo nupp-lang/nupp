@@ -465,18 +465,28 @@ export function shade(k: lane.Lane, inputs: {{number}}, data: Data): {{number}}
     return outputs
 end
 
+local function elements(k: lane.Lane, data: Data, position: integer): integer
+    local t = k.parameters[position].type
+    if lane.float(t) then
+        return #assert(data.floats[position]) // (lane.lanes(t) > 0 and lane.lanes(t) or 1)
+    end
+
+    return #assert(data.integers[position])
+end
+
 -- Runs the lane once for each element of its output, in index order.
 export function run(k: lane.Lane, data: Data): nil
     local problem = lane.verify(k)
     assert(problem == nil, problem)
     assert(k.stage == lane.COMPUTE, "a shader function runs through shade")
-    local position = assert(lane.output(k))
-    local p = k.parameters[position]
-    local count: integer = 0
-    if lane.float(p.type) then
-        count = #assert(data.floats[position]) // (lane.lanes(p.type) > 0 and lane.lanes(p.type) or 1)
-    else
-        count = #assert(data.integers[position])
+    local count = elements(k, data, assert(lane.output(k)))
+    -- What a lane's read proofs assume of the spans it is given.
+    for position, p in ipairs(k.parameters) do
+        if p.span then
+            local length = elements(k, data, position)
+            assert(length == elements(k, data, lane.class(k, position)), "spans of one length class differ in length")
+            assert(length >= (k.least[position] or 0), "a span is shorter than the lane says it can be")
+        end
     end
     for index = 0, count - 1 do
         body(k, {integers = {index}, floats = {}}, data)

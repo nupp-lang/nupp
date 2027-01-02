@@ -950,6 +950,8 @@ export function parse(c: Cursor): Kernel
         names = {},
         proved = {},
         reads = {},
+        classes = {},
+        least = {},
         operands = {},
         edges = {},
         arguments = {},
@@ -1009,6 +1011,13 @@ export function parse(c: Cursor): Kernel
         local b = lengthOf(st)
         expect(c, ")")
         st.classes[class(st, a)] = class(st, b)
+    end
+    -- The lane's verifier works the read proofs out again from these.
+    for position = 1, #k.parameters do
+        local above = st.classes[position]
+        if above ~= nil and above ~= position then
+            k.classes[position] = above
+        end
     end
     local at = c.at
     expect(c, "for")
