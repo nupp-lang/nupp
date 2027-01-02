@@ -50,6 +50,7 @@ export function register(suite: {[string]: any}): nil
     suite.spanElementLoops = spanelementcases.loops
     suite.spanElements = spanelementcases.elements
     suite.spanElementRefusals = spanelementcases.refusals
+    suite.vectorParameters = spanelementcases.vectorParameters
     suite.valueTypesParameters = valuetypecases.parametersAreNamed
     suite.valueTypesLocals = valuetypecases.localsAreNamed
     suite.valueTypesReduced = valuetypecases.reducingKeepsTheNames

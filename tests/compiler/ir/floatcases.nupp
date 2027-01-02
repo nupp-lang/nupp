@@ -344,7 +344,39 @@ export function vectors(): nil
     check(vectorFunction(divided .. "x"), bits(1.0), bits(0.0), bits(1 / 0))
     check(vectorFunction(divided .. "y"), bits(1.0), bits(0.0), bits(0.0))
     check(vectorFunction(divided .. "x"), bits(0.0), bits(0.0), bits(NAN))
-    for _, text in ipairs({CHAINED, STEPPED, scaled}) do
+    -- Two vectors are equal when every lane is, and a lane is written on its own.
+    local same = vectorFunction(
+        [[
+    local v = f32x2(x, y)
+    local w = f32x2(y, x)
+    if v == w then
+        return 1.0
+    end
+    w.x = x
+    w.y = w.y + y - x
+    if v ~= w then
+        return 2.0
+    end
+    return 3.0]]
+    )
+    check(same, bits(1.5), bits(1.5), bits(1.0))
+    check(same, bits(1.0), bits(2.0), bits(3.0))
+    check(same, bits(0.0), bits(-0.0), bits(1.0))
+    check(same, bits(NAN), bits(NAN), bits(2.0))
+    check(same, bits(1.0), bits(NAN), bits(2.0))
+    local grown = vectorFunction(
+        [[
+    local v = f32x3(x, y, 0)
+    local i = 0
+    while i < 4 do
+        v.z = v.z + v.x
+        v.x = v.x * y
+        i += 1
+    end
+    return v.z + v.x]]
+    )
+    check(grown, bits(1.0), bits(2.0), bits(15.0 + 16.0))
+    for _, text in ipairs({CHAINED, STEPPED, scaled, same, grown}) do
         encodes(select(2, lower(text)))
         for _, target in ipairs({"arm64", "x86_64"}) do
             local name: native.Target = target == "arm64" and "arm64" or "x86_64"
@@ -393,6 +425,12 @@ export function vectorRefusals(): nil
         "cannot mix f32 and i32; convert it with f32(...)"
     )
     refusedByModule(vectorFunction("    local v = f32x2(x)\n    return x"), "expected ','")
+    local ordered = "vectors compare with == and ~= only, and this is <"
+    refusedByModule(vectorFunction(head .. "    if v < v then\n        return x\n    end\n    return y"), ordered)
+    local sized = "== and ~= compare two vectors of the same size"
+    refusedByModule(vectorFunction(head .. "    if v == x then\n        return x\n    end\n    return y"), sized)
+    local other = head .. "    local w = f32x3(x, y, x)\n    if v ~= w then\n        return x\n    end\n    return y"
+    refusedByModule(vectorFunction(other), sized)
 end
 
 export function refusals(): nil

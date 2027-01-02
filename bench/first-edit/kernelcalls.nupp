@@ -71,14 +71,21 @@ local function caller(k: lane.Lane): string?
     if taken == nil then
         return nil
     end
-    local arguments: {string} = {}
+    -- A vector of f32 goes through a local of the caller's own.
+    local arguments: {string}, copies: {string} = {}, {}
     for _, p in ipairs(k.parameters) do
-        arguments[#arguments + 1] = p.name
+        local wide = spanparameters.vector(p)
+        if wide and wide ~= "f32x4x4" then
+            copies[#copies + 1] = ("    local %s_ = %s\n"):format(p.name, p.name)
+            arguments[#arguments + 1] = p.name .. "_"
+        else
+            arguments[#arguments + 1] = p.name
+        end
     end
 
     return (
-        "\nexport function run(%s, carried: i64): i64\n    local before = carried * 3\n    %s(%s)\n    return before + carried\nend\n"
-    ):format(taken, k.name, table.concat(arguments, ", "))
+        "\nexport function run(%s, carried: i64): i64\n    local before = carried * 3\n%s    %s(%s)\n    return before + carried\nend\n"
+    ):format(taken, table.concat(copies), k.name, table.concat(arguments, ", "))
 end
 
 -- The module's entries as the session laid them out, each in its

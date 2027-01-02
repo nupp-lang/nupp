@@ -145,6 +145,43 @@ export function elements(): nil
     assert.eq(under, where(d.text, "[at]"))
 end
 
+const BLEND = [[export function blend(near: Span<f32>, a: f32x3, b: f32x3, t: f32, carried: i64): f32
+    local d = b - a
+    local r = a + d * t
+    if r == b then
+        return 1.0
+    end
+    r.y = r.y + 100.0
+    a = r * 0.5
+    return a.x + a.y + a.z + f32(carried)
+end]]
+
+-- A vector parameter is a vector local: read by lane, used in
+-- arithmetic, compared and assigned. A function takes one only beside
+-- a typed span.
+export function vectorParameters(): nil
+    local _, g = lower(BLEND)
+
+    local function call(a: {number}, b: {number}, t: number): integer
+        local words: {integer} = {}
+        for _, list in ipairs({a, b, {t}}) do
+            for _, x in ipairs(list) do
+                words[#words + 1] = floatbits.encode(x)
+            end
+        end
+        words[#words + 1] = 7
+        evaluator.remember((laid({{}}, words)))
+        local value, site = evaluator.evaluate(g, 0, 0, noLeaf)
+        assert.eq(site, 0)
+
+        return value
+    end
+
+    assert.eq(call({1.0, 2.0, 3.0}, {3.0, 6.0, -1.0}, 0.5), floatbits.encode(1.0 + 52.0 + 0.5 + 7.0))
+    assert.eq(call({1.0, 2.0, 3.0}, {3.0, 6.0, -1.0}, 1.0), floatbits.encode(1.0))
+    assert.eq(call({0.0, 0.0, 0.0}, {8.0, -8.0, 0.25}, 0.25), floatbits.encode(1.0 + 49.0 + 0.03125 + 7.0))
+end
+
 local function refused(text: string, message: string): nil
     local compile: any = session.compile
     local ok, problem = pcall(compile, text, "arm64", store.new(), nil, true, 1)
