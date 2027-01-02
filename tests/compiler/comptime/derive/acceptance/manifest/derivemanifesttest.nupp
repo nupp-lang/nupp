@@ -32,16 +32,16 @@ local corpora = {
         external = true
     ),
 }
-local bytes = {}
+local written = {}
 local accepted = true
 local out = byteapi.Buffer.create()
 for index, value in ipairs(corpora) do
     local writer = typedJSON.Writer.of(out)
     typedJSON.writevalue(serde.binding(ModuleCache), value, writer)
     writer:close()
-    bytes[index] = out:tostring()
+    written[index] = out:tostring()
     out:reset()
-    local decoded, why = decode(serde.binding(ModuleCache), bytes[index])
+    local decoded, why = decode(serde.binding(ModuleCache), written[index])
     accepted = accepted and decoded ~= nil and why == nil
         and (decoded as ModuleCache).sourceHash == value.sourceHash
         and (decoded as ModuleCache).interfaceHash == value.interfaceHash
@@ -49,7 +49,7 @@ end
 local rejected, failure = decode(serde.binding(ModuleCache),
     "{\"sourceHash\":\"x\",\"interfaceHash\":\"y\",\"dependencies\":[],\"effects\":[],\"extra\":1}"
 )
-return {bytes = bytes, accepted = accepted, rejected = rejected, failure = failure}
+return {bytes = written, accepted = accepted, rejected = rejected, failure = failure}
 ]]
     )
     assert(result.accepted, "the build-cache corpus did not round-trip")
