@@ -86,10 +86,8 @@ local function onDevice(context: any, k: lane.Lane, data: evaluate.Data): {integ
             spans += 1
         end
     end
-    local nth: integer = 0
     for position, p in ipairs(k.parameters) do
         if p.span then
-            nth += 1
             local list = words(k, data, position)
             assert(#list > 0, "an empty span has no buffer to bind")
             local bytes = #list * 4
@@ -118,9 +116,9 @@ local function onDevice(context: any, k: lane.Lane, data: evaluate.Data): {integ
                     bytes
                 )
             )
-            -- count, a count for each span in parameter order, then their offsets.
-            uniforms[nth] = #list
-            uniforms[spans + nth] = 0
+            -- count, a count for each span in binding order, then their offsets.
+            uniforms[1 + slot] = #list
+            uniforms[1 + spans + slot] = 0
             if position == output then
                 uniforms[0], count, outputBuffer = #list, #list, buffer
             end
