@@ -443,7 +443,7 @@ export function lower(
             elseif a.byteCall then
                 local target = assert(callee)
                 local arity = leaves and leaves[target.text]
-                if arity and arity >= 2 and arity <= 4 then
+                if not a.sliceAt and arity and arity >= 2 and arity <= 4 then
                     if bound(s, target.text) then
                         tokens.reject(d.source, target.at, "cannot call a local value")
                     end
@@ -460,10 +460,20 @@ export function lower(
                 ): integer
                     return sourceoperands.evaluate(operandContext, at, s, arg)
                 end)
-                local span = kind == flow.SPAN_WRITE
-                local input = span and (owner == 1 and 1 or -1) or argument
-                local result = call(s, target, input, kind, span and argument or nil)
-                b.numbers[#b.operations] = owner
+                local result: integer
+                if a.sliceAt then
+                    -- Evaluate the bounds in source order. Report a bad range
+                    -- at the slice, before the helper can mutate its output.
+                    local first = sourceoperands.evaluate(operandContext, at, s, a.args[3])
+                    local last = sourceoperands.evaluate(operandContext, at, s, a.args[4])
+                    result = call(s, {text = target.text, at = a.sliceAt}, first, flow.SLICE_WRITE, last)
+                    b.numbers[#b.operations] = argument
+                else
+                    local span = kind == flow.SPAN_WRITE
+                    local input = span and (owner == 1 and 1 or -1) or argument
+                    result = call(s, target, input, kind, span and argument or nil)
+                    b.numbers[#b.operations] = owner
+                end
                 s.order[#s.order + 1], s.values[key] = key, result
             elseif a.span or a.byteView then
                 local target = assert(callee)

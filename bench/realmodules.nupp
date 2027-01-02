@@ -551,12 +551,18 @@ export function read(path: string): string
         assert(count == 1)
         return buffers(fields, true, nil)
     elseif path == "compiler.edit.sourcetokens" or path == "compiler.edit.tokenstep" then
-        -- The seed packs its byte tables into strings. The scanner lends
-        -- the scratch buffer directly to both readers for one call.
+        -- The seed uses inclusive, one-based string offsets. Borrow the
+        -- word from the source span and decoded bytes from scratch.
         local direct, imports = text:gsub("import compiler%.edit%.storage\n", "")
         local cleared, calls = direct:gsub("table%.clear%(output%)", "output:clear()")
         local borrowed, views = cleared:gsub("storage%.pack%(output%)", "output")
-        assert(imports == 1 and calls == 1 and views == (path == "compiler.edit.tokenstep" and 1 or 2))
+        local reader = path == "compiler.edit.tokenstep"
+        assert(imports == 1 and calls == (reader and 1 or 0) and views == 1)
+        if not reader then
+            local sliced, count = borrowed:gsub("text:sub%(first %+ 1, stop%)", "text:slice(first, stop - 1)")
+            assert(count == 1)
+            borrowed = sliced
+        end
         return buffers(borrowed, false, "output", true)
     elseif path == "compiler.edit.sourceinput" then
         local unbound, count = text:gsub("import compiler%.edit%.seedfile%s+const sourcefile = seedfile%.provider", "")
@@ -568,15 +574,15 @@ export function read(path: string): string
     elseif path == "compiler.edit.adhoctail" then
         return signatureTail(text)
     elseif path == "compiler.edit.adhocdigest" then
-        local unbound, imports = text:gsub("import compiler%.edit%.seeddigest\n", "")
+        local unbound, imports = text:gsub("import bytes%.span\nimport compiler%.edit%.seeddigest\n", "")
         assert(imports == 1)
-        local view, count = unbound:gsub("import bytes%.span\n(.-)    local view = span%.fromstring%(data%)\n", "%1")
-        assert(count == 1)
-        local direct, receivers = view:gsub(
-            "seeddigest%.computeSpan%(view:slice",
-            [[bytes.digest("sha256"):compute(data:slice]]
+        local direct, calls = unbound:gsub(
+            "    assert%(first >= 0 and last >= first %- 1 and last < #data, \"span slice out of bounds\"%)\n"
+            .. "    local view = span%.fromstring%(data%)\n\n"
+            .. "    return seeddigest%.computeSpan%(view:slice%(first %+ 1, last %+ 1%)%)",
+            [[    return bytes.digest("sha256"):compute(data:slice(first, last))]]
         )
-        assert(receivers == 1)
+        assert(calls == 1)
         local result, signatures = direct:gsub("%): string", "): bytes")
         assert(signatures == 1)
         return buffers(result, true, nil)
