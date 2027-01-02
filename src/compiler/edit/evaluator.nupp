@@ -520,6 +520,10 @@ local function interpret(
                 end
                 return length, 0, present, cursor
             elseif k == flow.SPAN_WRITE or k == flow.SLICE_WRITE then
+                if k == flow.SPAN_WRITE and not g.byteSpan then
+                    assert(op.x == -1)
+                    graphinputs.checkWriterFields(g, owner, op.y, #arrays)
+                end
                 local input, output = arrays[owner], arrays[k == flow.SLICE_WRITE and owner or op.y]
                 if k == flow.SLICE_WRITE then
                     local source = arrays[g.sliceInputs and g.sliceInputs[op.result] or 1]

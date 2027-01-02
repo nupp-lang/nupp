@@ -840,7 +840,7 @@ local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: 
         end
     elseif k == flow.DECODE or k == flow.SPAN_WRITE or k == flow.SLICE_WRITE then
         local output = k == flow.SLICE_WRITE and b.numbers[at] or y
-        local wordField = k == flow.SLICE_WRITE and g.sliceInputs and g.sliceInputs[v]
+        local wordField = not g.byteSpan and (k == flow.SLICE_WRITE or k == flow.SPAN_WRITE)
         for id in ipairs(g.arrays or {}) do
             local packed = g.byteArrays and g.byteArrays[id] or false
             local alias = g.arrayFields

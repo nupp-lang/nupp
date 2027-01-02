@@ -1,5 +1,7 @@
 import compiler.edit.arenafactory
+import compiler.edit.literalpool
 import compiler.edit.names
+import compiler.edit.storage
 import compiler.edit.tokenrows
 import compiler.edit.tokenscan
 
@@ -19,8 +21,15 @@ export function intern(a: arenafactory.Arena, first: integer, stop: integer): in
     return name
 end
 
--- Stop at the requested ordinal, the first new name, a quoted token,
--- or the terminal row. The cursor must save scratch before another scan.
+-- Save decoded bytes before the next scan can overwrite scratch.
+export function quote(a: arenafactory.Arena): integer
+    local ref = literalpool.save(storage.pack(a.scratch), a.literals)
+    assert(ref > 0)
+
+    return 0 - ref
+end
+
+-- Stop at the requested ordinal, the first new name or the terminal row.
 export function advance(rows: tokenrows.Columns, a: arenafactory.Arena, target: integer, known: integer): integer
     assert(target >= 1)
     local count = #rows.kinds
@@ -40,11 +49,14 @@ export function advance(rows: tokenrows.Columns, a: arenafactory.Arena, target: 
         if kind == tokenrows.WORD then
             local id = intern(a, first, stop)
             name = id
+        elseif kind == tokenrows.QUOTED then
+            local ref = quote(a)
+            name = ref
         end
         local row = tokenrows.append(rows, kind, first, stop, name)
         count = row
         at = stop
-        if name > known or kind >= tokenrows.QUOTED then
+        if name > known or kind >= tokenrows.EOF then
             return count
         end
     end

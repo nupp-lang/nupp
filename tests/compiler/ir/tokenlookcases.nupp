@@ -14,24 +14,25 @@ import tests.compiler.ir.mapgraphs
 const ROOT = "compiler.edit.tokenlook"
 const ADVANCE = ROOT .. ".advance"
 
-local function compare(
-    text: string,
-    graphs: {[string]: graphinputs.Graph},
-    leaf: function(string, integer): integer
-): nil
+local function compare(text: string, graphs: {
+    [string]: graphinputs.Graph
+}, leaf: function(string, integer): integer, stops: {{
+    target: integer,
+    ordinal: integer
+}}): nil
     local a = arenafactory.new(text)
     local input: {integer} = {}
     for i = 1, #text do
         input[i] = assert(text:byte(i))
     end
     local kinds: {integer}, first: {integer}, stop: {integer}, names: {integer} = {}, {}, {}, {}
-    local pool: {integer}, scratch: {integer} = {}, {}
+    local pool: {integer}, scratch: {integer}, literals: {integer} = {}, {}, {}
     local rows: {{integer}} = {kinds, first, stop, names}
-    local fields: {[integer]: {integer}} = {[1] = input, [2] = scratch, [8] = pool}
-    local columns = {kinds, first, stop, names, pool, scratch}
+    local fields: {[integer]: {integer}} = {[1] = input, [2] = scratch, [4] = literals, [8] = pool}
+    local columns = {kinds, first, stop, names, pool, scratch, literals}
     local known: integer = 0
 
-    local function advance(target: integer): integer
+    local function advance(target: integer, expectedRow: integer): nil
         local expected = tokenlook.advance(a.rows, a, target, known)
         local result, site = evaluator.evaluate(
             assert(graphs[ADVANCE]),
@@ -46,29 +47,26 @@ local function compare(
             nil,
             {rows, fields}
         )
-        assert(site == 0 and result == expected)
-        for i, column in ipairs({a.rows.kinds, a.rows.starts, a.rows.stops, a.rows.nameIds, a.pool, a.scratch}) do
+        assert(site == 0 and result == expected and result == expectedRow)
+        local host = {a.rows.kinds, a.rows.starts, a.rows.stops, a.rows.nameIds, a.pool, a.scratch, a.literals}
+        for i, column in ipairs(host) do
             local actual = columns[i]
             assert(table.concat(column, ",") == table.concat(actual, ","))
         end
-
-        return result
     end
 
-    while true do
-        local previous = #kinds
-        local row = advance(100)
-        assert(row == #kinds and row > previous)
-        if kinds[row] >= tokenrows.EOF then
-            assert(advance(100) == row and advance(1) == 1 and #kinds == row)
-            break
-        elseif kinds[row] == tokenrows.WORD then
+    for _, row in ipairs(stops) do
+        advance(row.target, row.ordinal)
+        if kinds[row.ordinal] == tokenrows.WORD and names[row.ordinal] > known then
             known += 1
-            assert(names[row] == known)
-        else
-            assert(kinds[row] == tokenrows.QUOTED)
+            assert(names[row.ordinal] == known)
         end
     end
+    local last = #kinds
+    assert(kinds[last] >= tokenrows.EOF)
+    advance(100, last)
+    advance(1, 1)
+    assert(#kinds == last)
 end
 
 export function run(): nil
@@ -77,9 +75,19 @@ export function run(): nil
     local revision = assert(workspace.refresh(work, files))
     local graphs, _, _, leaf = mapgraphs.resolve(ROOT, files, revision)
     assert(session.replay(revision, modules.resolve(ROOT, files)) > 0)
-    for _, text in ipairs({"", "x x 3 + y x", "42 + \"a\\n\" \"\" z", "1 --[[", "z \"\\xq\""}) do
-        compare(text, graphs, leaf)
-    end
+    compare("", graphs, leaf, {{target = 100, ordinal = 1}})
+    compare("x x 3 + y x", graphs, leaf, {
+        {target = 100, ordinal = 1},
+        {target = 100, ordinal = 5},
+        {target = 100, ordinal = 7}
+    })
+    compare([[42 + "a\n" "" "a\x0a" "" z "a\n"]], graphs, leaf, {
+        {target = 3, ordinal = 3},
+        {target = 100, ordinal = 7},
+        {target = 100, ordinal = 9}
+    })
+    compare("1 --[[", graphs, leaf, {{target = 100, ordinal = 2}})
+    compare([[z "\xq"]], graphs, leaf, {{target = 100, ordinal = 1}, {target = 100, ordinal = 2}})
     workspace.close(work)
 
     local a = arenafactory.new([[x + x + "first" + y + "" z]])
@@ -87,7 +95,11 @@ export function run(): nil
     assert(not fault and at == 11)
     assert(#a.values == 3 and a.values[1] == "x" and a.values[2] == "y" and a.values[3] == "z")
     assert(a.rows.nameIds[1] == 1 and a.rows.nameIds[3] == 1 and a.rows.nameIds[7] == 2)
-    assert(a.literals[5] == "first" and a.literals[9] == "")
+    local _, _, first = tokenarena.read(a, 5)
+    local _, _, empty = tokenarena.read(a, 9)
+    assert(first == "first" and empty == "")
+    assert(a.rows.nameIds[5] < 0 and a.rows.nameIds[9] < 0 and a.rows.nameIds[5] ~= a.rows.nameIds[9])
+    assert(a.rows.nameIds[2] == 0 and a.rows.nameIds[11] == 0)
     local word = tokenarena.read(a, 3)
     assert(word == "x" and #a.rows.kinds == 11)
 end

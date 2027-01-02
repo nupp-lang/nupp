@@ -337,6 +337,7 @@ local function scanners(): nil
     assert(arena.rows.starts[2] == firstQuote - 1 and arena.rows.stops[2] == firstQuote + #quoted - 1)
     local id = arena.rows.nameIds[1]
     assert(id > 0 and arena.rows.nameIds[3] == id and arena.values[id] == "name")
+    assert(arena.rows.nameIds[2] < 0)
     token(arena, 4, "", #text + 1, nil, #text + 1)
     token(arena, 40, "", #text + 1, nil, #text + 1)
     token(arena, 2, quoted, firstQuote, "name\0é", firstQuote + #quoted)
@@ -357,6 +358,7 @@ local function scanners(): nil
             assert(raw == "" and first == at and after == at and literal == nil)
             assert(message and message:find(contains, 1, true))
             assert(#broken.rows.kinds == 2)
+            assert(broken.rows.nameIds[2] == 0 and #broken.literals == 0)
         end
         token(broken, 1, "a", 1, nil, 2)
     end
@@ -364,6 +366,40 @@ local function scanners(): nil
     bad("a --[[unclosed", 3, "unterminated block comment")
     bad([[a "\q"]], 5, "invalid string literal")
     bad([[a "\xFF\q"]], 4, "invalid string literal")
+end
+
+local function literalRefs(): nil
+    local quotes: {string} = {[1] = [["first"]], [2] = [[""]]}
+    for i = 3, 42 do
+        quotes[i] = string.format([["entry-%d-value"]], i)
+    end
+    local text = table.concat(quotes, " ") .. [[ "\x66irst" "" "entry-42-value" "abc\q"]]
+    local arena = arenafactory.new(text)
+    local _, _, first = tokenarena.read(arena, 1)
+    local _, _, empty = tokenarena.read(arena, 2)
+    local firstRef, emptyRef = arena.rows.nameIds[1], arena.rows.nameIds[2]
+    assert(first == "first" and empty == "" and firstRef < 0 and emptyRef < 0 and firstRef ~= emptyRef)
+    tokenarena.read(arena, #quotes)
+    local words = table.clone(arena.literals)
+    local refs: {[integer]: boolean} = {}
+    for i, quote in ipairs(quotes) do
+        local raw, _, decoded = tokenarena.read(arena, i)
+        local ref = arena.rows.nameIds[i]
+        assert(raw == quote and decoded == quote:sub(2, -2))
+        assert(ref < 0 and not refs[ref])
+        refs[ref] = true
+    end
+
+    local _, _, repeated = tokenarena.read(arena, 43)
+    local _, _, repeatedEmpty = tokenarena.read(arena, 44)
+    local _, _, repeatedLast = tokenarena.read(arena, 45)
+    assert(repeated == first and repeatedEmpty == empty and repeatedLast == "entry-42-value")
+    assert(arena.rows.nameIds[1] == firstRef and arena.rows.nameIds[43] == firstRef)
+    assert(arena.rows.nameIds[2] == emptyRef and arena.rows.nameIds[44] == emptyRef)
+    assert(arena.rows.nameIds[45] == arena.rows.nameIds[42])
+    local _, _, invalid, _, failure = tokenarena.read(arena, 46)
+    assert(invalid == nil and failure == "invalid string literal" and arena.rows.nameIds[46] == 0)
+    assert.deepeq(arena.literals, words)
 end
 
 local function cursors(): nil
@@ -452,9 +488,20 @@ local function edits(): nil
     local text = [[a + b - 1 + "é" + b + a]]
     local first = compare(arenafactory.new(""), text)
     local quoted = compare(arenafactory.new(""), [["one" + a + 1 + a + "two" + ""]])
+    local originalRefs = table.clone(quoted.rows.nameIds)
+    local originalLiterals = table.clone(quoted.literals)
     local shifted = compare(quoted, [["one" + a + 23 + 45 + a + "two" + ""]])
     assert(shifted.prefix > 0 and shifted.reused > shifted.prefix and shifted.pool == quoted.pool)
+    assert(shifted.rows.nameIds[1] == quoted.rows.nameIds[1])
+    assert(shifted.rows.nameIds[11] == quoted.rows.nameIds[9])
+    assert(shifted.rows.nameIds[13] == quoted.rows.nameIds[11])
     compare(shifted, quoted.text)
+    local reorderedQuotes = compare(quoted, [["one" + a + "new" + "\x6fne" + a + "two" + ""]])
+    assert(reorderedQuotes.prefix > 0 and reorderedQuotes.reused > reorderedQuotes.prefix)
+    assert(reorderedQuotes.rows.nameIds[7] == reorderedQuotes.rows.nameIds[1])
+    assert(reorderedQuotes.rows.nameIds[11] ~= quoted.rows.nameIds[9])
+    assert.deepeq(quoted.rows.nameIds, originalRefs)
+    assert.deepeq(quoted.literals, originalLiterals)
     local numeric = compare(first, [[a + b - 100 + "é" + b + a]])
     assert(numeric.pool == first.pool and numeric.values == first.values and numeric.rows ~= first.rows)
     local replaced = compare(first, [[a + b - 1 + "é" + a + a]])
@@ -545,6 +592,7 @@ export function adoption(): nil
     signatures()
     nameIds()
     scanners()
+    literalRefs()
     edits()
     cursors()
     revisions()

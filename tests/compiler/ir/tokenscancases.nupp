@@ -150,5 +150,8 @@ export function run(): nil
 
     local a = arenafactory.new([["first" "second" ""]])
     tokenarena.read(a, 100)
-    assert(a.literals[1] == "first" and a.literals[2] == "second" and a.literals[3] == "")
+    local _, _, first = tokenarena.read(a, 1)
+    local _, _, second = tokenarena.read(a, 2)
+    local _, _, empty = tokenarena.read(a, 3)
+    assert(first == "first" and second == "second" and empty == "")
 end

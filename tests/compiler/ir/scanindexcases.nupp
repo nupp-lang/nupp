@@ -32,7 +32,7 @@ export function verify(input: Batch, rows: tokenrows.Columns): i64
     assert(rows.kinds[5] == tokenrows.EOF)
     assert(rows.starts[1] == 2 and rows.stops[1] == 3)
     assert(rows.starts[5] == input.size and rows.stops[5] == input.size)
-    assert(rows.nameIds[0] == 1 and rows.nameIds[1] == 1 and rows.nameIds[4] == 2)
+    assert(rows.nameIds[0] == 1 and rows.nameIds[1] == 1 and rows.nameIds[2] == 0 and rows.nameIds[4] == 2)
     return trailer
 end
 
@@ -96,17 +96,27 @@ local function valid(graphs: {graphinputs.Graph}, text: string, prefix: integer)
     tokenarena.read(lazy, count + 1)
     local pending: {integer} = {}
     local seen: {[integer]: boolean} = {}
+    local names = table.clone(lazy.rows.nameIds)
     for i, kind in ipairs(lazy.rows.kinds) do
         local name = lazy.rows.nameIds[i]
-        if kind == tokenrows.QUOTED or name ~= 0 and not seen[name] then
+        if kind == tokenrows.QUOTED then
+            names[i] = 0
+            pending[#pending + 1] = i
+        elseif name > 0 and not seen[name] then
             pending[#pending + 1] = i
             seen[name] = true
         end
     end
     local original = table.clone(words)
     local batch: scanindex.Batch = {words = words, pending = {}, prefix = prefix, count = count, size = #text}
+    local expected: tokenrows.Columns = {
+        kinds = lazy.rows.kinds,
+        starts = lazy.rows.starts,
+        stops = lazy.rows.stops,
+        nameIds = names
+    }
     for _, g in ipairs(graphs) do
-        check(g, batch, lazy.rows, pending)
+        check(g, batch, expected, pending)
     end
     local imported = tokenarena.fromScan(text, words, prefix, count)
     assert.deepeq(imported.rows, lazy.rows)

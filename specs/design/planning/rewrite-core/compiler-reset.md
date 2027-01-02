@@ -795,9 +795,10 @@ now unpacks that pair and appends the bytes to a
   borrows the text and a mutable byte buffer, then returns the kind
   and both byte offsets. [Lazy lookahead](unified-backend.md#advancing-the-parser-through-token-rows)
   appends rows and interns names directly from source byte ranges.
-  The seed still saves new names and decoded literals and returns the
-  mixed result to the cursor. Unchanged modules retain their
-  token ranges and name IDs. Scalar infix expressions store their source lengths
+  It [interns decoded literals](unified-backend.md#interning-decoded-literals)
+  from the scratch buffer before scanning another quote. The seed
+  still saves new names and returns the mixed result to the cursor.
+  Unchanged modules retain their token ranges and name IDs. Scalar infix expressions store their source lengths
   or generated terms in [postorder rows](unified-backend.md#postorder-syntax-storage)
   with sparse bindings for resolved operands. The constructor, append,
   truncate and both field readers compile together on both targets

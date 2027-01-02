@@ -188,9 +188,10 @@ part and a pointer per child.
 The [parser](../../../../src/compiler/edit/source.nupp) keeps a
 [token arena](../../../../src/compiler/edit/tokenarena.nupp) with each
 parsed module. The module revision and ordinal together identify a
-token. Kinds, byte starts, exclusive ends and name IDs occupy separate
-columns. A decoded string literal lives beside the original source
-range. Both remain available when a diagnostic needs the exact input.
+token. Four columns hold the kind, byte start, exclusive end and a
+reference. Positive references identify names. Negative references
+identify decoded literals. Other tokens carry zero. The source range
+retains the exact input for diagnostics.
 
 Lookahead fills the same columns as ordinary parsing. A failed guess
 leaves the cursor in place. Accepting a guess copies the ordinal,
@@ -212,7 +213,7 @@ seven wins each. The reduction in token objects is clear. The effect
 on elapsed time is inconclusive.
 
 [Name IDs](../../../../src/compiler/edit/names.nupp) start at one in
-first-use order. Zero means the token has no name. The
+first-use order. The
 [packed dictionary](../../../../src/compiler/edit/textmap.nupp)
 stores the byte length, complete key and ID in an insertion log.
 A hash match only identifies a candidate. Compare every byte, including
@@ -222,7 +223,7 @@ into the log. Growth can move those offsets but preserves every ID.
 The parser keeps the reverse lookup in the token arena.
 
 [Token rows](../../../../src/compiler/edit/tokenrows.nupp) keep four
-integer columns for kind, start, exclusive end and name ID. The byte
+integer columns for kind, start, exclusive end and reference. The byte
 offsets start at zero. A lookup returns the requested row if it exists,
 zero when scanning must continue or the last row if the cursor has
 already reached EOF or a lexical error. Looking ahead cannot add a
@@ -288,9 +289,12 @@ which can share its offset with the last token.
 
 The new arena copies the unchanged rows and adjusts suffix offsets.
 It remaps each previous name ID on first use, so inserting a word can
-renumber names without changing the original revision. This saves
-scanning, decoding and repeated dictionary probes. Copying rows and
-parsing the edited module still take time proportional to its length.
+renumber names without changing the original revision. A retained
+prefix or suffix remaps each distinct literal once into the new
+dictionary. The new revision never writes into the old dictionary.
+This saves scanning, escape decoding and repeated dictionary probes.
+Copying rows and parsing the edited module still take time proportional
+to its length.
 
 The parser saves the last byte of each declared signature. The
 [single-buffer path](../../../../src/compiler/edit/modules.nupp)

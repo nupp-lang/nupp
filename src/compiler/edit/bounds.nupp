@@ -288,7 +288,7 @@ local function step(
         local output = k == flow.SLICE_WRITE and owner or y
         boundstate.resize(s, output, 0, maxLength(g, output))
         -- Fields of the writer's element type can share the destination.
-        local words = k == flow.SLICE_WRITE and g.sliceInputs and g.sliceInputs[v]
+        local words = not g.byteSpan and (k == flow.SLICE_WRITE or k == flow.SPAN_WRITE)
         if words or k == flow.DECODE and not g.byteSpan then
             for alias in pairs(g.arrayParams or {}) do
                 local bytes = g.byteArrays and g.byteArrays[alias] or false

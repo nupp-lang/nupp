@@ -561,6 +561,13 @@ export function checkWordField(g: Graph, owner: integer, allocated: integer): ni
     assert(not (g.immutable and g.immutable[owner]) and not (g.byteArrays and g.byteArrays[owner]))
 end
 
+export function checkWriterFields(g: Graph, input: integer, output: integer, allocated: integer): nil
+    checkByteField(g, input, allocated)
+    checkWordField(g, output, allocated)
+    local params = assert(g.arrayParams)
+    assert(input ~= output and params[input] == params[output], "expected fields of the same record")
+end
+
 export function verify(
     g: Graph,
     arity: integer,

@@ -145,8 +145,8 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 literal .. " is not an i64: " .. callee.text .. " does not take a boolean?"
             )
         end
-        if a.sliceAt and (not callee or known[callee.text] ~= control.SPAN_WRITE) then
-            tokens.reject(d.source, a.sliceAt, "expected a synchronous (Span<u8>, Array<i64>) helper")
+        if (a.sliceAt or a.writerField) and (not callee or known[callee.text] ~= control.SPAN_WRITE) then
+            tokens.reject(d.source, a.sliceAt or a.key.at, "expected a synchronous (Span<u8>, Array<i64>) helper")
         end
         if callee and index.kernels[callee.text] then
             -- The session refuses the call unless this function takes
@@ -306,7 +306,7 @@ export function summary(d: source.Declaration, effects: {[string]: integer}, ind
                 end
                 growth = true
             elseif a.byteCall and known[name] == control.SPAN_WRITE then
-                if not (d.byteSpan or a.sliceField)
+                if not (d.byteSpan or a.writerField)
                     or not synchronous
                     or #a.args ~= (a.sliceAt and 4 or 2)
                     or a.unpack

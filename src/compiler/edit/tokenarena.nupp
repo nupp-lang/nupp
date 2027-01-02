@@ -3,6 +3,7 @@
 -- but only the caller decides whether to report it.
 import compiler.edit.arenafactory
 import compiler.edit.importrows
+import compiler.edit.literalpool
 import compiler.edit.names
 import compiler.edit.nametext
 import compiler.edit.tokenlook
@@ -13,32 +14,43 @@ import compiler.edit.scanindex
 import compiler.edit.scanrows
 import compiler.edit.storage
 
-local function appendWord(a: arenafactory.Arena, start: integer, stop: integer, value: string?): integer
+local function appendWord(a: arenafactory.Arena, start: integer, stop: integer): integer
     local id = tokenlook.intern(a, start, stop)
     if id > #a.values then
-        a.values[id] = value or nametext.range(a.text, start, stop)
+        a.values[id] = nametext.range(a.text, start, stop)
     end
 
     return tokenrows.append(a.rows, tokenrows.WORD, start, stop, id)
 end
 
-local function remember(a: arenafactory.Arena, ordinal: integer, kind: integer): nil
-    if kind == tokenrows.QUOTED then
-        a.literals[ordinal] = storage.pack(a.scratch)
-    elseif kind >= tokenrows.EOF then
-        a.recent = {}
-        a.scratch = {}
-    end
+local function finish(a: arenafactory.Arena): nil
+    a.recent = {}
+    a.scratch = {}
 end
 
 local function append(a: arenafactory.Arena, kind: integer, start: integer, stop: integer): integer
     if kind == tokenrows.WORD then
-        return appendWord(a, start, stop, nil)
+        return appendWord(a, start, stop)
     end
-    local ordinal = tokenrows.append(a.rows, kind, start, stop, 0)
-    remember(a, ordinal, kind)
+    local ref: integer = 0
+    if kind == tokenrows.QUOTED then
+        ref = tokenlook.quote(a)
+    elseif kind >= tokenrows.EOF then
+        finish(a)
+    end
 
-    return ordinal
+    return tokenrows.append(a.rows, kind, start, stop, ref)
+end
+
+local function literal(a: arenafactory.Arena, ref: integer): string
+    local base = 4 + a.literals[3]
+    return storage.pack(scanrows.unpackLiteral(a.literals, base, -ref))
+end
+
+local function save(a: arenafactory.Arena, value: string): integer
+    local ref = literalpool.save(value, a.literals)
+    assert(ref > 0)
+    return -ref
 end
 
 -- Consume a successful scan of this snapshot. The first word follows
@@ -47,7 +59,7 @@ export function fromScan(text: string, words: {integer}, prefix: integer, count:
     local a = arenafactory.new(text)
     local batch: scanindex.Batch = {words = words, pending = {}, prefix = prefix, count = count, size = #text}
     local trailer = scanindex.load(batch, a.rows)
-    local decoded: {[integer]: string} = {}
+    local decoded: {[integer]: integer} = {}
     for _, ordinal in ipairs(batch.pending) do
         local name = a.rows.nameIds[ordinal]
         if name > 0 then
@@ -56,12 +68,12 @@ export function fromScan(text: string, words: {integer}, prefix: integer, count:
             a.values[name] = value
         else
             local ref = words[prefix + ordinal * 4]
-            local literal = decoded[ref]
-            if literal == nil then
-                literal = storage.pack(scanrows.unpackLiteral(words, trailer, ref))
-                decoded[ref] = literal
+            local key = decoded[ref]
+            if key == nil then
+                key = save(a, storage.pack(scanrows.unpackLiteral(words, trailer, ref)))
+                decoded[ref] = key
             end
-            a.literals[ordinal] = literal
+            a.rows.nameIds[ordinal] = key
         end
     end
 
@@ -107,8 +119,8 @@ local function unchangedSuffix(old: arenafactory.Arena, text: string, prefix: in
     return right
 end
 
--- Offsets shift by bytes while decoded values shift by token ordinals.
--- Most snapshots have far fewer string literals than token rows.
+-- A copied reference belongs to the old dictionary. Intern each distinct
+-- value once per retained run, in first-use order in the new revision.
 local function copy(
     a: arenafactory.Arena,
     old: arenafactory.Arena,
@@ -119,11 +131,21 @@ local function copy(
     if first == last then
         return 0
     end
-    local offset = #a.rows.kinds - first
+    local start = #a.rows.kinds + 1
     local seen = tokenrows.copy(old.rows, a.rows, first, last, delta)
-    for ordinal, value in pairs(old.literals) do
-        if ordinal > first and ordinal <= last then
-            a.literals[ordinal + offset] = value
+    if #old.literals > 0 then
+        local ids = a.rows.nameIds
+        local remap: {[integer]: integer} = {}
+        for i = start, #ids do
+            local ref = ids[i]
+            if ref < 0 then
+                local key = remap[ref]
+                if not key then
+                    key = save(a, literal(old, ref))
+                    remap[ref] = key
+                end
+                ids[i] = key
+            end
         end
     end
     a.reused += last - first
@@ -206,8 +228,7 @@ export function edit(old: arenafactory.Arena, text: string): arenafactory.Arena
             elseif highest > prefixNames then
                 renumber(first)
             end
-            a.recent = {}
-            a.scratch = {}
+            finish(a)
             return a
         else
             suffix = -match
@@ -224,7 +245,7 @@ export function edit(old: arenafactory.Arena, text: string): arenafactory.Arena
                     end
                 else
                     materialize()
-                    appendWord(a, start, stop, word)
+                    appendWord(a, start, stop)
                 end
             else
                 if kind >= tokenrows.EOF then
@@ -286,8 +307,8 @@ export function read(
                 if name > #a.values then
                     a.values[name] = nametext.range(a.text, rows.starts[found], rows.stops[found])
                 end
-            elseif kind >= tokenrows.QUOTED then
-                remember(a, found, kind)
+            elseif kind >= tokenrows.EOF then
+                finish(a)
             end
         until found >= target or rows.kinds[found] >= tokenrows.EOF
     end
@@ -299,11 +320,16 @@ export function read(
         return "", first, nil, nextAt, "invalid string literal", found
     elseif kind == tokenrows.EOF then
         return "", first, nil, nextAt, nil, found
-    elseif name ~= 0 then
+    elseif name < 0 then
+        -- A newly scanned quote is still in scratch. Earlier rows
+        -- must read the dictionary, even after a single extra scan.
+        local value = found > count and storage.pack(a.scratch) or literal(a, name)
+        return a.text:sub(first, stop), first, value, nextAt, nil, found
+    elseif name > 0 then
         return a.values[name], first, nil, nextAt, nil, found
     end
 
-    return a.text:sub(first, stop), first, a.literals[found], nextAt, nil, found
+    return a.text:sub(first, stop), first, nil, nextAt, nil, found
 end
 
 -- Use the arena's existing rows on both cold and incremental reads. The

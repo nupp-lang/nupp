@@ -374,9 +374,8 @@ export function listing(f: Function): string
                     ins.secondOwner
                 ) .. ") @" .. tostring(ins.site)
             elseif ins.kind == flow.SPAN_WRITE then
-                s ..= "call.writer " .. ins.name .. "(span" .. tostring(
-                    ins.owner
-                ) .. ", array" .. tostring(ins.secondOwner) .. ")"
+                local span = (f.graph.byteSpan and "span" or "array") .. tostring(ins.owner)
+                s ..= "call.writer " .. ins.name .. "(" .. span .. ", array" .. tostring(ins.secondOwner) .. ")"
             elseif ins.kind == flow.DECODE then
                 local span = ins.y >= 0 and "span1, " .. y or "array" .. tostring(ins.owner)
                 s = (
