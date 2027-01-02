@@ -2974,6 +2974,8 @@ mutable array next to the string, exchange the fields, corrupt the
 descriptor reference and compare the evaluator with the source.
 A failed range check inside the helper reports the helper's site.
 
+#### Baseline with a check on each byte
+
 One worker on the M5 Pro MBP compiled 43 functions from the
 query and its imports, with the sources in memory. Changing the
 empty-gap guard selected one function. Undo selected and checked
@@ -3010,6 +3012,45 @@ On the 32-byte input the query takes 1.86 times as long as Clang on
 ARM64 and 1.46 times as long under Rosetta. The ARM64 scan
 still checks the index against the full length on every byte, even
 though the entry assertion bounds the stop offset.
+
+#### Proving the scan stays within the string
+
+The entry assertion establishes `stop <= #text`. On the true edge of
+`at < stop`, the [bounds pass](../../../../src/compiler/edit/bounds.nupp)
+combines those comparisons with `at >= 0` to remove the byte check.
+The assertion still runs. A loop using `at <= stop` still checks the
+index. The [independent checker](../../../../src/compiler/edit/proofreplay.nupp)
+reconstructs the relations using sets of owners. It rejects an upper
+bound without evidence from every incoming edge.
+
+Both builds use the same input and compiler settings as above. The
+scan column gives its body size before and after removing the guard.
+Compile times are single observations in milliseconds for the same
+43 functions. The edit still selects only the query. Undo restores
+the exact original bytes.
+
+| Target | Scan bytes | All bytes | Fresh | Edit | Undo |
+|---|---:|---:|---:|---:|---:|
+| ARM64 | 196 → 164 | 16,044 | 335.12 | 3.44 | 1.08 |
+| x64 via Rosetta | 178 → 149 | 17,410 | 320.47 | 3.60 | 1.11 |
+
+The driver alternated the two native versions on prebuilt inputs.
+Times are median nanoseconds per query over 33 batches of 10,000.
+The time saved is the median paired percentage. A separate run
+paired the new code with the same Clang reference. The last column
+shows the median ratio of Nupp time to Clang time.
+
+The harness preserves the low 12 address bits of each native body.
+Moving a loop in memory changed the timing on ARM64. At 32 bytes,
+the difference between the two Nupp versions is about 1%. Treat
+the larger gains on long scans as specific to this layout.
+
+| Target | Gap bytes | Before | After | Time saved | Relative to Clang |
+|---|---:|---:|---:|---:|---:|
+| ARM64 | 32 | 19.15 | 18.87 | 1.1% | 1.85× |
+| ARM64 | 4,096 | 1953.33 | 1391.97 | 29.2% | 1.38× |
+| Rosetta | 32 | 19.62 | 19.39 | 1.2% | 1.50× |
+| Rosetta | 4,096 | 1752.62 | 1368.96 | 18.8% | 1.31× |
 
 ### Integer map storage
 
