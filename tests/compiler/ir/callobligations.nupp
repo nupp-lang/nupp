@@ -15,6 +15,7 @@ import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.sourcegraph
 import compiler.edit.store
+import compiler.edit.workspace
 import tests.compiler.ir.boundscheck
 
 export const ROOT = "callobligations"
@@ -260,6 +261,18 @@ local function wide(): nil
     assert(not bounds.failsAtEntryOnly(scaled, scaledFacts, 5))
     assert(not bounds.failsAtEntryOnly(grows, growsFacts, 1))
 
+    -- The copy of `scaled` that proved calls reach takes its four entry
+    -- tests as proved. The checker accepts that for the leading assertions
+    -- and for nothing after them.
+    local copy = bounds.analyze(scaled, 8192)
+    assert(bounds.assume(scaled, copy, 4) and bounds.failure(scaled, copy) == nil)
+    boundscheck.check(scaled, copy)
+    copy.assumed = 3
+    assert.raises(function()
+        boundscheck.check(scaled, copy)
+    end)
+    assert(not bounds.assume(scaled, bounds.analyze(scaled, 8192), 5))
+
     -- One guard short, the call is not marked, and a forged mark is refused.
     local short = INSIDE:gsub("if y < 100 then", "if y < 101 then")
     local outside = sourcegraph.lower(source.parse(SCALED .. short)[3], leaves, nil, masks)
@@ -271,6 +284,34 @@ local function wide(): nil
     assert.raises(function()
         boundscheck.check(outside, loose, nil, graphs)
     end)
+end
+
+local function entry(revision: session.Revision, name: string): session.Entry
+    for _, e in ipairs(revision.entries) do
+        if e.name == name then
+            return e
+        end
+    end
+    error("missing entry " .. name)
+end
+
+-- Each function a call can prove has a second copy with no entry tests.
+-- `scaled` loses all four and cannot fail. `grows` loses one and keeps its
+-- overflow check.
+local function entries(revision: session.Revision): nil
+    assert(#revision.entries == 5)
+    local scaled, proved = entry(revision, "scaled"), entry(revision, "scaled@proved")
+    assert(#proved.code < #scaled.code, "the copy kept its tests")
+    assert(#entry(revision, "grows@proved").code < #entry(revision, "grows").code)
+    assert(assert(revision.effects.scaled) & session.FAILS ~= 0)
+    assert(assert(revision.effects["scaled@proved"]) & session.FAILS == 0)
+    assert(assert(revision.effects["grows@proved"]) & session.FAILS ~= 0)
+    assert(assert(revision.effects.inside) & session.FAILS == 0)
+    -- The copy's facts say which assertions its callers proved.
+    local facts = assert(revision.proofs["scaled@proved"])
+    assert(facts.assumed == 4 and size(facts.safe) >= 4)
+    assert(assert(revision.proofs["grows@proved"]).assumed == 1)
+    assert(assert(revision.proofs.scaled).assumed == nil)
 end
 
 local function refused(text: string, piece: string): nil
@@ -288,6 +329,7 @@ local function noraise(): nil
     for _, name in ipairs({"arm64", "x86_64"}) do
         local revision = session.compile(accepted, name as any, store.new(), nil, true, 1)
         assert(size(assert(revision.proofs.inside).met) == 1)
+        entries(revision)
     end
     local why = "possible failure in @noraise function inside: the call "
     -- One guard short of the precondition.
@@ -325,10 +367,58 @@ local function compiles(): nil
     end
 end
 
+-- The copy follows its function through edits of another module.
+local function edited(): nil
+    local client = "import " .. HELP .. "\n@noraise\n" .. INSIDE:gsub("scaled%(x, y%)", HELP .. ".scaled(x, y)")
+    local files: modules.Sources = {[ROOT] = client, [HELP] = SCALED}
+    local inside, copy = ROOT .. ".inside", HELP .. ".scaled@proved"
+    local work = workspace.open(ROOT, "arm64", 1)
+    local first = assert(workspace.refresh(work, files))
+    assert(#first.entries == 5 and #entry(first, copy).code < #entry(first, HELP .. ".scaled").code)
+    assert(size(assert(first.proofs[inside]).met) == 1)
+
+    -- A body edit that keeps the contract re-runs no proof of the caller.
+    local body = SCALED:gsub("return x %+ y", "return y + x", 1)
+    assert(body ~= SCALED)
+    local swapped = assert(workspace.edit(work, HELP, body))
+    assert(swapped.proofs[inside] == first.proofs[inside])
+    assert(#swapped.entries == 5 and entry(swapped, copy).code ~= "")
+
+    -- A wider precondition rechecks the caller, which still proves it.
+    local wider = SCALED:gsub("@requires%(x < 8%)", "@requires(x < 9)")
+    assert(wider ~= SCALED)
+    local widened = assert(workspace.edit(work, HELP, wider))
+    assert(widened.proofs[inside] ~= first.proofs[inside])
+    assert(size(assert(widened.proofs[inside]).met) == 1)
+
+    -- Without the contract the call can overflow, and the caller is rejected.
+    local bare = SCALED:gsub("@requires%(x >= 0%)\n@requires%(x < 8%)\n@requires%(y >= 1 and y < 100%)\n", "")
+    assert(bare ~= SCALED)
+    local ok = pcall(function()
+        workspace.edit(work, HELP, bare)
+    end)
+    assert(not ok, "a call that can overflow compiled under @noraise")
+    workspace.close(work)
+
+    -- A narrower one is not proved, and the caller is rejected.
+    local again = workspace.open(ROOT, "arm64", 1)
+    assert(workspace.refresh(again, files))
+    local narrower = SCALED:gsub("@requires%(x < 8%)", "@requires(x < 7)")
+    local accepted, message = pcall(function()
+        workspace.edit(again, HELP, narrower)
+    end)
+    assert(
+        not accepted and tostring(message):find("does not prove the @requires of", 1, true) ~= nil,
+        tostring(message)
+    )
+    workspace.close(again)
+end
+
 export function run(): nil
     ranges()
     checked()
     compiles()
     wide()
     noraise()
+    edited()
 end

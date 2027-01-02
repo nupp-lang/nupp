@@ -505,6 +505,27 @@ local function passed(b: rows.Body, at: integer): {integer}
     return values
 end
 
+-- Whether an assertion is one the facts say every caller proved: one of
+-- the first `facts.assumed` assertions, all in the first block. Those are
+-- rechecked at each call that is sent here, not in this body.
+local function entryTest(g: graphinputs.Graph, facts: bounds.Facts, at: integer): boolean
+    local left = facts.assumed or 0
+    local block = g.body.blocks[1]
+    for i = block.first + 1, block.first + block.count do
+        if left == 0 then
+            break
+        end
+        if g.body.operations[i].kind == flow.ASSERT then
+            if i == at then
+                return true
+            end
+            left -= 1
+        end
+    end
+
+    return false
+end
+
 local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: integer, callees: Graphs?): nil
     local b = g.body
     local op = b.operations[at]
@@ -657,7 +678,7 @@ local function operate(s: State, g: graphinputs.Graph, facts: bounds.Facts, at: 
             recordBelow(s, x, owner)
         end
     elseif k == flow.ASSERT then
-        if safe then
+        if safe and not entryTest(g, facts, at) then
             checkAssertion(s, b.names[at], x, y)
         end
         compare(s, b.names[at], x, y)

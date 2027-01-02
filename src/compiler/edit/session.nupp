@@ -9,6 +9,7 @@ import compiler.edit.calltargets
 import compiler.edit.bounds
 import compiler.edit.capacity
 import compiler.edit.control
+import compiler.edit.flow
 import compiler.edit.graphinputs
 import compiler.edit.arithmetic
 import compiler.edit.resultrange
@@ -122,6 +123,9 @@ export type Revision = {
     encodeMs: number
 }
 
+-- The suffix of a function's copy that only proved calls reach.
+const PROVED = "@proved"
+
 export const FRAMED: integer = calleffects.FRAMED
 export const FAILS: integer = calleffects.FAILS
 export const SUSPENDS: integer = calleffects.SUSPENDS
@@ -226,6 +230,9 @@ local function identity(
     if d.pairResult then
         parts[#parts + 1] = "paired-i64-v1"
     end
+    if d.provedEntry then
+        parts[#parts + 1] = "proved-entry-v1:" .. tostring(d.provedEntry)
+    end
     if d.boolResult and d.structured then
         parts[#parts + 1] = d.byteSpan and "span-predicate-v1"
             or d.recordWidths and "record-predicate-v1"
@@ -310,6 +317,11 @@ local function identity(
                 index.demands[name]
             ) .. (index.entryOnly[name] and ":entry-only" or "")
         end
+        -- A proved call goes to the copy without the entry tests, and can
+        -- fail only where that copy can.
+        if known[name .. PROVED] then
+            parts[#parts + 1] = "proved-entry-v1:" .. tostring(effects[name .. PROVED])
+        end
     end
 
     calltargets.visit(d, dependency)
@@ -340,7 +352,8 @@ end
 -- The ranges a call has to prove to meet the whole of `d`'s precondition.
 -- Only a function of i64 scalars has them.
 local function demanded(d: source.Declaration): {bounds.Range}?
-    if #d.parameters == 0
+    if d.provedEntry
+        or #d.parameters == 0
         or #d.parameters > 4
         or d.arrayMask
         or d.suspended
@@ -354,6 +367,46 @@ local function demanded(d: source.Declaration): {bounds.Range}?
     end
 
     return resultrange.demands(d.requires, d.parameters)
+end
+
+-- A function whose precondition a call can prove has a second copy that
+-- only proved calls reach. Its entry tests are taken as proved, so they
+-- are not in its code.
+local function withProvedEntries(declarations: {source.Declaration}): {source.Declaration}
+    local out: {source.Declaration}? = nil
+    for i, d in ipairs(declarations) do
+        if out then
+            out[#out + 1] = d
+        end
+        if demanded(d) then
+            if not out then
+                out = table.move(declarations, 1, i, 1, {})
+            end
+            local copy: source.Declaration = table.clone(d)
+            copy.name, copy.provedEntry = d.name .. PROVED, #assert(d.requires)
+            out[#out + 1] = copy
+        end
+    end
+
+    return out or declarations
+end
+
+-- Send each call the facts mark to the copy without the entry tests.
+local function retarget(g: graphinputs.Graph, facts: bounds.Facts, index: Index): boolean
+    local b = g.body
+    local moved = false
+    for i in pairs(facts.met or {}) do
+        local name = b.names[i]
+        local copy = name .. PROVED
+        if b.operations[i].kind == flow.SCALAR_CALL and index.known[copy] then
+            local masks = assert(g.callMasks)
+            masks[copy] = assert(masks[name])
+            b.names[i] = copy
+            moved = true
+        end
+    end
+
+    return moved
 end
 
 local function needsProofs(d: source.Declaration): boolean
@@ -395,6 +448,11 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                 and index.masks[callee.text] == callabi.FIRST_BYTE_ARRAY
                 and control.BYTE_CALL
                 or signature
+            -- A proved call goes to the copy without the entry tests.
+            local proved = known[callee.text .. PROVED]
+            if proved then
+                leaves[callee.text .. PROVED] = proved
+            end
         end
     end
 
@@ -436,9 +494,18 @@ local function prepare(
         localrecords.mark(g, index.localConstructors)
     end
     local facts = bounds.analyze(g, capacity.WORK, index.keptLengths, index.resultRanges, index.demands)
+    if d.provedEntry then
+        assert(bounds.assume(g, facts, d.provedEntry), "missing entry test")
+    end
+    local moved = retarget(g, facts, index)
     local failedAt = bounds.failure(g, facts, safeCalls, index.entryOnly)
     if failedAt and d.noraise then
         local why = bounds.unproved(g, facts, failedAt, index.keptLengths, index.resultRanges, index.demands)
+        local called = g.body.names[failedAt]
+        if not why and called:sub(-#PROVED) == PROVED then
+            local name = called:sub(1, -#PROVED - 1)
+            why = "the call proves the @requires of " .. name .. ", and " .. name .. " can fail after its entry tests"
+        end
         tokens.reject(
             d.source,
             g.body.positions[failedAt],
@@ -465,7 +532,7 @@ local function prepare(
     -- Bounds removal renumbers operations. Local records change the
     -- ownership contract. Recheck either transformation in selection.
 
-    return g, checked, g == original and not g.localRecords and verified or nil
+    return g, checked, g == original and not moved and not g.localRecords and verified or nil
 end
 
 local function selectionJob(
@@ -629,6 +696,10 @@ local function compileBodies(
     local limit = limits.workers(workers or 1)
     assert(limit > 0, "invalid worker count")
     local index = reuse or newIndex()
+    if not plan then
+        -- A closed plan chose its bodies already, and has no copy to call.
+        declarations = withProvedEntries(declarations)
+    end
     local bodies = plan and plan.bodies or declarations
     if plan then
         index.closed = true
