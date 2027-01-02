@@ -49,6 +49,39 @@ local type Input = {
     structured: (function(): boolean)?
 }
 
+-- `type(x)` is a Type, never a string, so Lua's test on its name is
+-- refused with the test that replaces it.
+export function typeName(c: tokens.Cursor): nil
+    if c.text ~= "type" then
+        return
+    end
+    local look = tokens.lookahead(c)
+    tokens.skip(look)
+    if not tokens.take(look, "(") then
+        return
+    end
+    local value = look.text
+    tokens.skip(look)
+    if not tokens.take(look, ")") or look.text ~= "==" and look.text ~= "~=" then
+        return
+    end
+    local differs = look.text == "~="
+    tokens.skip(look)
+    if not look.literal then
+        return
+    end
+    local name = look.text
+    if name:sub(1, 1) == "\"" then
+        name = name:sub(2, -2)
+    end
+    local test = value .. " is " .. name
+    local fix = differs and "not (" .. test .. ")" or test
+    if name == "nil" then
+        fix = value .. (differs and " ~= nil" or " == nil")
+    end
+    tokens.reject(c.source, c.at, "type(" .. value .. ") is a Type, not a string: write " .. fix)
+end
+
 local function expression(input: Input, minimum: integer, depth: integer, started: boolean): nil
     local c, paths = input.cursor, input.edges
     if depth > 32 then
@@ -65,6 +98,7 @@ local function expression(input: Input, minimum: integer, depth: integer, starte
         end
         first += 1
         local negate = negations(c)
+        typeName(c)
         local structured = input.structured
         if grouped(c) then
             tokens.skip(c)
