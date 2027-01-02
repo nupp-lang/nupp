@@ -8,6 +8,7 @@ import compiler.edit.source
 import compiler.edit.statements
 import compiler.edit.infix
 import compiler.edit.tokens
+import compiler.edit.postorder
 import compiler.edit.tokenvalue
 import compiler.edit.removed
 
@@ -237,7 +238,7 @@ export function bind(
         -- the same syntax against different imported constants.
         local overrides: {[integer]: tokens.Term}? = nil
         for id = terms.first, terms.last do
-            if terms.syntax.nodes.children[id] == 0 then
+            if postorder.arity(terms.syntax.nodes.shapes[id]) == 0 then
                 local operand = tokens.term(terms, id)
                 local bound = resolveOperand(operand)
                 if bound ~= operand then

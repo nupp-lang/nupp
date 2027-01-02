@@ -296,8 +296,10 @@ producer summaries.
 
 For scalar infix expressions the parser also builds
 [postorder rows](../../../../src/compiler/edit/postorder.nupp).
-Each row holds a token byte position, child count and the first row of
-that subtree. In `x + y * 2`, the five rows refer to `x y 2 * +`.
+Each row holds three integers. The first locates the token in the file,
+the second encodes the child count and word, and the third identifies
+the first row of the subtree. In `x + y * 2`, the five rows refer to
+`x y 2 * +`.
 The multiply covers rows two through four. The addition covers all
 five. The parser jumps over a complete child using its first row.
 Speculative parsing discards its suffix of expression rows while the
@@ -317,13 +319,28 @@ It also recognizes comparisons for scalar guards and predicate trees.
 Both functions compile after translating the seed integer annotation.
 
 Each retained expression refers to a contiguous interval in its function's
-array. Word references sit beside the positions so sharing an expression
-does not keep a previous module's token arena or source alive. Compound operands such as indexed reads and normalized literals
-keep their extra data separately. When a dependency changes the value
-of an imported constant, the binder records a replacement at that
-operand's row. The original expression, older bindings and operator
-locations stay intact. Type checking and lowering read the bound
-operands in source evaluation order.
+array. The low byte of the second integer holds the child count.
+The upper 56 bits hold a signed length. A positive length selects
+bytes from the source. A negative value names a generated term.
+For example, unary minus produces `neg` at the position of the minus
+sign. A variable named `neg` has length three.
+
+During parsing the positions refer to the full source. When the
+declaration ends, the parser keeps its existing text and the offset of
+its first byte. A later edit can reuse the rows without retaining the
+previous file or token arena. Compound operands such as indexed reads
+and normalized literals keep their extra data separately. When a
+dependency changes the value of an imported constant, the binder
+records a replacement at that operand's row. The original expression,
+older bindings and operator locations stay intact. Type checking and
+lowering read the bound operands in source evaluation order.
+
+The seed now reads an ordinary word by slicing the declaration.
+In 12 alternating pairs on the MBP, reading every term took 13–17%
+longer than looking up stored string references. Parsing the same
+pre-scanned tokens stayed within 3% of the previous time. The four
+inputs covered arithmetic, a 127-row sum, a conditional and shifts.
+These timings exclude scanning, binding and code generation.
 
 ### Reusing function bodies
 

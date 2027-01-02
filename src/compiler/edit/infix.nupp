@@ -16,16 +16,13 @@ const UNARY = 7
 const MAX_DEPTH = 32
 const MAX_PARTS = 127
 
-local function append(c: tokens.Cursor, first: integer, at: integer, text: string, children: integer): integer
+local function append(c: tokens.Cursor, first: integer, at: integer, word: integer, children: integer): integer
     local nodes = c.syntax.nodes
     if #nodes.tokens - first + 1 >= MAX_PARTS then
         tokens.reject(c.source, at, "scalar expression exceeds 127 terms and operators")
     end
 
-    local row = postorder.append(nodes, at, children)
-    c.syntax.words[row] = text
-
-    return row
+    return postorder.append(nodes, at, children, word)
 end
 
 -- A negative literal belongs to the operand grammar, and so does the
@@ -88,7 +85,7 @@ local type Descend = function(tokens.Cursor, integer, integer, integer): tokens.
 
 local function arm(c: tokens.Cursor, first: integer, depth: integer, read: Descend): nil
     if c.text == "nil" then
-        append(c, first, c.at, c.text, 0)
+        append(c, first, c.at, #c.text, 0)
         tokens.skip(c)
     else
         read(c, first, 1, depth + 1)
@@ -106,13 +103,13 @@ local function choice(c: tokens.Cursor, first: integer, depth: integer, read: De
         local start = c.at
         if c.text == "true" or c.text == "false" then
             local flag = predicates.literal(c)
-            append(c, first, start, flag.text, 0)
-            append(c, first, start, "1", 0)
-            append(c, first, start, "==", 2)
+            append(c, first, start, flag.text == "1" and tokens.ONE_WORD or tokens.ZERO_WORD, 0)
+            append(c, first, start, tokens.ONE_WORD, 0)
+            append(c, first, start, tokens.EQUAL_WORD, 2)
         elseif c.booleans and c.booleans[c.text] then
-            append(c, first, start, c.text, 0)
+            append(c, first, start, #c.text, 0)
             tokens.skip(c)
-            append(c, first, start, "boolean", 1)
+            append(c, first, start, tokens.BOOLEAN_WORD, 1)
         else
             if negate > 0 then
                 tokens.reject(c.source, start, "expected a boolean after not")
@@ -122,16 +119,16 @@ local function choice(c: tokens.Cursor, first: integer, depth: integer, read: De
                 if not left.text:find(".", 1, true) then
                     tokens.reject(c.source, start, "expected a comparison or boolean")
                 end
-                append(c, first, start, "boolean", 1)
+                append(c, first, start, tokens.BOOLEAN_WORD, 1)
                 return
             end
             local op = tokens.advance(c)
             read(c, first, 1, depth + 1)
-            append(c, first, op.at, op.text, 2)
+            append(c, first, op.at, #op.text, 2)
         end
     end)
     tokens.expect(c, "then")
-    local guard = append(c, first, at, "@guard", #paths.yes)
+    local guard = append(c, first, at, tokens.GUARD_WORD, #paths.yes)
     local guards = c.syntax.guards or {}
     guards[guard] = paths
     c.syntax.guards = guards
@@ -143,7 +140,7 @@ local function choice(c: tokens.Cursor, first: integer, depth: integer, read: De
     else
         tokens.reject(c.source, c.at, "an if expression needs an else arm: write `else nil`")
     end
-    append(c, first, at, "if", 3)
+    append(c, first, at, tokens.IF_WORD, 3)
 
     return {text = "@if", at = at}
 end
@@ -172,7 +169,7 @@ local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth
             descend(c, first, 1, depth + 1)
             tokens.expect(c, ")")
         end
-        append(c, first, at, prefix, 1)
+        append(c, first, at, prefix == NEGATE and tokens.NEGATE_WORD or #prefix, 1)
         value = {text = "@" .. prefix, at = at}
         op, precedence = operator(c)
     elseif tokens.take(c, "(") then
@@ -188,7 +185,7 @@ local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth
         if depth == 0 and precedence == nil then
             return value
         end
-        local row = append(c, first, at, raw, 0)
+        local row = append(c, first, at, #raw, 0)
         if c.ordinal ~= ordinal + 1 or raw ~= value.text then
             c.syntax.operands[row] = value
         end
@@ -200,7 +197,7 @@ local function descend(c: tokens.Cursor, first: integer, minimum: integer, depth
             tokens.skip(c)
         end
         descend(c, first, precedence + 1, depth + 1)
-        append(c, first, at, joined, 2)
+        append(c, first, at, #joined, 2)
         op, precedence = operator(c)
     end
 
@@ -251,12 +248,12 @@ end
 
 local function split(value: tokens.Token): Expression
     local parts = value.infix
-    if parts and parts.last - parts.first == 2 and parts.syntax.nodes.children[parts.last] == 2 then
-        local op = tokens.term(parts, parts.last)
+    if parts and parts.last - parts.first == 2 and postorder.arity(parts.syntax.nodes.shapes[parts.last]) == 2 then
+        local op, at = tokens.readTerm(parts, parts.last)
         local left = tokens.term(parts, parts.first)
         local right = tokens.term(parts, parts.first + 1)
         tokens.rewind(parts.syntax, parts.first - 1)
-        return {left = left, right = right, op = op.text, operatorAt = op.at}
+        return {left = left, right = right, op = op, operatorAt = at}
     end
 
     return {left = value, right = value, op = ""}
