@@ -2,7 +2,14 @@
 -- machine code on both targets and compare every element of every span with the lane
 -- evaluator. Each case is the encoder's bytes for the kernel beside a C
 -- driver that lays out the spans and the argument block, built by clang.
+-- Then the same for the one-call form of each `@vertex` and `@fragment`
+-- function, each word of each output block.
+import compiler.edit.allocation
+import compiler.edit.control
+import compiler.edit.encoding
+import compiler.edit.kernelnative
 import compiler.edit.kernelsource
+import compiler.edit.machine
 import compiler.edit.floatbits
 import compiler.edit.frame
 import compiler.edit.link
@@ -14,8 +21,10 @@ import compiler.edit.widths
 import compiler.gpu.binding
 import compiler.gpu.evaluate
 import compiler.gpu.lane
+import compiler.gpu.wgsl
 import tests.compiler.ir.gpusourcecases
 import tests.compiler.ir.kernelnativecases
+import tests.compiler.ir.kernelstagecases
 
 local function shell(command: string): nil
     assert(os.execute(command) == 0, "failed: " .. command)
@@ -569,5 +578,273 @@ local function run(target: native.Target): nil
     )
 end
 
+-- One call of a `@vertex` or `@fragment` function: the values of its
+-- inputs and what its parameters hold.
+local type Shading = {
+    inputs: {{number}},
+    data: evaluate.Data
+}
+
+-- What no call writes: the padding of an output block keeps it.
+const UNWRITTEN: integer = 0xa5a5a5a5
+
+local function stageWords(t: integer, value: {number}): {integer}
+    local list: {integer} = {}
+    for j, n in ipairs(value) do
+        list[j] = lane.float(t) and binding.bits(n) or assert(math.tointeger(n)) & 0xffffffff
+    end
+
+    return list
+end
+
+local function array(kind: string, name: string, values: {integer}): string
+    local cells: {string} = {}
+    for i, n in ipairs(values) do
+        cells[i] = tostring(n) .. "u"
+    end
+    -- One spare cell, so an empty span is still an array.
+    cells[#cells + 1] = "0"
+
+    return ("static %s %s[] = {%s};\n"):format(kind, name, table.concat(cells, ","))
+end
+
+-- The C of one call: the three blocks, each span as a device holds it
+-- and each texture as bytes of RGBA, with the argument words in the
+-- task frame. It prints what the call gave and the status and failure
+-- site it left, then every word of the output block.
+local function shading(k: lane.Lane, call: Shading, index: integer): string
+    local data = call.data
+    local starts, inputBytes = lane.offsets(k.inputs)
+    local input: {integer} = {}
+    for i = 1, inputBytes // 4 do
+        input[i] = 0
+    end
+    for j, f in ipairs(k.inputs) do
+        for l, word in ipairs(stageWords(f.type, call.inputs[j])) do
+            input[starts[j] // 4 + l] = word
+        end
+    end
+    local _, outputBytes = lane.offsets(k.outputs)
+    local parts = {"{\n", array("uint32_t", "in", input), ("static uint32_t out[%d];\n"):format(outputBytes // 4)}
+    local words: {string} = {"(int64_t)in", "(int64_t)out"}
+    local counts: {[integer]: integer} = {}
+    local rest: {string} = {}
+    for position, p in ipairs(k.parameters) do
+        if p.span then
+            counts[position] = count(k, data, position)
+            parts[#parts + 1] = array("uint32_t", "s" .. position, binding.packed(k, data, position))
+            rest[#rest + 1] = ("(int64_t)s%d"):format(position)
+            rest[#rest + 1] = tostring(counts[position])
+        elseif p.type == lane.TEXTURE then
+            local texels, width = assert(data.floats[position]), assert(data.scalars[position])
+            local bytes_: {integer} = {}
+            for i, channel in ipairs(texels) do
+                bytes_[i] = assert(math.tointeger(channel * 255), "a channel that is a count of 255ths")
+            end
+            parts[#parts + 1] = array("uint8_t", "t" .. position, bytes_)
+            rest[#rest + 1] = ("(int64_t)t%d"):format(position)
+            rest[#rest + 1] = tostring(width)
+            rest[#rest + 1] = tostring(#texels // 4 // width)
+        end
+    end
+    -- The block the shader reads, so the two agree on where each parameter sits.
+    local module = wgsl.emit(k)
+    parts[#parts + 1] = array("uint32_t", "uniforms", binding.uniforms(k, module, data, counts, {}, 0))
+    words[3] = module.uniformWords > 0 and "(int64_t)uniforms" or "0"
+    for _, word in ipairs(rest) do
+        words[#words + 1] = word
+    end
+    assert(#words == kernelnative.stageWords(k))
+    parts[#parts + 1] = ("int64_t block[] = {%s};\nint64_t frame[128] = {0};\n"):format(table.concat(words, ", "))
+    parts[#parts + 1] = ("for (int i = 0; i < %d; i++) out[i] = %du;\n"):format(outputBytes // 4, UNWRITTEN)
+    parts[
+        #parts + 1
+    ] = ("for (int i = 0; i < %d; i++) frame[%d + i] = block[i];\n"):format(#words, frame.KERNEL_ARGUMENTS)
+    parts[#parts + 1] = "kernel(0, 0, frame);\n"
+    parts[
+        #parts + 1
+    ] = (
+        "printf(\"call %d: %%lld %%lld %%lld\\n\", (long long)frame[3], (long long)frame[0], (long long)frame[4]);\n"
+    ):format(index)
+    parts[#parts + 1] = ("for (int i = 0; i < %d; i++) printf(\"%%u\\n\", out[i]);\n}\n"):format(outputBytes // 4)
+
+    return table.concat(parts)
+end
+
+-- What one call prints, from the lane evaluator: each word of the
+-- output block and whether it is an f32's.
+local function shaded(k: lane.Lane, call: Shading): ({integer}, {boolean})
+    local outputs = evaluate.shade(k, call.inputs, call.data)
+    local starts, size = lane.offsets(k.outputs)
+    local words: {integer} = {}
+    local floats: {boolean} = {}
+    for i = 1, size // 4 do
+        words[i], floats[i] = UNWRITTEN, false
+    end
+    for j, f in ipairs(k.outputs) do
+        for l, word in ipairs(stageWords(f.type, outputs[j])) do
+            words[starts[j] // 4 + l], floats[starts[j] // 4 + l] = word, lane.float(f.type)
+        end
+    end
+
+    return words, floats
+end
+
+local function nothing(): evaluate.Data
+    return {integers = {}, floats = {}, scalars = {}, reals = {}}
+end
+
+-- The calls of each shader function: the ones `kernelstagecases` runs
+-- on the evaluator of the native graph.
+local function stageCases(): {{
+    text: string,
+    at: integer,
+    calls: {Shading}
+}}
+    local projects: {Shading} = {}
+    for i = 0, 11 do
+        local data = nothing()
+        data.floats[1] = {2, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1}
+        local inputs: {{number}} = {{i / 4 - 1, (i * 7 % 5) / 2, i % 3 - 1.5}, {i / 11, (i * 5 % 12) / 11}}
+        projects[#projects + 1] = {inputs = inputs, data = data}
+    end
+    local width: integer, height: integer = 5, 3
+    local image: {number} = {}
+    for texel = 0, width * height - 1 do
+        for j = 1, 4 do
+            image[texel * 4 + j] = (texel * 37 + j * 11) % 256 / 255
+        end
+    end
+    -- Inside, on each edge, outside on every side, and a v past 2 for the other arm.
+    local places: {number} = {-0.5, 0, 0.1, 0.2, 0.39999, 0.4, 0.5, 0.79, 0.8, 0.999, 1, 1.5, 2.25}
+    local paints: {Shading} = {}
+    for _, u in ipairs(places) do
+        for _, v in ipairs(places) do
+            local data = nothing()
+            data.floats[1] = {0.5, 1, 2, 1}
+            data.floats[2] = image
+            data.scalars[2] = width
+            local inputs: {{number}} = {{0, 0, 0, 1}, {u, v}}
+            paints[#paints + 1] = {inputs = inputs, data = data}
+        end
+    end
+    local scatters: {Shading} = {}
+    for instance = 0, 3 do
+        local data = nothing()
+        data.floats[2] = {0.5, 4}
+        data.reals[3] = 2
+        data.fields = {[1] = {center = {1, 2, 3, -1, 0.5, 0, 4, 4, 4}, weight = {0.5, 0.75, 2}, lit = {1, 0, 1}}}
+        local inputs: {{number}} = {{1, -2, 0.5}, {instance}}
+        scatters[#scatters + 1] = {inputs = inputs, data = data}
+    end
+    -- No blob and no fade at all.
+    local none = nothing()
+    none.floats[2] = {}
+    none.reals[3] = -1.5
+    none.fields = {[1] = {center = {}, weight = {}, lit = {}}}
+    local unplaced: {{number}} = {{0.25, 0.5, 4}, {0}}
+    scatters[#scatters + 1] = {inputs = unplaced, data = none}
+    -- Every value a channel byte holds, 8 texels across and 8 down.
+    local bytes_: {number} = {}
+    for byte = 0, 255 do
+        bytes_[byte + 1] = byte / 255
+    end
+    local blurs: {Shading} = {}
+    for row = 0, 9 do
+        for column = 0, 9, 3 do
+            local data = nothing()
+            data.floats[1] = bytes_
+            data.scalars[1] = 8
+            data.reals[2] = 0.75
+            local inputs: {{number}} = {{0, 0, 0, 1}, {column}, {row}}
+            blurs[#blurs + 1] = {inputs = inputs, data = data}
+        end
+    end
+    local fades: {Shading} = {}
+    local corners: {{number}} = {{0.25, 0.75}, {0.75, 0.25}, {0.75, 0.75}, {0.5, 0.5}}
+    local tones: {number} = {-7, 0, 2147483647}
+    for _, at in ipairs(corners) do
+        for _, tone in ipairs(tones) do
+            local data = nothing()
+            data.floats[1] = {1, 2, 3, 4}
+            data.reals[2] = 0.5
+            data.scalars[3] = -3
+            local inputs: {{number}} = {{0, 0, 0, 1}, at, {tone}, {tone % 2 * 4294967295}}
+            fades[#fades + 1] = {inputs = inputs, data = data}
+        end
+    end
+
+    return {
+        {text = gpusourcecases.QUAD, at = 1, calls = projects},
+        {text = gpusourcecases.QUAD, at = 2, calls = paints},
+        {text = gpusourcecases.SCATTER, at = 1, calls = scatters},
+        {text = gpusourcecases.BLUR, at = 1, calls = blurs},
+        {text = kernelstagecases.FADE, at = 1, calls = fades},
+    }
+end
+
+-- Each shader function's one-call form as machine code: the encoder's
+-- bytes for the native graph beside a C driver that makes every call,
+-- with each word of each output block compared with the lane
+-- evaluator's.
+local function stages(target: native.Target): nil
+    local functions: integer, ran: integer, compared: integer = 0, 0, 0
+    for i, case in ipairs(stageCases()) do
+        local k = kernelsource.parseAll(case.text)[case.at].lane
+        local g = assert(kernelnative.shader(k))
+        local f = machine.select(g, target, control.verify(g, {}))
+        local bytes_: {string} = {}
+        for j, b in ipairs({encoding.encode(f, allocation.allocate(f), 0, {}).code:byte(1, -1)}) do
+            bytes_[j] = tostring(b)
+        end
+        local path = (".nupp/kernelcalls_%s_stage_%d"):format(target, i)
+        link.publish(
+            path .. ".s",
+            ".text\n.p2align 4\n.globl _kernel\n_kernel:\n.byte " .. table.concat(bytes_, ",") .. "\n"
+        )
+        local parts = {
+            "#include <stdio.h>\n#include <stdint.h>\n",
+            "extern int64_t kernel(int64_t unused, int64_t spare, int64_t *frame);\nint main(void) {\n"
+        }
+        for j, call in ipairs(case.calls) do
+            parts[#parts + 1] = shading(k, call, j)
+        end
+        parts[#parts + 1] = "return 0;\n}\n"
+        link.publish(path .. ".c", table.concat(parts))
+        shell(("/usr/bin/clang -arch %s -O0 -o %s %s.c %s.s"):format(target, path, path, path))
+        shell(path .. " > " .. path .. ".out")
+        local lines: {string} = {}
+        for line in link.read(path .. ".out"):gmatch("[^\n]+") do
+            lines[#lines + 1] = line
+        end
+        local at: integer = 0
+        for j, call in ipairs(case.calls) do
+            local words, floats = shaded(k, call)
+            at += 1
+            assert(
+                lines[at] == ("call %d: 0 %d 0"):format(j, taskabi.DONE),
+                ("%s call %d on %s gave %s"):format(k.name, j, target, tostring(lines[at]))
+            )
+            for l, want in ipairs(words) do
+                at += 1
+                local got = assert(math.tointeger(tonumber(lines[at])))
+                assert(
+                    settled(floats[l], got) == settled(floats[l], want),
+                    (
+                        "%s call %d on %s, word %d: %d, and the lane evaluator gives %d"
+                    ):format(k.name, j, target, l, got, want)
+                )
+                compared += 1
+            end
+            ran += 1
+        end
+        assert(at == #lines, "a call printed more than its block")
+        functions += 1
+    end
+    print(("%s: %d shader functions, %d calls, %d words"):format(target, functions, ran, compared))
+end
+
 run("arm64")
 run("x86_64")
+stages("arm64")
+stages("x86_64")
