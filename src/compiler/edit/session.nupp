@@ -86,6 +86,8 @@ local type Index = {
     addresses: {integer},
     masks: {[string]: integer},
     nonIntegerResults: {[string]: boolean},
+    -- The positions of each function's Array<i64?> parameters.
+    cells: {[string]: integer?},
     arrayResults: {[string]: string},
     structResults: {[string]: string},
     recordInputs: {[string]: string},
@@ -302,6 +304,9 @@ local function identity(
     end
     if d.wordMapMask then
         parts[#parts + 1] = "word-map-v1:" .. tostring(d.wordMapMask)
+    end
+    if d.cellMask then
+        parts[#parts + 1] = "optional-cells-v1:" .. tostring(d.cellMask)
     end
     if d.recordWidths then
         parts[#parts + 1] = "borrowed-record-v2"
@@ -529,6 +534,12 @@ local function callees(d: source.Declaration, index: Index): ir.Signatures
                     "a call to a function with i32 or u32 in its signature is not supported yet"
                 )
             end
+            local wanted, passed = index.cells[callee.text] or 0, action.cellArguments or 0
+            if wanted ~= passed and not action.mapHelper then
+                local message = wanted & ~passed ~= 0 and callee.text .. " takes an Array<i64?> here"
+                    or callee.text .. " takes an Array<i64>, not an Array<i64?>"
+                tokens.reject(d.source, callee.at, message)
+            end
             local takesFlag = signature == control.OPTIONAL_FLAG
             local takesOptional = signature == control.OPTIONAL_INPUT or takesFlag
             if takesOptional
@@ -752,6 +763,7 @@ local function newIndex(): Index
         slots = {},
         masks = {},
         nonIntegerResults = {},
+        cells = {},
         arrayResults = {},
         structResults = {},
         recordInputs = {},
@@ -924,7 +936,11 @@ local function compileBodies(
         local i = plan and #revision.entries + 1 or position
         if reuse then
             local slot = index.byName[d.name]
-            if not slot or known[d.name] ~= signature or masks[d.name] ~= callabi.parameterMask(d) then
+            if not slot
+                or known[d.name] ~= signature
+                or masks[d.name] ~= callabi.parameterMask(d)
+                or index.cells[d.name] ~= d.cellMask
+            then
                 return nil
             end
             i = slot
@@ -1038,6 +1054,7 @@ local function compileBodies(
         end
         if not reuse then
             masks[d.name] = callabi.parameterMask(d)
+            index.cells[d.name] = d.cellMask
             if demand then
                 index.demands[d.name] = demand
             end
