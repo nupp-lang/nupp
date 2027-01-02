@@ -990,6 +990,123 @@ local function inferred(): nil
     workspace.close(work)
 end
 
+const SHAPE_HELP = [[
+@requires(i >= 0 and i < #xs)
+export function at(xs: Array<i64>, i: i64): i64
+    return xs[i]
+end
+
+@ensures(result == nil or (result >= 0 and result < #xs))
+export function find(xs: Array<i64>, value: i64): i64?
+    local i = 0
+    while i < #xs do
+        if xs[i] == value then return i end
+        i += 1
+    end
+    return nil
+end
+
+@requires(x >= 0 and x < 100)
+export function half(x: i64): i64
+    return x + 1
+end
+
+@ensures(result >= old(n))
+export function grow(n: i64, by: i64): i64
+    local t = n
+    if by > 0 then
+        t = n + by
+    end
+    return t
+end
+]]
+
+const SHAPES = [[
+import shapehelp
+
+local function get(xs: Array<i64>, i: i64): i64
+    return xs[i]
+end
+
+@noraise
+export function total(xs: Array<i64>): i64
+    local sum = 0
+    local i = 0
+    while i < #xs do
+        local x = shapehelp.at(xs, i)
+        sum = sum ~ x
+        i += 1
+    end
+    return sum
+end
+
+@noraise
+export function own(xs: Array<i64>): i64
+    local sum = 0
+    local i = 0
+    while i < #xs do
+        local x = get(xs, i)
+        sum = sum ~ x
+        i += 1
+    end
+    return sum
+end
+
+export function pick(xs: Array<i64>, i: i64): i64
+    local x = shapehelp.at(xs, i)
+    return x
+end
+
+export function mine(xs: Array<i64>, i: i64): i64
+    local x = get(xs, i)
+    return x
+end
+
+export function found(xs: Array<i64>, v: i64): i64
+    local at = shapehelp.find(xs, v)
+    if at ~= nil then
+        return xs[at]
+    end
+    return -1
+end
+
+export function plain(x: i64): i64
+    local y = shapehelp.half(x)
+    return y
+end
+
+export function grown(n: i64, by: i64): i64
+    local t = shapehelp.grow(n, by)
+    return t
+end
+]]
+
+-- Every contract shape through a module build, the path a program takes:
+-- a helper module with the contracts and a root that imports it, on both
+-- targets. Names are bound across the modules and each copy is made.
+local function moduleShapes(): nil
+    for _, target in ipairs({"arm64", "x86_64"}) do
+        local work = workspace.open("shapes", target as any, 1)
+        local revision = assert(workspace.refresh(work, {shapes = SHAPES, shapehelp = SHAPE_HELP}))
+        assert(#revision.entries == 15)
+        for _, name in ipairs({"shapehelp.at", "shapehelp.half", "shapes.get"}) do
+            local copy = entry(revision, name .. "@proved")
+            assert(copy.code ~= "" and #copy.code < #entry(revision, name).code, name)
+            assert(assert(revision.effects[name .. "@proved"]) & session.FAILS == 0, name)
+        end
+        for _, name in ipairs({"total", "own", "found"}) do
+            assert(assert(revision.effects["shapes." .. name]) & session.FAILS == 0, name)
+        end
+        for _, name in ipairs({"pick", "mine", "plain", "grown"}) do
+            assert(assert(revision.effects["shapes." .. name]) & session.FAILS ~= 0, name)
+        end
+        assert(size(assert(revision.proofs["shapes.total"]).met) == 1)
+        assert(size(assert(revision.proofs["shapes.own"]).met) == 1)
+        assert(size(assert(revision.proofs["shapes.found"]).removed) == 1)
+        workspace.close(work)
+    end
+end
+
 export function run(): nil
     ranges()
     checked()
@@ -1001,5 +1118,6 @@ export function run(): nil
     unary()
     importedAt()
     inferred()
+    moduleShapes()
     edited()
 end
