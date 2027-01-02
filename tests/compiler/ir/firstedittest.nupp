@@ -103,6 +103,7 @@ import tests.compiler.ir.infixcases
 import tests.compiler.ir.divisioncases
 import tests.compiler.ir.floatcases
 import tests.compiler.ir.kernelnativecases
+import tests.compiler.ir.kernelstagecases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
@@ -1473,6 +1474,12 @@ M.kernelEncoded = kernelnativecases.encoded
 M.kernelBoundInASession = kernelnativecases.boundInASession
 M.kernelFrameSlots = kernelnativecases.frameSlots
 M.kernelCalledFromOrdinaryCode = kernelnativecases.calledFromOrdinaryCode
+M.stageAQuad = kernelstagecases.aQuad
+M.stageEveryChannelByte = kernelstagecases.everyChannelByte
+M.stageSpansOfAStage = kernelstagecases.spansOfAStage
+M.stageEarlyReturns = kernelstagecases.earlyReturns
+M.stageRefusals = kernelstagecases.refusals
+M.stageEncoded = kernelstagecases.encoded
 M.floatPatterns = floatcases.patterns
 M.floatArithmetic = floatcases.arithmetic
 M.floatComparisons = floatcases.comparisons

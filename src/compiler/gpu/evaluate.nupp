@@ -289,10 +289,16 @@ local function call(name: string, arguments: {{number}}): {number}
 end
 
 -- The nearest texel, with a coordinate outside the texture held to its edge.
+-- The product of a coordinate and a size is rounded to an f32 before its
+-- fraction is dropped, as the CPU call rounds it.
 local function sample(texels: {number}, width: integer, at: {number}): {number}
     local height = #texels // 4 // width
-    local column = assert(math.tointeger(minimum(maximum(math.floor(at[1] * width) + 0.0, 0.0), width - 1.0)))
-    local row = assert(math.tointeger(minimum(maximum(math.floor(at[2] * height) + 0.0, 0.0), height - 1.0)))
+    local column = assert(
+        math.tointeger(minimum(maximum(math.floor(math.f32.narrow(at[1] * width)) + 0.0, 0.0), width - 1.0))
+    )
+    local row = assert(
+        math.tointeger(minimum(maximum(math.floor(math.f32.narrow(at[2] * height)) + 0.0, 0.0), height - 1.0))
+    )
     local result: {number} = {}
     for j = 1, 4 do
         result[j] = math.f32.narrow(texels[(row * width + column) * 4 + j])
