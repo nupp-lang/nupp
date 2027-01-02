@@ -21,6 +21,7 @@ import compiler.edit.source
 import compiler.edit.calleffects
 import compiler.edit.tokens
 import compiler.edit.store
+import compiler.edit.predicatecalls
 
 export type Entry = {
     arity: integer?,
@@ -1013,6 +1014,10 @@ export function compile(
 ): Revision
     local start = os.monotonic()
     local declarations = source.parse(text)
+    local predicates: predicatecalls.Scope = {}
+    for _, d in ipairs(declarations) do
+        predicatecalls.bind(d, predicates)
+    end
     local parsed = os.monotonic()
     local revision = compileDeclarations(declarations, target, cache, previous, share, workers)
     revision.parseMs = parsed - start

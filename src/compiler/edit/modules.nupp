@@ -8,6 +8,7 @@ import compiler.edit.mapruntime
 import compiler.edit.source
 import compiler.edit.tokens
 import compiler.edit.emptiness
+import compiler.edit.predicatecalls
 
 export type Sources = {[string]: string}
 local type Scope = constantbindings.Scope
@@ -46,7 +47,7 @@ export function equal(a: Sources, b: Sources): boolean
 end
 
 -- Value changes cannot affect a type-only import. For a module import,
--- a reference to an exported constant must include its exact name.
+-- a reference to an exported constant or predicate includes its name.
 -- Use the completed token dictionary to prove absence. A hit can still
 -- be a local name or a different module's export, so rebind on a hit.
 local type ValueChanges = {[string]: {string}}
@@ -142,14 +143,25 @@ local function bindModule(
             d.source = text
         else
             d = declarationbinding.bind(raw, scope, path, requests)
-            -- Callers can observe the implementation of a byte conversion
-            -- or the ownership of a record field, even with the same type.
+            -- Callers can observe the implementation of a byte conversion,
+            -- the ownership of a record field or the rows of a predicate
+            -- even with the same type.
             if reuse and old then
                 local before = old.declarations[i]
-                if before.arrayResult or d.arrayResult or before.recordResult or d.recordResult then
+                if before.arrayResult
+                    or d.arrayResult
+                    or before.recordResult
+                    or d.recordResult
+                    or before.boolResult
+                    or d.boolResult
+                then
                     reuse = false
                 end
             end
+        end
+        if predicatecalls.bind(d, scope.predicates) and raw.public then
+            public.predicates[d.name] = assert(scope.predicates[d.name])
+            public.predicateKeys[raw.name] = predicatecalls.key(d)
         end
         declarations[i] = d
         local visible = raw.generic and scope.generics or scope.functions
@@ -205,12 +217,16 @@ local function bindModule(
         and constantbindings.sameRecordProducers(old.public, public)
         and equal(old.public.generics, public.generics)
     then
-        if equal(old.public.constants, public.constants) and equal(old.public.strings, public.strings) then
+        if equal(old.public.constants, public.constants)
+            and equal(old.public.strings, public.strings)
+            and equal(old.public.predicateKeys, public.predicateKeys)
+        then
             public = old.public
         elseif changed then
             local keys: {string} = {}
             changedKeys(old.public.constants, public.constants, keys)
             changedKeys(old.public.strings, public.strings, keys)
+            changedKeys(old.public.predicateKeys, public.predicateKeys, keys)
             changed[path] = keys
         end
     end
@@ -313,7 +329,15 @@ export function prepareEdit(path: string, text: string, previous: Cache): Edit
         if d.recordResult ~= before.recordResult or d.recordSize ~= before.recordSize then
             return edit
         end
-        if d.text ~= before.text then
+        -- A private helper can change a later caller's bound decision
+        -- without touching the caller's text or the module interface.
+        if d.text == before.text
+            and d.boolResult
+            and d.body ~= before.body
+            and predicatecalls.key(d) ~= predicatecalls.key(before)
+        then
+            changes[#changes + 1] = d
+        elseif d.text ~= before.text then
             if mapruntime.changed(path, before, d) then
                 return edit
             end

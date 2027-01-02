@@ -1265,6 +1265,40 @@ on a string parameter or result. Some functions now reach their body
 before the parser rejects them. Seeing an error later in the source
 does not mean that the signature passed binding.
 
+### Calling a predicate from another predicate
+
+The [machine selector](../../../../src/compiler/edit/machinekinds.nupp)
+asks whether an operation can clobber registers. Its answer depends
+on several smaller classifications.
+
+```nupp
+export function clobbers(kind: i64): boolean
+    return scalarCall(kind) or arrayCall(kind) or kind == opcodes.PUSH or kind == EMPTY_COLUMNS
+end
+```
+
+A boolean function can call an earlier local predicate or an imported
+one. Both functions must consist of total scalar decisions. The call
+takes one to four arguments, each a parameter or constant of type
+`i64` or `boolean`. Binding checks even arguments the callee ignores.
+
+[Composition](../../../../src/compiler/edit/predicatecalls.nupp)
+substitutes the arguments and connects both results to the caller's
+continuations. In the example, a true result from `scalarCall` returns
+immediately. A false result enters `arrayCall`. Working backward
+lets the compiler intern each comparison with its two successor IDs.
+Equal successors eliminate a test. Only reachable rows enter the usual
+decision selector. This step preserves short-circuit order. The
+selector separately considers canonical ordering and checks code size.
+
+The bound decision is part of the caller's cache key. Changing a
+private predicate can change an exported one without changing its
+signature. The [edit cases](../../../../tests/compiler/ir/predicatecallcases.nupp)
+compare incremental output with a fresh build after that edit and its
+undo. The [selector cases](../../../../tests/compiler/ir/machinekindcases.nupp)
+compare all 11 classifications with the seed on every input from
+−1 through 130.
+
 ### Borrowed string input
 
 The [arithmetic classifier](../../../../src/compiler/edit/arithmetic.nupp)

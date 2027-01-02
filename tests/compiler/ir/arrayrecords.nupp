@@ -9,6 +9,7 @@ import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.locationcheck
 import compiler.edit.machine
+import compiler.edit.machinekinds
 import compiler.edit.native
 import compiler.edit.evaluator
 import compiler.edit.modules
@@ -61,7 +62,7 @@ local function allocationSite(g: control.Graph, leaves: ir.Signatures, target: n
     local f = machine.select(g, target, control.verify(g, leaves))
     local block = f.blocks[1]
     local ins = block[2]
-    assert(#block == 4 and block[1].kind == flow.LIST and ins.kind == machine.EMPTY_COLUMNS)
+    assert(#block == 4 and block[1].kind == flow.LIST and ins.kind == machinekinds.EMPTY_COLUMNS)
     assert(ins.site == flow.site(g.body, 3))
     local plan = allocation.allocate(f)
     locationcheck.check(f, plan)

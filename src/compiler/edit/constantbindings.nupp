@@ -9,6 +9,7 @@ import compiler.edit.literals
 import compiler.edit.source
 import compiler.edit.tokens
 import compiler.edit.mapliteral
+import compiler.edit.predicatecalls
 
 export type RecordProducer = {
     textField: integer?,
@@ -19,6 +20,8 @@ export type RecordProducer = {
 }
 
 export type Scope = {
+    predicates: predicatecalls.Scope,
+    predicateKeys: {[string]: string},
     strings: {[string]: string},
     types: layouts.Scope,
     maps: {[string]: mapliteral.ConstantMap},
@@ -52,6 +55,8 @@ end
 
 export function scope(): Scope
     return {
+        predicates = {},
+        predicateKeys = {},
         strings = {},
         types = {},
         maps = {},
@@ -66,6 +71,9 @@ end
 -- Module aliases qualify source names. Producers have already been
 -- resolved to package identities before another module imports them.
 export function include(names: Scope, api: Scope, prefix: string): nil
+    for name, predicate in pairs(api.predicates) do
+        names.predicates[name] = predicate
+    end
     for name, value in pairs(api.strings) do
         names.strings[prefix .. name] = value
     end

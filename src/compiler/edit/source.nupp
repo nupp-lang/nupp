@@ -202,7 +202,10 @@ export function requireDecision(d: Declaration): nil
         if step.op == "lookup" and d.textInput and (d.optionalResult or d.resultType) and #d.body == 1 then
             continue
         end
-        if step.op ~= "return" and not operatorclass.comparison(step.op) then
+        if step.op ~= "return"
+            and not (d.boolResult and step.op == "predicateCall")
+            and not operatorclass.comparison(step.op)
+        then
             reject(d.source, step.left.at, "expected a pure scalar decision")
         end
     end

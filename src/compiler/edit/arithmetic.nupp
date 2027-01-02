@@ -1,7 +1,9 @@
 -- Checked arithmetic operation IDs shared by lowering and execution.
-export const ADD: integer = 7
-export const SUB: integer = 8
-export const MUL: integer = 9
+import compiler.edit.opcodes
+
+export const ADD: integer = opcodes.ADD
+export const SUB: integer = opcodes.SUB
+export const MUL: integer = opcodes.MUL
 
 export function classify(op: string): integer?
     if op == "+" then

@@ -6,6 +6,8 @@ import tests.compiler.ir.arrayrecords
 -- The existing reader is an independent wire oracle only. No production
 -- compiler.edit module loads it or asks it to compile a rejected program.
 import tests.compiler.ir.predicatecases
+import tests.compiler.ir.predicatecallcases
+import tests.compiler.ir.machinekindcases
 import tests.compiler.ir.fragments
 import tests.compiler.ir.keywordcases
 import compiler.edit.nameguards
@@ -1351,6 +1353,8 @@ M.borrowProofs = borrowcases.borrowProofs
 M.noRaiseBorrow = borrowcases.noRaiseBorrow
 M.operatorMap = predicatecases.operatorMap
 M.compiledPredicates = predicatecases.predicates
+M.predicateCalls = predicatecallcases.run
+M.machineKinds = machinekindcases.run
 M.sharedPredicates = predicatecases.sharing
 M.predicateRejections = predicatecases.rejections
 M.utf8Validation = textcases.validation

@@ -1,0 +1,157 @@
+import assert
+import compiler.edit.ir
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.store
+import compiler.edit.workspace
+
+const RULES = [[local function before(a: i64, b: i64): boolean
+    return a < b
+end
+export function inside(low: i64, x: i64, high: i64, enabled: boolean): boolean
+    if before(x, low) then return false
+    elseif before(x, high) then return enabled
+    else return false end
+end
+export function unrelated(x: i64): boolean return x == 17 end]]
+
+const APP = [[import rules
+const MIN: i64 = 2
+local function blocked(x: i64): boolean return x == 4 end
+local function allowed(x: i64, high: i64, enabled: boolean): boolean
+    return rules.inside(MIN, x, high, enabled) and not blocked(x)
+end
+export function check(high: i64, x: i64): boolean
+    return allowed(x, high, true) or allowed(x, 9, false)
+end]]
+
+local function evaluate(files: modules.Sources, inclusive: boolean): nil
+    local declarations = modules.resolve("app", files)
+    local entry = declarations[#declarations]
+    assert(entry.name == "app.check")
+    local body = ir.check(entry.source, entry, {})
+    ir.verify(body, {})
+    for high = 1, 6 do
+        for x = 0, 7 do
+            local inside = x >= 2 and x < high
+            if inclusive then
+                inside = x > 2 and x <= high
+            end
+            assert(ir.evaluate({check = body}, "check", high, x) == (inside and x ~= 4 and 1 or 0))
+        end
+    end
+end
+
+local function edits(): nil
+    local files: modules.Sources = {rules = RULES, app = APP}
+    local work = workspace.open("app", "arm64", 1)
+    local initial = assert(workspace.refresh(work, files))
+    evaluate(files, false)
+
+    local function edit(text: string, selected: string): session.Revision
+        files.rules = text
+        local result = assert(workspace.edit(work, "rules", text))
+        assert(table.concat(result.selected, ",") == selected)
+        local clean = workspace.open("app", "arm64", 1)
+        local fresh = assert(workspace.refresh(clean, files))
+        assert.deepeq(result.entries, fresh.entries)
+        workspace.close(clean)
+
+        return result
+    end
+
+    local changed = edit((RULES:gsub("a < b", "a <= b")), "rules.before,rules.inside,app.allowed,app.check")
+    assert(changed.entries[6].code ~= initial.entries[6].code)
+    evaluate(files, true)
+    local undo = edit(RULES, "")
+    assert.deepeq(undo.entries, initial.entries)
+    evaluate(files, false)
+    edit((RULES:gsub("17", "19")), "rules.unrelated")
+    workspace.close(work)
+
+    -- Neither the helper nor its caller is exported. The single-module
+    -- edit path must still replace both bodies.
+    local private = RULES:gsub("export function inside", "local function inside")
+    local single = workspace.open("rules", "arm64", 1)
+    local before = assert(workspace.refresh(single, {rules = private}))
+    local after = assert(workspace.edit(single, "rules", (private:gsub("a < b", "a <= b"))))
+    assert(table.concat(after.selected, ",") == "rules.before,rules.inside")
+    assert(before.entries[2].code ~= after.entries[2].code)
+    workspace.close(single)
+end
+
+local function arguments(): nil
+    local helper = "local function keep(x: i64, unused: boolean): boolean return x < 3 end\n"
+    local header = helper .. "export function test(x: i64): boolean return "
+    local valid = session.compile(header .. "keep(x, true) end", "x86_64", store.new(), nil, true, 1)
+    assert(#valid.entries == 2)
+    for _, call in ipairs({
+        "keep(x)",
+        "keep(x, true, false)",
+        "keep(true, false)",
+        "keep(x, x)",
+        "keep(x, missing)",
+        "keep(x + 1, true)",
+        "keep(x, keep(x, true))",
+        "test(x)",
+        "missing(x)"
+    }) do
+        assert.raises(function()
+            session.compile(header .. call .. " end", "x86_64", store.new(), nil, true, 1)
+        end)
+    end
+    assert.raises(function()
+        session.compile(
+            "local function identity(x: i64): i64 return x end\n"
+            .. "export function test(x: i64): boolean return identity(x) end",
+            "arm64",
+            store.new(),
+            nil,
+            true,
+            1
+        )
+    end)
+    assert.raises(function()
+        session.compile(
+            helper .. "export function test(keep: i64): boolean return keep(1, true) end",
+            "arm64",
+            store.new(),
+            nil,
+            true,
+            1
+        )
+    end)
+    assert.raises(function()
+        modules.resolve("app", {
+            rules = RULES,
+            app = "import rules\nexport function test(rules: i64): boolean return rules.unrelated(1) end"
+        })
+    end)
+end
+
+local function sharedExits(): nil
+    local files: modules.Sources = {
+        app = [[local function negative(x: i64): boolean return x < 0 end
+local function never(x: i64): boolean return false end
+export function same(x: i64, y: i64): boolean
+    if x == y then return negative(x) else return negative(x) end
+end
+export function constant(x: i64): boolean return never(x) and negative(x) end]]
+    }
+    local bound = modules.resolve("app", files)
+    -- The two uses of negative have the same arguments and exits.
+    -- The equality therefore has identical successors and disappears.
+    assert(#bound[3].body == 3 and bound[3].body[1].op == "<")
+    assert(#bound[4].body == 1 and bound[4].body[1].left.text == "0")
+    for _, target in ipairs({"arm64", "x86_64"}) do
+        local r = session.compileClosed(bound, {"app.same"}, target as native.Target, store.new(), 1)
+        assert(#r.entries == 1 and r.entries[1].name == "app.same" and r.relocations == 0)
+    end
+end
+
+export function run(): nil
+    sharedExits()
+    arguments()
+    edits()
+end

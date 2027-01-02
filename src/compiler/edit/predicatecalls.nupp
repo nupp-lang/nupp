@@ -1,0 +1,223 @@
+-- A scalar predicate has no effects, failures or intermediate values.
+-- Substitute its inputs and wire its two results to the caller's exits.
+-- Work backwards so a shared tail already has an ID when a test uses it.
+import compiler.edit.budgetfactory
+import compiler.edit.capacity
+import compiler.edit.cons
+import compiler.edit.indexfactory
+import compiler.edit.interning
+import compiler.edit.source
+import compiler.edit.statementrows
+import compiler.edit.tokens
+
+-- Only the decision crosses a module boundary. Keeping a declaration
+-- here would pin its entire source revision in every equivalent API.
+local type Decision = {
+    boolMask: integer?,
+    parameters: {string},
+    edges: statementrows.Columns,
+    body: {tokens.Statement}
+}
+export type Scope = {[string]: Decision}
+
+local type Graph = {
+    source: string,
+    nodes: {tokens.Statement},
+    yes: {integer},
+    no: {integer},
+    atoms: {[string]: integer},
+    index: interning.Index
+}
+
+-- Only these declarations can contribute tests to another decision.
+-- In particular a string or array predicate uses a different input ABI.
+local function eligible(d: source.Declaration): boolean
+    return d.boolResult == true
+        and not d.structured
+        and not d.textInput
+        and not d.structInputs
+        and not d.recordWidths
+        and not d.scalarMask
+        and not d.arrayMask
+        and not d.optionalResult
+        and not d.suspended
+end
+
+-- Equality of the bound rows also accounts for imported constants and
+-- composed predicates. A source offset or a comment cannot change them.
+export function key(d: source.Declaration): string
+    local parts: {string} = {tostring(d.boolMask or 0), table.concat(d.parameters, ",")}
+    for i, row in ipairs(d.body) do
+        parts[#parts + 1] = row.op
+        parts[#parts + 1] = row.left.text
+        parts[#parts + 1] = row.right.text
+        parts[#parts + 1] = tostring(d.edges.yes[i])
+        parts[#parts + 1] = tostring(d.edges.no[i])
+    end
+
+    return table.concat(parts, ":")
+end
+
+local function parameter(d: source.Declaration, word: tokens.Token): boolean
+    for i, name in ipairs(d.parameters) do
+        if name == word.text then
+            return (d.boolMask or 0) & (1 << (i - 1)) ~= 0
+        end
+    end
+    if word.text == "true" or word.text == "false" then
+        return true
+    end
+    -- Even an unused argument and an unreachable test must be valid.
+    source.integerValue(d.source, word)
+
+    return false
+end
+
+local function arguments(d: source.Declaration, row: tokens.Statement, callee: Decision): {[string]: tokens.Token}
+    if #row.arguments ~= #callee.parameters then
+        tokens.reject(d.source, row.left.at, "wrong arity for " .. row.left.text)
+    end
+    local values: {[string]: tokens.Token} = {}
+    for i, arg in ipairs(row.arguments) do
+        local flag = (callee.boolMask or 0) & (1 << (i - 1)) ~= 0
+        if parameter(d, arg) ~= flag then
+            tokens.reject(d.source, arg.at, "predicate argument must be " .. (flag and "boolean" or "i64"))
+        end
+        local value = arg
+        if arg.text == "true" or arg.text == "false" then
+            value = {text = arg.text == "true" and "1" or "0", at = arg.at}
+        end
+        values[callee.parameters[i]] = value
+    end
+
+    return values
+end
+
+local function intern(g: Graph, row: tokens.Statement, yes: integer, no: integer): integer
+    if yes == no then
+        return yes
+    end
+    local atom = row.left.text .. ":" .. row.op .. ":" .. row.right.text
+    local tag = g.atoms[atom]
+    local id = #g.nodes + 1
+    if not tag then
+        tag = id
+        g.atoms[atom] = tag
+    end
+    local found = cons.intern(g.index, tag, yes, no, id)
+    if not found or found == id and id > capacity.NODES then
+        tokens.reject(g.source, row.left.at, "predicate composition exceeds the function budget")
+    end
+    if found == id then
+        g.nodes[id], g.yes[id], g.no[id] = row, yes, no
+    end
+
+    return found
+end
+
+local function instantiate(
+    g: Graph,
+    d: source.Declaration,
+    call: tokens.Statement,
+    scope: Scope,
+    yes: integer,
+    no: integer
+): integer
+    for _, name in ipairs(d.parameters) do
+        if call.left.text == name then
+            tokens.reject(d.source, call.left.at, "cannot call a scalar parameter")
+        end
+    end
+    local callee = scope[call.left.text]
+    if not callee then
+        tokens.reject(d.source, call.left.at, "expected a preceding scalar predicate, got " .. call.left.text)
+    end
+    local values = arguments(d, call, callee)
+    local targets: {integer} = {}
+    for i = #callee.body, 1, -1 do
+        if not cons.charge(g.index.budget) then
+            tokens.reject(d.source, call.left.at, "predicate composition exceeds the function budget")
+        end
+        local term = callee.body[i]
+        if term.op == "return" then
+            targets[i] = term.left.text == "1" and yes or no
+        else
+            local left: tokens.Token = values[term.left.text] or {text = term.left.text, at = call.left.at}
+            local right: tokens.Token = values[term.right.text] or {text = term.right.text, at = call.left.at}
+            local test: tokens.Statement = {op = term.op, left = left, right = right, arguments = {}}
+            targets[i] = intern(g, test, targets[callee.edges.yes[i]], targets[callee.edges.no[i]])
+        end
+    end
+
+    return targets[1]
+end
+
+-- Number reachable nodes in forward order. A constant helper can make
+-- an entire continuation unreachable, including one of the terminals.
+local function publish(g: Graph, root: integer, d: source.Declaration): nil
+    local positions: {[integer]: integer} = {[root] = 1}
+    local body: {tokens.Statement} = {}
+    for i = root, 1, -1 do
+        if positions[i] then
+            local yes, no = g.yes[i], g.no[i]
+            if yes ~= 0 then
+                positions[yes], positions[no] = 0, 0
+            end
+            body[#body + 1] = g.nodes[i]
+            positions[i] = #body
+        end
+    end
+    local edges = statementrows.new()
+    for i = root, 1, -1 do
+        if positions[i] then
+            statementrows.append(edges, 0, positions[g.yes[i]] or 0, positions[g.no[i]] or 0)
+        end
+    end
+    d.body, d.edges = body, edges
+    d.inputs[#d.inputs + 1] = "decision-v1:" .. key(d)
+end
+
+local function compose(d: source.Declaration, scope: Scope): nil
+    local graph: Graph = {
+        source = d.source,
+        nodes = {},
+        yes = {},
+        no = {},
+        atoms = {},
+        index = indexfactory.new(budgetfactory.new(capacity.WORK), false)
+    }
+    local targets: {integer} = {}
+    for i = #d.body, 1, -1 do
+        local row = d.body[i]
+        if row.op == "return" then
+            local id = #graph.nodes + 1
+            graph.nodes[id], graph.yes[id], graph.no[id] = row, 0, 0
+            targets[i] = id
+        else
+            local yes, no = targets[d.edges.yes[i]], targets[d.edges.no[i]]
+            if row.op == "predicateCall" then
+                targets[i] = instantiate(graph, d, row, scope, yes, no)
+            else
+                parameter(d, row.left)
+                parameter(d, row.right)
+                targets[i] = intern(graph, row, yes, no)
+            end
+        end
+    end
+    publish(graph, targets[1], d)
+end
+
+export function bind(d: source.Declaration, scope: Scope): boolean
+    if not eligible(d) then
+        return false
+    end
+    for _, row in ipairs(d.body) do
+        if row.op == "predicateCall" then
+            compose(d, scope)
+            break
+        end
+    end
+    scope[d.name] = {boolMask = d.boolMask, parameters = d.parameters, edges = d.edges, body = d.body}
+
+    return true
+end
