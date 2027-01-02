@@ -22,9 +22,18 @@ import compiler.edit.tokens
 import compiler.edit.postorder
 import compiler.edit.widths
 import compiler.edit.widecall
+import compiler.edit.frame
+import compiler.edit.spanparameters
+import compiler.gpu.lane
 import compiler.edit.emptiness
 
 local type Scope = lexicalscope.Scope
+local type FrameSpan = {
+    data: integer,
+    length: integer,
+    kind: integer,
+    exclusive: boolean
+}
 const fork = lexicalscope.fork
 
 export function lower(
@@ -32,7 +41,8 @@ export function lower(
     leaves: ir.Signatures?,
     structures: {[string]: {string}}?,
     masks: {[string]: integer}?,
-    recordInputs: {[string]: string}?
+    recordInputs: {[string]: string}?,
+    kernels: {[string]: lane.Lane}?
 ): graphinputs.Graph
     local kernel = d.kernel
     if kernel then
@@ -171,6 +181,11 @@ export function lower(
         return lexicalscope.contains(s, name) or booleans[name] ~= nil or ownedLocals[name] ~= nil
     end
 
+    -- The typed span parameters, each as the two values read from the
+    -- task frame on entry, and the two register parameters.
+    local frameSpans: {[string]: FrameSpan} = {}
+    local registers: {integer} = {}
+
     local function call(s: Scope, callee: tokens.Token, argument: integer, kind: integer?, second: integer?): integer
         if bound(s, callee.text) then
             tokens.reject(d.source, callee.at, "cannot call a local value")
@@ -179,6 +194,78 @@ export function lower(
         local arrayCall = kind == flow.BYTE_CALL or kind == flow.BUFFER_CALL or kind == flow.WORD_VALUE
 
         return emit(kind or ir.CALL, argument, second or (arrayCall and -1 or 1), callee.text, callee.at)
+    end
+
+    -- A call to an `@gpu` function: its argument words go in the task
+    -- frame in the order its native loop reads them, spans first.
+    local function kernelCall(s: Scope, a: statements.Action, k: lane.Lane): nil
+        local callee = assert(a.callee)
+        if #a.args ~= #k.parameters then
+            tokens.reject(d.source, callee.at, ("%s takes %d arguments"):format(k.name, #k.parameters))
+        end
+        local words: {integer} = {}
+        local passed: {[string]: integer} = {}
+        local written: string? = nil
+        for i, p in ipairs(k.parameters) do
+            if p.span then
+                local e = a.args[i]
+                local held = e.op == "" and not e.left.index and frameSpans[e.left.text] or nil
+                if held == nil then
+                    tokens.reject(
+                        d.source,
+                        e.left.at,
+                        ("%s of %s takes a span parameter of this function"):format(p.name, k.name)
+                    )
+                end
+                local span = assert(held)
+                if p.type ~= span.kind then
+                    tokens.reject(
+                        d.source,
+                        e.left.at,
+                        ("%s of %s is not a span of %s"):format(p.name, k.name, widths.name(span.kind))
+                    )
+                end
+                if p.writable then
+                    if not span.exclusive then
+                        tokens.reject(
+                            d.source,
+                            e.left.at,
+                            ("%s writes %s, so %s must be an exclusive parameter"):format(k.name, p.name, e.left.text)
+                        )
+                    end
+                    written = e.left.text
+                end
+                passed[e.left.text] = (passed[e.left.text] or 0) + 1
+                words[#words + 1], words[#words + 2] = span.data, span.length
+            end
+        end
+        if written and passed[written] ~= 1 then
+            tokens.reject(d.source, callee.at, ("%s writes %s and cannot also read it"):format(k.name, written))
+        end
+        for i, p in ipairs(k.parameters) do
+            if not p.span then
+                if p.type ~= lane.I32 and p.type ~= lane.U32 and p.type ~= lane.F32 then
+                    tokens.reject(
+                        d.source,
+                        a.args[i].left.at,
+                        (
+                            "%s of %s is not an i32, u32 or f32, which is not supported in a call yet"
+                        ):format(p.name, k.name)
+                    )
+                end
+                words[#words + 1] = sourceoperands.returned(operandContext, at, s, a.args[i], p.type)
+            end
+        end
+        for n, v in ipairs(words) do
+            sourceoperands.setFrameWord(operandContext, at, s, (frame.KERNEL_ARGUMENTS + n - 1) * 8, v, callee.at)
+        end
+        -- A call that tests the status the loop's entry checks publish.
+        -- Its two register words are not read.
+        emit(flow.SCALAR_CALL, registers[1], registers[2], callee.text, callee.at, ir.I64)
+        b.numbers[#b.operations] = 2
+        local callMasks: {[string]: integer} = g.callMasks or {}
+        callMasks[callee.text] = 0
+        g.callMasks = callMasks
     end
 
     local finishWith: function(Scope, infix.Expression?, tokens.Token?): nil
@@ -195,6 +282,14 @@ export function lower(
             kind = "arrayCall"
         end
         local frozen = a.immutable == true or bytesPair
+        local gpu = callee and kernels and kernels[callee.text] or nil
+        if gpu then
+            if kind ~= "call" then
+                tokens.reject(d.source, assert(callee).at, "an @gpu function gives no value")
+            end
+            kernelCall(s, a, gpu)
+            return
+        end
         if a.width and callee then
             tokens.reject(d.source, callee.at, "a call gives an i64; convert it to bind it as " .. widths.name(a.width))
         end
@@ -964,6 +1059,47 @@ export function lower(
                 local scalars = b.scalars or {}
                 b.scalars = scalars
                 scalars[args[word]] = kind
+            end
+        end
+    end
+    local framed = d.frameParameters
+    if framed then
+        -- Every word is read here, before a call can write the same
+        -- slots with its own arguments.
+        if spanparameters.words(framed) > frame.KERNEL_WORDS then
+            tokens.reject(
+                d.source,
+                d.first,
+                (
+                    "%s takes %d argument words and a call carries at most %d"
+                ):format(d.name, spanparameters.words(framed), frame.KERNEL_WORDS)
+            )
+        end
+        registers[1], registers[2] = args[1], args[2]
+        local word: integer = 0
+
+        local function next(kind: integer, position: integer): integer
+            local offset = (frame.KERNEL_ARGUMENTS + word) * 8
+            word += 1
+
+            return sourceoperands.frameWord(operandContext, at, scope, offset, kind, position)
+        end
+
+        for _, p in ipairs(framed) do
+            if p.element then
+                frameSpans[
+                    p.name
+                ] = {
+                    data = next(widths.I64, p.at),
+                    length = next(widths.I64, p.at),
+                    kind = p.kind,
+                    exclusive = p.exclusive
+                }
+            end
+        end
+        for _, p in ipairs(framed) do
+            if not p.element then
+                scope.order[#scope.order + 1], scope.values[p.name] = p.name, next(p.kind, p.at)
             end
         end
     end
