@@ -117,14 +117,13 @@ export function run(): nil
         assert(session.compile(AT, name as any, store.new(), nil, true, 1))
     end
 
-    refused("@ensures(result >= 0)\n" .. BARE, "@ensures is not supported yet")
-    refused("@requires(i >= 0)\nexport const LIMIT: i64 = 4", "expected @requires on a function")
+    refused("@requires(i >= 0)\nexport const LIMIT: i64 = 4", "expected a contract on a function")
     refused("@requires(i >= 0)\n@noraise\n" .. BARE, "@requires on a @noraise function is not supported yet")
     refused("@requires(i >= 0, \"negative\")\n" .. BARE, "a contract takes no message")
     refused("@requires(i >= 0\n" .. BARE, "")
     refused(
         "@requires(i >= 0)\nexport function positive(i: i64): boolean\n    return i > 0\nend",
-        "@requires is not supported on a boolean function yet"
+        "a contract is not supported on a boolean function yet"
     )
     -- `@noraise` has to come last for now.
     refused("@noraise\n" .. AT, "")
