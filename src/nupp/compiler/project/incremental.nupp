@@ -1444,7 +1444,20 @@ export function new(rootDir: string, opts: table?): Inc
     -- walking it would read the headers of modules this session imported rather than
     -- checked, and past `DEEP_GRAPH` check their sources again.
     local function apiCheckReadyFile(path: string): CheckResult
-        return checkEntered(path)
+        local result = checkEntered(path)
+        -- The module's exports are recorded now, in the revision that checked it. A
+        -- module that names a built-in root it owns itself (`table` in the module
+        -- that implements `table`) read its own exports while it was checked, over
+        -- the re-entrant edge, which memoizes nothing. Were they first asked for in a
+        -- later revision, through a query that enters at the check and not at the
+        -- exports, that read would have no answer to compare and would count as
+        -- changed, and the module would be checked a second time.
+        local name = project.env.moduleNameForPath(env, path)
+        if result and #q.stack == 0 and name ~= nil and modulePath(q, name as string) == path then
+            q:get("moduleExports", name as string)
+        end
+
+        return result
     end
 
     local function apiProjectIndex(): any
