@@ -868,7 +868,7 @@ export function verify(k: Lane): (string?, integer?)
         end
     end
     for _, p in ipairs(k.parameters) do
-        local known = numeric(p.type) or lanes(p.type) > 0 or p.type == BOOL
+        local known = numeric(p.type) or lanes(p.type) > 0 or p.type == BOOL or p.type == F32X4X4 and not p.span
         if k.stage ~= COMPUTE then
             known = not p.span and (known or p.type == F32X4X4 or p.type == TEXTURE or p.type == SAMPLER)
         end
