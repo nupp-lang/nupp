@@ -3,6 +3,7 @@
 import compiler.edit.budgetfactory
 import compiler.edit.rows
 import compiler.edit.bdd
+import compiler.edit.bddatoms
 import compiler.edit.indexfactory
 import compiler.edit.ir
 import compiler.edit.limits
@@ -28,36 +29,81 @@ export type Plan = {
 }
 local type Atoms = {
     atoms: {Node},
-    atomIds: {[string]: integer},
-    ranks: {string},
+    atomIds: bddatoms.Index,
+    literals: bddatoms.Index,
+    texts: {[string]: integer},
+    textCount: integer,
+    order: bddatoms.Order,
     diagram: bdd.Diagram
 }
 
-local function identity(value: Input): string
-    local text = value.text
-    if text ~= nil then
-        -- Length-prefix arbitrary bytes before the remaining atom fields.
-        return "s" .. tostring(#text) .. ":" .. text
+-- Constants precede parameters. Two literals compare without the
+-- separator used inside a predicate, so a shorter prefix sorts first.
+local function before(a: Input, b: Input): boolean
+    if a.parameter ~= b.parameter then
+        return a.parameter < b.parameter
     end
-
-    return value.parameter >= 0 and "p" .. tostring(value.parameter) or "k" .. tostring(value.literal)
+    return bddatoms.decimal(a.literal, b.literal, 0) < 0
 end
 
--- Intern each typed test or terminal once. IDs are local to construction.
--- Variable order depends only on the predicate, never on discovery order.
-local function atom(o: Atoms, n: Node, operand: integer): integer
-    local kind = operand == ir.TEXT and "text:" or operand == ir.BOOL and "boolean:" or "i64:"
-    local key = kind .. n.order .. ":" .. identity(n.left) .. ":" .. identity(n.right) .. ":" .. n.target
-    local prior = o.atomIds[key]
+local function textId(o: Atoms, text: string): integer
+    if text == "" then
+        return 0
+    end
+    local prior = o.texts[text]
     if prior then
         return prior
     end
-    local id = #o.atoms + 1
-    o.atoms[id], o.atomIds[key] = n, id
-    o.ranks[id] = (n.order == "call" or n.order == "return") and "~"
-        or (
-            n.order == "lt" and "0" or "1"
-        ) .. ":" .. kind .. identity(n.left) .. ":" .. identity(n.right) .. ":" .. n.target
+    o.textCount += 1
+    o.texts[text] = o.textCount
+
+    return o.textCount
+end
+
+local function inputId(o: Atoms, value: Input): integer
+    local text = value.text
+    if text ~= nil then
+        return bddatoms.operand(bddatoms.TEXT, textId(o, text))
+    end
+    if value.parameter >= 0 then
+        return bddatoms.operand(bddatoms.PARAMETER, value.parameter)
+    end
+
+    return bddatoms.literal(o.literals, value.literal)
+end
+
+local function comparison(o: bddatoms.Order, n: Node, kind: integer): nil
+    local keys = o.keys
+    o.starts[#o.starts + 1] = #keys
+    if n.yes == 0 then
+        keys[#keys + 1] = bddatoms.CALL
+    elseif kind == bddatoms.TEXT_EQUAL then
+        keys[#keys + 1] = kind
+        -- Words 1 and 3 are the literal tests' lengths. Word 2 is the
+        -- other pointer. These distinguish all three empty targets.
+        keys[#keys + 1] = n.right.parameter
+        for i = 1, #n.target do
+            keys[#keys + 1] = n.target:byte(i) + 1
+        end
+        keys[#keys + 1] = 0
+    else
+        keys[#keys + 1] = kind
+        keys[#keys + 1] = n.left.parameter
+        keys[#keys + 1] = n.left.literal
+        keys[#keys + 1] = n.right.parameter
+        keys[#keys + 1] = n.right.literal
+    end
+end
+
+local function atom(o: Atoms, n: Node, kind: integer): integer
+    local target = textId(o, n.target)
+    local left = inputId(o, n.left)
+    local right = n.yes == 0 and 0 or inputId(o, n.right)
+    local id = bddatoms.atom(o.atomIds, kind, target, left, right)
+    if id > #o.atoms then
+        o.atoms[id] = n
+        comparison(o.order, n, kind)
+    end
 
     return id
 end
@@ -67,11 +113,11 @@ end
 local function decode(b: rows.Body, pool: Atoms?): Plan
     local nodes: {Node} = {}
 
-    local function append(n: Node, operand: integer): nil
+    local function append(n: Node, kind: integer): nil
         local id = #nodes + 1
         nodes[id] = n
         if pool then
-            pool.diagram.source[id] = nodekey.triple(atom(pool, n, operand), n.yes, n.no)
+            pool.diagram.source[id] = nodekey.triple(atom(pool, n, kind), n.yes, n.no)
         end
     end
 
@@ -91,12 +137,24 @@ local function decode(b: rows.Body, pool: Atoms?): Plan
             elseif op.kind == ir.COMPARE or op.kind == ir.TEXT_EQ then
                 local x, y = values[op.x + 1], values[op.y + 1]
                 local order, target = b.names[i], ""
+                local kind = bddatoms.LESS
                 if op.kind == ir.TEXT_EQ then
                     -- The guard and all byte reads form one total predicate.
-                    order, target = "text", b.names[i]
-                    y = {parameter = 1, literal = 0}
-                elseif order == "eq" and identity(y) < identity(x) then
-                    x, y = y, x
+                    kind = bddatoms.TEXT_EQUAL
+                    -- Each borrowed input occupies a pointer and a length.
+                    if op.y == 1 then
+                        order = "textPair"
+                        y = {parameter = 2, literal = 0}
+                    else
+                        order, target = "text", b.names[i]
+                        x = {parameter = op.x * 2, literal = 0}
+                        y = {parameter = x.parameter + 1, literal = 0}
+                    end
+                elseif order == "eq" then
+                    kind = b.types[op.x + 1] == ir.BOOL and bddatoms.BOOL_EQUAL or bddatoms.EQUAL
+                    if before(y, x) then
+                        x, y = y, x
+                    end
                 end
                 -- Blocks have zero-based forward successors. Decode them
                 -- in reverse order so both child indices are already final.
@@ -110,11 +168,16 @@ local function decode(b: rows.Body, pool: Atoms?): Plan
                         yes = #b.blocks - b.edges[edge + 1],
                         no = #b.blocks - b.edges[edge + 2]
                     },
-                    b.types[op.x + 1]
+                    kind
                 )
                 break
             elseif op.kind == ir.CALL or op.kind == ir.RETURN then
                 local call = op.kind == ir.CALL
+                local operand = b.types[op.x + 1]
+                local kind = call and bddatoms.CALL
+                    or operand == ir.TEXT and bddatoms.TEXT_RETURN
+                    or operand == ir.BOOL and bddatoms.BOOL_RETURN
+                    or bddatoms.RETURN
                 -- A present zero and nil have the same payload. The tag
                 -- participates in interning before either leaf can merge.
                 local target = call and b.names[i]
@@ -130,7 +193,7 @@ local function decode(b: rows.Body, pool: Atoms?): Plan
                         yes = 0,
                         no = 0
                     },
-                    call and ir.I64 or b.types[op.x + 1]
+                    kind
                 )
                 break
             end
@@ -141,23 +204,11 @@ local function decode(b: rows.Body, pool: Atoms?): Plan
     return {nodes = nodes, root = #nodes, exhausted = false}
 end
 
--- Compare the same typed rank strings once, before Shannon expansion.
--- Equal strings keep equal ranks. Discovery order never breaks a tie.
-local function rank(d: bdd.Diagram, ranks: {string}): nil
-    local sorted = table.clone(ranks)
-    table.sort(sorted)
-    local positions: {[string]: integer} = {}
-    for i, key in ipairs(sorted) do
-        positions[key] = i
-    end
-    for i, key in ipairs(ranks) do
-        d.ranks[i] = assert(positions[key])
-    end
-end
-
 local function ordered(pool: Atoms, collide: boolean, budget: integer): Plan?
     local d = pool.diagram
-    rank(d, pool.ranks)
+    local count = bddatoms.rank(pool.order)
+    assert(count == #pool.atoms)
+    d.ranks = pool.order.ranks
     local index = indexfactory.new(budgetfactory.new(budget), collide)
     local root = bdd.build(d, index)
     if root == 0 then
@@ -191,7 +242,15 @@ export function candidates(b: rows.Body, share: boolean, collide: boolean, budge
         raw.exhausted = share
         return raw, nil
     end
-    local pool: Atoms = {atoms = {}, atomIds = {}, ranks = {}, diagram = bdd.new()}
+    local pool: Atoms = {
+        atoms = {},
+        atomIds = bddatoms.new(),
+        literals = bddatoms.new(),
+        texts = {},
+        textCount = 0,
+        order = bddatoms.order(),
+        diagram = bdd.new()
+    }
     local raw = decode(b, pool)
     local result = ordered(pool, collide, units)
     if result then

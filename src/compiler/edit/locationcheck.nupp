@@ -216,6 +216,7 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
             assert(block[#block].kind == terminator.kind)
         end
         local staged = 0
+        local product = sourceBlock.first
         for j, ins in ipairs(block) do
             local s = p.blocks[i][j]
             transfer(f, p, state, s.moves, false)
@@ -252,12 +253,20 @@ export function check(f: machine.Function, p: allocation.Plan, constructors: {[s
                 assert(kind == ir.I64 or kind == ir.BOOL)
                 control.checkField(g, ins.x + 1, assert(ins.field), kind == ir.BOOL)
             end
-            if ins.kind == bitwise.SHL or ins.kind == bitwise.SHR then
+            if bitwise.shifts(ins.kind) then
                 assert(ins.x >= 0 and ins.y >= 0 and ins.result >= 0)
                 local count = f.facts.literals[ins.y]
                 assert(ins.immediate == count and (count == nil or count >= 0 and count < 64))
             elseif ins.kind == arithmetic.MUL then
-                assert(ins.x >= 0 and ins.y >= 0 and ins.result >= 0 and ins.site > 0)
+                -- Multiplications remain in source order even when comparisons
+                -- disappear. Match each site to the proof for that exact result.
+                repeat
+                    product += 1
+                until product > last or g.body.operations[product].kind == arithmetic.MUL
+                assert(product <= last)
+                local op = g.body.operations[product]
+                assert(ins.x == op.x and ins.y == op.y and ins.result == op.result)
+                assert(ins.site == (g.safe and g.safe[product] and 0 or flow.site(g.body, product)))
                 local n = ins.immediate
                 assert(n == nil or f.target == "x86_64" and n >= -128 and n <= 127, "illegal multiply immediate")
             end

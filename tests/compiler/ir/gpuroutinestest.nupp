@@ -1,0 +1,213 @@
+--[[
+The GPU routines on the CPU: scan, compact and sort as plans of kernel
+dispatches, run through the evaluator and compared with plain loops at
+the lengths where a dispatch changes shape.
+]]
+
+import assert
+import compiler.gpu.lane
+import compiler.gpu.routines
+import compiler.gpu.wgsl
+
+local M = {}
+
+-- Nothing, one element, one workgroup, and one element more.
+local LENGTHS: {integer} = {0, 1, 2, 3, 256, 257}
+
+-- Values that repeat and do not rise, so order is visible.
+local function sample(count: integer, modulus: integer): {integer}
+    local values: {integer} = {}
+    local state: integer = 12345
+    for i = 1, count do
+        state = (state * 1103515245 + 12345) & 0x7fffffff
+        values[i] = (state >> 8) % modulus
+    end
+
+    return values
+end
+
+local function same(got: {integer}, want: {integer}, label: string): nil
+    assert.eq(#got, #want, label)
+    for i, n in ipairs(want) do
+        if got[i] ~= n then
+            assert.eq(got[i], n, label .. " at " .. tostring(i - 1))
+        end
+    end
+end
+
+function M.scanCombinesEveryElementBefore(): nil
+    for _, count in ipairs(LENGTHS) do
+        local input = sample(count, 0x7fffffff)
+        for _, inclusive in ipairs({true, false}) do
+            for _, combine in ipairs({lane.WRAPADD, lane.BXOR}) do
+                local plan = routines.new(count)
+                local contents: {[integer]: {integer}} = {[routines.buffer(plan)] = input}
+                local result = routines.scan(plan, 1, combine, 0, inclusive)
+                routines.run(plan, contents)
+                local want: {integer} = {}
+                local running: integer = 0
+                for i, n in ipairs(input) do
+                    local after = combine == lane.BXOR and running ~ n or (running + n) & 0xffffffff
+                    want[i] = inclusive and after or running
+                    running = after
+                end
+                same(contents[result] or {}, want, "scan of " .. tostring(count))
+            end
+        end
+    end
+end
+
+function M.scanTakesTheLogarithmOfItsLengthInSteps(): nil
+    local plan = routines.new(257)
+    routines.buffer(plan)
+    routines.scan(plan, 1, lane.WRAPADD, 0, true)
+    assert.eq(#plan.steps, 9)
+    -- The input is never written, and two more buffers take turns.
+    assert.eq(plan.buffers, 3)
+    assert.eq(table.concat(routines.words(plan, plan.steps[9]), " "), "257 257 257 0 0 256")
+end
+
+function M.aDeviceIsHandedEachStepInBindingOrder(): nil
+    local plan = routines.new(5)
+    local values, flags = routines.buffer(plan), routines.buffer(plan)
+    local out = routines.compact(plan, values, flags)
+    local seen: {string} = {}
+    routines.dispatch(plan, function(
+        kernel: lane.Lane,
+        readonly: {integer},
+        writable: integer,
+        uniforms: {integer}
+    ): nil
+        seen[#seen + 1] = ("%s %s>%d %d"):format(kernel.name, table.concat(readonly, ","), writable, #uniforms)
+    end)
+    assert.eq(#seen, #plan.steps)
+    -- The last step fetches from the values by the index it was given.
+    local index = plan.steps[#plan.steps].buffers[3]
+    assert.eq(seen[#seen], ("take %d,%d>%d 7"):format(values, index, out))
+end
+
+function M.compactKeepsFlaggedElementsInOrder(): nil
+    for _, count in ipairs(LENGTHS) do
+        for _, modulus in ipairs({1, 2, 3}) do
+            local values = sample(count, 1000)
+            local flags: {integer} = {}
+            local want: {integer} = {}
+            local kept: integer = 0
+            for i, pick in ipairs(sample(count, modulus)) do
+                -- A modulus of 1 keeps nothing.
+                flags[i] = pick == 1 and 1 or 0
+                if pick == 1 then
+                    kept += 1
+                    want[kept] = values[i]
+                end
+            end
+            for i = kept + 1, count do
+                want[i] = 0
+            end
+            local plan = routines.new(count)
+            local contents: {[integer]: {integer}} = {[routines.buffer(plan)] = values, [routines.buffer(plan)] = flags}
+            local out, sums = routines.compact(plan, 1, 2)
+            routines.run(plan, contents)
+            same(contents[out] or {}, want, "compact of " .. tostring(count))
+            if count > 0 then
+                assert.eq(assert(contents[sums])[count], kept)
+            end
+        end
+    end
+end
+
+function M.sortIsStableOnItsKey(): nil
+    for _, count in ipairs(LENGTHS) do
+        local keys = sample(count, 8)
+        local values: {integer} = {}
+        for i = 1, count do
+            values[i] = i
+        end
+        local plan = routines.new(count)
+        local contents: {[integer]: {integer}} = {[routines.buffer(plan)] = keys, [routines.buffer(plan)] = values}
+        local sortedKeys, sortedValues = routines.sort(plan, 1, 2, 3)
+        routines.run(plan, contents)
+        -- A counting sort is stable and needs no comparison.
+        local wantKeys: {integer}, wantValues: {integer} = {}, {}
+        for key = 0, 7 do
+            for i = 1, count do
+                if keys[i] == key then
+                    wantKeys[#wantKeys + 1] = key
+                    wantValues[#wantValues + 1] = i
+                end
+            end
+        end
+        same(contents[sortedKeys] or {}, wantKeys, "keys of " .. tostring(count))
+        same(contents[sortedValues] or {}, wantValues, "values of " .. tostring(count))
+        same(keys, sample(count, 8), "the input of " .. tostring(count))
+    end
+end
+
+function M.scanWrapsSignedValues(): nil
+    local input: {integer} = {2147483647, 1, -5, -2147483648, 7}
+    local plan = routines.new(#input)
+    local contents: {[integer]: {integer}} = {[routines.typed(plan, lane.I32)] = input}
+    local result = routines.scan(plan, 1, lane.WRAPADD, -3, false)
+    routines.run(plan, contents)
+    same(assert(contents[result]), {-3, 2147483647, -2147483648, 2147483643, -5}, "a signed scan")
+    assert.eq(routines.words(plan, plan.steps[#plan.steps])[6], 0xfffffffd)
+end
+
+function M.valuesOfAnyTypeMoveWithTheirKeys(): nil
+    for _, count in ipairs({0, 1, 257}) do
+        local keys = sample(count, 4)
+        local flags = sample(count, 2)
+        local points: {number} = {}
+        for i = 1, count do
+            points[i * 3 - 2], points[i * 3 - 1], points[i * 3] = i + 0.5, 0.0 - i, i * 0.25
+        end
+        local plan = routines.new(count)
+        local keyBuffer, flagBuffer = routines.buffer(plan), routines.buffer(plan)
+        local pointBuffer = routines.typed(plan, lane.F32X3)
+        local contents: {[integer]: {integer}} = {[keyBuffer] = keys, [flagBuffer] = flags}
+        local floats: {[integer]: {number}} = {[pointBuffer] = points}
+        local kept = routines.compact(plan, pointBuffer, flagBuffer)
+        local _, sorted = routines.sort(plan, keyBuffer, pointBuffer, 2)
+        routines.runTyped(plan, contents, floats)
+        assert.eq(routines.bytes(plan, pointBuffer), count * 16)
+        local wantKept: {number}, wantSorted: {number} = {}, {}
+        for i = 1, count do
+            if flags[i] == 1 then
+                for j = 2, 0, -1 do
+                    wantKept[#wantKept + 1] = points[i * 3 - j]
+                end
+            end
+        end
+        for i = #wantKept + 1, count * 3 do
+            wantKept[i] = 0.0
+        end
+        for key = 0, 3 do
+            for i = 1, count do
+                if keys[i] == key then
+                    for j = 2, 0, -1 do
+                        wantSorted[#wantSorted + 1] = points[i * 3 - j]
+                    end
+                end
+            end
+        end
+        assert.eq(table.concat(floats[kept] or {}, " "), table.concat(wantKept, " "))
+        assert.eq(table.concat(floats[sorted] or {}, " "), table.concat(wantSorted, " "))
+    end
+end
+
+function M.theKernelsPrintWithoutABranchOnAnIndex(): nil
+    local plan = routines.new(4)
+    routines.buffer(plan)
+    routines.buffer(plan)
+    routines.sort(plan, 1, 2, 1)
+    local texts: {[string]: string} = {}
+    for _, step in ipairs(plan.steps) do
+        texts[step.kernel.name] = wgsl.emit(step.kernel).text
+    end
+    assert.contains(assert(texts["scan" .. tostring(lane.WRAPADD)]), "  v5 = select(v0, v4, v3);\n")
+    assert.contains(assert(texts.sourcestable), "loop {\n")
+    assert.contains(assert(texts.take), "select(")
+    assert(texts.clearflag)
+end
+
+return M

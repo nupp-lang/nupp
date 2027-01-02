@@ -6,6 +6,7 @@ import compiler.edit.branchabi
 import compiler.edit.branchpatch
 import compiler.edit.branchsplice
 import compiler.edit.branchslots
+import compiler.edit.fieldreader
 import compiler.edit.padding
 import compiler.edit.immediates
 import compiler.edit.packedfields
@@ -84,12 +85,36 @@ local function compare(target: Target, n: decisions.Node): (string, string)
     return a .. b .. registerbytes.x64Compare(left, right), order
 end
 
-local function textByte(target: Target, offset: integer, value: integer): string
+local function textWord(target: Target, base: integer, offset: integer, value: integer): string
     if target == "arm64" then
-        return registerbytes.armTextByte(offset, value)
+        return registerbytes.armTextWord(offset, value, base)
+    else
+        return registerbytes.x64TextWord(offset, value, base)
     end
+end
 
-    return registerbytes.x64TextByte(offset, value)
+local function textByte(target: Target, base: integer, offset: integer, value: integer): string
+    if target == "arm64" then
+        return registerbytes.armTextByte(offset, value, base)
+    else
+        return registerbytes.x64TextByte(offset, value, base)
+    end
+end
+
+-- Initialize an index, compare the current byte, then advance and compare
+-- against the common length. Only scratch registers are written.
+local function textPairLoop(target: Target): (string, string, string)
+    if target == "arm64" then
+        -- mov x9, xzr. Load one byte at x0+x9 and x2+x9, then compare.
+        local check = word(0x3869680a) .. word(0x3869684b) .. word(0x6b0b015f)
+        local advance = word(0x91000529) .. registerbytes.armCompare(9, 1)
+        return word(0xaa1f03e9), check, advance
+    else
+        -- xor r8d, r8d. Compare [rdi+r8] with [rdx+r8] using r9b.
+        local check = byte(0x46, 0x0f, 0xb6, 0x0c, 0x07, 0x46, 0x3a, 0x0c, 0x02)
+        local advance = byte(0x49, 0xff, 0xc0) .. registerbytes.x64Compare(8, 6)
+        return byte(0x45, 0x31, 0xc0), check, advance
+    end
 end
 
 -- Keep each literal immediately after its RET so branch relaxation moves
@@ -324,7 +349,7 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
     for id, node in ipairs(plan.nodes) do
         if node.yes ~= 0 then
             local instruction = ""
-            if node.order ~= "text" then
+            if node.order ~= "text" and node.order ~= "textPair" then
                 instruction, orders[id] = compare(target, node)
                 instructions[id] = instruction
             end
@@ -355,12 +380,38 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
             parts[#parts + 1] = instructions[id] or give(target, n.left, n.target)
         elseif n.order == "call" then
             patch(0, "", false, n.target)
+        elseif n.order == "textPair" then
+            assert(n.left.parameter == 0 and n.right.parameter == 2)
+            local yes, no = exits[n.yes] or n.yes, exits[n.no] or n.no
+            local arm = target == "arm64"
+            tests += 1
+            comparisons += 4
+            parts[#parts + 1] = arm and registerbytes.armCompare(1, 3) or registerbytes.x64Compare(6, 1)
+            patch(no, "ne", false, "")
+            parts[#parts + 1] = arm and registerbytes.armCompareImmediate(1, 0)
+                or registerbytes.x64CompareImmediate(6, 0)
+            patch(yes, "eq", false, "")
+            local init, checkByte, advance = textPairLoop(target)
+            parts[#parts + 1] = init
+            -- Decision node IDs are positive. A negative ID names this loop's
+            -- first load without colliding with a decision edge.
+            labels[-id] = #parts + 1
+            parts[#parts + 1] = checkByte
+            patch(no, "ne", false, "")
+            parts[#parts + 1] = advance
+            patch(-id, "ne", false, "")
+            place(yes)
+            if labels[no] == nil then
+                place(no)
+            end
         elseif n.order == "text" then
-            assert(n.left.parameter == 0 and n.right.parameter == 1)
+            local pointer = n.left.parameter
+            assert((pointer == 0 or pointer == 2) and n.right.parameter == pointer + 1)
+            local reg = parameterRegister(target, pointer + 1)
             local length = #n.target
             assert(length <= 4096, "text comparison exceeds native byte displacement")
             tests += 1
-            comparisons += length + 1
+            comparisons += 1
             parts[#parts + 1] = compare(target, {
                 order = "eq",
                 left = n.right,
@@ -371,9 +422,19 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
             })
             local yes, no = exits[n.yes] or n.yes, exits[n.no] or n.no
             patch(no, "ne", false, "")
-            for offset = 0, length - 1 do
-                parts[#parts + 1] = textByte(target, offset, assert(n.target:byte(offset + 1)))
+            -- A matching length makes each complete word and trailing byte safe.
+            local offset: integer = 0
+            while offset <= length - 4 do
+                parts[#parts + 1] = textWord(target, reg, offset, fieldreader.little(n.target, offset))
                 patch(no, "ne", false, "")
+                comparisons += 1
+                offset += 4
+            end
+            while offset < length do
+                parts[#parts + 1] = textByte(target, reg, offset, assert(n.target:byte(offset + 1)))
+                patch(no, "ne", false, "")
+                comparisons += 1
+                offset += 1
             end
             place(yes)
             if labels[no] == nil then

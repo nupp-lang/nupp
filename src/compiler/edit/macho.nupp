@@ -51,6 +51,7 @@ export type Probe = {
     w: integer?,
     fifth: integer?,
     text: string?,
+    secondText: string?,
     byteSpan: string?,
     textResult: boolean?,
     textSlice: boolean?,
@@ -228,9 +229,10 @@ export function requireArrayResult(p: Probe, growth: boolean): nil
             and (not p.xs or p.x == 0)
             and not p.ys
             and (not p.xs or p.y == 0)
-            and p.z == nil
-            and p.w == nil,
-            "expected one or two integers or one array for " .. p.name
+            and (p.z == nil or not p.xs and math.type(p.z) == "integer")
+            and (p.w == nil or p.z ~= nil and math.type(p.w) == "integer")
+            and p.fifth == nil,
+            "expected one to four integers or one array for " .. p.name
         )
     end
     assert(
@@ -615,6 +617,10 @@ local function entry(
             )
         end
         local payload = probe.text or probe.byteSpan
+        local otherText = probe.secondText
+        if otherText ~= nil then
+            assert(probe.text ~= nil and utf8scan.invalidOffset(otherText) == #otherText, "invalid second text probe")
+        end
         if payload ~= nil then
             assert(probe.x == 0 and probe.y == 0)
             assert(not probe.xs and not probe.alias and not probe.transfer)
@@ -640,6 +646,9 @@ local function entry(
                 )
             end
             buffers[#buffers + 1] = payload
+            if otherText ~= nil then
+                buffers[#buffers + 1] = otherText
+            end
         end
         assert(
             probe.fifth == nil or (probe.w ~= nil and (probe.recordX or probe.recordY)),
@@ -721,6 +730,18 @@ local function entry(
     }) or byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(room)
     local at: integer = 0
 
+    local function borrow(payload: string, first: integer): nil
+        local displacement = nextBuffer - #code
+        local pointer = native.parameterRegister(target, first)
+        if arm then
+            code ..= word(0x10000000 | ((displacement & 3) << 29) | (((displacement >> 2) & 0x7ffff) << 5) | pointer)
+        else
+            code ..= byte(0x48, 0x8d, 5 | (pointer << 3)) .. word(displacement - 7)
+        end
+        code ..= native.load(target, native.parameterRegister(target, first + 1), #payload)
+        nextBuffer += #payload
+    end
+
     local function save(register: integer?): nil
         code ..= stackStore(arm, at, register or 0)
         at += 8
@@ -772,19 +793,14 @@ local function entry(
         local payload = probe.text or probe.byteSpan
         local recordX, recordY = probe.recordX, probe.recordY
         if payload ~= nil then
-            local displacement = nextBuffer - #code
-            if arm then
-                code ..= word(0x10000000 | ((displacement & 3) << 29) | (((displacement >> 2) & 0x7ffff) << 5))
-            else
-                code ..= byte(0x48, 0x8d, 0x3d) .. word(displacement - 7)
-            end
-            code ..= native.load(target, b, #payload)
-            if ys then
+            borrow(payload, 1)
+            if probe.secondText ~= nil then
+                borrow(probe.secondText, 3)
+            elseif ys then
                 -- The input stays in the text slot. Build an independent
                 -- descriptor on the stack, then publish it in x3/rcx.
                 code ..= argument(target, ys, second, arm and 3 or 1, rightBytes)
             end
-            nextBuffer += #payload
         elseif recordX or recordY then
             local firstByte = first * 8
             code ..= recordX

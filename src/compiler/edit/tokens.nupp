@@ -1,12 +1,16 @@
 -- Syntax for the first executable subset. All locations are byte offsets
 -- into the revision, including the minus sign on a signed literal.
+import compiler.edit.declarationprefix
 import compiler.edit.digitspan
 import compiler.edit.importrows
+import compiler.edit.names
+import compiler.edit.valuepredicates
 import compiler.edit.nameguards
 import compiler.edit.nametext
 import compiler.edit.locations
 import compiler.edit.keywords
 import compiler.edit.removed
+import compiler.edit.signaturetypes
 import compiler.edit.tokenrows
 import compiler.edit.literals
 import compiler.edit.tokenarena
@@ -117,6 +121,8 @@ export type Cursor = {
     forwardBytes: boolean?,
     forwardWords: boolean?,
     localMaps: boolean?,
+    -- Set when a declaration names i32 or u32, converts or negates.
+    typedScalars: boolean?,
     byteSpan: string?,
     source: string,
     arena: tokenarena.Arena,
@@ -171,12 +177,12 @@ export function accept(c: Cursor, look: Cursor): nil
     c.ordinal, c.text, c.at, c.literal = look.ordinal, look.text, look.at, look.literal
 end
 
-export function position(c: Cursor, ordinal: integer): nil
-    local text, at, literal, _, message = tokenarena.read(c.arena, ordinal)
+export function position(c: Cursor, ordinal: integer, distance: integer?): nil
+    local text, at, literal, _, message, found = tokenarena.read(c.arena, ordinal, distance)
     if message then
         reject(c.source, at, message)
     end
-    c.text, c.at, c.literal, c.ordinal = text, at, literal, ordinal
+    c.text, c.at, c.literal, c.ordinal = text, at, literal, found
 end
 
 -- Materialize a token only when syntax needs to outlive the cursor.
@@ -185,9 +191,7 @@ export function current(c: Cursor): Token
 end
 
 export function skip(c: Cursor): nil
-    if c.ordinal == 0 or c.text ~= "" then
-        position(c, c.ordinal + 1)
-    end
+    position(c, c.ordinal, 1)
 end
 
 export function advance(c: Cursor): Token
@@ -206,26 +210,53 @@ export function take(c: Cursor, text: string): boolean
     return true
 end
 
+local function expected(c: Cursor, text: string): never
+    reject(c.source, c.at, "expected '" .. text .. "', got '" .. c.text .. "'")
+end
+
 export function expect(c: Cursor, text: string): nil
     if not take(c, text) then
-        reject(c.source, c.at, "expected '" .. text .. "', got '" .. c.text .. "'")
+        expected(c, text)
     end
+end
+
+-- A returning arm continues with another condition (elseif), an
+-- explicit else, or a fallthrough after the chain's closing end.
+export function alternative(c: Cursor): boolean?
+    if take(c, "elseif") then
+        return true
+    elseif take(c, "else") then
+        return false
+    end
+    expect(c, "end")
+
+    return nil
+end
+
+local function signature(c: Cursor, state: integer): (boolean?, boolean)
+    local optional, bytes = false, false
+    while state ~= 0 do
+        local code = signaturetypes.classify(c.text) or 0
+        state = signaturetypes.step(state, code)
+        if state == signaturetypes.ABSENT then
+            return nil, false
+        elseif state < 0 then
+            expected(c, signaturetypes.label(-state))
+        end
+        if code == signaturetypes.OPTIONAL then
+            optional = true
+        elseif code == signaturetypes.BYTES or code == signaturetypes.U8 then
+            bytes = true
+        end
+        skip(c)
+    end
+
+    return optional, bytes
 end
 
 -- A nil return means that no result pair begins at the cursor.
 export function resultPair(c: Cursor): (boolean?, boolean?)
-    if not take(c, "(") then
-        return nil, nil
-    end
-    local bytes = take(c, "bytes")
-    if not bytes then
-        expect(c, "i64")
-    end
-    local optional = take(c, "?")
-    expect(c, ",")
-    expect(c, "i64")
-    expect(c, ")")
-
+    local optional, bytes = signature(c, signaturetypes.PAIR)
     return optional, bytes or nil
 end
 
@@ -236,37 +267,22 @@ export function name(c: Cursor): Token
         reject(c.source, c.at, "expected an identifier")
     end
 
-    -- Word IDs belong to this arena. An edit can renumber names, so
-    -- only this source snapshot owns the cached classification.
-    local accepted = a.identifiers[id]
-    if accepted == nil then
-        accepted = nameguards.start(c.text) and not keywords.reserved(c.text)
-        a.identifiers[id] = accepted
-    end
-    if not accepted then
-        reject(c.source, c.at, "expected an identifier")
+    if not valuepredicates.has(a.identifiers, id - 1) then
+        if not nameguards.start(c.text) or keywords.reserved(c.text) then
+            reject(c.source, c.at, "expected an identifier")
+        end
+        names.confirm(a.identifiers, id)
     end
 
     return advance(c)
 end
 
 export function wordMapType(c: Cursor): nil
-    expect(c, "<")
-    expect(c, "i64")
-    expect(c, ",")
-    expect(c, "i64")
-    expect(c, ">")
+    signature(c, signaturetypes.MAP)
 end
 
 export function arrayType(c: Cursor): boolean
-    expect(c, "Array")
-    expect(c, "<")
-    local bytes = take(c, "u8")
-    if not bytes then
-        expect(c, "i64")
-    end
-    expect(c, ">")
-
+    local _, bytes = signature(c, signaturetypes.ARRAY)
     return bytes
 end
 
@@ -365,14 +381,6 @@ export function readImports(c: Cursor, known: {[string]: boolean}, prior: {Impor
     return imports
 end
 
--- Privacy is the absence of export. No attribute spells it.
-local function attribute(c: Cursor): nil
-    if c.text == "private" then
-        reject(c.source, c.at, "@private does not exist in Nupp: a declaration without export is private")
-    end
-    expect(c, "noraise")
-end
-
 -- Reject a removed name at the cursor, whether bare or `module.name`.
 local function removedName(c: Cursor, kind: string): nil
     local text = c.text
@@ -402,28 +410,37 @@ local function removedBinding(c: Cursor): nil
     end
 end
 
--- The four legal starters cannot name a removed function. Inspect a
--- possible qualified path only when diagnosing another starter.
 export function declarationPrefix(c: Cursor): (boolean, boolean, boolean)
-    if c.text ~= "export" and c.text ~= "local" and c.text ~= "@" and c.text ~= "const" then
-        removedName(c, "declaration")
-    end
-    local noraise = take(c, "@")
-    if noraise then
-        attribute(c)
-    end
-    local public = take(c, "export")
-    if not noraise and take(c, "@") then
-        attribute(c)
-        noraise = true
-    end
-    local constant = take(c, "const")
-    if not public and not constant then
-        expect(c, "local")
-        removedBinding(c)
+    local state: integer = 0
+    while true do
+        local token = declarationprefix.classify(c.text) or 0
+        local after = declarationprefix.step(state, token)
+        if after == state then
+            break
+        elseif after == declarationprefix.NEED_LOCAL then
+            if state == 0 then
+                removedName(c, "declaration")
+            end
+            expected(c, "local")
+        elseif after == declarationprefix.NEED_NORAISE then
+            expected(c, "noraise")
+        elseif after == declarationprefix.NO_PRIVATE then
+            reject(c.source, c.at, "@private does not exist in Nupp: a declaration without export is private")
+        end
+        state = after
+        skip(c)
+        if state & declarationprefix.LOCAL ~= 0 then
+            removedBinding(c)
+            break
+        elseif state & declarationprefix.CONSTANT ~= 0 then
+            break
+        end
     end
 
-    return noraise, public, constant
+    local noraise = state & declarationprefix.NORAISE ~= 0
+    local public = state & declarationprefix.PUBLIC ~= 0
+
+    return noraise, public, state & declarationprefix.CONSTANT ~= 0
 end
 
 local function scalarOperand(c: Cursor): Token
@@ -446,8 +463,21 @@ local function scalarOperand(c: Cursor): Token
     local negative = take(c, "-")
     if c.arena.rows.kinds[c.ordinal] == tokenrows.NUMBER then
         local digits = c.text
+        local numberAt = c.at
         skip(c)
         local value = (negative and "-" or "") .. digits
+        if c.text == "." and c.at == numberAt + #digits then
+            -- Digits, a point and digits with nothing between are one f32.
+            local look = lookahead(c)
+            skip(look)
+            if look.arena.rows.kinds[look.ordinal] == tokenrows.NUMBER and look.at == c.at + 1 then
+                value ..= "." .. look.text
+                skip(look)
+                accept(c, look)
+                c.typedScalars = true
+                return {text = value, at = at}
+            end
+        end
         if digitspan.hexPrefix(digits, 0) >= 0 then
             local n = literals.integer(value)
             if n == nil then

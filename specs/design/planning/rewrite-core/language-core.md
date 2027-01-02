@@ -105,8 +105,9 @@ saturating operations are the way to ask for modular or clamped arithmetic.
 
 `^` is defined on floats only, and `math.<width>.pow` raises an integer.
 `>>` is a logical shift and `~>>` an arithmetic one. A count at or past the
-width gives 0, and a negative count traps. `math.floor` and `math.ceil`
-return `i64` and trap when the result does not fit.
+width gives 0 for `<<` and `>>`, and for `~>>` the sign fill: 0, or -1 for a
+negative value. A negative count traps. `math.floor` and `math.ceil` return
+`i64` and trap when the result does not fit.
 
 Integer division by zero traps.
 
@@ -584,8 +585,9 @@ invalidate incrementally. A predicate it cannot prove becomes a runtime check
 at the point it is needed, never an assumption. A proved bound removes the
 corresponding bounds or overflow check in native and interpreted execution.
 
-The surface syntax for predicate refinements is owned by the language owner
-and written in its own spec. The existing interface `satisfies` tests, which
+The surface syntax for predicate refinements is owned by the language owner.
+[Value contracts](../../../todo/language/value-contracts.md) writes the
+part that sits on a function's signature. The existing interface `satisfies` tests, which
 [refinements](../../../../docs/learn/language/types/refinements.md) documents
 today, are a separate feature and keep their name.
 

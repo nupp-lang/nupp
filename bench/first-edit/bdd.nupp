@@ -13,6 +13,36 @@ import tests.compiler.ir.bddcases
 local function construct(target: native.Target, path: string): nil
     local work = workspace.open(bddcases.ROOT, target, 1)
     local revision = assert(workspace.refresh(work, bddcases.sources()))
+    local ordering: macho.Probe = {
+        name = bddcases.ORDERING,
+        x = 0,
+        y = 0,
+        recordX = {0, 0, 0, 0},
+        arraysX = bddcases.sorting(),
+        mode = "finish",
+        report = true
+    }
+    local image = link.update(path .. "_order", revision, {ordering}, nil)
+    link.verify(image)
+    arrayprobes.launch(image.path, arrayprobes.record(bddcases.ORDERED, task.DONE, 0))
+    for i, y in ipairs({0, math.maxinteger, math.mininteger}) do
+        local probe: macho.Probe = {
+            name = bddcases.KEYS,
+            x = 0,
+            y = 0,
+            z = math.mininteger,
+            w = y,
+            recordX = {0, 0},
+            recordY = {0, 0},
+            arraysX = {[1] = {}},
+            arraysY = {[1] = {}},
+            mode = "finish",
+            report = true
+        }
+        local exe = link.update(path .. "_keys" .. tostring(i), revision, {probe}, nil)
+        link.verify(exe)
+        arrayprobes.launch(exe.path, arrayprobes.record(y == math.mininteger and 7778 or 7879, task.DONE, 0))
+    end
     for _, collide in ipairs({false, true}) do
         local cost: integer = collide and 67 or 22
         for limit = cost - 1, cost do

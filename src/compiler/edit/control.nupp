@@ -619,7 +619,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 use(op.y)
                 assert(bitwise.classify(b.names[cursor]) == k)
                 countFact(shifts, v, k, op.x, op.y)
-                if k == bitwise.SHL or k == bitwise.SHR then
+                if bitwise.shifts(k) then
                     assert(shifts[op.y], "unproved shift count")
                 end
             elseif k >= arithmetic.ADD and k <= arithmetic.MUL then

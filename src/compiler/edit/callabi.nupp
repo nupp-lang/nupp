@@ -1,6 +1,8 @@
 -- Call shapes used by the dependency index and the effect checker.
+import compiler.edit.callmasks
 import compiler.edit.source
 import compiler.edit.control
+import compiler.edit.widths
 
 -- Four bits each for descriptor, byte element and boolean positions.
 -- A scalar i64 call requires all three masks to be empty.
@@ -10,9 +12,33 @@ export const OPTIONAL_RECORD: integer = -42
 export const SPAN_WORDS: integer = -49
 export const FIRST_BYTE_ARRAY: integer = 1 | (1 << 4)
 export const BUFFER_ARRAYS: integer = FIRST_BYTE_ARRAY | 2
+-- Two bits for each scalar parameter and the result above the position masks.
+export const TYPED: integer = 16
+
+-- Distinct entry signatures prevent a producer from being called through
+-- the unary producer ABI or reusing an entry with a different arity.
+const THREE_BYTES = -66
+const FOUR_BYTES = -67
 
 export function parameterMask(d: source.Declaration): integer
-    return (d.arrayMask or 0) | ((d.byteMask or 0) << 4) | ((d.boolMask or 0) << 8)
+    local arrays, bytes_, booleans = d.arrayMask, d.byteMask, d.boolMask
+    if arrays == nil then
+        arrays = 0
+    end
+    if bytes_ == nil then
+        bytes_ = 0
+    end
+    if booleans == nil then
+        booleans = 0
+    end
+
+    local bits = d.scalarMask or 0
+    local result = d.scalarResult
+    if result then
+        bits = bits | widths.bits(result, widths.RESULT_SLOT)
+    end
+
+    return callmasks.pack(arrays, bytes_, booleans) | (bits << TYPED)
 end
 
 export function wordPairArity(signature: integer?): integer?
@@ -72,10 +98,14 @@ export function classify(d: source.Declaration): (integer, boolean)
         return ranged and control.SPAN_RANGE_DIGEST or control.WHOLE_SPAN_BYTES, true
     end
     -- Entry-only. Unary bytes producers receive a single argument at calls.
-    if d.arrayResult == "bytes" and not d.byteSpan and #d.parameters == 2 then
+    if d.arrayResult == "bytes" and not d.byteSpan and #d.parameters >= 2 then
         assert(parameterMask(d) == 0 and not d.recordWidths and not d.structInputs and not d.span)
         assert(not d.pairResult and not d.optionalResult and not d.suspended and not d.textInput)
-        return control.BINARY_BYTES, true
+        if #d.parameters == 2 then
+            return control.BINARY_BYTES, true
+        end
+        assert(#d.parameters <= 4)
+        return #d.parameters == 3 and THREE_BYTES or FOUR_BYTES, true
     end
     if d.managedResult then
         assert(d.recordResult and d.arrayResult == "i64" and d.recordSize)

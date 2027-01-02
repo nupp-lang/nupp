@@ -156,6 +156,26 @@ There are two shapes.
   pass or is refused. A pass over a tree held in flat arrays, reading a
   node's parent or child by index, is this shape.
 
+The kernel's verifier does not take a read's proof on its word. A lane
+says which spans share a length (a length class, from the leading
+asserts) and the fewest elements a span can have, and whoever runs the
+kernel refuses spans that break either. From those the verifier works
+each read out again, and accepts an index that is:
+
+- the element index, for a span in the output's length class;
+- tested below a length of the span's class on the path to the read,
+  by an `if`, a loop test, or the left side of an `and`;
+- a constant below the fewest elements the class can have;
+- a select whose two sides are each inside, given its condition;
+- a mask, right shift, division or remainder of an index that is
+  inside, or by a bound that is;
+- `i - d`, where `i` is inside and a test shows `d` is at most `i`.
+
+An index in no such form is refused, whatever the bounds pass recorded
+for it. A loop invariant the tests do not state, such as the two ends of
+a search staying in order, is outside these forms: the kernel tests the
+index it reads instead.
+
 Inside a kernel: locals, arithmetic, comparisons, the math functions, `if`, bounded `for` and
 `while` up to a declared nesting depth, and direct calls to other `@gpu`
 functions, which become WGSL functions. Refused, each with a diagnostic
@@ -264,6 +284,40 @@ the value's bits.
 
 A differential test runs every kernel, routine and shader function both
 ways and compares every output element.
+
+### What deleting the old emitter removes
+
+The last phase deletes the old compiler's emitter. It deletes and adds
+nothing else there. This is the list, read at the time the routines
+landed.
+
+- `src/nupp/compiler/gpu/`: `kernels`, `lower`, `map`, `profile`,
+  `verify` and `wgsl`, about a thousand lines.
+- In `src/nupp/tools/build/`: the import and call of `kernels.checked` in
+  `modules.nupp`, the import and call of `kernels.overlay` in
+  `package.nupp`, and the `gpuKernels` field those fill in `modules.nupp`
+  and `cache.nupp`.
+- In `src/nupp/compiler/vm/graphverify.nupp`: the load of `gpu.verify`,
+  its two calls, and the branches taken only for a graph whose ABI is
+  `gpu`.
+- `tests/stdlib/io/gpu/gpumapcases.nupp` and the five cases of
+  `gpudevicetest` that call it.
+- The `^src/nupp/compiler/gpu/` rule in `.github/scripts/classify-changes.nupp`
+  and the two lines of `cichangeclassifiertest` that pin it and
+  `gpumapcases.nupp`.
+
+The runtime stays: `src/nupp/gpu/`, `src/io/gpu/` and the `wgpu`
+providers are what the new emitter's modules run on.
+
+Each of the old emitter's device cases has this answer.
+
+| Old case | On the new emitter |
+|---|---|
+| Counted maps agree with the CPU | Loops in a lane, on the CPU in `gpulanetest` and from source on a device in `gpukerneltest` |
+| Unsupported operations are refused at the source | `lane.verify` and the source lowering's refusals, in `gpulanetest` and `gpusourcetest` |
+| Scalar and vector elements round trip | `i32`, `u32`, `f32` and the float vectors, in `gpulanetest`. A span of booleans is one byte an element, as the old emitter kept it, with an atomic word under an output, in `gpulanetest`. The source front end still refuses one |
+| A geometry projection agrees with the CPU | Vector arithmetic and `dot`, in `gpulanetest` |
+| A generated spec compiles, binds and dispatches through the public context | Needs a build that turns a `@gpu` function into a kernel value for `io.gpu`. The new compiler has no such build step yet, so this case moves only when it does |
 
 ### What this spec leaves out
 

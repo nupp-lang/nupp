@@ -680,7 +680,7 @@ const BYTE_RESULTS: {
     ["compiler.edit.branchbytes"] = 5,
     ["compiler.edit.branchpatch"] = 1,
     ["compiler.edit.branchsplice"] = 1,
-    ["compiler.edit.registerbytes"] = 8,
+    ["compiler.edit.registerbytes"] = 10,
     ["compiler.edit.digestruntime"] = 2,
     ["compiler.edit.digestrange"] = 3,
     ["compiler.edit.sourcefileruntime"] = 2,
@@ -830,7 +830,7 @@ export function read(path: string): string
             or (path == "compiler.edit.statementrows" or path == "compiler.edit.regionrows") and "id"
             or "count"
         local reads, count = rows:gsub(columns .. "%.(%a+)%[" .. index .. "%]", columns .. ".%1[" .. index .. " - 1]")
-        local writes, pushes = reads:gsub(columns .. "%.(%a+)%[row%] = (%a+)", columns .. ".%1:push(%2)")
+        local writes, pushes = reads:gsub("(%a+%.%a+)%[row%] = (%a+)", "%1:push(%2)")
         local result, pops = writes:gsub("table%.remove%(" .. columns .. "%.(%a+)%)", columns .. ".%1:pop()")
         if postorder then
             assert(count == 1 and pushes == 3 and pops == 3)
@@ -841,11 +841,13 @@ export function read(path: string): string
         elseif path == "compiler.edit.statementrows" then
             assert(count == 4 and pushes == 3 and pops == 0)
         else
-            assert(count == 4 and pushes == 4 and pops == 0)
+            assert(count == 8 and pushes == 8 and pops == 0)
         end
         return result
-    elseif path == "compiler.edit.egraph" or path == "compiler.edit.bdd" then
-        local map = path == "compiler.edit.bdd" and "computed" or "literals"
+    elseif path == "compiler.edit.egraph" or path == "compiler.edit.bdd" or path == "compiler.edit.bddatoms" then
+        local map = path == "compiler.edit.bdd" and "computed"
+            or path == "compiler.edit.bddatoms" and "ids"
+            or "literals"
         local fields, count = migrate(text):gsub(map .. ": Map<", map .. ": HashMap<")
         assert(count == 1)
         return buffers(fields, false, nil, nil, map)

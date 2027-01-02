@@ -106,6 +106,9 @@ explist        = exp *("," exp)
 exp            = condexp
 
 ; Ternary conditional. Right-associative via the recursive third arm.
+; Removed from the language: the new compiler refuses it and reads
+; `if c then a else b end` as an expression instead. This rule stays until
+; kept code moves (specs/todo/language/if-expressions.md).
 ; The second arm may not directly contain a method call. [CS-2]
 condexp        = orexp ["?" exp ":" condexp]
 

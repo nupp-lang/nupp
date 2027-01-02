@@ -1,17 +1,26 @@
--- Emits one WGSL compute entry point for a verified kernel lane. Regions
+-- Emits one WGSL entry point for a verified lane: a compute kernel, or a
+-- vertex or fragment function. Regions
 -- give the structure, so a block is printed once, in order, and nothing
 -- searches the graph.
 --
 -- The module keeps the layout the runtime binds today: read-only spans
 -- first, then writable ones, each a storage buffer in group 0, and one
 -- uniform block last that holds the element count, each span's count and
--- offset, and the scalar parameters.
+-- offset, and the scalar parameters. A vertex or fragment function binds
+-- its uniform block first when it has scalar parameters, then its textures
+-- and samplers in parameter order. A fragment function binds in group 1,
+-- so it shares a pipeline with a vertex function from another module.
 import compiler.gpu.lane
 
 export const WORKGROUP_THREADS: integer = 256
 
 -- Where the binder finds each parameter. A span's binding is its storage
--- buffer. A scalar's word is its zero-based 32-bit slot in the uniform block.
+-- buffer, texture or sampler, and a span's word is its count in the
+-- uniform block, with its offset one word for each span after that: the
+-- block holds the counts and then the offsets in binding order, as the
+-- runtime writes them. A scalar's word is where it starts in the
+-- uniform block, in 32-bit words: a vector or a matrix is aligned as the
+-- device lays it out, so words are not consecutive.
 export type Slot = {
     parameter: integer,
     binding: integer,
@@ -21,6 +30,7 @@ export type Module = {
     text: string,
     entry: string,
     slots: {Slot},
+    group: integer,
     uniformBinding: integer,
     uniformWords: integer
 }
@@ -34,10 +44,24 @@ local function typeName(t: integer): string
         return "f32"
     elseif lane.lanes(t) > 0 then
         return ("vec%d<f32>"):format(lane.lanes(t))
+    elseif t == lane.F32X4X4 then
+        return "mat4x4<f32>"
     end
     assert(t == lane.BOOL)
 
     return "bool"
+end
+
+-- How a span's elements are held. A boolean takes a byte, four to a
+-- word, as `io.gpu` lays a span of booleans out. Each element of an
+-- output is written by its own invocation, so two of them can be
+-- writing one word: the word is atomic.
+local function stored(p: lane.Parameter): string
+    if p.type == lane.BOOL then
+        return p.writable and "atomic<u32>" or "u32"
+    end
+
+    return typeName(p.type)
 end
 
 local function value(v: integer): string
@@ -109,44 +133,107 @@ export function emit(k: lane.Lane): Module
     end
 
     local slots: {Slot} = {}
-    local bindingOf: {[integer]: integer} = {}
-    local buffers: integer = 0
-    for pass = 1, 2 do
+    local scalars: {integer} = {}
+    local bytes: integer = 0
+    local widest: integer = 4
+
+    -- Places the scalar parameters after what the block already holds.
+    local function place(binding: integer): nil
         for i, p in ipairs(k.parameters) do
-            if p.span and p.writable == (pass == 2) then
-                bindingOf[i] = buffers
-                slots[#slots + 1] = {parameter = i, binding = buffers, word = 0}
+            if lane.scalar(p) then
+                local size, alignment = lane.layout(p.type)
+                bytes = (bytes + alignment - 1) // alignment * alignment
+                widest = alignment > widest and alignment or widest
+                scalars[#scalars + 1] = i
+                slots[#slots + 1] = {parameter = i, binding = binding, word = bytes // 4}
+                line(("  param_%d: %s,"):format(i, p.type == lane.BOOL and "u32" or typeName(p.type)))
+                bytes += size
+            end
+        end
+    end
+
+    local function fields(name: string, list: {lane.Field}): nil
+        line("struct " .. name .. " {")
+        local location: integer = 0
+        for _, f in ipairs(list) do
+            local mark = ("@builtin(%s)"):format(f.builtin)
+            if f.builtin == "" then
+                -- A device cannot interpolate an integer.
+                mark = ("@location(%d)"):format(location) .. (lane.integral(f.type) and " @interpolate(flat)" or "")
+                location += 1
+            end
+            line(("  %s %s: %s,"):format(mark, f.name, typeName(f.type)))
+        end
+        line("}")
+    end
+
+    local group = k.stage == lane.FRAGMENT and 1 or 0
+    local buffers: integer = 0
+    if k.stage == lane.COMPUTE then
+        for pass = 1, 2 do
+            for i, p in ipairs(k.parameters) do
+                if p.span and p.writable == (pass == 2) then
+                    slots[#slots + 1] = {parameter = i, binding = buffers, word = 1 + buffers}
+                    line(
+                        (
+                            "@group(0) @binding(%d) var<storage, %s> storage_%d: array<%s>;"
+                        ):format(buffers, p.writable and "read_write" or "read", i, stored(p))
+                    )
+                    buffers += 1
+                end
+            end
+        end
+        line("struct Uniforms {")
+        line("  count: u32,")
+        bytes = 4
+        -- The runtime writes a count for each buffer and then an offset
+        -- for each, in the order it binds them: the spans that are only
+        -- read, then the output.
+        for _, field in ipairs({"count", "offset"}) do
+            for _, slot in ipairs(slots) do
+                line(("  %s_%d: u32,"):format(field, slot.parameter))
+                bytes += 4
+            end
+        end
+        place(buffers)
+        line("}")
+        line(("@group(0) @binding(%d) var<uniform> uniforms: Uniforms;"):format(buffers))
+    else
+        local uniform = false
+        for _, p in ipairs(k.parameters) do
+            uniform = uniform or lane.scalar(p)
+        end
+        local binding: integer = uniform and 1 or 0
+        if uniform then
+            line("struct Uniforms {")
+            place(0)
+            line("}")
+            line(("@group(%d) @binding(0) var<uniform> uniforms: Uniforms;"):format(group))
+        end
+        for i, p in ipairs(k.parameters) do
+            if not lane.scalar(p) then
+                local texture = p.type == lane.TEXTURE
+                slots[#slots + 1] = {parameter = i, binding = binding, word = 0}
                 line(
                     (
-                        "@group(0) @binding(%d) var<storage, %s> storage_%d: array<%s>;"
-                    ):format(buffers, p.writable and "read_write" or "read", i, typeName(p.type))
+                        "@group(%d) @binding(%d) var %s_%d: %s;"
+                    ):format(
+                        group,
+                        binding,
+                        texture and "texture" or "sampler",
+                        i,
+                        texture and "texture_2d<f32>" or "sampler"
+                    )
                 )
-                buffers += 1
+                binding += 1
             end
         end
-    end
-    line("struct Uniforms {")
-    line("  count: u32,")
-    local words: integer = 1
-    for _, field in ipairs({"count", "offset"}) do
-        for i, p in ipairs(k.parameters) do
-            if p.span then
-                line(("  %s_%d: u32,"):format(field, i))
-                words += 1
-            end
+        if #k.inputs > 0 then
+            fields("Inputs", k.inputs)
         end
+        fields("Outputs", k.outputs)
     end
-    local scalars: {integer} = {}
-    for i, p in ipairs(k.parameters) do
-        if not p.span then
-            scalars[#scalars + 1] = i
-            slots[#slots + 1] = {parameter = i, binding = buffers, word = words}
-            line(("  param_%d: %s,"):format(i, p.type == lane.BOOL and "u32" or typeName(p.type)))
-            words += 1
-        end
-    end
-    line("}")
-    line(("@group(0) @binding(%d) var<uniform> uniforms: Uniforms;"):format(buffers))
+    local words = (bytes + widest - 1) // widest * widest // 4
 
     local floors = false
     for _, op in ipairs(k.operations) do
@@ -158,31 +245,58 @@ export function emit(k: lane.Lane): Module
         out[#out + 1] = FLOOR_HELPERS:sub(1, -2)
     end
 
-    line(("@compute @workgroup_size(%d)"):format(WORKGROUP_THREADS))
-    line(
-        (
-            "fn %s(@builtin(global_invocation_id) global_id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {"
-        ):format(k.name)
-    )
-    depth = 1
-    line(("let row_width = groups.x * %du;"):format(WORKGROUP_THREADS))
-    line("let v0 = global_id.y * row_width + global_id.x;")
-    line("if (v0 >= uniforms.count) { return; }")
+    local entry = lane.entryValues(k)
+    if k.stage == lane.COMPUTE then
+        line(("@compute @workgroup_size(%d)"):format(WORKGROUP_THREADS))
+        line(
+            (
+                "fn %s(@builtin(global_invocation_id) global_id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {"
+            ):format(k.name)
+        )
+        depth = 1
+        line(("let row_width = groups.x * %du;"):format(WORKGROUP_THREADS))
+        line("let v0 = global_id.y * row_width + global_id.x;")
+        line("if (v0 >= uniforms.count) { return; }")
+    else
+        line(k.stage == lane.VERTEX and "@vertex" or "@fragment")
+        line(("fn %s(%s) -> Outputs {"):format(k.name, #k.inputs > 0 and "input: Inputs" or ""))
+        depth = 1
+        for j, f in ipairs(k.inputs) do
+            line("let " .. value(j - 1) .. " = input." .. f.name .. ";")
+        end
+    end
     for j, i in ipairs(scalars) do
         local read = ("uniforms.param_%d"):format(i)
         if k.parameters[i].type == lane.BOOL then
             read = "(" .. read .. " != 0u)"
         end
-        line("let " .. value(j) .. " = " .. read .. ";")
+        line("let " .. value(entry + j - 1) .. " = " .. read .. ";")
     end
-    for v = #scalars + 1, #k.types - 1 do
+    for v = entry + #scalars, #k.types - 1 do
         line("var " .. value(v) .. ": " .. typeName(k.types[v + 1]) .. ";")
+    end
+
+    local function list(i: integer): string
+        local parts: {string} = {}
+        for j, v in ipairs(assert(k.operands[i])) do
+            parts[j] = value(v)
+        end
+
+        return table.concat(parts, ", ")
     end
 
     local function element(i: integer, op: lane.Operation): string
         local position = assert(math.tointeger(k.numbers[i]))
 
         return ("storage_%d[uniforms.offset_%d + %s]"):format(position, position, value(op.x))
+    end
+
+    -- The word a boolean element's byte is in, and the byte's shift.
+    local function byte(i: integer, op: lane.Operation): (string, string)
+        local position = assert(math.tointeger(k.numbers[i]))
+        local at = ("(uniforms.offset_%d + %s)"):format(position, value(op.x))
+
+        return ("storage_%d[%s / 4u]"):format(position, at), ("((%s %% 4u) * 8u)"):format(at)
     end
 
     local function statement(i: integer, op: lane.Operation): nil
@@ -258,17 +372,36 @@ export function emit(k: lane.Lane): Module
         elseif kind == lane.COMPARE then
             line(target .. ("%s %s %s;"):format(value(op.x), RELATIONS[assert(k.names[i])], value(op.y)))
         elseif kind == lane.VECTOR then
-            local parts: {string} = {}
-            for j, v in ipairs(assert(k.operands[i])) do
-                parts[j] = value(v)
-            end
-            line(target .. typeName(t) .. "(" .. table.concat(parts, ", ") .. ");")
+            line(target .. typeName(t) .. "(" .. list(i) .. ");")
+        elseif kind == lane.SELECT then
+            local choices = assert(k.operands[i])
+            -- WGSL lists the value for false first.
+            line(target .. ("select(%s, %s, %s);"):format(value(choices[2]), value(choices[1]), value(op.x)))
+        elseif kind == lane.CALL then
+            line(target .. assert(k.names[i]) .. "(" .. list(i) .. ");")
+        elseif kind == lane.SAMPLE then
+            -- A fragment function may sample in a branch or a loop, where
+            -- a device has no derivative to pick a level from.
+            line(
+                target .. (
+                    "textureSampleLevel(texture_%d, sampler_%d, %s, 0.0f);"
+                ):format(assert(math.tointeger(k.numbers[i])), op.y, value(op.x))
+            )
         elseif kind == lane.EXTRACT then
             line(target .. value(op.x) .. "." .. ("xyzw"):sub(op.y + 1, op.y + 1) .. ";")
         elseif kind == lane.SPLAT then
             line(target .. typeName(t) .. "(" .. value(op.x) .. ");")
+        elseif kind == lane.LOAD and t == lane.BOOL then
+            local word, shift = byte(i, op)
+            line(target .. ("((%s >> %s) & 0xffu) != 0u;"):format(word, shift))
         elseif kind == lane.LOAD then
             line(target .. element(i, op) .. ";")
+        elseif kind == lane.STORE and k.types[op.y + 1] == lane.BOOL then
+            -- The invocation owns this byte alone. The masks leave the
+            -- word's other bytes to the invocations that own them.
+            local word, shift = byte(i, op)
+            line(("atomicAnd(&%s, ~(0xffu << %s));"):format(word, shift))
+            line(("atomicOr(&%s, u32(%s) << %s);"):format(word, value(op.y), shift))
         elseif kind == lane.STORE then
             line(element(i, op) .. " = " .. value(op.y) .. ";")
         else
@@ -355,7 +488,7 @@ export function emit(k: lane.Lane): Module
                     moves(edge)
                 else
                     assert(exit.kind == lane.RETURN, "a branch outside a region")
-                    line("return;")
+                    line(k.stage == lane.COMPUTE and "return;" or "return Outputs(" .. list(last) .. ");")
                 end
                 b += 1
             end
@@ -370,6 +503,7 @@ export function emit(k: lane.Lane): Module
         text = table.concat(out, "\n") .. "\n",
         entry = k.name,
         slots = slots,
+        group = group,
         uniformBinding = buffers,
         uniformWords = words
     }

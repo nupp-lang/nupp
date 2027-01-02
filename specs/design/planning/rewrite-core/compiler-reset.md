@@ -457,15 +457,19 @@ Use the typed graph for source loops and variable indexing. Follow
    external or embedded solver. Unknown facts or exhausted work leave the
    runtime check in place. Diagnose an unmet proof only where the language
    requires one, such as a possible escaping failure in `@noraise`.
-6. Start within a single function. Leave a way to seed entry facts from
-   signatures later. Defer propagation between functions and introduce
-   no `requires` or `ensures` syntax.
+6. Start within a single function. Seed entry facts from signatures and
+   carry facts between functions as
+   [value contracts](../../../todo/language/value-contracts.md) says,
+   which also owns the `@requires` and `@ensures` syntax.
 
 | Acceptance case | Required result |
 | --- | --- |
 | Iterate from zero while `i < #xs` with stable length | No bounds check in the loop body |
+| Multiply a bounded integer by a fixed factor | Drop the overflow exit only when both endpoint products fit. Reverse the range for a negative factor |
 | Assert a comparison already established by the incoming facts | Omit the comparison and failure edge. Keep any failures in the operands |
 | Assert the same index bound after clearing the array | Check it against the new length |
+| Read `xs[0]` under `#xs > 0` after a call to a function whose body keeps every length | No bounds check. The summary is read from the callee's body and is part of the caller's key |
+| Make the same read after a call that may clear an alias of `xs` | Keep the check |
 | Read `xs[i]` after `assert(i >= 0 and i < #xs)` | Use both successful comparisons to discharge the check. Report a failed comparison at the assertion |
 | Test `i >= 0 and i < #xs and xs[i] > 0` | Use the first two branch edges to discharge the check on the third term |
 | Change the second `and` to `or` | Keep the check on the path that reaches the read without both bounds |
@@ -627,7 +631,19 @@ now unpacks that pair and appends the bytes to a
   arguments on leaf functions, exact integer expressions, UTF-8 string
   constants and [constant map lookups](unified-backend.md#constant-map-lookups)
   in the bitwise classifier. The integer parser exercises early returns,
-  borrowed byte spans and checked multiplication. The simple escape lookup
+  borrowed byte spans and checked multiplication. For a fixed factor
+  the bounds pass checks both endpoint products. If they fit, ARM64
+  needs only the low product and x64 can ignore the overflow flag.
+  The [test checker](../../../../tests/compiler/ir/boundscheck.nupp)
+  uses division to check all four endpoint pairs independently.
+  With two products on inputs from −7 to 7, optimization reduced
+  [the guarded calculation](../../../../tests/compiler/ir/sourceloops.nupp)
+  from 136 to 84 bytes on ARM64 and from 109 to 77 on x64, measured
+  without the two test assertions. For an unknown range the signed
+  probes accepted `4611686018427387904 * -2` and reported overflow
+  at the original operator for `4611686018427387905 * -2`.
+
+  The simple escape lookup
   returns an optional static string. Synchronous helpers can grow a
   caller's packed byte array. The escape decoder consumes paired
   optional codes and offsets from both hex and Unicode readers.

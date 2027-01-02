@@ -4,6 +4,7 @@ import compiler.edit.arrayabi
 import compiler.edit.bitwise
 import compiler.edit.control
 import compiler.edit.graphinputs
+import compiler.edit.floatbits
 import compiler.edit.flow
 import compiler.edit.ir
 import compiler.edit.storage
@@ -237,6 +238,19 @@ local function interpret(
                     case "~" -> a ~ c
                     case "<<" -> a << c
                     case ">>" -> a >> c
+                    case "~>>" -> a ~>> c
+                    -- As the machine forms answer where the graph's checks
+                    -- would already have stopped.
+                    case "//" -> (c == 0 and 0) or (c == -1 and 0 - a) or a // c
+                    case "%" -> (c == 0 or c == -1) and 0 or a % c
+                    case "f+" -> floatbits.encode(floatbits.decode(a) + floatbits.decode(c))
+                    case "f-" -> floatbits.encode(floatbits.decode(a) - floatbits.decode(c))
+                    case "f*" -> floatbits.encode(floatbits.decode(a) * floatbits.decode(c))
+                    case "/" -> floatbits.encode(floatbits.decode(a) / floatbits.decode(c))
+                    case "f<" -> floatbits.decode(a) < floatbits.decode(c) and 1 or 0
+                    case "f<=" -> floatbits.decode(a) <= floatbits.decode(c) and 1 or 0
+                    case "f==" -> floatbits.decode(a) == floatbits.decode(c) and 1 or 0
+                    case "f32" -> floatbits.encode(a + 0.0)
                     else -> error("invalid bit operation")
                 end
             elseif k >= arithmetic.ADD and k <= arithmetic.MUL then
@@ -830,10 +844,15 @@ export function evaluateArray(
             "wrong byte span arguments"
         )
         validateBytes(data[1])
-    elseif g.arrayResult == "bytes" and g.body.arity == 2 then
+    elseif g.arrayResult == "bytes" and g.body.arity >= 2 then
         assert(
-            not g.arrayParams and not arguments and math.type(x) == "integer" and math.type(y) == "integer",
-            "expected two i64 arguments for bytes conversion"
+            not g.arrayParams
+            and not arguments
+            and math.type(x) == "integer"
+            and math.type(y) == "integer"
+            and (z == nil or math.type(z) == "integer")
+            and (w == nil or math.type(w) == "integer"),
+            "expected i64 arguments for bytes conversion"
         )
     end
     local result, _, site = ownedResult(g, x, y, leaf, arguments, helpers, z, w)

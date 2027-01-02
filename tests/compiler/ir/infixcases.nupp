@@ -110,8 +110,8 @@ export function constants(): nil
         "(x + y",
         "x * ()",
         "x + * y",
-        "(x + 1) << y",
-        "x | (y >> 64)",
+        "(x + 1) << -1",
+        "x | (y >> -64)",
         string.rep("(", 33) .. "x" .. string.rep(")", 33),
         string.rep("x + ", 64) .. "y"
     }) do

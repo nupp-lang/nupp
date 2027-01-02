@@ -4,6 +4,8 @@ import compiler.edit.bounds
 import compiler.edit.control
 import compiler.edit.evaluator
 import compiler.edit.flow
+import compiler.edit.graphbuilder
+import compiler.edit.lexicalscope
 import compiler.edit.link
 import compiler.edit.modules
 import compiler.edit.native
@@ -56,7 +58,72 @@ local function graph(text: string): control.Graph
     return g
 end
 
+local function boundedProducts(): nil
+    local text = [[export function scale(x: i64): i64
+    if x < -7 then return 0 end
+    if x > 7 then return 0 end
+    local y = x * -3
+    assert(y >= -21)
+    assert(y < 22)
+    return 5 * y
+end]]
+    local g = graph(text)
+    local facts = bounds.analyze(g, 8192)
+    boundscheck.check(g, facts)
+    assert(not bounds.failure(g, facts))
+    local products, checks = 0, 0
+    for i, op in ipairs(g.body.operations) do
+        if op.kind == arithmetic.MUL then
+            assert(facts.safe[i])
+            products += 1
+        elseif op.kind == flow.ASSERT then
+            assert(facts.safe[i])
+            checks += 1
+        end
+    end
+    assert(products == 2 and checks == 2)
+    local reduced = bounds.reduce(g, facts)
+    for x = -8, 8 do
+        local value, site = evaluator.evaluate(reduced, x, 0, weight)
+        assert(site == 0 and value == (math.abs(x) <= 7 and -15 * x or 0))
+    end
+    for _, name in ipairs({"arm64", "x86_64"}) do
+        local target = name as native.Target
+        local rev = session.compile("@noraise\n" .. text, target, store.new(), nil, true, 1)
+        assert(assert(rev.effects.scale) & session.FAILS == 0)
+    end
+end
+
+local function productBoundary(guard: string, factor: string, x: integer, expected: integer?): nil
+    local text = "export function f(input: i64): i64 local x = input if "
+        .. guard
+        .. " then return 0 end return x * "
+        .. factor
+        .. " end"
+    local g = graph(text)
+    local facts = bounds.analyze(g, 8192)
+    boundscheck.check(g, facts)
+    local at = bounds.failure(g, facts)
+    local value, site = evaluator.evaluate(bounds.reduce(g, facts), x, 0, weight)
+    if expected ~= nil then
+        assert(not at and site == 0 and value == expected)
+    else
+        assert(at and site == text:find("*", 1, true))
+        facts.safe[assert(at)] = true
+        assert.raises(function()
+            boundscheck.check(g, facts)
+        end)
+    end
+end
+
 export function multiply(): nil
+    boundedProducts()
+    productBoundary("x < -9223372036854775807", "-1", math.mininteger + 1, math.maxinteger)
+    productBoundary("x == 0", "-1", math.mininteger, nil)
+    productBoundary("x == 1", "0", math.mininteger, 0)
+    productBoundary("x ~= 4611686018427387904", "-2", 4611686018427387904, math.mininteger)
+    productBoundary("x ~= 4611686018427387904", "2", 4611686018427387904, nil)
+    productBoundary("x ~= 4611686018427387905", "-2", 4611686018427387905, nil)
     local text = [[export function product(x: i64, factor: i64): i64
     local result = x
     local remaining = 2
@@ -181,7 +248,54 @@ export function bad(xs: Array<i64>): i64 return sum(xs) end]]
     end
 end
 
+local function branchScopes(): nil
+    local text = [[export function choose(x: i64, y: i64): i64
+        local n = x
+        if x < y then n = y else n = x end
+        if n == 7 then return n end
+        if n < 0 then local z = n + 1 n = z end
+        return n
+    end]]
+    local d = source.parse(text)[1]
+    local s = lexicalscope.empty()
+    s.order[1], s.values.n = "n", 0
+    local seenWrite, seenReturn, seenLocal = false, false, false
+    assert(graphbuilder.arm(s, d.actions, 1, 1) == s)
+    for i, action in ipairs(d.actions) do
+        local child = graphbuilder.arm(s, d.actions, i, i + 1)
+        if action.kind == "write" then
+            seenWrite = true
+            assert(child.values ~= s.values and child.order == s.order)
+            assert(child.arrays == s.arrays and child.structs == s.structs and child.presences == s.presences)
+            child.values.n = 1
+            assert(s.values.n == 0)
+        elseif action.kind == "return" then
+            seenReturn = true
+            assert(child == s)
+        elseif action.kind == "bind" then
+            seenLocal = true
+            assert(child.order ~= s.order and child.values ~= s.values and child.arrays ~= s.arrays)
+            assert(child.structs ~= s.structs and child.presences ~= s.presences)
+        end
+    end
+    assert(seenWrite and seenReturn and seenLocal)
+    local g = graph(text)
+    assert(evaluator.evaluate(g, 5, 7, weight) == 7)
+    assert(evaluator.evaluate(g, 5, 4, weight) == 5)
+    assert(evaluator.evaluate(g, -3, -2, weight) == -1)
+    local one = graph(
+        [[export function choose(x: i64, y: i64): i64
+        local n = y
+        if x < y then n = x return n else n = n + 1 end
+        return n
+    end]]
+    )
+    assert(evaluator.evaluate(one, 1, 2, weight) == 1)
+    assert(evaluator.evaluate(one, 2, 1, weight) == 2)
+end
+
 export function joins(): nil
+    branchScopes()
     local g = graph(
         [[export function pair(x: i64, y: i64): i64
         local a = x

@@ -1,0 +1,572 @@
+-- Kernel lanes on a real device where the machine has one: `@gpu`
+-- functions compiled from source by the replacement compiler, the lanes
+-- built by hand, and the scan, compact and sort plans. Each output from
+-- the device is compared with the CPU evaluator's for the same lane and
+-- data.
+-- NUPP_REQUIRE_GPU turns a missing adapter from a skip into a failure.
+import assert
+import compiler.edit.kernelsource
+import compiler.edit.kernelvalue
+import compiler.gpu.evaluate
+import compiler.gpu.lane
+import compiler.gpu.routines
+import compiler.gpu.wgsl
+import tests.compiler.ir.gpusourcecases
+import tests.helpers.gpulanes
+import tests.stdlib.io.gpu.gpusupport
+
+local loader: any = require
+local memory: any = loader("nupp.runtime.provider.wgpumemory")
+local device: any = loader("nupp.runtime.provider.gpudevice")
+local storage: any = loader("nupp.runtime.storage")
+const check = gpusupport.check
+
+local M = {}
+
+local function bits(x: number): integer
+    return storage.decodeUint32(storage.encodeFloat32(x))
+end
+
+local function real(word: integer): number
+    return storage.decodeFloat32(storage.encodeUint32(word))
+end
+
+-- The words of one span as the device holds them.
+local function words(k: lane.Lane, data: evaluate.Data, position: integer): {integer}
+    local result: {integer} = {}
+    if k.parameters[position].type == lane.F32 then
+        for i, x in ipairs(assert(data.floats[position])) do
+            result[i] = bits(x)
+        end
+    else
+        for i, n in ipairs(assert(data.integers[position])) do
+            result[i] = n & 0xffffffff
+        end
+    end
+
+    return result
+end
+
+local function copy(data: evaluate.Data): evaluate.Data
+    local result: evaluate.Data = {integers = {}, floats = {}, scalars = data.scalars, reals = data.reals}
+    for position, list in pairs(data.integers) do
+        result.integers[position] = table.clone(list)
+    end
+    for position, list in pairs(data.floats) do
+        result.floats[position] = table.clone(list)
+    end
+
+    return result
+end
+
+-- Runs the lane on the device and gives its output's words.
+local function onDevice(context: any, k: lane.Lane, data: evaluate.Data): {integer}
+    local module = wgsl.emit(k)
+    local output = assert(lane.output(k))
+    local readonly: integer = 0
+    for _, p in ipairs(k.parameters) do
+        if p.span and not p.writable then
+            readonly += 1
+        end
+    end
+    local kernel = check(
+        device.creategenerated(context, module.text, module.entry, readonly, 1, module.uniformWords * 4, {
+            wgsl.WORKGROUP_THREADS,
+            1,
+            1
+        })
+    )
+    local bindings = check(device.createbindings(context, kernel))
+    local uniforms: any = memory.new("uint32_t[?]", module.uniformWords)
+    local buffers: {any} = {}
+    local outputBuffer: any = nil
+    local count: integer = 0
+    local spans: integer = 0
+    for _, p in ipairs(k.parameters) do
+        if p.span then
+            spans += 1
+        end
+    end
+    for position, p in ipairs(k.parameters) do
+        if p.span then
+            local list = words(k, data, position)
+            assert(#list > 0, "an empty span has no buffer to bind")
+            local bytes = #list * 4
+            local staged: any = memory.new("uint32_t[?]", #list)
+            for i, word in ipairs(list) do
+                staged[i - 1] = word
+            end
+            local buffer = check(device.createbuffer(context, bytes))
+            buffers[#buffers + 1] = buffer
+            check(device.upload(context, buffer, 0, memory.raw(staged), bytes))
+            local slot: integer = -1
+            for _, s in ipairs(module.slots) do
+                if s.parameter == position then
+                    slot = s.binding
+                end
+            end
+            assert(slot >= 0)
+            check(
+                device.setbuffer(
+                    context,
+                    bindings,
+                    p.writable,
+                    p.writable and slot - readonly or slot,
+                    buffer,
+                    0,
+                    bytes
+                )
+            )
+            -- count, a count for each span in binding order, then their offsets.
+            uniforms[1 + slot] = #list
+            uniforms[1 + spans + slot] = 0
+            if position == output then
+                uniforms[0], count, outputBuffer = #list, #list, buffer
+            end
+        else
+            for _, s in ipairs(module.slots) do
+                if s.parameter == position then
+                    uniforms[s.word] = p.type == lane.F32 and bits(assert(data.reals[position]))
+                        or assert(data.scalars[position]) & 0xffffffff
+                end
+            end
+        end
+    end
+    check(device.dispatch(context, bindings, {count, 1, 1}, memory.raw(uniforms), module.uniformWords * 4))
+    check(device.queuedownload(context, outputBuffer, 0, count * 4))
+    check(device.synchronize(context))
+    local read: any = memory.new("uint32_t[?]", count)
+    check(device.readdownload(context, outputBuffer, 0, count * 4, memory.raw(read)))
+    local result: {integer} = {}
+    for i = 1, count do
+        result[i] = read[i - 1]
+    end
+    check(device.releasebindings(context, bindings))
+    check(device.releasekernel(context, kernel))
+    for _, buffer in ipairs(buffers) do
+        check(device.releasebuffer(context, buffer))
+    end
+
+    return result
+end
+
+-- The device and the CPU evaluator on the same lane and data. Integers
+-- must agree bit for bit. An f32 may differ by `slack` of its size: a
+-- device may fuse a multiply and an add, and rounds sqrt its own way.
+local function lanesAgree(context: any, k: lane.Lane, data: evaluate.Data, slack: number): integer
+    local got = onDevice(context, k, data)
+    local twin = copy(data)
+    evaluate.run(k, twin)
+    local output = assert(lane.output(k))
+    local want = words(k, twin, output)
+    assert.eq(#got, #want)
+    local float = k.parameters[output].type == lane.F32
+    for i, word in ipairs(want) do
+        if float and got[i] ~= word then
+            local x, y = real(got[i]), real(word)
+            local size = math.abs(y) > 1 and math.abs(y) or 1.0
+            assert(
+                math.abs(x - y) <= slack * size,
+                ("%s element %d: the device gives %.9g, the CPU evaluator %.9g"):format(k.name, i - 1, x, y)
+            )
+        elseif not float then
+            assert(
+                got[i] == word,
+                ("%s element %d: the device gives %d, the CPU evaluator %d"):format(k.name, i - 1, got[i], word)
+            )
+        end
+    end
+
+    return #got
+end
+
+local function agrees(text: string, data: evaluate.Data, slack: number): integer
+    local context = gpusupport.open()
+    local count = lanesAgree(context, kernelsource.parseAll(text)[1].lane, data, slack)
+    check(device.close(context))
+
+    return count
+end
+
+local function zeros(count: integer): {integer}
+    local list: {integer} = {}
+    for i = 1, count do
+        list[i] = 0
+    end
+
+    return list
+end
+
+function M.aMapKernelFromSourceRunsOnTheDevice(): nil
+    -- Past one workgroup row, so the last group runs past the end.
+    local count: integer = 70001
+    local pixels: {integer} = {}
+    for i = 1, count do
+        pixels[i] = (i * 2654435761) & 0xffffffff
+    end
+    local data: evaluate.Data = {
+        integers = {[1] = zeros(count), [2] = pixels},
+        floats = {},
+        scalars = {[3] = 4000000000},
+        reals = {}
+    }
+    assert.eq(agrees(gpusourcecases.BRIGHTEN, data, 0.0), count)
+end
+
+function M.aGatherKernelFromSourceRunsOnTheDevice(): nil
+    local count: integer = 5000
+    local parents: {integer} = {}
+    for i = 1, count do
+        -- Most point back toward the root. Some point past the end.
+        parents[i] = i % 97 == 0 and count + i or (i - 1) // 2
+    end
+    for _, hops in ipairs({0, 1, 5, 20}) do
+        local data: evaluate.Data = {
+            integers = {[1] = zeros(count + 300), [2] = parents},
+            floats = {},
+            scalars = {[3] = hops},
+            reals = {}
+        }
+        assert.eq(agrees(gpusourcecases.ROOTS, data, 0.0), count + 300)
+    end
+end
+
+function M.integerLoopsAndGuardsRunOnTheDevice(): nil
+    local count: integer = 4096
+    local keys: {integer} = {}
+    for i = 1, count do
+        keys[i] = i <= 64 and i - 1 or (i * 2246822519) & 0xffffffff
+    end
+    keys[count] = 4294967295
+    local data: evaluate.Data = {
+        integers = {[1] = zeros(count), [2] = keys, [3] = {3, 0, -5, 2147483647, 0, 9}},
+        floats = {},
+        scalars = {[4] = -2147483645},
+        reals = {}
+    }
+    assert.eq(agrees(gpusourcecases.MIX, data, 0.0), count)
+end
+
+function M.floatsRunOnTheDevice(): nil
+    local count: integer = 2048
+    local light: {number} = {}
+    local out: {number} = {}
+    for i = 1, count do
+        light[i] = math.f32.narrow((i - 1024) / 256)
+        out[i] = 0.0
+    end
+    local data: evaluate.Data = {
+        integers = {},
+        floats = {[1] = out, [2] = light},
+        scalars = {[4] = 2},
+        reals = {[3] = 0.5}
+    }
+    assert.eq(agrees(gpusourcecases.SHADE, data, 1e-6), count)
+end
+
+-- An integer kernel's data: its scalars in declaration order, and its
+-- spans by parameter position.
+local function integers(k: lane.Lane, scalars: {integer}, spans: {[integer]: {integer}}): evaluate.Data
+    local byPosition: {[integer]: integer} = {}
+    local nextScalar: integer = 1
+    for i, p in ipairs(k.parameters) do
+        if not p.span then
+            byPosition[i] = scalars[nextScalar]
+            nextScalar += 1
+        end
+    end
+
+    return {integers = spans, floats = {}, scalars = byPosition, reals = {}}
+end
+
+function M.handBuiltIntegerLanesRunOnTheDevice(): nil
+    local classes: {integer} = zeros(256)
+    classes[0x41 + 1], classes[0x20 + 1] = 2, 1
+    local signed: {integer} = {-8, 8, -7, 7, -2147483648, 2147483647, 0, -1}
+    local unsigned: {integer} = {4294967288, 8, 7, 0, 2147483648, 4294967295, 1, 2}
+    local cases: {
+        {any}
+    } = {
+        {gpulanes.brighten(lane.WRAPADD), {10}, {1, 4294967295, 4294967290}},
+        {gpulanes.clamp(), {5}, {-7, 5, 9}},
+        {gpulanes.fibonacci(), {}, {0, 1, 10, 48}},
+        {gpulanes.divide(lane.DIV, lane.I32), {2}, signed},
+        {gpulanes.divide(lane.DIV, lane.I32), {-3}, signed},
+        {gpulanes.divide(lane.MOD, lane.I32), {-3}, signed},
+        {gpulanes.divide(lane.MOD, lane.I32), {5}, signed},
+        {gpulanes.divide(lane.DIV, lane.U32), {3}, unsigned},
+        {gpulanes.divide(lane.MOD, lane.U32), {3}, unsigned}
+    }
+    -- A count at or past the width is not the count modulo 32.
+    for _, count in ipairs({0, 1, 31, 32, 40}) do
+        for _, kind in ipairs({lane.SHL, lane.SHR, lane.ASHR}) do
+            cases[#cases + 1] = {gpulanes.divide(kind, lane.I32), {count}, signed}
+            cases[#cases + 1] = {gpulanes.divide(kind, lane.U32), {count}, unsigned}
+        end
+    end
+    local context = gpusupport.open()
+    for _, case in ipairs(cases) do
+        local k: lane.Lane, input: {integer} = case[1], case[3]
+        assert.eq(lanesAgree(context, k, integers(k, case[2], {[1] = zeros(#input), [2] = input}), 0.0), #input)
+    end
+    local gather = gpulanes.classify(true)
+    local bytes_: {integer} = {0x41, 0x20, 0x141, 0, 255}
+    assert.eq(lanesAgree(context, gather, integers(gather, {}, {[1] = zeros(5), [2] = bytes_, [3] = classes}), 0.0), 5)
+    check(device.close(context))
+    assert.eq(#cases, 39)
+end
+
+function M.handBuiltFloatLanesRunOnTheDevice(): nil
+    local context = gpusupport.open()
+    local saxpy: evaluate.Data = {
+        integers = {},
+        floats = {[1] = {0.0, 0.0, 0.0}, [2] = {1.0, 2.0, 0.2}, [3] = {0.25, -4.0, 0.2}},
+        scalars = {},
+        reals = {[4] = 0.5}
+    }
+    assert.eq(lanesAgree(context, gpulanes.saxpy(), saxpy, 1e-6), 3)
+    -- Toward zero, held at the ends of i32, and 0 for what is not a number.
+    local nan = 0.0 / 0.0
+    local whole: evaluate.Data = {
+        integers = {[1] = zeros(8)},
+        floats = {[2] = {-1.5, 2.75, 3e9, -3e9, nan, 2147483520.0, math.huge, -math.huge}},
+        scalars = {},
+        reals = {}
+    }
+    assert.eq(lanesAgree(context, gpulanes.toInteger(lane.SATURATE), whole, 0.0), 8)
+    check(device.close(context))
+end
+
+-- Values that repeat and do not rise, so order is visible.
+local function sample(count: integer, modulus: integer): {integer}
+    local values: {integer} = {}
+    local state: integer = 12345
+    for i = 1, count do
+        state = (state * 1103515245 + 12345) & 0x7fffffff
+        values[i] = (state >> 8) % modulus
+    end
+
+    return values
+end
+
+-- Runs a plan a dispatch at a time on the device, and again on the CPU,
+-- and compares the buffers named.
+local function plansAgree(context: any, plan: routines.Plan, contents: {[integer]: {integer}}, results: {integer}): nil
+    local count = plan.count
+    local bytes = count * 4
+    local buffers: {any} = {}
+    for id = 1, plan.buffers do
+        buffers[id] = check(device.createbuffer(context, bytes))
+        local filled = contents[id]
+        if filled ~= nil then
+            local staged: any = memory.new("uint32_t[?]", count)
+            for i, word in ipairs(filled) do
+                staged[i - 1] = word
+            end
+            check(device.upload(context, buffers[id], 0, memory.raw(staged), bytes))
+        end
+    end
+    local held: {any} = {}
+    routines.dispatch(plan, function(
+        kernel: lane.Lane,
+        readonly: {integer},
+        writable: integer,
+        uniforms: {integer}
+    ): nil
+        local module = wgsl.emit(kernel)
+        assert.eq(module.uniformWords, #uniforms)
+        local compiled = check(
+            device.creategenerated(context, module.text, module.entry, #readonly, 1, #uniforms * 4, {
+                wgsl.WORKGROUP_THREADS,
+                1,
+                1
+            })
+        )
+        local bindings = check(device.createbindings(context, compiled))
+        for slot, id in ipairs(readonly) do
+            check(device.setbuffer(context, bindings, false, slot - 1, buffers[id], 0, bytes))
+        end
+        check(device.setbuffer(context, bindings, true, 0, buffers[writable], 0, bytes))
+        local staged: any = memory.new("uint32_t[?]", #uniforms)
+        for i, word in ipairs(uniforms) do
+            staged[i - 1] = word
+        end
+        check(device.dispatch(context, bindings, {count, 1, 1}, memory.raw(staged), #uniforms * 4))
+        check(device.synchronize(context))
+        held[#held + 1] = {bindings, compiled}
+    end)
+    local twin: {[integer]: {integer}} = {}
+    for id, list in pairs(contents) do
+        twin[id] = table.clone(list)
+    end
+    routines.run(plan, twin)
+    for _, id in ipairs(results) do
+        check(device.queuedownload(context, buffers[id], 0, bytes))
+        check(device.synchronize(context))
+        local read: any = memory.new("uint32_t[?]", count)
+        check(device.readdownload(context, buffers[id], 0, bytes, memory.raw(read)))
+        local want = assert(twin[id])
+        for i = 1, count do
+            assert(
+                read[i - 1] == want[i],
+                (
+                    "buffer %d of %d elements, element %d: the device gives %d, the CPU evaluator %d"
+                ):format(id, count, i - 1, read[i - 1], want[i])
+            )
+        end
+    end
+    for _, pair in ipairs(held) do
+        check(device.releasebindings(context, pair[1]))
+        check(device.releasekernel(context, pair[2]))
+    end
+    for _, buffer in ipairs(buffers) do
+        check(device.releasebuffer(context, buffer))
+    end
+end
+
+-- One element, one workgroup, one element more, and several rows.
+const LENGTHS: {integer} = {1, 2, 3, 256, 257, 5000}
+
+function M.scanRunsOnTheDevice(): nil
+    local context = gpusupport.open()
+    for _, count in ipairs(LENGTHS) do
+        for _, inclusive in ipairs({true, false}) do
+            for _, combine in ipairs({lane.WRAPADD, lane.BXOR}) do
+                local plan = routines.new(count)
+                local input = routines.buffer(plan)
+                local result = routines.scan(plan, input, combine, 0, inclusive)
+                plansAgree(context, plan, {[input] = sample(count, 0x7fffffff)}, {result})
+            end
+        end
+    end
+    check(device.close(context))
+end
+
+function M.compactRunsOnTheDevice(): nil
+    local context = gpusupport.open()
+    for _, count in ipairs(LENGTHS) do
+        for _, modulus in ipairs({1, 2, 3}) do
+            local flags: {integer} = {}
+            for i, pick in ipairs(sample(count, modulus)) do
+                flags[i] = pick == 1 and 1 or 0
+            end
+            local plan = routines.new(count)
+            local values, marks = routines.buffer(plan), routines.buffer(plan)
+            local out, sums = routines.compact(plan, values, marks)
+            plansAgree(context, plan, {[values] = sample(count, 1000), [marks] = flags}, {out, sums})
+        end
+    end
+    check(device.close(context))
+end
+
+function M.sortRunsOnTheDevice(): nil
+    local context = gpusupport.open()
+    for _, count in ipairs(LENGTHS) do
+        local order: {integer} = {}
+        for i = 1, count do
+            order[i] = i
+        end
+        local plan = routines.new(count)
+        local keys, values = routines.buffer(plan), routines.buffer(plan)
+        local sortedKeys, sortedValues = routines.sort(plan, keys, values, 3)
+        plansAgree(context, plan, {[keys] = sample(count, 8), [values] = order}, {sortedKeys, sortedValues, keys})
+    end
+    check(device.close(context))
+end
+
+-- The calling side a program writes: the kernel value from the build
+-- step, compiled on a context, bound to resident buffers and dispatched
+-- with its scalars. The output is compared with the CPU evaluator's.
+local function valueAgrees(text: string, data: evaluate.Data, arguments: {any}, slack: number?): nil
+    local gpu: any = loader("io.gpu.device")
+    local array: any = loader("nupp.array")
+    local generated: any = loader("nupp.gpu.internal").generated
+    local kernel = kernelsource.parseAll(text)[1]
+    local k = kernel.lane
+    local s = assert(kernelvalue.specify(kernel))
+    local value: any = generated(
+        s.shader,
+        s.entrypoint,
+        s.readonly,
+        s.writable,
+        s.countSource,
+        s.uniformBytes,
+        s.threads,
+        s.uniforms
+    )
+    local context: any = gpu.open()
+    local buffers: {any} = {}
+    local output = assert(lane.output(k))
+    local outputBuffer: any, count: integer = nil, 0
+    for position, p in ipairs(k.parameters) do
+        if p.span then
+            local list = words(k, data, position)
+            local buffer: any = context:buffer(array.uint32, #list)
+            local staged: any = array.scalar(array.uint32, #list)
+            local span: any = staged:write()
+            for i, word in ipairs(list) do
+                span:set(i, word)
+            end
+            context:upload(buffer, staged:read())
+            buffers[#buffers + 1] = buffer
+            if position == output then
+                outputBuffer, count = buffer, #list
+            end
+        end
+    end
+    local compiled: any = value:compile(context)
+    local binding: any = compiled:bind(table.unpack(buffers))
+    binding:dispatch(table.unpack(arguments))
+    local result: any = array.scalar(array.uint32, count)
+    context:download(outputBuffer, result:write())
+    local expected = copy(data)
+    assert(evaluate.run(k, expected) == nil)
+    local read: any = result:read()
+    for i = 1, count do
+        local got: integer = read:get(i)
+        if k.parameters[output].type == lane.F32 then
+            local want = assert(expected.floats[output])[i]
+            assert(
+                math.abs(real(got) - want) <= (slack or 0),
+                ("%s element %d: %s, not %s"):format(k.name, i, real(got), want)
+            )
+        else
+            local want = assert(expected.integers[output])[i] & 0xffffffff
+            assert(got == want, ("%s element %d: %d, not %d"):format(k.name, i, got, want))
+        end
+    end
+    binding:close()
+    compiled:close()
+    context:close()
+end
+
+function M.aKernelValueCompilesBindsAndDispatches(): nil
+    -- A skip when the machine has no adapter.
+    check(device.close(gpusupport.open()))
+    local size: integer = 3001
+    local pixels: {integer} = {}
+    local blank: {integer} = {}
+    local light: {number} = {}
+    local dark: {number} = {}
+    for i = 1, size do
+        pixels[i] = (i * 2654435761) & 0xffffffff
+        blank[i] = 0
+        light[i] = math.f32.narrow((i % 97) / 40 - 0.75)
+        dark[i] = 0.0
+    end
+    for _, amount in ipairs({0, 5, 4294967295}) do
+        valueAgrees(
+            gpusourcecases.BRIGHTEN,
+            {integers = {blank, pixels}, floats = {}, scalars = {[3] = amount}, reals = {}},
+            {amount}
+        )
+    end
+    valueAgrees(
+        gpusourcecases.SHADE,
+        {integers = {}, floats = {dark, light}, scalars = {[4] = 2}, reals = {[3] = 1.5}},
+        {1.5, 2},
+        1e-6
+    )
+end
+
+return M

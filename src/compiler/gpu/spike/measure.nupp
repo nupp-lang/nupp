@@ -1,0 +1,210 @@
+-- Times the lexing spike on the files named on the command line: the two
+-- kernels on a device, with upload and readback, beside the plain loop
+-- and the new compiler's own scanner on the CPU. Run it by hand:
+--
+--     ls src/compiler/edit/*.nupp > /tmp/files
+--     ./bin/nupp run src/compiler/gpu/spike/measure.nupp @/tmp/files
+--
+-- The CPU times here are of this runtime running the loops, not of
+-- native code, so they say how the routes compare only on this runtime.
+import compiler.edit.sourcetokens
+import compiler.edit.tokenrows
+import compiler.gpu.spike.lexkernels
+import compiler.gpu.wgsl
+import nupp.runtime.provider.gpudevice
+import nupp.runtime.provider.wgpumemory
+
+local function check(value: any, problem: any): any
+    assert(problem == nil, problem)
+
+    return value
+end
+
+local function report(label: string, bytes: integer, milliseconds: number): nil
+    print(
+        (
+            "%-34s %9d bytes %10.2f ms %9.1f MB/s"
+        ):format(label, bytes, milliseconds, bytes / 1048576 / (milliseconds / 1000))
+    )
+end
+
+-- The scanner's tokens, and how many of their starts the kernels' answer
+-- does not mark. A quoted token starts at its quote, which is punctuation.
+local function scanner(texts: {string}, kinds: {{integer}}): nil
+    local tokens: integer, faults: integer, missed: integer, marked: integer = 0, 0, 0, 0
+    local bytes: integer = 0
+    local started = os.monotonic()
+    local all: {{integer}} = {}
+    for i, text in ipairs(texts) do
+        local rows: {integer} = {}
+        local count = sourcetokens.scan(text, rows)
+        if count < 0 then
+            faults += 1
+            count = 0
+        end
+        tokens += count
+        bytes += #text
+        all[i] = rows
+        rows[#rows + 1] = count
+    end
+    report("scanner (this runtime)", bytes, os.monotonic() - started)
+    for i, rows in ipairs(all) do
+        local count = rows[#rows]
+        for row = 0, count - 1 do
+            if rows[row * 4 + 1] ~= tokenrows.EOF and kinds[i][rows[row * 4 + 2] + 1] == 0 then
+                missed += 1
+            end
+        end
+        for _, kind in ipairs(kinds[i]) do
+            if kind ~= 0 then
+                marked += 1
+            end
+        end
+    end
+    print(
+        (
+            "scanner: %d tokens in %d files, %d files stop at a fault; kernels mark %d starts and miss %d of the scanner's"
+        ):format(tokens, #texts, faults, marked, missed)
+    )
+end
+
+local function words(values: {integer}): any
+    local data = wgpumemory.new("uint32_t[?]", #values)
+    for i, value in ipairs(values) do
+        data[i - 1] = value
+    end
+
+    return data
+end
+
+-- A device takes at most 65535 workgroups in a dimension, so a long
+-- text is dispatched as rows. The kernels number their elements by row.
+local ROW: integer = 32768 * wgsl.WORKGROUP_THREADS
+
+local function work(size: integer): {integer}
+    if size <= ROW then
+        return {size, 1, 1}
+    end
+
+    return {ROW, (size + ROW - 1) // ROW, 1}
+end
+
+-- One run on the device: upload the text, two dispatches, read the kinds
+-- back. Gives the kinds and the time of each part.
+local function device(context: any, text: string, expected: {{integer}}?): nil
+    local size = #text
+    local padded = (size + 3) // 4 * 4
+    local classify, starts = wgsl.emit(lexkernels.classify()), wgsl.emit(lexkernels.starts())
+    local threads = {wgsl.WORKGROUP_THREADS, 1, 1}
+    local first = check(
+        gpudevice.creategenerated(context, classify.text, classify.entry, 2, 1, classify.uniformWords * 4, threads)
+    )
+    local second = check(
+        gpudevice.creategenerated(context, starts.text, starts.entry, 2, 1, starts.uniformWords * 4, threads)
+    )
+    local source = wgpumemory.new("uint8_t[?]", padded)
+    wgpumemory.copy(source, text, size)
+    local classTable, ruleTable = words(lexkernels.classTable()), words(lexkernels.ruleTable())
+    local textBuffer = check(gpudevice.createbuffer(context, padded))
+    local classBuffer = check(gpudevice.createbuffer(context, size * 4))
+    local kindBuffer = check(gpudevice.createbuffer(context, size * 4))
+    local tableBuffer = check(gpudevice.createbuffer(context, 1024))
+    local ruleBuffer = check(gpudevice.createbuffer(context, 64))
+    check(gpudevice.upload(context, tableBuffer, 0, wgpumemory.raw(classTable), 1024))
+    check(gpudevice.upload(context, ruleBuffer, 0, wgpumemory.raw(ruleTable), 64))
+    local one = check(gpudevice.createbindings(context, first))
+    check(gpudevice.setbuffer(context, one, false, 0, textBuffer, 0, padded))
+    check(gpudevice.setbuffer(context, one, false, 1, tableBuffer, 0, 1024))
+    check(gpudevice.setbuffer(context, one, true, 0, classBuffer, 0, size * 4))
+    local two = check(gpudevice.createbindings(context, second))
+    check(gpudevice.setbuffer(context, two, false, 0, classBuffer, 0, size * 4))
+    check(gpudevice.setbuffer(context, two, false, 1, ruleBuffer, 0, 64))
+    check(gpudevice.setbuffer(context, two, true, 0, kindBuffer, 0, size * 4))
+    -- count, a count for each span in binding order, then their offsets.
+    local firstUniforms = words({size, padded // 4, 256, size, 0, 0, 0})
+    local secondUniforms = words({size, size, 16, size, 0, 0, 0})
+    local output = wgpumemory.new("uint32_t[?]", size)
+    check(gpudevice.synchronize(context))
+
+    local best: number, bestUpload: number, bestRead: number = math.huge, 0.0, 0.0
+    for _ = 1, 5 do
+        local started = os.monotonic()
+        check(gpudevice.upload(context, textBuffer, 0, wgpumemory.raw(source), padded))
+        local uploaded = os.monotonic()
+        check(gpudevice.dispatch(context, one, work(size), wgpumemory.raw(firstUniforms), 28))
+        check(gpudevice.dispatch(context, two, work(size), wgpumemory.raw(secondUniforms), 28))
+        check(gpudevice.queuedownload(context, kindBuffer, 0, size * 4))
+        check(gpudevice.synchronize(context))
+        local finished = os.monotonic()
+        check(gpudevice.readdownload(context, kindBuffer, 0, size * 4, wgpumemory.raw(output)))
+        local done = os.monotonic()
+        if done - started < best then
+            best, bestUpload, bestRead = done - started, uploaded - started, done - finished
+        end
+    end
+    report("device, whole (best of 5)", size, best)
+    print(
+        (
+            "    upload %.2f ms, dispatch and wait %.2f ms, copy out %.2f ms"
+        ):format(bestUpload, best - bestUpload - bestRead, bestRead)
+    )
+    if expected then
+        -- The files are joined by a newline, which is the space the plain
+        -- loop assumes before each file's first byte.
+        local wrong: integer, at: integer = 0, 0
+        for _, kinds in ipairs(expected) do
+            for i, kind in ipairs(kinds) do
+                if output[at + i - 1] ~= kind then
+                    wrong += 1
+                end
+            end
+            at += #kinds + 1
+        end
+        print(("    device against the plain loop: %d of %d bytes differ"):format(wrong, size))
+    end
+    for _, buffer in ipairs({textBuffer, classBuffer, kindBuffer, tableBuffer, ruleBuffer}) do
+        check(gpudevice.releasebuffer(context, buffer))
+    end
+end
+
+-- An argument that starts with @ names a file of paths, one to a line.
+local paths: {string} = {}
+for _, argument in ipairs({...}) do
+    if argument:sub(1, 1) == "@" then
+        for line in assert(io.open(argument:sub(2), "r")):lines() do
+            paths[#paths + 1] = line
+        end
+    else
+        paths[#paths + 1] = argument
+    end
+end
+assert(#paths > 0, "name the source files to lex")
+local texts: {string} = {}
+for i, path in ipairs(paths) do
+    local file = assert(io.open(path, "rb"))
+    texts[i] = file:read("a")
+    file:close()
+end
+local whole = table.concat(texts, "\n")
+
+local started = os.monotonic()
+local kinds: {{integer}} = {}
+for i, text in ipairs(texts) do
+    kinds[i] = lexkernels.reference(text)
+end
+report("plain loop (this runtime)", #whole, os.monotonic() - started)
+scanner(texts, kinds)
+
+local context, problem = gpudevice.open()
+if context == nil then
+    print("no device opened, so the plain loop is the route: " .. tostring(problem))
+else
+    print("device: " .. gpudevice.description(context))
+    device(context, whole, kinds)
+    for _, copies in ipairs({4, 16}) do
+        device(context, whole:rep(copies), nil)
+    end
+    device(context, whole:sub(1, 65536), nil)
+    device(context, whole:sub(1, 4096), nil)
+    check(gpudevice.close(context))
+end
