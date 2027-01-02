@@ -373,6 +373,10 @@ end
     )
     assert.eq(#worker.checkReadyFile("first.nupp").diags, 0)
     assert.eq(#worker.checkReadyFile("second.nupp").diags, 0)
+    -- Each imports the other at its top, so the first answer of each was worked out
+    -- against an unfinished interface. Asked again, both settle.
+    assert.eq(#worker.checkReadyFile("first.nupp").diags, 0)
+    assert.eq(#worker.checkReadyFile("second.nupp").diags, 0)
     local finished = table.concat(checked, " ")
 
     worker.importModules({shared = producer.moduleSemantic("shared", "shared.nupp")})

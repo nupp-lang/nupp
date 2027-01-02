@@ -537,7 +537,7 @@ function M.anObjectHandedToARevisionIsInNoFamily(): nil
     const IMPORTED = "import nupp.compiler.types.revisions\n" .. INTERNED
     const OWNED = [[
 local function remember(made: any): nil
-    if revisions.state.open ~= nil then
+    if (revisions as any).state.open ~= nil then
         %s
     else
         every[#every + 1] = made
@@ -550,8 +550,8 @@ local function make(): Name
 end
 return {make = make, link = link, forget = forget}
 ]]
-    expect(IMPORTED .. OWNED:format("revisions.own(made)"), "next; ", "nupp.compiler.cycles")
-    expect(IMPORTED .. OWNED:format("revisions.use(made)"), "next; next", "nupp.compiler.cycles")
+    expect(IMPORTED .. OWNED:format("(revisions as any).own(made)"), "next; ", "nupp.compiler.cycles")
+    expect(IMPORTED .. OWNED:format("(revisions as any).use(made)"), "next; next", "nupp.compiler.cycles")
 end
 
 function M.oneObjectNotKeptMakesAFamily(): nil
