@@ -1,0 +1,31 @@
+-- The cases the width, division and float tests check on the graph, kept
+-- so a machine-code run can ask the same of both targets.
+export type Case = {
+    text: string,
+    x: integer,
+    y: integer,
+    expected: integer,
+    site: integer
+}
+
+local kept: {Case}? = nil
+
+-- Keep every case noted from here on.
+export function start(): nil
+    kept = {}
+end
+
+export function note(text: string, x: integer, y: integer, expected: integer, site: integer): nil
+    local list = kept
+    if list then
+        list[#list + 1] = {text = text, x = x, y = y, expected = expected, site = site}
+    end
+end
+
+-- The cases kept since `start`, which stops the keeping.
+export function taken(): {Case}
+    local list = assert(kept, "start was not called")
+    kept = nil
+
+    return list
+end

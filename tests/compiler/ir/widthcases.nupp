@@ -16,6 +16,7 @@ import compiler.edit.sourcegraph
 import compiler.edit.widths
 import compiler.edit.workspace
 import tests.compiler.ir.boundscheck
+import tests.compiler.ir.edgerecord
 
 const I32_MIN = -2147483648
 const I32_MAX = 2147483647
@@ -61,6 +62,7 @@ local function check(text: string, x: integer, y: integer, expected: integer, ma
             ("%s with %d, %d gave %d at %d, expected %d at %d"):format(d.text, x, y, value, failure, expected, site)
         )
     end
+    edgerecord.note(d.text, x, y, expected, site)
 end
 
 local function binary(kind: string, expr: string): string
@@ -181,6 +183,144 @@ export function shifts(): nil
     check(binary("i32", "x >> y"), 1, I32_MIN, 0, ">> y")
     check("export function f(x: u32, y: i64): u32 return x << y end", 1, 31, 2147483648)
     check("export function f(x: u32, y: i64): u32 return x << y end", 1, -1, 0, "<< y")
+end
+
+-- `~>>` fills with the sign of an i32 and with zeros for a u32, which
+-- has none. A count at or past 32 leaves only the fill.
+export function arithmeticShifts(): nil
+    for _, count in ipairs({0, 1, 31, 32, 33, 63, 64}) do
+        local filled = binary("i32", "x ~>> " .. tostring(count))
+        local natural = binary("u32", "x ~>> " .. tostring(count))
+        check(filled, -1, 0, -1)
+        check(filled, I32_MIN, 0, count < 32 and I32_MIN >> count | (count > 0 and -1 << (64 - count) or 0) or -1)
+        check(filled, I32_MAX, 0, count < 32 and I32_MAX >> count or 0)
+        check(filled, 5, 0, count < 32 and 5 >> count or 0)
+        check(natural, U32_MAX, 0, count < 32 and U32_MAX >> count or 0)
+        check(natural, 2147483648, 0, count < 32 and 2147483648 >> count or 0)
+        check(binary("i32", "x ~>> y"), I32_MIN, count, count < 32 and -(2147483648 >> count) or -1)
+        check(binary("u32", "x ~>> y"), 2147483648, count, count < 32 and 2147483648 >> count or 0)
+    end
+    check(binary("i32", "x ~>> 31"), I32_MIN, 0, -1)
+    check(binary("i32", "x ~>> 31"), I32_MAX, 0, 0)
+    check(binary("i32", "x ~>> y"), 1, -1, 0, "~>> y")
+    encodes(select(2, lower(binary("i32", "x ~>> 31"))))
+    encodes(select(2, lower(binary("u32", "x ~>> y"))))
+end
+
+-- The arithmetic that keeps the low 32 bits, at both ends of each
+-- type, where `+`, `-` and `*` trap. None of these can fail.
+export function wrapping(): nil
+    local function form(kind: string, name: string): string
+        return binary(kind, ("math.%s.%s(x, y)"):format(kind, name))
+    end
+
+    local add, sub, mul = form("i32", "wrapadd"), form("i32", "wrapsub"), form("i32", "wrapmul")
+    check(add, 3, 4, 7)
+    check(add, I32_MAX, 1, I32_MIN)
+    check(add, I32_MIN, -1, I32_MAX)
+    check(add, I32_MIN, I32_MIN, 0)
+    check(add, I32_MAX, I32_MAX, -2)
+    check(sub, 3, 4, -1)
+    check(sub, I32_MIN, 1, I32_MAX)
+    check(sub, I32_MAX, -1, I32_MIN)
+    check(sub, 0, I32_MIN, I32_MIN)
+    check(sub, I32_MIN, I32_MAX, 1)
+    check(mul, -3, 4, -12)
+    check(mul, 46341, 46341, -2147479015)
+    check(mul, -1, I32_MIN, I32_MIN)
+    check(mul, I32_MIN, I32_MIN, 0)
+    check(mul, 65536, 32768, I32_MIN)
+    check(mul, I32_MAX, I32_MAX, 1)
+    check(mul, I32_MAX, I32_MIN, I32_MIN)
+    local uadd, usub, umul = form("u32", "wrapadd"), form("u32", "wrapsub"), form("u32", "wrapmul")
+    check(uadd, U32_MAX - 1, 1, U32_MAX)
+    check(uadd, U32_MAX, 1, 0)
+    check(uadd, U32_MAX, U32_MAX, U32_MAX - 1)
+    check(usub, 7, 7, 0)
+    check(usub, 0, 1, U32_MAX)
+    check(usub, 0, U32_MAX, 1)
+    check(umul, 65535, 65537, U32_MAX)
+    check(umul, 65536, 65536, 0)
+    check(umul, U32_MAX, U32_MAX, 1)
+    check(umul, U32_MAX, 2, U32_MAX - 1)
+    -- The result is a value of its type: what follows traps as it would.
+    check(binary("i32", "math.i32.wrapadd(x, y) + 1"), I32_MAX, 1, I32_MIN + 1)
+    check(binary("i32", "math.i32.wrapadd(x, y) - 1"), I32_MAX, 1, 0, "- 1")
+    check(binary("i32", "math.i32.wrapadd(math.i32.wrapmul(x, 3), y * 2)"), I32_MAX, 5, I32_MIN + 7)
+    check(binary("u32", "math.u32.wrapsub(x, 1) >> 31"), 0, 0, 1)
+    check(
+        "export function f(x: i32, y: u32): i64 return i64(math.i32.wrapadd(x, 1)) + i64(math.u32.wrapadd(y, 1)) end",
+        I32_MAX,
+        U32_MAX,
+        I32_MIN
+    )
+    for _, text in ipairs({add, mul, usub, umul}) do
+        encodes(select(2, lower(text)))
+    end
+    refused(binary("u32", "math.i32.wrapadd(x, y)"), "math.i32.wrapadd takes two i32, and one of these is an u32")
+    refused(
+        "export function f(x: i64, y: i64): i32 return math.i32.wrapmul(x, y) end",
+        "math.i32.wrapmul takes two i32"
+    )
+end
+
+-- The conversions that cannot fail: `wrap` keeps the low 32 bits and
+-- `saturate` clamps to the type's range, at each end of each source.
+export function unfailingConversions(): nil
+    local function form(from: string, to: string, name: string): string
+        return ("export function f(x: %s, y: %s): %s return math.%s.%s(x) end"):format(from, from, to, to, name)
+    end
+
+    local wrap = form("i64", "i32", "wrap")
+    check(wrap, I32_MAX, 0, I32_MAX)
+    check(wrap, I32_MIN, 0, I32_MIN)
+    check(wrap, I32_MAX + 1, 0, I32_MIN)
+    check(wrap, I32_MIN - 1, 0, I32_MAX)
+    check(wrap, U32_MAX + 6, 0, 5)
+    check(wrap, math.maxinteger, 0, -1)
+    check(wrap, math.mininteger, 0, 0)
+    local natural = form("i64", "u32", "wrap")
+    check(natural, U32_MAX, 0, U32_MAX)
+    check(natural, -1, 0, U32_MAX)
+    check(natural, U32_MAX + 1, 0, 0)
+    check(natural, math.mininteger, 0, 0)
+    check(natural, math.maxinteger, 0, U32_MAX)
+    check(form("i32", "u32", "wrap"), -1, 0, U32_MAX)
+    check(form("i32", "u32", "wrap"), I32_MIN, 0, 2147483648)
+    check(form("u32", "i32", "wrap"), 2147483648, 0, I32_MIN)
+    check(form("u32", "i32", "wrap"), U32_MAX, 0, -1)
+    check(form("u32", "i32", "wrap"), I32_MAX, 0, I32_MAX)
+
+    local clamp = form("i64", "i32", "saturate")
+    for _, n in ipairs({0, -1, 7, I32_MAX, I32_MIN}) do
+        check(clamp, n, 0, n)
+    end
+    check(clamp, I32_MAX + 1, 0, I32_MAX)
+    check(clamp, I32_MIN - 1, 0, I32_MIN)
+    check(clamp, U32_MAX, 0, I32_MAX)
+    check(clamp, math.maxinteger, 0, I32_MAX)
+    check(clamp, math.mininteger, 0, I32_MIN)
+    local floor = form("i64", "u32", "saturate")
+    for _, n in ipairs({0, 1, I32_MAX, 2147483648, U32_MAX}) do
+        check(floor, n, 0, n)
+    end
+    check(floor, -1, 0, 0)
+    check(floor, math.mininteger, 0, 0)
+    check(floor, U32_MAX + 1, 0, U32_MAX)
+    check(floor, math.maxinteger, 0, U32_MAX)
+    check(form("i32", "u32", "saturate"), -1, 0, 0)
+    check(form("i32", "u32", "saturate"), I32_MIN, 0, 0)
+    check(form("i32", "u32", "saturate"), I32_MAX, 0, I32_MAX)
+    check(form("u32", "i32", "saturate"), 2147483648, 0, I32_MAX)
+    check(form("u32", "i32", "saturate"), U32_MAX, 0, I32_MAX)
+    check(form("u32", "i32", "saturate"), 9, 0, 9)
+    -- Of a sum that does not trap, and of a literal.
+    check("export function f(x: i64, y: i64): i32 return math.i32.saturate(x + y) end", I32_MAX, I32_MAX, I32_MAX)
+    check("export function f(x: i64, y: i64): u32 return math.u32.wrap(x * y) end", 65536, 65537, 65536)
+    check("export function f(x: i64, y: i64): i32 return math.i32.wrap(4294967301) end", 0, 0, 5)
+    for _, text in ipairs({wrap, natural, clamp, floor}) do
+        encodes(select(2, lower(text)))
+    end
 end
 
 export function bits(): nil
