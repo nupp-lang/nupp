@@ -23,6 +23,7 @@ import tests.compiler.ir.slicecases
 import tests.compiler.ir.lexemes
 import tests.compiler.ir.arenacases
 import tests.compiler.ir.spanwords
+import tests.compiler.ir.packcases
 import tests.compiler.ir.textkeys
 import tests.compiler.ir.commandcases
 import tests.compiler.ir.locationcases
@@ -1323,6 +1324,7 @@ M.zeroBasedIteration = iteration.adoption
 M.rangeLoops = iteration.ranges
 M.numericLoops = iteration.numeric
 M.removedNames = bancases.programs
+M.packRefusals = packcases.refusals
 M.removedNamesInSource = bancases.sources
 M.sourceLoopValues = sourceloops.values
 M.sourceLoopMultiply = sourceloops.multiply
