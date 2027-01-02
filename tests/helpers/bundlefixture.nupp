@@ -82,7 +82,8 @@ export function run(dir: any, argv: any): ...any
 end
 
 export const MANIFEST: any = [[
-return {
+return Manifest(
+   edition = 1,
    include = { "src" },
    build = {
       outDir = "build",
@@ -96,7 +97,7 @@ return {
          },
       },
    },
-}
+)
 ]]
 
 export const MAIN: any = [[
@@ -133,7 +134,7 @@ return greet
 -- one strict check of the whole project answers all of them at once, and each
 -- assertion names the file it is about, so a failure still says which claim
 -- broke and which project to look in.
-export const STD_MANIFEST: any = "return {include = {\".\"}}\n"
+export const STD_MANIFEST: any = "return Manifest(edition = 1, include = {\".\"})\n"
 
 --- Whether the report says `code` about `file`.
 ---

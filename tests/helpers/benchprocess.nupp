@@ -60,8 +60,8 @@ export function workspace(precompiled: any): ...any
     local directory = os.tmpname()
     os.remove(directory)
     assert(loader("nupp.compiler.fs").mkdir(directory), "create isolated benchmark workspace")
-    local manifest = assert(io.open(directory .. "/nupp.lua", "wb"))
-    manifest:write(("return {include = {%q}}\n"):format(precompiled and "." or NUPP_SRC))
+    local manifest = assert(io.open(directory .. "/package.nupp", "wb"))
+    manifest:write(("return Manifest(edition = 1, include = {%q})\n"):format(precompiled and "." or NUPP_SRC))
     manifest:close()
 
     return directory
@@ -161,8 +161,8 @@ export function benchmarkProgram(name: any): ...any
         local file = assert(io.open(directory .. "/src/" .. name .. ".nupp", "wb"))
         file:write(source)
         file:close()
-        file = assert(io.open(directory .. "/nupp.lua", "wb"))
-        file:write(("return {include = {\"src\", %q}}\n"):format(NUPP_SRC))
+        file = assert(io.open(directory .. "/package.nupp", "wb"))
+        file:write(("return Manifest(edition = 1, include = {\"src\", %q})\n"):format(NUPP_SRC))
         file:close()
         local fs = loader("nupp.compiler.fs")
         local path = directory .. "/src/" .. name .. ".nupp"

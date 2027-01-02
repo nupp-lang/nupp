@@ -38,9 +38,9 @@ write(
     .. "graph.most == math.huge, graph.least == -math.huge)\n"
 )
 write(
-    "nupp.lua",
-    "return {include = {\".\"}, build = {default = \"app\", targets = {app = "
-    .. "{kind = \"binary\", entries = {\"main\"}, stub = \"nupp\", output = \"build/app\"}}}}\n"
+    "package.nupp",
+    "return Manifest(edition = 1, include = {\".\"}, build = {default = \"app\", targets = {app = "
+    .. "{kind = \"binary\", entries = {\"main\"}, stub = \"nupp\", output = \"build/app\"}}})\n"
 )
 check(root.main({"build"}) == 0)
 local popen: any = io.popen

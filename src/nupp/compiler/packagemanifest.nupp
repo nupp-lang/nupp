@@ -14,8 +14,7 @@ value straight from the syntax tree: literals, tables of them, and names bound
 to them above the `return`. Nothing is called, which is why a manifest can read
 no file, no clock and no environment, and why reading one costs a parse.
 
-`nupp.lua`, a Lua program that returns the same table, is read where there is
-no `package.nupp`. `nupp.tools.build.manifest` checks what either one says.
+`nupp.tools.build.manifest` checks what it says.
 
 `data` reads the same way a file that returns a plain table, which is what a
 template's `template.nupp` is.
@@ -30,9 +29,6 @@ import nupp.compiler.diagnosticsource
 --- The manifest's file name.
 export const FILE = "package.nupp"
 
---- The Lua manifest read where there is no `package.nupp`.
-export const LUA_FILE = "nupp.lua"
-
 --- The constructor a `package.nupp` returns a call of.
 const CONSTRUCTOR = "Manifest"
 
@@ -46,7 +42,7 @@ export type Position = {
 export type Read = {
     config: {[string]: any},
 
-    --- The text the positions are in, empty for a Lua manifest, which has none.
+    --- The text the positions are in.
     source: string,
 
     --- By key path, `build.targets.app.entries[2]`.
@@ -88,9 +84,8 @@ export function located(directory: string): string?
             return path
         end
     end
-    path = filepath.join(directory, LUA_FILE)
 
-    return fs.exists(path) and path or nil
+    return nil
 end
 
 --- What to call `directory`'s manifest in a message, whether or not it has one.
@@ -350,32 +345,8 @@ export function data(source: string, path: string): (Read?, Refusal?)
     return readWith(source, path, "table", readTable)
 end
 
--- The table a Lua manifest returns.
-local function readLua(path: string): (Read?, string?)
-    -- The library's own where the global table has none yet: the native core
-    -- publishes `_G.loadfile` only once its loaders start, and until then every
-    -- project's nupp.lua read as empty there.
-    local loader: any = rawget(_G, "loadfile") or loadfile
-    local chunk, loadErr = loader(path)
-    if chunk == nil then
-        return nil, "cannot load " .. path .. ": " .. tostring(loadErr)
-    end
-    local ok, config = pcall(chunk)
-    if not ok then
-        return nil, path .. ": " .. tostring(config)
-    end
-    if type(config) ~= "table" then
-        return nil, path .. " must return a table"
-    end
-
-    return {config = config, source = "", positions = {}}
-end
-
 --- What the manifest at `path` says, before anything has checked it.
 export function read(path: string): (Read?, string?)
-    if filepath.basename(path) ~= FILE then
-        return readLua(path)
-    end
     local source, why = fs.readFile(path)
     if source == nil then
         return nil, "cannot read " .. path .. ": " .. tostring(why)

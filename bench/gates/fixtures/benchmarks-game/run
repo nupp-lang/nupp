@@ -135,7 +135,7 @@ def build(implementations):
         commands["hotspot"] = [str(java / "bin/java"), "-cp", str(classes), "bgame.Main"]
     if "nupp" in implementations:
         binary = GAME / "nupp/build/bgame"
-        if newer([GAME / "nupp/src", GAME / "nupp/nupp.lua"], binary):
+        if newer([GAME / "nupp/src", GAME / "nupp/package.nupp"], binary):
             note("building the Nupp versions")
             subprocess.run([str(ROOT / "bin/nupp"), "build"], cwd=GAME / "nupp", stdout=sys.stderr, check=True)
         commands["nupp"] = [str(binary)]

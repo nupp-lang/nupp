@@ -11,7 +11,7 @@ chunks=$cli/chunks/$generation
 mkdir -p "$chunks" "$cli/chunks/old" "$cli/$generation" bin
 echo "$generation" > "$cli/current"
 echo compiler > "$cli/$generation/compiler.bundle"
-echo unrelated > "$cli/chunks/old/nupp.lua.chunk"
+echo unrelated > "$cli/chunks/old/tests_groups.nupp.chunk"
 echo unrelated > "$chunks/other.chunk"
 cat > bin/nupp <<'STUB'
 #!/usr/bin/env bash
@@ -19,8 +19,7 @@ set -eu
 [[ $* == 'test --scope=all --lane=shared --list-suites' ]]
 echo called >> calls
 d=.nupp/core-cli/chunks/$(cat .nupp/core-cli/current)
-printf 'nupp-core-chunk 0000000000000000 4\n' > "$d/nupp.lua.chunk"
-cp "$d/nupp.lua.chunk" "$d/tests_groups.nupp.chunk"
+printf 'nupp-core-chunk 0000000000000000 4\n' > "$d/tests_groups.nupp.chunk"
 case ${SCENARIO:-} in
   moved|moved-failed)
     printf '%064d\n' 2 > .nupp/core-cli/current
@@ -40,12 +39,10 @@ check() {
 check build-linux-x64
 [[ ! -e calls ]]
 check build-windows-arm64
-[[ $(grep -c '\.chunk$' contents) == 2 ]]
+[[ $(grep -c '\.chunk$' contents) == 1 ]]
 mkdir restored
 tar -xf compiler.tar -C restored
-for name in nupp.lua tests_groups.nupp; do
-  cmp "$chunks/$name.chunk" "restored/${chunks#.nupp/}/$name.chunk"
-done
+cmp "$chunks/tests_groups.nupp.chunk" "restored/${chunks#.nupp/}/tests_groups.nupp.chunk"
 SCENARIO=failed check build-linux 2>warning
 grep -q 'Could not prime' warning
 if grep -q 'chunks/' contents; then exit 1; fi

@@ -14,7 +14,7 @@ local M = {}
 -- --no-method-parens turns off, leaving the sugar as written.
 function M.methodCallParensAreOnByDefaultAndTheFlagTurnsThemOff(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         ["src/sugar.nupp"] = "obj:m({a = 1})\n",
     })
     local out, ok = run(dir, "fmt --check --no-method-parens")
@@ -30,7 +30,9 @@ end
 -- invocation, and the flag over that manifest is redundant but not a conflict.
 function M.manifestCanTurnMethodParensOffProjectWide(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" }, " .. "fmt = { methodParens = false } }\n",
+        [
+            "package.nupp"
+        ] = "return Manifest(edition = 1, include = { \"src\" }, " .. "fmt = { methodParens = false })\n",
         ["src/sugar.nupp"] = "obj:m({a = 1})\n",
     })
     local out, ok = run(dir, "fmt --check")
@@ -44,7 +46,10 @@ end
 -- with it: a line that fits at the default 120 and is left alone there breaks once
 -- asked to fit 60, and the broken form is then what --check wants back.
 function M.widthBreaksALineOverTheGivenWidth(): nil
-    local dir = tempProject({["nupp.lua"] = "return { include = { \"src\" } }\n", ["src/wide.nupp"] = WIDE_SIGNATURE,})
+    local dir = tempProject({
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
+        ["src/wide.nupp"] = WIDE_SIGNATURE,
+    })
     local atDefault, defaultOk = run(dir, "fmt --check")
     assert(defaultOk and atDefault == "", "the signature already fits 120 columns: " .. atDefault)
 
@@ -67,7 +72,10 @@ function M.widthBreaksALineOverTheGivenWidth(): nil
 end
 
 function M.widthRejectsATooSmallOrNonNumericValue(): nil
-    local dir = tempProject({["nupp.lua"] = "return { include = { \"src\" } }\n", ["src/x.nupp"] = FORMATTED,})
+    local dir = tempProject({
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
+        ["src/x.nupp"] = FORMATTED,
+    })
     local out, ok = run(dir, "fmt --width 5 --check")
     assert(not ok, "a width under 20 is refused")
     assert(out:find("at least 20", 1, true), "and says why: " .. out)
@@ -82,7 +90,7 @@ end
 function M.refusesToFormatWhatItCannotParse(): nil
     local broken = "local x = = 1\n"
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         ["src/broken.nupp"] = broken,
         ["src/messy.nupp"] = UNFORMATTED,
     })

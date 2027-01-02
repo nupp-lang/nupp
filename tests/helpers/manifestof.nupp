@@ -1,0 +1,13 @@
+--[[
+What a package's manifest says, for a test that reads one: the repository's own, or
+one a case wrote.
+]]
+import tests.helpers.byname
+
+--- The value of the `package.nupp` in `directory`, as the build reads it.
+export function config(directory: string): any
+    local read, problem = byname.load("nupp.compiler.packagemanifest").read(directory .. "/package.nupp")
+    assert(read, problem)
+
+    return read.config
+end

@@ -37,7 +37,7 @@ local function project(source: any): any
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
-    write(dir .. "/nupp.lua", "return {include = {\".\"}}\n")
+    write(dir .. "/package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
     write(dir .. "/sample.nupp", source)
 
     return dir

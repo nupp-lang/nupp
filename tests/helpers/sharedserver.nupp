@@ -433,7 +433,7 @@ export function new(options: any): ...any
             -- The manifest is not a file a graph reads through its queries: it
             -- was read when the graph was built, so it is compared with what it
             -- held then.
-            local manifest = filepath.join(graphRoot, "nupp.lua")
+            local manifest = filepath.join(graphRoot, "package.nupp")
             local manifestText = fs.readFile(manifest) or false
             if manifests[graphRoot] == nil then
                 manifests[graphRoot] = manifestText

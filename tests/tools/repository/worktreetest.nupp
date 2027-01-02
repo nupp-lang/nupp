@@ -62,7 +62,7 @@ function M.helperSeedsOnlyReusableWorktreeState(): nil
     write(origin .. "/build/cache/checks.buf", "compiler-cache\n")
     write(origin .. "/build/.nupp-test-times.json", "{\"suites\":{\"slow\":10}}\n")
     write(origin .. "/build/nupp/tools/main.lua", "return true\n")
-    write(origin .. "/build/nupp.lua", "return true\n")
+    write(origin .. "/build/package.nupp", "return true\n")
     write(origin .. "/build/lib/native", "library\n")
     write(origin .. "/build/.nupp-state.json", "{}\n")
     -- Checkout bytes are fixture data, independent of the host's Git EOL policy.

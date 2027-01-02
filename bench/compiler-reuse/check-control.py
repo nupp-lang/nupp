@@ -11,7 +11,7 @@ root = base.parent.parent
 project = base / "check-control"
 project.mkdir()
 shutil.copytree(base / "app/src", project / "src")
-shutil.copyfile(base / "app/nupp.lua", project / "nupp.lua")
+shutil.copyfile(base / "app/package.nupp", project / "package.nupp")
 env = dict(
     os.environ,
     NUPP_CORE_AUTO_REBUILD="0",

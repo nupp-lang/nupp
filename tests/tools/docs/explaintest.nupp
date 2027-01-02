@@ -63,16 +63,16 @@ local function reportedFor(aot: any, edition: any): any
     local dir = os.tmpname()
     os.remove(dir)
     assert(fs.mkdir(dir))
-    local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
+    local manifest = assert(io.open(dir .. "/package.nupp", "wb"))
     if aot then
         manifest:write(
-            "return {include = {\".\"}, build = {targets = {aot = {kind = \"modules\", "
-            .. "aot = \"require\", aotTarget = \"aarch64-apple-darwin\"}}}}\n"
+            "return Manifest(edition = 1, include = {\".\"}, build = {targets = {aot = {kind = \"modules\", "
+            .. "aot = \"require\", aotTarget = \"aarch64-apple-darwin\"}}})\n"
         )
     elseif edition == 2 then
-        manifest:write("return {include = {\".\"}, edition = 2}\n")
+        manifest:write("return Manifest(include = {\".\"}, edition = 2)\n")
     else
-        manifest:write("return {include = {\".\"}}\n")
+        manifest:write("return Manifest(edition = 1, include = {\".\"})\n")
     end
     manifest:close()
     -- A missing require is visible only when the project really contains the
@@ -144,8 +144,10 @@ local function workspaceCodes(entry: any, which: any): any
 
     local function writeProject(name: any, dependencies: any, path: any, source: any): any
         local base = filepath.join(root, name)
-        local manifest = ("return {name = \"%s\", include = {\"src\"}, dependencies = {%s}}"):format(name, dependencies)
-        assert(fs.writeFile(filepath.join(base, "nupp.lua"), manifest))
+        local manifest = (
+            "return Manifest(edition = 1, name = \"%s\", include = {\"src\"}, dependencies = {%s})"
+        ):format(name, dependencies)
+        assert(fs.writeFile(filepath.join(base, "package.nupp"), manifest))
         assert(fs.writeFile(filepath.join(base, "src/" .. path), source))
     end
 

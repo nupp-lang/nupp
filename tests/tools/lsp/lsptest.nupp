@@ -61,8 +61,8 @@ local function scratchRoot(): any
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
-    local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
-    manifest:write("return {include = {\".\"}}\n")
+    local manifest = assert(io.open(dir .. "/package.nupp", "wb"))
+    manifest:write("return Manifest(edition = 1, include = {\".\"})\n")
     manifest:close()
     scratch = dir
 
@@ -595,7 +595,7 @@ function M.anAbsolutePathUnderARelativeRootReusesItsGraph(): nil
     local relative = "build/lsp-root-probe"
     local dir = pwd .. "/" .. relative
     loader("tests.helpers.scratchdir").remove(dir)
-    writeInto(dir, "nupp.lua", "return {include = {\"src\"}}\n")
+    writeInto(dir, "package.nupp", "return Manifest(edition = 1, include = {\"src\"})\n")
     writeInto(dir, "src/inside.nupp", "local inside = {}\n\nreturn inside\n")
     writeInto(dir, "probe.nupp", "local value = 1\nreturn value\n")
     local host = stubHost()
@@ -1198,7 +1198,7 @@ function M.theLaunchRootAndTheClientFolderAreOneFolder(): nil
     local real = io.popen("cd '" .. made .. "' && { pwd -W 2>/dev/null || pwd -P; }")
     local dir = real:read("*l")
     real:close()
-    writeInto(dir, "nupp.lua", "return {include = {\".\"}}\n")
+    writeInto(dir, "package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
     writeInto(dir, "a.nupp", "import b\nreturn b + 1\n")
     writeInto(dir, "b.nupp", "return 1\n")
     local uri = fileUri(dir .. "/a.nupp")
@@ -1291,7 +1291,7 @@ end
 -- has to name that other file.
 function M.crossFileDiagnosticsPublishRelatedInformation(): nil
     local projectDir = makeDir()
-    writeInto(projectDir, "nupp.lua", "return {include = {\".\"}}\n")
+    writeInto(projectDir, "package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
     writeInto(
         projectDir,
         "model.nupp",
@@ -3211,12 +3211,12 @@ end
 -- the requests that follow.
 
 -- A second folder is part of the project the moment the client names it, and
--- brings the include paths its own nupp.lua declares — a folder whose sources
+-- brings the include paths its own package.nupp declares — a folder whose sources
 -- sit under `src` is unreadable without them.
 function M.initializeAdoptsTheClientsWorkspaceFolders(): nil
     local rootDir = makeDir()
     local otherDir = makeDir()
-    writeInto(otherDir, "nupp.lua", "return { include = { \"src\" } }\n")
+    writeInto(otherDir, "package.nupp", "return Manifest(edition = 1, include = { \"src\" })\n")
     writeInto(
         otherDir,
         "src/shared.nupp",
@@ -3348,7 +3348,7 @@ end
 function M.eachFolderIsReadUnderItsOwnConfiguration(): nil
     local rootDir = makeDir()
     local otherDir = makeDir()
-    writeInto(rootDir, "nupp.lua", "return { lints = { exhaustiveness = \"off\" } }\n")
+    writeInto(rootDir, "package.nupp", "return Manifest(edition = 1, lints = { exhaustiveness = \"off\" })\n")
     local source = table.concat(
         {
             "local type Color = \"red\" | \"green\" | \"blue\"",
@@ -3857,7 +3857,7 @@ end
 -- turns method-call parenthesization off reaches the editor too.
 function M.formattingHonorsAManifestThatTurnsMethodParensOff(): nil
     local projectDir = makeDir()
-    writeInto(projectDir, "nupp.lua", "return { fmt = { methodParens = false } }\n")
+    writeInto(projectDir, "package.nupp", "return Manifest(edition = 1, fmt = { methodParens = false })\n")
     local source = "obj:m({a = 1})\n"
     local uri = fileUri(projectDir .. "/sugar.nupp")
     local out = runSession(
@@ -4577,7 +4577,7 @@ end
 -- where an editor gets the import, offered at any one of the paths it rewrites.
 function M.codeActionImportsInlineModulePaths(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
+    writeFile(projectDir .. "/package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
     assert(loader("nupp.compiler.fs").mkdir(projectDir .. "/app"))
     writeFile(projectDir .. "/app/files.nupp", "export function read(path: string): string\n    return path\nend\n")
     local source = "local first = app.files.read(\"a\")\n\nreturn first .. app.files.read(\"b\")\n"
@@ -4830,7 +4830,7 @@ end
 -- that said nothing gets none, even if it asks for them anyway.
 function M.codeLensesAreEmptyForAClientThatNamedNoCommand(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
+    writeFile(projectDir .. "/package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
     local lenses, _, capabilities = artifactSession(
         projectDir,
         "silent.nupp",
@@ -4845,7 +4845,7 @@ end
 
 function M.artifactDiscoveryNamesTheFunctionTheCursorIsIn(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
+    writeFile(projectDir .. "/package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
     local result = artifactSession(projectDir, "inspect.nupp", ARTIFACT_SOURCE, "nupp/artifacts", {
         position = positionOf(ARTIFACT_SOURCE, "total = total")
     })
@@ -4864,7 +4864,7 @@ end
 -- with the kinds and no enclosing function rather than with nothing.
 function M.artifactDiscoveryOutsideAFunctionStillOffersTheFile(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
+    writeFile(projectDir .. "/package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
     local result = artifactSession(projectDir, "outside.nupp", ARTIFACT_SOURCE, "nupp/artifacts", {
         position = positionOf(ARTIFACT_SOURCE, "return scale")
     })
@@ -4878,7 +4878,7 @@ end
 -- documented.
 function M.theImageArtifactMapsItsRowsToSourceLines(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
+    writeFile(projectDir .. "/package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
     local result = artifactSession(projectDir, "lowered.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "image"})
     loader("tests.helpers.scratchdir").remove(projectDir)
     assert(result.available, "the file lowers: " .. json.encode(result.unavailable or {}))
@@ -4898,7 +4898,7 @@ end
 -- the editor another, and the artifact has to be the editor's.
 function M.artifactsLowerTheBufferRatherThanTheFileOnDisk(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
+    writeFile(projectDir .. "/package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
     writeFile(projectDir .. "/unsaved.nupp", "return \"onDisk\"\n")
     local result = artifactSession(projectDir, "unsaved.nupp", "return \"inBuffer\"\n", "nupp/artifact", {
         kind = "image"
@@ -4913,7 +4913,7 @@ end
 -- buffer too, and says which backend lowered it.
 function M.theBytecodeArtifactListsTheBufferOnTheCore(): nil
     local projectDir = scratchdir.make()
-    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
+    writeFile(projectDir .. "/package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
     writeFile(projectDir .. "/unsaved.nupp", "return \"onDisk\"\n")
     local result = artifactSession(projectDir, "unsaved.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "bytecode"})
     scratchdir.remove(projectDir)
@@ -4933,7 +4933,7 @@ end
 -- from an empty document shows an empty document.
 function M.anUnresolvableArtifactSaysWhyRatherThanComingBackEmpty(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
+    writeFile(projectDir .. "/package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
     local result = artifactSession(projectDir, "broken.nupp", "local value: integer = \n", "nupp/artifact", {
         kind = "image"
     })
@@ -4946,7 +4946,7 @@ end
 
 function M.anUnknownArtifactKindIsRefusedByName(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
+    writeFile(projectDir .. "/package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
     local result = artifactSession(projectDir, "kind.nupp", ARTIFACT_SOURCE, "nupp/artifact", {kind = "wgsl"})
     loader("tests.helpers.scratchdir").remove(projectDir)
     assert.eq(result.available, false)
@@ -4958,7 +4958,7 @@ end
 -- carries the client's own command, not one this server invented.
 function M.codeLensesOfferOneInspectPerFunction(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
+    writeFile(projectDir .. "/package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
     local source = ARTIFACT_SOURCE:gsub(
         "return scale\n",
         "local function second(): integer\n    return 1\nend\n\nreturn scale, second\n"
@@ -5320,7 +5320,7 @@ end
 
 function M.artifactDiscoveryNamesGpuKernel(): nil
     local projectDir = tempProject()
-    writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
+    writeFile(projectDir .. "/package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
     local answer = artifactSession(
         projectDir,
         "kernel.nupp",

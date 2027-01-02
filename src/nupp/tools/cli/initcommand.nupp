@@ -185,7 +185,7 @@ local function reportSteps(plan: any, destination: string, dryRun: boolean): {an
         return ran
     end
     -- A step runs the compiler in the scaffolded project rather than doing the
-    -- work in this process, so a `nupp.lua` that calls `os.exit` ends its own run
+    -- work in this process, so a step that exits ends its own run
     -- rather than this one. `NUPP` names the executable for an installation that
     -- is not on the path, which is also how the suite points a step at the
     -- compiler it just built.

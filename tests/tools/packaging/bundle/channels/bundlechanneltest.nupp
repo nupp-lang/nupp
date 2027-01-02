@@ -413,12 +413,12 @@ end
 function M.aStampedBinaryParksChannelWaitsWithoutBlockingSiblingTasks(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {include = {"src"}, build = {default = "app", targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"nupp.internal.channelapp"}, outDir = "build",
     payloadOutput = "build/app.payload.lua",
-}}}}
+}}})
 ]],
         [
             "src/nupp/internal/channelapp.nupp"

@@ -3666,7 +3666,7 @@ end
 
 function M.documentsTheProjectSourcesRatherThanTheWholeTree(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = {\"src\"} }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
         ["src/math.nupp"] = SOURCE,
         ["src/.worktree/copy.nupp"] = "--- A hidden copy.\nfunction copied(): number return 1 end\n",
         ["scratch/extra.nupp"] = "--- Outside the include list.\nfunction extra(): number return 2 end\n",
@@ -3729,7 +3729,7 @@ export type Task<G> = Handle(G)
 end
 
 function M.coroutineWorkerDocsRetainScopesAndTaskResultPacks(): nil
-    local dir = tempProject({["nupp.lua"] = "return {}\n"})
+    local dir = tempProject({["package.nupp"] = "return Manifest(edition = 1)\n"})
     local root = HERE .. "/.."
     local ok, problem = doc.build(
         root,
@@ -3844,7 +3844,10 @@ end
 -- What to produce is `--kind`, so every argument is a source path: a leading word
 -- that happens to name a format is a path like any other.
 function M.theKindIsAnOptionAndEveryArgumentIsAPath(): nil
-    local dir = tempProject({["nupp.lua"] = "return { include = {\"src\"} }\n", ["src/math.nupp"] = SOURCE})
+    local dir = tempProject({
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
+        ["src/math.nupp"] = SOURCE
+    })
     local output = nupp(dir, "doc --kind json -o api.json src")
     assert(output == "", output)
     assert(readFile(dir .. "/api.json"):find("\"modules\"", 1, true), "--kind json writes the JSON model")
@@ -3866,11 +3869,11 @@ end
 -- command, not the same thing as having none: read as absent, it documented the whole
 -- tree under the wrong module names and exited 0.
 function M.aManifestThatDoesNotLoadStopsTheRun(): nil
-    for _, manifest in ipairs({"return { include = { \"src\" }, build = 5\n", "return 5\n", "error(\"boom\")\n",}) do
-        local dir = tempProject({["nupp.lua"] = manifest, ["src/math.nupp"] = SOURCE})
+    for _, manifest in ipairs({"return Manifest(include = { \"src\" }, build = 5\n", "return Manifest(build = 5)\n"}) do
+        local dir = tempProject({["package.nupp"] = manifest, ["src/math.nupp"] = SOURCE})
         local output = nupp(dir, "doc --kind markdown -o api.md", true)
         assert(output:find("rc=1", 1, true), manifest .. output)
-        assert.contains(output, "nupp.lua")
+        assert.contains(output, "package.nupp")
         assert(not output:find("nupp: nupp:", 1, true), output)
         assert(not io.open(dir .. "/api.md", "rb"), "a broken manifest still wrote documentation")
         loader("tests.helpers.scratchdir").remove(dir)
@@ -3882,7 +3885,7 @@ end
 -- One flag now covers both.
 function M.includePrivateCoversUnexportedDeclarationsAndInternalModules(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n",
         [
             "src/shown.nupp"
         ] = "export function visible(): number return 1 end\n" .. "local function unexported(): number return 2 end\n",
@@ -4117,14 +4120,15 @@ end
 function M.docsBuildTargetWritesSiteAndMarkdown(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {
+            "package.nupp"
+        ] = [[return Manifest(
+   edition = 1,
    include = {"src"},
    build = {default = "docs", targets = {
       docs = {kind = "docs", sources = {"src"}, format = "both",
          outDir = "site", title = "Example API"},
    }},
-}
+)
 ]],
         ["src/math.nupp"] = SOURCE,
     })
@@ -4709,8 +4713,9 @@ end
 function M.siteMatchesTheNuppdocPageModel(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {
+            "package.nupp"
+        ] = [[return Manifest(
+   edition = 1,
    include = {"src"},
    build = {default = "docs", targets = {
       docs = {kind = "docs", sources = {"src"}, format = "site",
@@ -4731,7 +4736,7 @@ function M.siteMatchesTheNuppdocPageModel(): nil
          },
       },
    }},
-}
+)
 ]],
         -- The hero and the showcase are the page's own Markdown, between markers,
         -- rather than tables in the manifest beside it.
@@ -6653,8 +6658,9 @@ end
 function M.aMovedPageLeavesAStubWhereItUsedToAnswer(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {
+            "package.nupp"
+        ] = [[return Manifest(
+   edition = 1,
    include = {"src"},
    build = {default = "docs", targets = {
       docs = {kind = "docs", sources = {"src"}, format = "site",
@@ -6667,7 +6673,7 @@ function M.aMovedPageLeavesAStubWhereItUsedToAnswer(): nil
          },
       },
    }},
-}
+)
 ]],
         ["docs/guide.md"] = "# Guide\n\nSetup instructions.\n",
         ["docs/math-overview.md"] = "Prose above the generated API.\n",

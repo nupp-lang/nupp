@@ -350,7 +350,7 @@ jobs:
         env: &catalog-key-inputs
           CATALOG_INPUTS: >-
             ${{ hashFiles('vm/prelude/**', 'src/nupp/runtime/vm/**',
-            'tests/core/units/nupp.lua') }}
+            'tests/core/units/package.nupp') }}
         run: &catalog-key-script |
           generation=$(cat .nupp/core-cli/current)
           printf 'key=nupp-catalog-kernels-v1-%s-%s-%s-%s\n' \
@@ -387,7 +387,7 @@ jobs:
         env:
           KEY: >-
             nupp-windows-arm64-stage-one-v1-${{ hashFiles('src/**', 'templates/**', 'native/**',
-            'vm/**', 'runtime/**', 'scripts/**', 'bin/**', 'nupp.lua', 'notices/**',
+            'vm/**', 'runtime/**', 'scripts/**', 'bin/**', 'package.nupp', 'notices/**',
             '.github/scripts/build-windows-arm64-compiler.sh', '.github/scripts/with-windows-arm64-rust-tripwires.sh',
             '.github/actions/windows-arm64-tools/action.yml') }}
         run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
@@ -525,7 +525,7 @@ jobs:
           key: >-
             nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-${{
             hashFiles('.nupp/core-cli/current', 'src/**', 'tests/tools/test/runner/**', 'evals/lib/**',
-            'nupp.lua', 'scripts/toolchain.pins') }}
+            'package.nupp', 'scripts/toolchain.pins') }}
           restore-keys: |
             nupp-buildcache-${{ runner.os }}-${{ runner.arch }}-
 
@@ -760,7 +760,7 @@ jobs:
             build/cache/type-functions.buf
           key: &windows-check-key >-
             nupp-windows-check-v2-${{ hashFiles('.nupp/core-cli/current', 'src/**',
-            'evals/lib/**', 'nupp.lua', 'scripts/toolchain.pins') }}
+            'evals/lib/**', 'package.nupp', 'scripts/toolchain.pins') }}
           restore-keys: nupp-windows-check-v2-
 
       # Linux checks the compiler in fast-checks. The other platforms run
@@ -793,7 +793,7 @@ jobs:
           path: ~/.cache/nupp/kernels
           key: >-
             nupp-native-smoke-v1-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('src/nupp/compiler/**', 'src/nupp/core/**', 'src/nupp/runtime/core/**', 'tests/core/units/nupp.lua') }}
+            hashFiles('src/nupp/compiler/**', 'src/nupp/core/**', 'src/nupp/runtime/core/**', 'tests/core/units/package.nupp') }}
           restore-keys: nupp-native-smoke-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Run the Linux native smoke test
@@ -869,7 +869,7 @@ jobs:
           path: ~/.cache/nupp/programs
           key: >-
             nupp-guest-selections-v1-${{ matrix.id }}-${{
-            hashFiles('.nupp/core-cli/current', 'src/**', 'native/**', 'vm/**', 'nupp.lua',
+            hashFiles('.nupp/core-cli/current', 'src/**', 'native/**', 'vm/**', 'package.nupp',
             'tests/core/**', 'tests/fixtures/nativeheap/**') }}
 
       # The bridge's own C under AddressSanitizer and UndefinedBehaviorSanitizer:

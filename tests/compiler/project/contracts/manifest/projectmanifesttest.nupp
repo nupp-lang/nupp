@@ -1,6 +1,7 @@
 import compiler.filepath
 import tests.helpers.byname
 import tests.helpers.registry
+import tests.helpers.manifestof
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -33,7 +34,7 @@ local function withProjects(manifests: any, body: any): any
         for name, content in pairs(manifests) do
             local path = filepath.join(root, name)
             assert(os.mkdir(path))
-            writeWorkspaceFile(filepath.join(path, "nupp.lua"), content)
+            writeWorkspaceFile(filepath.join(path, "package.nupp"), content)
         end
         body(root)
     end)
@@ -46,13 +47,13 @@ end
 function M.projectDependenciesResolveOnceInDependencyOrder(): nil
     withProjects(
         {
-            a = [[return {name = "a", dependencies = {
+            a = [[return Manifest(edition = 1, name = "a", dependencies = {
                 b = {kind = "project", path = "../b"},
                 other = {kind = "project", path = "../other"},
-            }}]],
-            b = [[return {name = "b", dependencies = {c = {kind = "project", path = "../c"}}}]],
-            c = [[return {name = "c"}]],
-            other = [[return {name = "other", dependencies = {c = {kind = "project", path = "./../c"}}}]],
+            })]],
+            b = [[return Manifest(edition = 1, name = "b", dependencies = {c = {kind = "project", path = "../c"}})]],
+            c = [[return Manifest(edition = 1, name = "c")]],
+            other = [[return Manifest(edition = 1, name = "other", dependencies = {c = {kind = "project", path = "./../c"}})]],
         },
         function(root)
             local config, reason, problem, graph = project.loadManifest(filepath.join(root, "a"))
@@ -75,20 +76,20 @@ function M.projectDependenciesResolveOnceInDependencyOrder(): nil
 end
 
 function M.projectDependencyErrorsNameTheDeclaringManifest(): nil
-    local missing = [[return {name = "a", dependencies = {b = {kind = "project", path = "../b"}}}]]
-    local cyclic = [[return {name = "b", dependencies = {a = {kind = "project", path = "../a"}}}]]
-    local self = [[return {name = "a", dependencies = {a = {kind = "project", path = "."}}}]]
+    local missing = [[return Manifest(edition = 1, name = "a", dependencies = {b = {kind = "project", path = "../b"}})]]
+    local cyclic = [[return Manifest(edition = 1, name = "b", dependencies = {a = {kind = "project", path = "../a"}})]]
+    local self = [[return Manifest(edition = 1, name = "a", dependencies = {a = {kind = "project", path = "."}})]]
     local cases: {
         any
     } = {
         {manifests = {a = missing}, code = "NUPP0007", text = "which has no package.nupp"},
         {
-            manifests = {a = missing, b = [[return {notAManifestKey = true}]]},
+            manifests = {a = missing, b = [[return Manifest(edition = 1, notAManifestKey = true)]]},
             code = "NUPP0007",
             text = "whose manifest cannot be used",
             note = "notAManifestKey"
         },
-        {manifests = {a = missing, b = cyclic}, code = "NUPP0008", text = "a -> b -> a", file = "../b/nupp.lua"},
+        {manifests = {a = missing, b = cyclic}, code = "NUPP0008", text = "a -> b -> a", file = "../b/package.nupp"},
         {manifests = {a = self}, code = "NUPP0008", text = "depends on itself through dependencies.a"},
     }
     for _, case in ipairs(cases) do
@@ -97,7 +98,7 @@ function M.projectDependencyErrorsNameTheDeclaringManifest(): nil
             local config, reason, problem = project.loadManifest(root)
             testAssert.eq(config, nil)
             testAssert.eq(problem.code, case.code)
-            testAssert.eq(problem.span.file, case.file or "nupp.lua")
+            testAssert.eq(problem.span.file, case.file or "package.nupp")
             assert(problem.message:find(case.text, 1, true), reason)
             if case.note then
                 assert(problem.notes[1]:find(case.note, 1, true), reason)
@@ -113,9 +114,9 @@ end
 function M.workspaceChecksReuseDependencyInterfaces(): nil
     withProjects(
         {
-            a = [[return {name = "a", include = {"src"}, dependencies = {b = {kind = "project", path = "../b"}}}]],
-            b = [[return {name = "b", include = {"src"}, dependencies = {c = {kind = "project", path = "../c"}}}]],
-            c = [[return {name = "c", include = {"src"}}]],
+            a = [[return Manifest(edition = 1, name = "a", include = {"src"}, dependencies = {b = {kind = "project", path = "../b"}})]],
+            b = [[return Manifest(edition = 1, name = "b", include = {"src"}, dependencies = {c = {kind = "project", path = "../c"}})]],
+            c = [[return Manifest(edition = 1, name = "c", include = {"src"})]],
         },
         function(root)
             local a, b, c = filepath.join(root, "a"), filepath.join(root, "b"), filepath.join(root, "c")
@@ -183,9 +184,9 @@ end
 function M.workspaceImportsRequireADirectProjectDependency(): nil
     withProjects(
         {
-            a = [[return {name = "app", include = {"src"}, dependencies = {b = {kind = "project", path = "../b"}}}]],
-            b = [[return {name = "bridge", include = {"src"}, dependencies = {c = {kind = "project", path = "../c"}}}]],
-            c = [[return {name = "model", include = {"src"}}]],
+            a = [[return Manifest(edition = 1, name = "app", include = {"src"}, dependencies = {b = {kind = "project", path = "../b"}})]],
+            b = [[return Manifest(edition = 1, name = "bridge", include = {"src"}, dependencies = {c = {kind = "project", path = "../c"}})]],
+            c = [[return Manifest(edition = 1, name = "model", include = {"src"})]],
         },
         function(root)
             local a, b, c = filepath.join(root, "a"), filepath.join(root, "b"), filepath.join(root, "c")
@@ -216,7 +217,7 @@ export const value = model.value
             assert(refusal.notes[1]:find("app reaches model", 1, true), refusal.notes[1])
             local presented = loader("nupp.tools.cli.report").diagnosticValues(diagnostics)
             local edit = presented[1].fixes[1].edits[1]
-            local manifest = filepath.join(a, "nupp.lua")
+            local manifest = filepath.join(a, "package.nupp")
             testAssert.eq(fs.canonical(edit.file), fs.canonical(manifest))
             local before = assert(fs.readFile(manifest))
             local offset = edit.range.start.offset
@@ -237,7 +238,7 @@ end
 
 -- base-passes: The bootstrap manifest uses no workspace keys yet.
 function M.pinnedCoreCanReadTheBootstrapManifest(): nil
-    local config = assert(loadfile(paths.root .. "/nupp.lua"))()
+    local config = manifestof.config(paths.root)
     local tests = config.test or {}
     local needsWorkspaceKeys = config.workspace ~= nil or tests.dependencies ~= nil or tests.helpers ~= nil
     for _, dependency in pairs(config.dependencies or {}) do
@@ -262,7 +263,7 @@ function M.pinnedCoreCanReadTheBootstrapManifest(): nil
     )
     assert(
         result == 0,
-        "advance the native core seed in scripts/toolchain.pins (STAGE0_CORE_URL_*) to a release whose compiler reads the workspace keys in nupp.lua\n"
+        "advance the native core seed in scripts/toolchain.pins (STAGE0_CORE_URL_*) to a release whose compiler reads the workspace keys in package.nupp\n"
         .. tostring(
             output
         )
@@ -272,12 +273,13 @@ end
 function M.manifestValidationRejectsInvalidReferencesAndCycles(): nil
     local missing = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    dependencies = {native = {kind = "c", sources = {"native.c"}}},
    build = {entries = {"main"}, dependencies = {"missing"}},
-}
+)
 ]],
     })
     local config, err = project.loadManifest(missing)
@@ -287,15 +289,16 @@ return {
 
     local cyclic = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    dependencies = {
       first = {kind = "c", dependencies = {"second"}},
       second = {kind = "c", dependencies = {"first"}},
    },
    build = {entries = {"main"}},
-}
+)
 ]],
     })
     config, err = project.loadManifest(cyclic)
@@ -307,10 +310,10 @@ end
 function M.manifestAcceptsSeveralPkgConfigPackages(): nil
     local valid = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {dependencies = {native = {kind = "c",
-   pkgConfig = {"simdjson", "luajit"}}}, build = {entries = {"main"}}}
+return Manifest(edition = 1, dependencies = {native = {kind = "c",
+   pkgConfig = {"simdjson", "luajit"}}}, build = {entries = {"main"}})
 ]]
     })
     local config, err = project.loadManifest(valid)
@@ -320,10 +323,10 @@ return {dependencies = {native = {kind = "c",
 
     local invalid = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {dependencies = {native = {kind = "c", pkgConfig = {"simdjson", ""}}},
-   build = {entries = {"main"}}}
+return Manifest(edition = 1, dependencies = {native = {kind = "c", pkgConfig = {"simdjson", ""}}},
+   build = {entries = {"main"}})
 ]]
     })
     config, err = project.loadManifest(invalid)
@@ -336,11 +339,11 @@ function M.manifestValidatesCDependencyLinkage(): nil
     for _, linkage in ipairs({"shared", "static", "both"}) do
         local valid = tempProject({
             [
-                "nupp.lua"
+                "package.nupp"
             ] = (
                 [[
-return {dependencies = {native = {kind = "c", linkage = %q}},
-   build = {entries = {"main"}}}
+return Manifest(edition = 1, dependencies = {native = {kind = "c", linkage = %q}},
+   build = {entries = {"main"}})
 ]]
             ):format(linkage)
         })
@@ -352,10 +355,10 @@ return {dependencies = {native = {kind = "c", linkage = %q}},
 
     local invalid = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {dependencies = {native = {kind = "c", linkage = "dynamic"}},
-   build = {entries = {"main"}}}
+return Manifest(edition = 1, dependencies = {native = {kind = "c", linkage = "dynamic"}},
+   build = {entries = {"main"}})
 ]]
     })
     local config, err = project.loadManifest(invalid)
@@ -365,10 +368,10 @@ return {dependencies = {native = {kind = "c", linkage = "dynamic"}},
 
     local strayOutput = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {dependencies = {native = {kind = "c", staticOutput = "native.a"}},
-   build = {entries = {"main"}}}
+return Manifest(edition = 1, dependencies = {native = {kind = "c", staticOutput = "native.a"}},
+   build = {entries = {"main"}})
 ]]
     })
     config, err = project.loadManifest(strayOutput)
@@ -379,9 +382,11 @@ end
 
 function M.manifestValidatesTheCompileTimeLayoutTarget(): nil
     local valid = tempProject({
-        ["nupp.lua"] = [[
-return {build = {entries = {"main"},
-   layoutTarget = "aarch64-apple-darwin"}}
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(edition = 1, build = {entries = {"main"},
+   layoutTarget = "aarch64-apple-darwin"})
 ]]
     })
     local config, err = project.loadManifest(valid)
@@ -392,8 +397,8 @@ return {build = {entries = {"main"},
     remove(valid)
 
     local invalid = tempProject({
-        ["nupp.lua"] = [[
-return {build = {entries = {"main"}, layoutTarget = "mystery-cpu"}}
+        ["package.nupp"] = [[
+return Manifest(edition = 1, build = {entries = {"main"}, layoutTarget = "mystery-cpu"})
 ]]
     })
     config, err = project.loadManifest(invalid)
@@ -406,10 +411,10 @@ end
 function M.manifestValidatesCrossTargetBinaryPlatforms(): nil
     local validDir = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {build = {kind = "binary", stub = "nupp",
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, build = {kind = "binary", stub = "nupp",
          entries = {"main"}, platforms = {"x86_64-unknown-linux-gnu",
-         "aarch64-apple-darwin", "x86_64-pc-windows-msvc"}}}]],
+         "aarch64-apple-darwin", "x86_64-pc-windows-msvc"}})]],
     })
     local config, err = project.loadManifest(validDir)
     assert(config, err)
@@ -429,9 +434,9 @@ function M.manifestValidatesCrossTargetBinaryPlatforms(): nil
     for _, case in ipairs(cases) do
         local dir = tempProject({
             [
-                "nupp.lua"
+                "package.nupp"
             ] = (
-                "return {build = {kind = \"binary\", stub = \"nupp\", entries = {\"main\"}, platforms = %s}}"
+                "return Manifest(edition = 1, build = {kind = \"binary\", stub = \"nupp\", entries = {\"main\"}, platforms = %s})"
             ):format(case.platforms),
         })
         local rejected, why = project.loadManifest(dir)
@@ -444,16 +449,16 @@ end
 function M.browserHostsCannotSelectNativeDistributionPlatforms(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {include = {"src"}, build = {kind = "binary", stub = "nupp",
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, include = {"src"}, build = {kind = "binary", stub = "nupp",
             host = "browser", entries = {"main"}, outDir = "out",
-            platforms = {"aarch64-apple-darwin"}}}]],
+            platforms = {"aarch64-apple-darwin"}})]],
         ["src/main.nupp"] = "return 42\n",
     })
     local rejected, why = project.loadManifest(dir)
     testAssert.eq(rejected, nil, "a browser host cannot use native distribution stubs")
     assert(why:find("platforms selects native binary hosts", 1, true), why)
-    write(dir .. "/nupp.lua", read(dir .. "/nupp.lua"):gsub("host = \"browser\"", "host = \"native\""))
+    write(dir .. "/package.nupp", read(dir .. "/package.nupp"):gsub("host = \"browser\"", "host = \"native\""))
     local accepted, problem = project.loadManifest(dir)
     assert(accepted, problem)
     testAssert.eq(
@@ -474,9 +479,9 @@ end
 function M.manifestRestrictsPortablePayloadOutputsToBinaryTargets(): nil
     local validDir = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {build = {kind = "binary", stub = "host",
-         entries = {"main"}, output = "app", payloadOutput = "app.lua"}}]],
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, build = {kind = "binary", stub = "host",
+         entries = {"main"}, output = "app", payloadOutput = "app.lua"})]],
     })
     local config, err = project.loadManifest(validDir)
     assert(config, err)
@@ -484,8 +489,10 @@ function M.manifestRestrictsPortablePayloadOutputsToBinaryTargets(): nil
     remove(validDir)
 
     local invalidDir = tempProject({
-        ["nupp.lua"] = [[return {build = {kind = "bundle", entries = {"main"},
-         payloadOutput = "app.lua"}}]],
+        [
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, build = {kind = "bundle", entries = {"main"},
+         payloadOutput = "app.lua"})]],
     })
     local rejected, why = project.loadManifest(invalidDir)
     testAssert.eq(rejected, nil, "a bundle cannot claim a separately stamped payload")
@@ -496,9 +503,10 @@ end
 function M.taskDescriptionsUseEffectiveTargetConfiguration(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    build = {
       outDir = "out",
       entries = {"shared.main"},
@@ -508,7 +516,7 @@ return {
          other = {entries = {"other.main"}},
       },
    },
-}
+)
 ]],
     })
     local task, err = project.describeTasks(dir, "default")
@@ -525,7 +533,9 @@ end
 function M.aMisspelledDocsKeyIsRejectedWithTheNameItMeant(): nil
     local function reject(target: any, wanted: any): any
         local dir = tempProject({
-            ["nupp.lua"] = "return {include = {\"src\"}, build = {targets = {site = " .. target .. "}}}\n"
+            [
+                "package.nupp"
+            ] = "return Manifest(edition = 1, include = {\"src\"}, build = {targets = {site = " .. target .. "}})\n"
         })
         local config, err = project.loadManifest(dir)
         testAssert.eq(config, nil, "a key that configures nothing is refused")
@@ -556,41 +566,41 @@ end
 -- Retired keys are not refused by name: each fails as any key nothing reads does.
 function M.retiredManifestKeysFailAsUnknownKeys(): nil
     local function reject(manifestSource: any, wanted: any): any
-        local dir = tempProject({["nupp.lua"] = manifestSource})
+        local dir = tempProject({["package.nupp"] = manifestSource})
         local config, err = project.loadManifest(dir)
         testAssert.eq(config, nil, manifestSource)
         assert(err and err:find(wanted, 1, true), wanted .. " not in: " .. tostring(err))
         remove(dir)
     end
 
-    reject("return {include = {\"src\"}, strict = true}\n", "nupp.lua has no key \"strict\"")
+    reject("return Manifest(edition = 1, include = {\"src\"}, strict = true)\n", "package.nupp has no key \"strict\"")
     reject(
-        "return {include = {\"src\"}, build = {targets = {app = {kind = \"modules\", aotCflags = {\"-O2\"}}}}}\n",
+        "return Manifest(edition = 1, include = {\"src\"}, build = {targets = {app = {kind = \"modules\", aotCflags = {\"-O2\"}}}})\n",
         "has no key \"aotCflags\""
     )
     -- One spelling for a tier range: the string form read as an exact tier and meant
     -- a maximum.
     reject(
-        "return {include = {\"src\"}, build = {targets = {app = {kind = \"modules\", aot = \"require\", "
-        .. "aotFeatures = \"avx2\"}}}}\n",
+        "return Manifest(edition = 1, include = {\"src\"}, build = {targets = {app = {kind = \"modules\", aot = \"require\", "
+        .. "aotFeatures = \"avx2\"}}})\n",
         "aotFeatures must be a table"
     )
     -- A produced path is `output` everywhere a manifest names one.
     reject(
-        "return {include = {\"src\"}, dependencies = {native = {kind = \"c\", out = \"lib/native.so\"}}}\n",
+        "return Manifest(edition = 1, include = {\"src\"}, dependencies = {native = {kind = \"c\", out = \"lib/native.so\"}})\n",
         "has no key \"out\""
     )
     reject(
-        "return {include = {\"src\"}, dependencies = {native = {kind = \"c\", bindings = "
-        .. "{header = \"native.h\", out = \"src/native.nupp\"}}}}\n",
+        "return Manifest(edition = 1, include = {\"src\"}, dependencies = {native = {kind = \"c\", bindings = "
+        .. "{header = \"native.h\", out = \"src/native.nupp\"}}})\n",
         "has no key \"out\""
     )
     reject(
-        "return {include = {\"src\"}, dependencies = {native = {kind = \"rust\"}}}\n",
+        "return Manifest(edition = 1, include = {\"src\"}, dependencies = {native = {kind = \"rust\"}})\n",
         "kind must be \"c\" or \"project\""
     )
     reject(
-        "return {include = {\"src\"}, build = {targets = {site = {kind = \"docs\", sources = {\"src\"}, all = true}}}}\n",
+        "return Manifest(edition = 1, include = {\"src\"}, build = {targets = {site = {kind = \"docs\", sources = {\"src\"}, all = true}}})\n",
         "has no key \"all\""
     )
 end
@@ -604,7 +614,9 @@ function M.deliverableTargetsStillRequireAnEntry(): nil
         component = "{kind = \"component\", exports = {\"app.run\"}}",
     }
     for kind, target in pairs(cases) do
-        local dir = tempProject({["nupp.lua"] = "return {include = {\"src\"}, build = " .. target .. "}\n",})
+        local dir = tempProject({
+            ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"}, build = " .. target .. ")\n",
+        })
         local config, err = project.loadManifest(dir)
         testAssert.eq(config, nil, kind .. " without an entry is refused")
         assert(err and err:find("build.entries is required", 1, true), tostring(err))
@@ -616,9 +628,12 @@ end
 -- itself rather than configuring nothing.
 function M.fmtManifestKeyIsValidated(): nil
     local function loadFmt(fmt: any): (any, any)
-        local dir = tempProject({["nupp.lua"] = "return {include = {\"src\"}, fmt = " .. fmt .. "}\n"})
+        local dir = tempProject({
+            ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"}, fmt = " .. fmt .. ")\n"
+        })
         local config, err = project.loadManifest(dir)
         remove(dir)
+
         return config, err
     end
 
@@ -642,9 +657,12 @@ function M.editionManifestKeyIsValidated(): nil
     local edition = loader("nupp.compiler.edition")
 
     local function load(extra: any): (any, any)
-        local dir = tempProject({["nupp.lua"] = "return {include = {\"src\"}" .. extra .. "}\n"})
+        local dir = tempProject({
+            ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\")" .. extra .. "}\n"
+        })
         local config, err = project.loadManifest(dir)
         remove(dir)
+
         return config, err
     end
 
@@ -667,9 +685,10 @@ end
 function M.aDocsTargetKeepsTheKeysEveryTargetTakes(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {
+return Manifest(
+   edition = 1,
    include = {"src"},
    dependencies = {extra = {kind = "c", sources = {"native/extra.c"}}},
    build = {targets = {site = {
@@ -681,7 +700,7 @@ return {
          redirects = {"old"}}, {glob = {"docs/**.md"}, base = "docs",
          exclude = {"docs/style.md"}}},
    }}},
-}
+)
 ]]
     })
     local config, err = project.loadManifest(dir)
@@ -693,13 +712,13 @@ function M.nativeFeatureOverridesAreValidatedAndReported(): nil
     local function load(features: any): (any, any, any)
         local dir = tempProject({
             [
-                "nupp.lua"
+                "package.nupp"
             ] = [[
-return {include = {"src"}, build = {targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {targets = {app = {
    entries = {"main"}, nativeFeatures = ]]
             .. features
             .. [[
-}}}}
+}}})
 ]]
         })
         local config, err = project.loadManifest(dir)
@@ -727,9 +746,9 @@ end
 function M.manifestValidatesReloadComponents(): nil
     local valid = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {build = {kind = "component", entries = {"main"}, exports = {"main.run"}, reload = true}}
+return Manifest(edition = 1, build = {kind = "component", entries = {"main"}, exports = {"main.run"}, reload = true})
 ]]
     })
     local config, err = project.loadManifest(valid)
@@ -738,8 +757,10 @@ return {build = {kind = "component", entries = {"main"}, exports = {"main.run"},
     remove(valid)
 
     local wrongKind = tempProject({
-        ["nupp.lua"] = [[
-return {build = {kind = "bundle", entries = {"main"}, reload = true}}
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(edition = 1, build = {kind = "bundle", entries = {"main"}, reload = true})
 ]]
     })
     config, err = project.loadManifest(wrongKind)
@@ -750,8 +771,10 @@ return {build = {kind = "bundle", entries = {"main"}, reload = true}}
     -- There is no optimization level to build at, so a target that names one names a
     -- key nothing reads.
     local optimized = tempProject({
-        ["nupp.lua"] = [[
-return {build = {kind = "component", entries = {"main"}, reload = true, optimize = 2}}
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(edition = 1, build = {kind = "component", entries = {"main"}, reload = true, optimize = 2})
 ]]
     })
     config, err = project.loadManifest(optimized)
@@ -760,8 +783,10 @@ return {build = {kind = "component", entries = {"main"}, reload = true, optimize
     remove(optimized)
 
     local compiled = tempProject({
-        ["nupp.lua"] = [[
-return {build = {kind = "component", entries = {"main"}, reload = true, aot = "require"}}
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(edition = 1, build = {kind = "component", entries = {"main"}, reload = true, aot = "require"})
 ]]
     })
     config, err = project.loadManifest(compiled)
@@ -867,7 +892,7 @@ end
 function M.searchesAreManifestRelativeAndNeverUseAnOldStagedCopy(): nil
     local file = libraries.filename("physics")
     local root = fixture.tempProject({
-        ["nupp.lua"] = "return {}",
+        ["package.nupp"] = "return Manifest(edition = 1)",
         ["target/release/" .. file] = "fresh",
         ["target/debug/" .. file] = "debug",
         ["build/lib/" .. file] = "old staged copy",
@@ -886,7 +911,7 @@ end
 function M.exactOverridesDoNotSilentlyFallBack(): nil
     local file = libraries.filename("physics")
     local root = fixture.tempProject({
-        ["nupp.lua"] = "return {}",
+        ["package.nupp"] = "return Manifest(edition = 1)",
         ["selected/custom.dll"] = "override",
         ["native/" .. file] = "fallback",
     })
@@ -916,7 +941,7 @@ end
 
 function M.producerRecordsKeepTheirActualNamesAndSharedChildren(): nil
     local root = fixture.tempProject({
-        ["nupp.lua"] = "return {}",
+        ["package.nupp"] = "return Manifest(edition = 1)",
         ["native/custom-name.dylib"] = "parent",
         ["native/child.dylib"] = "child",
         ["native/static.a"] = "archive",
@@ -955,7 +980,10 @@ function M.producerRecordsKeepTheirActualNamesAndSharedChildren(): nil
 end
 
 function M.projectResolutionReadsCompletedNativeDependencyRecords(): nil
-    local root = fixture.tempProject({["nupp.lua"] = "return {}", ["native/custom.so"] = "library",})
+    local root = fixture.tempProject({
+        ["package.nupp"] = "return Manifest(edition = 1)",
+        ["native/custom.so"] = "library",
+    })
     fixture.write(
         root .. "/build/.nupp-state.json",
         loader("serde.json").encodevalue({
@@ -968,7 +996,7 @@ function M.projectResolutionReadsCompletedNativeDependencyRecords(): nil
 end
 
 function M.missingUnusedLibrariesRemainDeclarative(): nil
-    local root = fixture.tempProject({["nupp.lua"] = "return {}"})
+    local root = fixture.tempProject({["package.nupp"] = "return Manifest(edition = 1)"})
     local plan = libraries.resolve(root, {libraries = {unused = {search = {"not-built"}}}})
     assert(plan.bindings.unused.error:find("not-built", 1, true), plan.bindings.unused.error)
     testAssert.eq(plan.bindings.z, nil)
@@ -986,7 +1014,7 @@ end
 function M.checkedCdefIdentityUsesTheResolvedLibrary(): nil
     local parser = loader("nupp.compiler.syntax.parser")
     local env = loader("nupp.compiler.project.env")
-    local root = fixture.tempProject({["nupp.lua"] = "return {}"})
+    local root = fixture.tempProject({["package.nupp"] = "return Manifest(edition = 1)"})
     local configured = env.new(root, {
         cache = false,
         config = {
@@ -1017,24 +1045,24 @@ end
 function M.manifestsValidateLogicalLibraryNamesAndCompanions(): nil
     local good = fixture.tempProject({
         [
-            "nupp.lua"
-        ] = [[return {libraries = {
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, libraries = {
         physics = {name = "tecs-physics", env = "PHYSICS_LIBRARY", search = {"target/release"}, dependencies = {"support"}},
         support = {search = {"target/release"}, dependencies = {"physics"}},
-    }}]]
+    })]]
     })
     local config, problem = fixture.project.loadManifest(good)
     assert(config, problem)
     fixture.remove(good)
     for _, bad in ipairs({
-        [[return {libraries = {["bad-name"] = {}}}]],
-        [[return {libraries = {physics = {serach = {"native"}}}}]],
-        [[return {libraries = {physics = {name = "../physics"}}}]],
-        [[return {libraries = {physics = {env = "BAD=VARIABLE"}}}]],
-        [[return {libraries = {physics = {dependencies = {"missing"}}}}]],
-        [[return {libraries = {physics = {}}, dependencies = {physics = {kind = "c"}}}]],
+        [[return Manifest(edition = 1, libraries = {["bad-name"] = {}})]],
+        [[return Manifest(edition = 1, libraries = {physics = {serach = {"native"}}})]],
+        [[return Manifest(edition = 1, libraries = {physics = {name = "../physics"}})]],
+        [[return Manifest(edition = 1, libraries = {physics = {env = "BAD=VARIABLE"}})]],
+        [[return Manifest(edition = 1, libraries = {physics = {dependencies = {"missing"}}})]],
+        [[return Manifest(edition = 1, libraries = {physics = {}}, dependencies = {physics = {kind = "c"}})]],
     }) do
-        local root = fixture.tempProject({["nupp.lua"] = bad})
+        local root = fixture.tempProject({["package.nupp"] = bad})
         local value, invalid = fixture.project.loadManifest(root)
         testAssert.eq(value, nil, bad)
         assert(type(invalid) == "string", bad)
@@ -1045,7 +1073,7 @@ end
 function M.nativeForeignDescriptorsUseResolvedIdentitiesAndRejectMissingInputs(): nil
     local parser = loader("nupp.compiler.syntax.parser")
     local tagged = loader("nupp.compiler.vm.taggedforeign")
-    local root = fixture.tempProject({["nupp.lua"] = "return {}"})
+    local root = fixture.tempProject({["package.nupp"] = "return Manifest(edition = 1)"})
     for _, problem in ipairs({false, "missing physical library"}) do
         local env = fixture.compilerEnv.new(root, {
             cache = false,
@@ -1079,7 +1107,10 @@ end
 -- function` without `from` is, and never a logical library to resolve.
 function M.aLiteralDefaultLibraryNameIsStillALoaderName(): nil
     local source = "cdef function step(): int32 from \"<default>\"\nreturn step()\n"
-    local root = fixture.tempProject({["nupp.lua"] = "return {include = {\"src\"}}", ["src/main.nupp"] = source})
+    local root = fixture.tempProject({
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})",
+        ["src/main.nupp"] = source
+    })
     local path = root .. "/src/main.nupp"
     local parsed = loader("nupp.compiler.syntax.parser").parse(source, path)
     local env = fixture.compilerEnv.new(root, {cache = false})

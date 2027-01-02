@@ -56,11 +56,9 @@ must keep loading the pinned image's format** until the pin moves past it, so a
 graph image format change keeps the previous decoder. `nupp fixpoint --runtime core` catches
 both, because its first stage is built by that seed.
 
-The same rule reaches the manifest. The pinned image reads only `nupp.lua`,
-so each one is generated from the `package.nupp` beside it: edit that file and
-run `scripts/manifests`. CI fails when the two differ. A manifest
-key the pinned image does not know about fails every build before anything is
-compiled.
+The same rule reaches the manifest, `package.nupp`, which the pinned image
+reads. A manifest key the pinned image does not know about fails every build
+before anything is compiled.
 
 A command rebuilds the compiler when its sources changed. If that build
 fails, `fmt`, `run`, `lsp` and the like run the last compiler that did build

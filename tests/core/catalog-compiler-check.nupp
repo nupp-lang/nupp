@@ -4,14 +4,14 @@
 -- it prints is checked as this case's output.
 import nupp.tools.vm.root
 
--- A project's nupp.lua is a text chunk, which the core compiles with the
+-- A project's manifest is data, which the core compiles with the
 -- compiler the program carries.
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.compiler.vm.corechunk
 ]]
 
--- Its own project, so check reads this nupp.lua and these files alone.
+-- Its own project, so check reads this manifest and these files alone.
 local temp = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/compilercheck"
 os.execute("mkdir -p \x27" .. temp .. "\x27")
 
@@ -24,7 +24,7 @@ local function write(name: string, text: string): string
     return path
 end
 
-write("nupp.lua", "return {include = {\".\"}}\n")
+write("package.nupp", "return Manifest(edition = 1, include = {\".\"})\n")
 local clean = write("compilercheck-clean.nupp", "local total: integer = 1 + 2\nprint(total)\n")
 local broken = write("compilercheck-broken.nupp", "local total: integer = \"three\"\nprint(total)\n")
 

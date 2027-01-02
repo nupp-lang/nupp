@@ -71,7 +71,7 @@ local function projects(): any
     for name, kind in fs.children(ROOT .. "/bench") do
         if (kind == "directory" or kind == "symlink") and name:sub(1, 1) ~= "." then
             local dir = ROOT .. "/bench/" .. name
-            if exists(dir .. "/nupp.lua") and not exists(dir .. "/prepare.sh") then
+            if exists(dir .. "/package.nupp") and not exists(dir .. "/prepare.sh") then
                 names[#names + 1] = name
             end
         end
@@ -90,7 +90,7 @@ end
 for _, name in ipairs(names) do
     M["check_" .. name] = function()
         local directory = ROOT .. "/bench/" .. name
-        if not nativePackagesResolve(read(directory .. "/nupp.lua")) then
+        if not nativePackagesResolve(read(directory .. "/package.nupp")) then
             return assert.suite.skip("native packages for " .. name .. " are unavailable")
         end
         local status, _, _, output = loader("tests.helpers.incli").run({"check"}, {

@@ -49,9 +49,11 @@ end
 
 function M.generatorDeclarationsAreClosedAndPlainData(): nil
     local unknown = tempProject({
-        ["nupp.lua"] = [[
-return {generators = {api = {using = "missing/codegen"}},
- build = {entries = {"main"}}}
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(edition = 1, generators = {api = {using = "missing/codegen"}},
+ build = {entries = {"main"}})
 ]],
         ["main.nupp"] = "return true\n",
     })
@@ -64,7 +66,7 @@ return {generators = {api = {using = "missing/codegen"}},
 
     local cyclic = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
 local options = {}
 options.self = options
@@ -84,8 +86,10 @@ return {
     remove(cyclic)
 
     local compile = tempProject({
-        ["nupp.lua"] = [[
-return {build = {entries = {"main"}, compileDependencies = {"missing"}}}
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(edition = 1, build = {entries = {"main"}, compileDependencies = {"missing"}})
 ]],
         ["main.nupp"] = "return true\n",
     })

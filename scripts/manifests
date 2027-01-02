@@ -1,9 +1,0 @@
-#!/bin/sh
-# Write the `nupp.lua` beside each package's `package.nupp`, or with --check
-# name each one that is out of date (scripts/manifests.nupp says how). It runs
-# on the pinned seed (scripts/seed-run), so it needs no compiler built from
-# this checkout.
-set -eu
-root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-cd "$root"
-exec sh scripts/seed-run scripts/manifests.nupp "$@"

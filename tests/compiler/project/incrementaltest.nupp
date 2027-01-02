@@ -931,7 +931,7 @@ end
 function M.diskWatcherNeverResolvesARetiredCompanion(): nil
     local fixture = loader("tests.helpers.projectfixture")
     local dir = fixture.tempProject({
-        ["nupp.lua"] = "return {include = {\"src\"}}",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})",
         ["src/main.nupp"] = "import outside\nreturn outside.value + 1\n",
     })
     local main = dir .. "/src/main.nupp"

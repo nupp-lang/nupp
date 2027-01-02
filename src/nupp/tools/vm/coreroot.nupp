@@ -6,8 +6,7 @@
 -- runs as `runtime compiler.bundle /dev/null /dev/null ARGUMENT...`.
 import nupp.tools.vm.root
 
--- A project's nupp.lua is a text chunk, which the core compiles with the
--- compiler the program carries. The release backend's graph and passes are
+-- The release backend's graph and passes are
 -- carried for the checks on random graphs (tests/compiler/checks/passes.nupp). A
 -- program that loads a module this one does not carry checks it again every
 -- time. `nupp.runtime.standardmath` is what a program's `math.Random` and a

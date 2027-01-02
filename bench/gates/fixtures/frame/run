@@ -54,7 +54,7 @@ def newer_than(target, sources):
 
 def build():
     nupp = BUILD / "frame"
-    if newer_than(nupp, [HERE / "src", HERE / "nupp.lua"]):
+    if newer_than(nupp, [HERE / "src", HERE / "package.nupp"]):
         subprocess.run([str(ROOT / "bin/nupp"), "build"], cwd=HERE, check=True, stdout=sys.stderr)
     prefix = subprocess.check_output(["sh", str(ROOT / "bench/gates/toolchain"), "rust"], text=True).strip()
     env = dict(os.environ, PATH=prefix + "/bin" + os.pathsep + os.environ["PATH"], CARGO_TARGET_DIR=str(BUILD / "rust"))

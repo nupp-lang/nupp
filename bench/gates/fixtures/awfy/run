@@ -72,7 +72,7 @@ build_nupp() {
         return
     fi
     nupp_harness="$BUILD/nupp/awfy"
-    if stale "$nupp_harness" "$AWFY/nupp" "$AWFY/nupp.lua"; then
+    if stale "$nupp_harness" "$AWFY/nupp" "$AWFY/package.nupp"; then
         note "building the Nupp harness"
         (cd "$AWFY" && "$ROOT/bin/nupp" build >&2) || die "the Nupp harness does not build"
     fi

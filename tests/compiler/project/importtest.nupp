@@ -461,7 +461,9 @@ end
 -- A build compiles every module whole, which the interpreter these tests otherwise
 -- answer with does not.
 local function built(files: {[string]: string}): string
-    files["nupp.lua"] = "return {include = {\"src\"}, build = {outDir = \"out\", entries = {\"main\"}}}\n"
+    files[
+        "package.nupp"
+    ] = "return Manifest(edition = 1, include = {\"src\"}, build = {outDir = \"out\", entries = {\"main\"}})\n"
     local dir = fixture.tempProject(files)
     local said = answerFrom(dir)
     fixture.remove(dir)

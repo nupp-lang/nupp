@@ -47,8 +47,10 @@ function M.exportedComptimeTypeFunctionsInvalidateAndPersistSafely(): nil
         "\n"
     )
     local dir = tempProject({
-        ["nupp.lua"] = [[
-return {include = {"src"}, build = {outDir = "out", entries = {"main"}}}
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(edition = 1, include = {"src"}, build = {outDir = "out", entries = {"main"}})
 ]],
         ["src/gen.nupp"] = optional,
         ["src/main.nupp"] = main,
@@ -106,11 +108,14 @@ end
 -- land on the same answer as not having one.
 function M.checkSurvivesADamagedCache(): nil
     local dir = tempProject({
-        ["nupp.lua"] = [[
-return {
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(
+   edition = 1,
    include = {"src"},
    build = {outDir = "out", entries = {"main"}},
-}
+)
 ]],
         ["src/main.nupp"] = table.concat({"import lib", "local value: string = lib.answer()", "return value",}, "\n"),
         [
@@ -193,11 +198,14 @@ function M.ownershipContractsAndCleanupsInvalidateIncrementalInterfaces(): nil
     end
 
     local dir = tempProject({
-        ["nupp.lua"] = [[
-return {
+        [
+            "package.nupp"
+        ] = [[
+return Manifest(
+   edition = 1,
    include = {"src"},
    build = {outDir = "out", entries = {"main"}},
-}
+)
 ]],
         ["src/main.nupp"] = "import lib\nreturn lib\n",
         ["src/lib.nupp"] = library("borrows", "first_cleanup"),

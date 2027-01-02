@@ -538,7 +538,7 @@ end
 function M.cliRunsRequiredModulesAndTheirStructs(): nil
     withProject(
         {
-            ["nupp.lua"] = "return { include = { \"src\" } }\n",
+            ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
             [
                 "main.nupp"
             ] = [[
@@ -605,7 +605,7 @@ end
 function M.cliConstructsRecordsFromAnotherModule(): nil
     withProject(
         {
-            ["nupp.lua"] = "return { include = { \"src\" } }\n",
+            ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
             [
                 "main.nupp"
             ] = [[
@@ -655,7 +655,7 @@ end
 function M.cleanupIdentitySurvivesRepeatedModuleChecks(): nil
     withProject(
         {
-            ["nupp.lua"] = "return { include = { \"src\" } }\n",
+            ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
             ["main.nupp"] = [[
 import res
 
@@ -712,7 +712,7 @@ end
 function M.aPrivateCleanupCrossesIntoAConsumersDischarge(): nil
     withProject(
         {
-            ["nupp.lua"] = "return { include = { \"src\" } }\n",
+            ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
             ["input.txt"] = "hello\n",
             [
                 "main.nupp"

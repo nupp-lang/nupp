@@ -24,8 +24,8 @@ cat > "$trace/build.jsonl" <<'JSONL'
 JSONL
 printf '%s\n' '{"CHANGE":"before-value","SAME":"constant"}' > "$trace/aa.json"
 printf '%s\n' '{"CHANGE":"after-value","SAME":"constant"}' > "$trace/dd.json"
-printf '%s\n' '{"<root>/nupp.lua":"old","C:\\runner\\prefs\\shell.json":"previous"}' > "$trace/bb.json"
-printf '%s\n' '{"<root>/nupp.lua":"new","C:\\runner\\prefs\\shell.json":"current"}' > "$trace/ee.json"
+printf '%s\n' '{"<root>/package.nupp":"old","C:\\runner\\prefs\\shell.json":"previous"}' > "$trace/bb.json"
+printf '%s\n' '{"<root>/package.nupp":"new","C:\\runner\\prefs\\shell.json":"current"}' > "$trace/ee.json"
 printf 'one\ntwo' > "$root/before"
 printf 'one\ntwo\nthree\n' > "$root/after"
 
@@ -37,7 +37,7 @@ jq -e '
   .builds == [{pid: 22, case: "cli/shell", operation: "build", durationMs: 3500, compiled: 4, reused: 2,
     phaseMs: {check: 2500, emit: 1000}, workerPid: 11}] and
   .bundleLookups[0].reason == "cold" and .bundleLookups[0].changedInputs == {} and
-  .bundleLookups[1].changedInputs == {environment: ["CHANGE"], files: ["<root>/nupp.lua", "shell.json"], target: true} and
+  .bundleLookups[1].changedInputs == {environment: ["CHANGE"], files: ["<root>/package.nupp", "shell.json"], target: true} and
   .bundleLookups[1].hit and .bundleLookups[1].workerPid == 11 and
   .bundleLookups[2].reason == "artifact unavailable" and (.bundleLookups[2] | has("workerPid") | not) and
   .emissions[0].lowered == 3 and .emissions[0].workerPid == 11 and .bundlePhases[0].durationMs == 500 and

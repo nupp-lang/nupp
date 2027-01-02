@@ -9,7 +9,7 @@ local M = {}
 
 function M.moduleChecksAgainstPartialCycleInterfacesAreCheckedAgain(): nil
     local files = {
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         ["m.nupp"] = [[
 import d
 export const K: integer = 7
@@ -70,7 +70,7 @@ end
 -- `MessageBus`, not a second one.
 function M.recheckingACarriedModuleKeepsItsTypes(): nil
     local files = {
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         [
             "latebus.nupp"
         ] = "import events\n\n"
@@ -110,7 +110,7 @@ function M.recheckingACarriedModuleKeepsItsTypes(): nil
 end
 
 function M.moduleSourceChecksReuseOnlyMatchingSourceAndContext(): nil
-    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n"})
+    local dir = tempProject({["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n"})
     local env = compilerEnv.new(dir, {cache = false})
     local path = dir .. "/sample.nupp"
     local source = "export const value: integer = 1\n"
@@ -142,7 +142,7 @@ function M.moduleSourceChecksReuseOnlyMatchingSourceAndContext(): nil
 end
 
 function M.bundledSourcesShareTheirPendingAndCompletedExports(): nil
-    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n"})
+    local dir = tempProject({["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n"})
     local env = compilerEnv.new(dir, {cache = false})
     local loaded = assert(env.bundled.types, "the types facade checks through its bundled dependency cycle")
     assert(loaded == env.loadedPaths.types, "the bundled cache and lifecycle share one completed record")
@@ -168,7 +168,7 @@ end
 
 function M.warmingBundledMetadataPreservesProjectModulePrecedence(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         ["ffi.nupp"] = "export const projectOnly = \"project\"\n",
     })
     local env = compilerEnv.new(dir, {cache = false})
@@ -183,7 +183,7 @@ end
 
 function M.malformedBundledDeclarationsAreRefused(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n"})
+    local dir = tempProject({["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n"})
     local env = compilerEnv.new(dir, {cache = false})
     local provider = "nupp.host.internal.ffi"
     local original = parser.parse
@@ -203,7 +203,7 @@ function M.malformedBundledDeclarationsAreRefused(): nil
 end
 
 function M.moduleSourceCheckFailuresReleaseTheirPendingEntry(): nil
-    local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n"})
+    local dir = tempProject({["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n"})
     local env = compilerEnv.new(dir, {cache = false})
     local path = dir .. "/sample.nupp"
     local source = "export const value: integer = 1\n"

@@ -42,8 +42,8 @@ local function tempProject(section: any): (any, any)
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
-    local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
-    manifest:write("return {include = {\".\"}}\n")
+    local manifest = assert(io.open(dir .. "/package.nupp", "wb"))
+    manifest:write("return Manifest(edition = 1, include = {\".\"})\n")
     manifest:close()
     local context = section.context or {}
     if section.title == "Arenas over pages" then

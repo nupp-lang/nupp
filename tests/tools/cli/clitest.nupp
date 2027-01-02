@@ -449,11 +449,12 @@ function M.projectCommandsFindTheNearestManifestAndKeepFileArgumentsRelative(): 
         assert(fs.mkdir(root))
         assert(
             fs.writeFile(
-                filepath.join(root, "nupp.lua"),
+                filepath.join(root, "package.nupp"),
                 (
-                    [=[return {
+                    [=[return Manifest(
+    edition = 1,
     include = {"src"}, build = {outDir = "build"}, tasks = {["%s"] = {argv = {"unused"}}}
-}]=]
+)]=]
                 ):format(name)
             )
         )
@@ -635,11 +636,12 @@ local function exportProject(source: any): any
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
-    local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
-    manifest:write([[return {
+    local manifest = assert(io.open(dir .. "/package.nupp", "wb"))
+    manifest:write([[return Manifest(
+   edition = 1,
    include = {"src"},
    build = {entries = {"game"}},
-}
+)
 ]])
     manifest:close()
     local handle = assert(io.open(dir .. "/src/game.nupp", "wb"))
@@ -704,12 +706,13 @@ function M.exportCEmitsTheCanonicalTypedHeader(): nil
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
-    local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
+    local manifest = assert(io.open(dir .. "/package.nupp", "wb"))
     manifest:write(
-        [[return {
+        [[return Manifest(
+   edition = 1,
    include = {"src"},
    build = {entries = {"game"}, layoutTarget = "x86_64-unknown-linux-gnu"},
-}
+)
 ]]
     )
     manifest:close()
@@ -766,8 +769,8 @@ function M.theBinaryHonoursColourFlagsOnRealDiagnostics(): nil
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
-    local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
-    manifest:write("return {include = {\".\"}}\n")
+    local manifest = assert(io.open(dir .. "/package.nupp", "wb"))
+    manifest:write("return Manifest(edition = 1, include = {\".\"})\n")
     manifest:close()
     local source = assert(io.open(dir .. "/bad.nupp", "wb"))
     source:write("local x: number = \"text\"\nreturn x\n")
@@ -834,8 +837,8 @@ function M.schemaStopsAtTheProgramBoundary(): nil
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
-    local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
-    manifest:write("return {include = {\".\"}}\n")
+    local manifest = assert(io.open(dir .. "/package.nupp", "wb"))
+    manifest:write("return Manifest(edition = 1, include = {\".\"})\n")
     manifest:close()
     local source = assert(io.open(dir .. "/main.nupp", "wb"))
     source:write("print((...))\n")
@@ -877,7 +880,7 @@ function M.runGivesTheProgramItsOwnArgTable(): nil
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
     local files = {
-        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
         [
             "v.nupp"
         ] = "import io.cli\nimport later\n"
@@ -929,7 +932,7 @@ function M.lintsUsesDefaultsOutsideAConfiguredProject(): nil
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
     local output, ok = captureAt(dir, "lints")
-    assert(ok, "the default lint catalogue needs no nupp.lua: " .. output)
+    assert(ok, "the default lint catalogue needs no package.nupp: " .. output)
     assert(output:find("unused-binding", 1, true), "the default catalogue is printed: " .. output)
     loader("tests.helpers.scratchdir").remove(dir)
 end
@@ -997,7 +1000,7 @@ local BC_SOURCE = table.concat(
 ) .. "\n"
 
 local function bcProject(files: any): ...any
-    files["nupp.lua"] = "return {include = {\".\"}}\n"
+    files["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n"
     return scratchdir.holding(files)
 end
 
@@ -1181,7 +1184,7 @@ function M.checkReportsUnknownNamesWithAndWithoutAManifest(): nil
 
     for _, manifest in ipairs({false, true}) do
         if manifest then
-            write("nupp.lua", "return {include = {\".\"}}")
+            write("package.nupp", "return Manifest(edition = 1, include = {\".\"})")
         end
         write("probe.nupp", "return missingForStrictCheck\n")
         unknown("check --json probe.nupp")
@@ -1200,21 +1203,21 @@ function M.checkRefusesAManifestItCannotLoad(): nil
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir))
-    local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
-    manifest:write("return {\n")
+    local manifest = assert(io.open(dir .. "/package.nupp", "wb"))
+    manifest:write("return Manifest(\n")
     manifest:close()
     local file = assert(io.open(dir .. "/m.nupp", "wb"))
     file:write("return {}\n")
     file:close()
     local output, code = captureStatusAt(dir, "check m.nupp")
     assert(code == 1, "a broken manifest fails the check rather than " .. "checking the file standalone: " .. output)
-    assert(output:find("cannot load nupp.lua", 1, true), "the load error is what is reported: " .. output)
+    assert(output:find("package.nupp", 1, true), "the manifest's error is what is reported: " .. output)
     local report = json.decode(captureJsonAt(dir, "check --json m.nupp"))
     assert(
-        report.ok == false and report.diagnostics[1].file == "nupp.lua",
+        report.ok == false and report.diagnostics[1].file == "package.nupp",
         "--json carries the same failure as a diagnostic about the manifest"
     )
-    os.remove(dir .. "/nupp.lua")
+    os.remove(dir .. "/package.nupp")
     local _, standalone = captureStatusAt(dir, "check m.nupp")
     assert(standalone == 0, "and without a manifest the file is checked on its own")
     loader("tests.helpers.scratchdir").remove(dir)
@@ -1234,7 +1237,7 @@ function M.checkDenyRaisesALintForOneRun(): nil
         file:close()
     end
 
-    write("nupp.lua", "return {include = {\"src\"}}\n")
+    write("package.nupp", "return Manifest(edition = 1, include = {\"src\"})\n")
     write(
         "src/main.nupp",
         "local function pick(first: boolean, second: boolean): string\n"
@@ -1469,7 +1472,7 @@ function M.aChildForkingOnItsOwnScopeChecksInAProject(): nil
         file:close()
     end
 
-    write("nupp.lua", "return {include = {\"src\"}}\n")
+    write("package.nupp", "return Manifest(edition = 1, include = {\"src\"})\n")
     write(
         "src/jobs.nupp",
         table.concat(

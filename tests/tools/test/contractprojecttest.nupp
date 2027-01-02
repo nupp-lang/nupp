@@ -11,7 +11,12 @@ local contractproject: any = loader("tests.helpers.contractproject")
 local M = {}
 
 local function project(source: string, body: function(instance: any, root: string): nil): nil
-    local root = tostring(scratchdir.holding({["nupp.lua"] = "return {include = {\".\"}}\n", ["main.nupp"] = source}))
+    local root = tostring(
+        scratchdir.holding({
+            ["package.nupp"] = "return Manifest(edition = 1, include = {\".\"})\n",
+            ["main.nupp"] = source
+        })
+    )
     local ok, problem = pcall(body, contractproject.open(root), root)
     scratchdir.remove(root)
     if not ok then

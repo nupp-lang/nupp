@@ -490,8 +490,8 @@ function M.aCoverageBuildPackagesAnInstrumentedProgram(): nil
     assert(fs.mkdir(dir))
     assert(
         fs.writeFile(
-            filepath.join(dir, "nupp.lua"),
-            [[return {build = {kind = "binary", stub = "nupp", entries = {"main"}}}]]
+            filepath.join(dir, "package.nupp"),
+            [[return Manifest(edition = 1, build = {kind = "binary", stub = "nupp", entries = {"main"}})]]
         )
     )
     assert(

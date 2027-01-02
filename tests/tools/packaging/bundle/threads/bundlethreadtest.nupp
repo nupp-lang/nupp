@@ -71,11 +71,11 @@ print("workers ok", #ids)
 function M.aStampedBinaryRunsInstancesOfItselfOnWorkerThreads(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {include = {"src"}, build = {default = "app", targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
-}}}}
+}}})
 ]],
         ["src/main.nupp"] = PROGRAM,
     })
@@ -223,11 +223,11 @@ local EXPECTED = table.concat(
 function M.aStampedBinaryRunsModuleMembersOnWorkersInPlaceOfItsEntry(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {include = {"src"}, build = {default = "app", targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"nupp.internal.workerapp"}, outDir = "build",
-}}}}
+}}})
 ]],
         ["src/nupp/internal/workerjobs.nupp"] = JOBS,
         ["src/nupp/internal/workerapp.nupp"] = APP,
@@ -287,11 +287,11 @@ print(ok, problem:find("cannot copy task captures", 1, true) ~= nil)
 function M.aStampedBinaryRunsCapturingClosuresOnWorkers(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {include = {"src"}, build = {default = "app", targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
-}}}}
+}}})
 ]],
         ["src/closures.nupp"] = CLOSURES,
         ["src/main.nupp"] = CLOSURES_MAIN,

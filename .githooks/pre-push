@@ -144,7 +144,7 @@ fi
 # Import spelling is the `inline-module-path` lint's question rather than the
 # formatter's, and like formatting it has one answer, which the lint's fix
 # writes. It is asked of the project's own modules -- the include roots in
-# nupp.lua -- since a file outside them is checked on its own, and a test
+# package.nupp -- since a file outside them is checked on its own, and a test
 # fixture there may be wrong on purpose. Only this lint refuses the push: a
 # type error is CI's to report.
 modules=""

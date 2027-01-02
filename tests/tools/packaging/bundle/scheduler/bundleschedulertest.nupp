@@ -14,11 +14,11 @@ function M.aStampedBinaryRunsStructuredTasksOnTheSharedScheduler(): nil
     local dir = tempProject({
         ["shared-bytes.bin"] = "engine\0bytes\255",
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {include = {"src"}, build = {default = "app", targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {default = "app", targets = {app = {
    kind = "binary", stub = "nupp", entries = {"nupp.internal.workerapp"}, outDir = "build",
-}}}}
+}}})
 ]],
         [
             "src/counter/provider.nupp"
@@ -499,11 +499,11 @@ end
 function M.parkedTasksResumeFromCoreCheckpoints(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {include = {"src"}, build = {default = "app", targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"nupp.internal.taskcheckpoints"}, outDir = "build",
-}}}}
+}}})
 ]],
         [
             "src/nupp/internal/taskcheckpoints.nupp"
@@ -735,11 +735,11 @@ end
 function M.heldResourcesFollowTheirPoliciesInCoreCheckpoints(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {include = {"src"}, build = {default = "app", targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"nupp.internal.heldresources"}, outDir = "build",
-}}}}
+}}})
 ]],
         [
             "src/nupp/internal/meters.nupp"
@@ -861,11 +861,11 @@ end
 function M.gamesStoppedInsideLibraryCallsCapture(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {include = {"src"}, build = {default = "app", targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"nupp.internal.librarycheckpoints"}, outDir = "build",
-}}}}
+}}})
 ]],
         [
             "src/nupp/internal/librarycheckpoints.nupp"
@@ -938,11 +938,11 @@ end
 function M.dataStacksResumeFromCoreCheckpoints(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
+            "package.nupp"
         ] = [[
-return {include = {"src"}, build = {default = "app", targets = {app = {
+return Manifest(edition = 1, include = {"src"}, build = {default = "app", targets = {app = {
     kind = "binary", stub = "nupp", entries = {"nupp.internal.datastackcheckpoints"}, outDir = "build",
-}}}}
+}}})
 ]],
         [
             "src/nupp/internal/datastackcheckpoints.nupp"

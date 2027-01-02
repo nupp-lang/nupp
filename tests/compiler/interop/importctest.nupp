@@ -452,8 +452,8 @@ local function scratchProject(): any
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/src"))
-    local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
-    manifest:write("return {include = {\"src\"}}\n")
+    local manifest = assert(io.open(dir .. "/package.nupp", "wb"))
+    manifest:write("return Manifest(edition = 1, include = {\"src\"})\n")
     manifest:close()
 
     return dir
@@ -504,8 +504,8 @@ function M.bridgeWriteFailureDoesNotRestyleEarlierWarningsAsErrors(): nil
     local dir = os.tmpname()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/locked"))
-    local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
-    manifest:write("return {include = {\".\"}}\n")
+    local manifest = assert(io.open(dir .. "/package.nupp", "wb"))
+    manifest:write("return Manifest(edition = 1, include = {\".\"})\n")
     manifest:close()
     local header = assert(io.open(dir .. "/mixed.h", "wb"))
     header:write(readFile(HERE .. "/fixtures/partial.h"))

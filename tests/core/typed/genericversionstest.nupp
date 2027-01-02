@@ -28,7 +28,7 @@ local M = {}
 -- The program of `sources`, by module name, whose modules are `names` in order and
 -- whose entry is the last, derived for the typed interpreter.
 local function derived(names: {string}, sources: {[string]: string}, replaceable: boolean?): any
-    local files: {[string]: string} = {["nupp.lua"] = "return {include = {\"src\"}}\n"}
+    local files: {[string]: string} = {["package.nupp"] = "return Manifest(edition = 1, include = {\"src\"})\n"}
     for name, source in pairs(sources) do
         files["src/" .. name .. ".nupp"] = source
     end

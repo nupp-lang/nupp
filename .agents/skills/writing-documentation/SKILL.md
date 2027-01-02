@@ -31,7 +31,7 @@ end
 
 ## Docs tree
 
-The `docs` target in `nupp.lua` publishes `docs/index.md` and Markdown under
+The `docs` target in `package.nupp` publishes `docs/index.md` and Markdown under
 `docs/getting-started/`, `docs/learn/` and `docs/reference/`. Keep internal
 engineering notes and CI reports outside those directories. A published
 page gets its route from its path. What a path cannot say, the page says
@@ -75,7 +75,7 @@ A page owns one concept. If it needs two H1-sized ideas, it is two pages with a
 link between them.
 
 **A module overview page has no H1.** A page registered under `modules/` in
-`nupp.lua` is folded into that module's generated reference, which has already
+`package.nupp` is folded into that module's generated reference, which has already
 written the heading and named the module above it. An H1 of its own lands
 directly under that one and says the subject twice, so such a page opens at
 step 2, with the sentence that says what the module is. The generated page

@@ -23,10 +23,10 @@ local M = {}
 function M.binaryFixpointReadsThePlatformNamedHostOutput(): nil
     local dir = tempProject({
         [
-            "nupp.lua"
-        ] = [[return {include = {"src"}, build = {targets = {dist = {
+            "package.nupp"
+        ] = [[return Manifest(edition = 1, include = {"src"}, build = {targets = {dist = {
    kind = "binary", stub = "nupp", output = "out/app", entries = {"main"},
-}}}, selfHost = {binary = "dist"}}]],
+}}}, selfHost = {binary = "dist"})]],
         ["src/main.nupp"] = "return 1\n",
     })
     local output = dir .. "/out/app.exe"
@@ -242,8 +242,8 @@ local function coreSelfBuild(legacy: any, fewer: any?): any
         ["scripts/core-bridge"] = BRIDGE,
     })
     if legacy then
-        write(dir .. "/nupp.lua", "return {}")
-        write(dir .. "/package.nupp", "return {}")
+        write(dir .. "/package.nupp", "return Manifest(edition = 1)")
+        write(dir .. "/package.nupp", "return Manifest(edition = 1)")
         write(
             dir .. "/vm/prelude/namespaces.nupp",
             [[@!internal

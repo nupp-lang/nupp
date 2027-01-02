@@ -18,7 +18,7 @@ local M = {}
 -- answers nothing anybody asked.
 function M.reportsTheProjectFilesThatAreNotFormatted(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         ["src/messy.nupp"] = UNFORMATTED,
         ["src/tidy.nupp"] = FORMATTED,
     })
@@ -32,7 +32,7 @@ end
 -- The same question answered by fixing it, which still says what it touched.
 function M.writesTheProjectAndSaysWhatItChanged(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         ["src/messy.nupp"] = UNFORMATTED,
         ["src/tidy.nupp"] = FORMATTED,
     })
@@ -70,7 +70,10 @@ function M.aFailedAtomicRewriteLeavesTheSourceWhole(): nil
 end
 
 function M.refusesRetiredInputsWithoutRewritingThem(): nil
-    local dir = tempProject({["nupp.lua"] = "return { include = { \"src\" } }\n", ["src/decls.d.nupp"] = UNFORMATTED,})
+    local dir = tempProject({
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
+        ["src/decls.d.nupp"] = UNFORMATTED,
+    })
     for _, command in ipairs({"fmt -w", "fmt -w src/decls.d.nupp"}) do
         local out, ok = run(dir, command)
         assert(not ok and out:find("NUPP1002", 1, true), out)
@@ -104,7 +107,7 @@ end
 -- roots is not the project's to rewrite.
 function M.leavesFilesOutsideTheIncludeRootsAlone(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         ["src/messy.nupp"] = UNFORMATTED,
         ["examples/demo.nupp"] = UNFORMATTED,
     })
@@ -126,7 +129,7 @@ end
 -- that sometimes empties a file.
 function M.namedFilesStillWriteToStdout(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         ["src/messy.nupp"] = UNFORMATTED,
         ["src/tidy.nupp"] = FORMATTED,
     })
@@ -145,7 +148,7 @@ end
 -- the files a change touched rather than on the whole project.
 function M.checkReportsNamedFilesWithoutWritingThem(): nil
     local dir = tempProject({
-        ["nupp.lua"] = "return { include = { \"src\" } }\n",
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
         ["src/messy.nupp"] = UNFORMATTED,
         ["src/tidy.nupp"] = FORMATTED,
         ["examples/demo.nupp"] = UNFORMATTED,
@@ -170,7 +173,10 @@ end
 -- One fixes the formatting and the other reports it, so asking for both is
 -- refused rather than resolved in whichever order the flags were read.
 function M.checkAndWriteTogetherAreRefused(): nil
-    local dir = tempProject({["nupp.lua"] = "return { include = { \"src\" } }\n", ["src/messy.nupp"] = UNFORMATTED,})
+    local dir = tempProject({
+        ["package.nupp"] = "return Manifest(edition = 1, include = { \"src\" })\n",
+        ["src/messy.nupp"] = UNFORMATTED,
+    })
     local out, ok = run(dir, "fmt --check -w")
     assert(not ok, "the combination is refused")
     assert.contains(out, "opposite", "and says why: " .. out)
