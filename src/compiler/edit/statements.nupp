@@ -99,6 +99,8 @@ export type Action = {
     sliceAt: integer?,
     wordPair: boolean?,
     mapHelper: boolean?,
+    -- Neither result of the call is read.
+    discard: boolean?,
     mapHit: string?,
     recordCall: boolean?,
     recordPair: boolean?,

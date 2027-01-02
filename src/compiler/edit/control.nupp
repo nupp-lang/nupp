@@ -902,6 +902,7 @@ export function verify(g: Graph, leaves: ir.Signatures): Facts
                 if mapOwners[owner] then
                     local name = b.names[cursor]
                     local read = name == "compiler.edit.wordmap.find"
+                        or name == "compiler.edit.wordmap.remove"
                         or name == "compiler.edit.wordmap.entry"
                         or name == "compiler.edit.wordmap.bounds"
                     assert(
