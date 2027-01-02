@@ -11,6 +11,7 @@ import compiler.edit.kernelsource
 import compiler.edit.locationcheck
 import compiler.edit.machine
 import compiler.edit.native
+import compiler.gpu.binding
 import compiler.gpu.evaluate
 import compiler.gpu.lane
 import tests.compiler.ir.gpusourcecases
@@ -44,21 +45,23 @@ local function get(cells: {[integer]: integer}, address: integer, size: integer)
     return value
 end
 
--- The words of a span as its memory holds them: an f32 as its bits.
-local function elements(p: lane.Parameter, data: evaluate.Data, position: integer): {integer}
-    if p.type ~= lane.F32 then
-        return assert(data.integers[position])
-    end
-    local list: {integer} = {}
-    for i, x in ipairs(assert(data.floats[position])) do
-        list[i] = floatbits.encode(x)
+-- How many elements a span holds.
+local function length(p: lane.Parameter, data: evaluate.Data, position: integer): integer
+    if p.type == lane.STRUCT then
+        local f = assert(p.fields)[1]
+        local lanes = f.type == lane.F32X4X4 and 16 or math.max(1, lane.lanes(f.type))
+
+        return #assert(assert(assert(data.fields)[position])[f.name]) // lanes
+    elseif lane.float(p.type) then
+        return #assert(data.floats[position]) // math.max(1, lane.lanes(p.type))
     end
 
-    return list
+    return #assert(data.integers[position])
 end
 
 -- Lays the spans and the argument block out as the native entry takes
--- them, and gives the memory and each span's address.
+-- them, and gives the memory and each span's address. A span is the
+-- words a device would hold, which is the layout the native loop reads.
 local function layout(k: lane.Lane, data: evaluate.Data): ({[integer]: integer}, {[integer]: integer})
     local cells: {[integer]: integer} = {}
     local addresses: {[integer]: integer} = {}
@@ -66,24 +69,31 @@ local function layout(k: lane.Lane, data: evaluate.Data): ({[integer]: integer},
     local free: integer = 0x10000
     for position, p in ipairs(k.parameters) do
         if p.span then
-            local list = elements(p, data, position)
-            local size = p.type == lane.BOOL and 1 or 4
+            local words = binding.packed(k, data, position)
             addresses[position] = free
-            for i, n in ipairs(list) do
-                put(cells, free + (i - 1) * size, size, n)
+            for i, n in ipairs(words) do
+                put(cells, free + (i - 1) * 4, 4, n)
             end
             put(cells, BLOCK + word * 8, 8, free)
-            put(cells, BLOCK + word * 8 + 8, 8, #list)
+            put(cells, BLOCK + word * 8 + 8, 8, length(p, data, position))
             word += 2
             -- A gap, so a write past a span's end is outside the memory.
-            free += #list * size + 64
+            free += #words * 4 + 64
         end
     end
     for position, p in ipairs(k.parameters) do
-        if not p.span then
-            local scalar = p.type == lane.F32 and floatbits.encode(assert(data.reals[position]))
-                or data.scalars[position]
-            put(cells, BLOCK + word * 8, 8, assert(scalar))
+        if p.span then
+            continue
+        elseif p.type == lane.F32 then
+            put(cells, BLOCK + word * 8, 8, floatbits.encode(assert(data.reals[position])))
+            word += 1
+        elseif lane.float(p.type) then
+            for _, x in ipairs(assert(data.floats[position])) do
+                put(cells, BLOCK + word * 8, 8, floatbits.encode(x))
+                word += 1
+            end
+        else
+            put(cells, BLOCK + word * 8, 8, assert(data.scalars[position]))
             word += 1
         end
     end
@@ -99,12 +109,23 @@ local function copy(data: evaluate.Data): evaluate.Data
     for position, list in pairs(data.floats) do
         result.floats[position] = table.clone(list)
     end
+    if data.fields ~= nil then
+        local fields: {[integer]: {[string]: {number}}} = {}
+        for position, held in pairs(assert(data.fields)) do
+            local each: {[string]: {number}} = {}
+            for name, list in pairs(held) do
+                each[name] = table.clone(list)
+            end
+            fields[position] = each
+        end
+        result.fields = fields
+    end
 
     return result
 end
 
 -- Runs the native graph and the lane evaluator and compares every
--- element of every span, so a stray write is seen too.
+-- word of every span, so a stray write is seen too.
 local function agrees(text: string, data: evaluate.Data): integer
     local k, g = graph(text)
     local cells, addresses = layout(k, data)
@@ -116,22 +137,16 @@ local function agrees(text: string, data: evaluate.Data): integer
     local compared: integer = 0
     for position, p in ipairs(k.parameters) do
         if p.span then
-            local size = p.type == lane.BOOL and 1 or 4
-            local before = elements(p, data, position)
-            for i, want in ipairs(elements(p, twin, position)) do
-                local got = get(cells, assert(addresses[position]) + (i - 1) * size, size)
-                local expected = p.type == lane.BOOL and want or want & 0xffffffff
-                if not p.writable then
-                    expected = before[i] & (size == 1 and 0xff or 0xffffffff)
-                end
+            for i, want in ipairs(binding.packed(k, p.writable and twin or data, position)) do
+                local got = get(cells, assert(addresses[position]) + (i - 1) * 4, 4)
                 assert(
-                    got == expected,
+                    got == want,
                     (
-                        "%s %s[%d]: the native graph gives %d, the lane evaluator %d"
-                    ):format(k.name, p.name, i - 1, got, expected)
+                        "%s %s word %d: the native graph gives %d, the lane evaluator %d"
+                    ):format(k.name, p.name, i - 1, got, want)
                 )
-                compared += 1
             end
+            compared += length(p, data, position)
         end
     end
 
@@ -297,6 +312,85 @@ export function floatBodies(): nil
     end
 end
 
+-- Vector and matrix arithmetic with no math call.
+const TURN = [[
+@gpu
+export function turn(exclusive out: Span<f32x3>, points: Span<f32x3>, weights: Span<f32>, turn: f32x4x4, pull: f32x3, gain: f32): nil
+    assert(#points == #out)
+    assert(#weights == #out)
+    for i in range(#out) do
+        local p = points[i]
+        local moved = turn * f32x4(p.x, p.y, p.z, 1.0)
+        local q = f32x3(moved.x, moved.y, moved.z) * gain + pull
+        local w = weights[i]
+        if w == 0.0 then
+            q = -q / f32x3(2.0)
+        end
+        if q == p then
+            q = q - pull
+        end
+        if q ~= pull then
+            q.y = q.y * w
+        end
+        out[i] = q - f32x3(w, p.z, 0.25)
+    end
+end
+]]
+
+-- Vectors and a matrix lane by lane, and a span of structs at the
+-- offsets a device shares.
+export function vectorsAndStructs(): nil
+    local count: integer = 37
+    local points: {number}, weights: {number}, out: {number} = {}, {}, {}
+    for i = 1, count do
+        for j = 1, 3 do
+            points[(i - 1) * 3 + j] = (i * 37 % 19 - 9) / (j + 1)
+            out[(i - 1) * 3 + j] = 7.0
+        end
+        weights[i] = i % 5 == 0 and 0.0 or (i % 7 - 3) / 4
+    end
+    local turn: {number} = {0.5, 0.25, 0, 0, -0.25, 0.5, 0, 0, 0, 0, 2, 0, 1, -2, 3, 1}
+    assert.eq(
+        agrees(TURN, {
+            integers = {},
+            floats = {out, points, weights, turn, {0.5, -1.0, 0.25}},
+            scalars = {},
+            reals = {[6] = 1.5}
+        }),
+        3 * count
+    )
+
+    local position: {number}, velocity: {number}, age: {number} = {}, {}, {}
+    local kind: {number}, alive: {number}, leaders: {integer} = {}, {}, {}
+    for i = 1, count do
+        for j = 1, 3 do
+            position[(i - 1) * 3 + j] = i / 4 - j
+            velocity[(i - 1) * 3 + j] = (j - 2) * (i % 4) / 8
+        end
+        age[i], kind[i], alive[i] = i / 16, i % 3, i % 4 == 0 and 0 or 1
+        leaders[i] = i * 7 % count
+    end
+    local from = {position = position, velocity = velocity, age = age, kind = kind, alive = alive}
+    local blank: {[string]: {number}} = {}
+    for name, list in pairs(from) do
+        local zeros: {number} = {}
+        for i = 1, #list do
+            zeros[i] = 0
+        end
+        blank[name] = zeros
+    end
+    assert.eq(
+        agrees(gpusourcecases.STEP, {
+            integers = {[3] = leaders},
+            floats = {},
+            scalars = {},
+            reals = {[4] = 0.25},
+            fields = {[1] = blank, [2] = from}
+        }),
+        3 * count
+    )
+end
+
 export function booleanSpans(): nil
     local count: integer = 131
     local seen = filled(count, function(i: integer): integer
@@ -345,9 +439,8 @@ export function entryChecks(): nil
 
     -- What has no native form yet says which part it is.
     for _, case in ipairs({
+        {gpusourcecases.ORBIT, "math.length has no native form in a kernel yet"},
         {gpusourcecases.SHADE, "math.sqrt has no native form in a kernel yet"},
-        {gpusourcecases.ORBIT, "a vector has no native form in a kernel yet"},
-        {gpusourcecases.STEP, "a vector has no native form in a kernel yet"},
         {TRUNCATE, "a conversion from f32 to an integer has no native form in a kernel yet"}
     }) do
         local none, problem = kernelnative.lower(kernelsource.parseAll(case[1])[1].lane)
