@@ -361,8 +361,8 @@ function M.cliWatchRequiresRestartForMappedNativeReplacement(): nil
                 dir .. "/main.nupp",
                 table.concat(
                     {
-                        "cdef function hot_native_value(): int32 from \"mini\"",
                         "import replace",
+                        "cdef function hot_native_value(): int32 from \"mini\"",
                         "debug.reload.poll()",
                         "print(hot_native_value())",
                         ("replace(%q, %q)"):format(replacement, current),

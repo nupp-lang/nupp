@@ -218,8 +218,8 @@ end
 function M.sessionRestartsBeforeAChangedSoALayoutCanReachLiveStorage(): nil
     local before = table.concat(
         {
-            "local soa = table.Array",
             "import ffi",
+            "local soa = table.Array",
             "local struct Particle",
             "   x: float",
             "   y: float",
