@@ -186,9 +186,24 @@ end]]
     sameTree(joined, original)
 end
 
+local function deepConstant(): nil
+    for _, text in ipairs({
+        "const... K: i64 = 1\nexport function f(x: i64): i64\n    return x\nend",
+        "export const ... K: i64 = 1\nexport function f(x: i64): i64\n    return x\nend",
+        "export function f(x: i64): i64\n    const... y = x\n    return y\nend"
+    }) do
+        local reason = assert.raises(function()
+            source.parseModule(text)
+        end)
+        assert(tostring(reason):find("`const...` does not exist in Nupp: write `const`", 1, true), tostring(reason))
+    end
+    assert(source.parseModule("const K: i64 = 1\nexport function f(x: i64): i64\n    return x + K\nend"))
+end
+
 export function run(): nil
     tokenFacts()
     returnLines()
     argumentLines()
+    deepConstant()
     edits()
 end
