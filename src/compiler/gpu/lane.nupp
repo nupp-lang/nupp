@@ -948,6 +948,79 @@ local function signature(k: Lane): string?
     return nil
 end
 
+-- Why the regions do not describe the edges, and the terminator that
+-- shows it, or nil. The emitter prints the regions and the evaluator
+-- follows the edges, so the two must say one thing: a region is entered
+-- at the block after its header and nowhere else, an if's arms both end
+-- at its finish, a loop is left only from its header, and the one edge
+-- that goes back is from the end of a loop's body to its header.
+local function shaped(k: Lane): (string?, integer?)
+    local seen: integer = 0
+
+    local function sequence(first: integer, finish: integer, after: integer): (string?, integer?)
+        local b = first
+        while b < finish do
+            local block = k.blocks[b]
+            local at = block.first + block.count
+            local exit = k.operations[at]
+            local region = regionAt(k, b)
+            if region then
+                seen += 1
+                local loop = region.kind == LOOP
+                if region.kind ~= IF and not loop then
+                    return "a region is an if or a loop", at
+                end
+                if region.alternate > region.finish or region.finish > finish then
+                    return "a region ends inside the region that holds it", at
+                end
+                if loop and region.alternate ~= region.finish then
+                    return "a loop has one body", at
+                end
+                if exit.kind ~= BRANCH then
+                    return "a region's header ends in a branch", at
+                end
+                if k.edges[exit.y + 1] ~= b or region.alternate <= b + 1 then
+                    return "a region is entered at the block after its header", at
+                end
+                if k.edges[exit.y + 2] ~= region.alternate - 1 then
+                    return loop and "a loop is left from its header to the block after it"
+                        or "the other edge of an if enters its else arm, or its end", at
+                end
+                local problem, where = sequence(b + 1, region.alternate, loop and b or region.finish)
+                if problem == nil and not loop then
+                    problem, where = sequence(region.alternate, region.finish, region.finish)
+                end
+                if problem then
+                    return problem, where
+                end
+                b = region.finish
+            elseif exit.kind == JUMP then
+                local target = k.edges[exit.y + 1] + 1
+                local expected = b + 1 < finish and b + 1 or after
+                if target ~= expected and target <= b then
+                    return "a back edge goes from the end of a loop's body to its header", at
+                elseif target ~= expected then
+                    return "a jump goes to the next block or to the end of its region", at
+                end
+                b += 1
+            elseif exit.kind == RETURN then
+                b += 1
+            else
+                return "a branch is the header of a region", at
+            end
+        end
+
+        return nil, nil
+    end
+
+    local problem, where = sequence(1, #k.blocks + 1, 0)
+    if problem == nil and seen ~= #k.regions then
+        return "each region has a header of its own, a block of the lane", nil
+    end
+
+    return problem, where
+end
+
 -- The first reason the lane is outside the GPU subset, or nil. The
 -- answer names the operation's position so a caller can place it.
 export function verify(k: Lane): (string?, integer?)
@@ -997,11 +1070,19 @@ export function verify(k: Lane): (string?, integer?)
             joins[v] = {block, slot}
         end
     end
-    local pr: Proof = {k = k, makers = makers(k), joins = joins, primary = primary, budget = 0}
     for b, block in ipairs(k.blocks) do
         if loopDepth(k, b) > MAX_LOOP_DEPTH then
             return "loops nest deeper than " .. tostring(MAX_LOOP_DEPTH), block.first + 1
         end
+    end
+    -- The read proofs below learn from the regions, so the regions are
+    -- held to the edges first.
+    local crooked, where = shaped(k)
+    if crooked then
+        return crooked, where
+    end
+    local pr: Proof = {k = k, makers = makers(k), joins = joins, primary = primary, budget = 0}
+    for b, block in ipairs(k.blocks) do
         for i = block.first + 1, block.first + block.count do
             local op = k.operations[i]
             if terminator(op.kind) ~= (i == block.first + block.count) then

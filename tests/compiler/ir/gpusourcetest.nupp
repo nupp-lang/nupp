@@ -548,6 +548,223 @@ function M.aKernelReadsAndWritesASpanOfStructs(): nil
     assert.eq(table.concat(assert(out.b), " "), "3 4")
 end
 
+function M.integerEdgesMatchAPlainLoop(): nil
+    local k = kernel(gpusourcecases.EDGES)
+    local xs: {integer}, counts: {integer}, out: {integer} = {}, {}, {}
+    for _, x in ipairs({-2147483648, 2147483647, -1, 0, 1, 46341, -98765}) do
+        for _, n in ipairs({0, 1, 31, 32, 33, 4294967295}) do
+            xs[#xs + 1], counts[#counts + 1], out[#out + 1] = x, n, 7
+        end
+    end
+    evaluate.run(k, {integers = {[1] = out, [2] = xs, [3] = counts}, floats = {}, scalars = {}, reals = {}})
+    for i, x in ipairs(xs) do
+        local n = counts[i]
+        local bits = x & 0xffffffff
+        local up = n >= 32 and 0 or wrapped(bits << n)
+        local down = n >= 32 and 0 or wrapped(bits >> n)
+        local kept = n >= 32 and (x < 0 and -1 or 0) or x // (1 << n)
+        assert.eq(out[i], wrapped(wrapped(wrapped(x * x) - up) + wrapped(down + kept)), ("%d by %d"):format(x, n))
+    end
+    -- No elements: nothing runs and nothing is read.
+    evaluate.run(k, {integers = {[1] = {}, [2] = {}, [3] = {}}, floats = {}, scalars = {}, reals = {}})
+end
+
+function M.countedLoopsMatchAPlainLoop(): nil
+    local k = kernel(gpusourcecases.COUNTED)
+    for _, bounds in ipairs({{0, 0}, {5, 3}, {2, 7}, {4294967290, 4294967295}, {4294967295, 4294967295}}) do
+        local xs: {integer} = {0, 9, 4294967290}
+        local out: {integer} = {1, 1, 1}
+        evaluate.run(k, {
+            integers = {[1] = out, [2] = xs},
+            floats = {},
+            scalars = {[3] = bounds[1], [4] = bounds[2]},
+            reals = {}
+        })
+        for i, x in ipairs(xs) do
+            local value = x + 64
+            -- The bounds were read once: changing them in the body changes nothing.
+            for cursor = bounds[1], bounds[2] - 1 do
+                value += 1 + 3 * 2 * 10
+                if cursor == 4294967294 then
+                    value += 1000
+                end
+            end
+            assert.eq(out[i], value & 0xffffffff, ("%d from %d to %d"):format(x, bounds[1], bounds[2]))
+        end
+    end
+end
+
+-- The cases above that were held to values worked by hand, against the
+-- same loop in plain code over more elements.
+function M.particlesMatchAPlainLoop(): nil
+    local k = kernel(gpusourcecases.STEP)
+    local narrow = math.f32.narrow
+    local count: integer = 40
+    local fromPosition: {number}, fromAge: {number}, fromVelocity: {number} = {}, {}, {}
+    local fromKind: {number}, fromAlive: {number} = {}, {}
+    local toPosition: {number}, toAge: {number}, toVelocity: {number} = {}, {}, {}
+    local toKind: {number}, toAlive: {number} = {}, {}
+    local leaders: {integer} = {}
+    local seed: integer = 7
+
+    local function next(limit: integer): integer
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff
+
+        return seed % limit
+    end
+
+    for i = 1, count do
+        for j = 1, 3 do
+            fromPosition[i * 3 - 3 + j] = narrow(next(2000) / 100 - 10)
+            fromVelocity[i * 3 - 3 + j] = narrow(next(400) / 100 - 2)
+            toPosition[i * 3 - 3 + j], toVelocity[i * 3 - 3 + j] = 9, 9
+        end
+        fromAge[i], fromKind[i], fromAlive[i] = narrow(next(300) / 100), next(4294967296), next(3) == 0 and 0 or 1
+        toAge[i], toKind[i], toAlive[i] = 9, 9, 9
+        leaders[i] = next(count + 5)
+    end
+    local dt = narrow(0.25)
+    evaluate.run(k, {
+        integers = {[3] = leaders},
+        floats = {},
+        scalars = {},
+        reals = {[4] = dt},
+        fields = {
+            [1] = {position = toPosition, age = toAge, velocity = toVelocity, kind = toKind, alive = toAlive},
+            [2] = {position = fromPosition, age = fromAge, velocity = fromVelocity, kind = fromKind, alive = fromAlive}
+        }
+    })
+    for i = 1, count do
+        local at = i * 3 - 3
+        for j = 1, 3 do
+            assert.eq(toPosition[at + j], narrow(fromPosition[at + j] + narrow(fromVelocity[at + j] * dt)))
+        end
+        local age = narrow(fromAge[i] + dt)
+        local alive = fromAlive[i] ~= 0 and not (age > 2.0)
+        local lift, kind = fromVelocity[at + 2], fromKind[i]
+        local leader = leaders[i]
+        if leader < count and fromAlive[leader + 1] ~= 0 then
+            lift, kind = fromVelocity[leader * 3 + 2], (fromKind[leader + 1] + 1) % 4294967296
+        end
+        assert.eq(toVelocity[at + 1], fromVelocity[at + 1])
+        assert.eq(toVelocity[at + 2], lift)
+        assert.eq(toVelocity[at + 3], fromVelocity[at + 3])
+        assert.eq(toKind[i], kind)
+        assert.eq(toAlive[i], alive and 1 or 0)
+        assert.eq(toAge[i], narrow(age * 0.5))
+    end
+end
+
+function M.vectorsMatchAPlainLoop(): nil
+    local k = kernel(gpusourcecases.ORBIT)
+    local count: integer = 30
+    -- A turn about z with a move by (1, 2, 3), column-major.
+    local turn: {number} = {0.6, 0.8, 0, 0, -0.8, 0.6, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1}
+    local pull: {number} = {0.5, -1, 2}
+    local gain = 0.75
+    local points: {number}, weights: {number}, out: {number} = {}, {}, {}
+    for i = 1, count do
+        for j = 1, 3 do
+            points[i * 3 - 3 + j] = ((i * 37 + j * 11) % 23 - 11) / (i % 4 == 0 and 1 or 3)
+            out[i * 3 - 3 + j] = 0
+        end
+        weights[i] = (i % 5) / 4
+    end
+    evaluate.run(k, {
+        integers = {},
+        floats = {[1] = out, [2] = points, [3] = weights, [4] = turn, [5] = pull},
+        scalars = {},
+        reals = {[6] = gain}
+    })
+    local long: integer = 0
+    for i = 1, count do
+        local p: {number} = {points[i * 3 - 2], points[i * 3 - 1], points[i * 3]}
+        local q: {number} = {}
+        for j = 1, 3 do
+            q[j] = (turn[j] * p[1] + turn[4 + j] * p[2] + turn[8 + j] * p[3] + turn[12 + j]) * gain + pull[j]
+        end
+        local length = math.sqrt(q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+        if length > 4.0 then
+            long += 1
+            for j = 1, 3 do
+                q[j] = q[j] / length * 4
+            end
+        end
+        local w = weights[i]
+        for j = 1, 3 do
+            q[j] = (q[j] * (1 - w) - p[j] * w) / 2
+        end
+        local last: {number} = {w, p[1] * pull[1] + p[2] * pull[2] + p[3] * pull[3], 0.25}
+        for j = 1, 3 do
+            local want = math.max(q[j], 0.0) - last[j]
+            local got = out[i * 3 - 3 + j]
+            assert(
+                math.abs(got - want) <= 1e-4 * math.max(1.0, math.abs(want)),
+                ("point %d lane %d: %.9g, expected %.9g"):format(i, j, got, want)
+            )
+        end
+    end
+    -- Both sides of the length test are taken.
+    assert(long > 0 and long < count)
+end
+
+function M.shaderFunctionsMatchAPlainLoop(): nil
+    local kernels = kernelsource.parseAll(gpusourcecases.QUAD)
+    local project, paint = kernels[1].lane, kernels[2].lane
+    local move: {number} = {2, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1}
+    for i = 0, 11 do
+        local at: {number} = {i / 4 - 1, (i * 7 % 5) / 2, i % 3 - 1.5}
+        local uv: {number} = {i / 11, (i * 5 % 12) / 11}
+        local placed = evaluate.shade(project, {at, uv}, {
+            integers = {},
+            floats = {[1] = move},
+            scalars = {},
+            reals = {}
+        })
+        for j = 1, 4 do
+            local want = move[j] * at[1] + move[4 + j] * at[2] + move[8 + j] * at[3] + move[12 + j]
+            assert(math.abs(placed[1][j] - want) < 1e-5, ("vertex %d lane %d"):format(i, j))
+        end
+        assert.eq(table.concat(placed[2], " "), table.concat({math.f32.narrow(uv[1]), math.f32.narrow(uv[2])}, " "))
+    end
+
+    -- A 4 by 2 image read at its nearest texel, and a v past 2 for the
+    -- other arm.
+    local width: integer, height: integer = 4, 2
+    local image: {number} = {}
+    for texel = 0, width * height - 1 do
+        for j = 1, 4 do
+            image[texel * 4 + j] = (texel * 3 + j) % 7 / 4
+        end
+    end
+    local tint: {number} = {0.5, 1, 2, 1}
+    local flipped: integer = 0
+    for i = 0, 15 do
+        local u, v = (i % 4 + 0.5) / 4, i >= 12 and 2.25 or (i // 4 % 2 + 0.5) / 2
+        local colors = evaluate.shade(paint, {{0, 0, 0, 1}, {u, v}}, {
+            integers = {},
+            floats = {[1] = tint, [2] = image},
+            scalars = {[2] = width},
+            reals = {}
+        })
+        local column: integer = math.min(width - 1, assert(math.tointeger(math.floor(u * width))))
+        local row: integer = math.min(height - 1, assert(math.tointeger(math.floor(v * height))))
+        for j = 1, 4 do
+            local color = image[(row * width + column) * 4 + j] * tint[j]
+            if v > 2.0 then
+                color = -color
+            end
+            local want = color * (1 - u) + tint[j] * u
+            assert(
+                math.abs(colors[1][j] - want) < 1e-5,
+                ("pixel %d lane %d: %.9g, expected %.9g"):format(i, j, colors[1][j], want)
+            )
+        end
+        flipped += v > 2.0 and 1 or 0
+    end
+    assert.eq(flipped, 4)
+end
+
 -- The user document shows these cases and no kernel of its own, so what
 -- it shows is what the tests above compile.
 function M.theUserDocumentShowsCompiledCases(): nil
