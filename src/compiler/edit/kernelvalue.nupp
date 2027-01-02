@@ -49,6 +49,8 @@ local function kindName(t: integer): string?
         return "float32x3"
     elseif t == lane.F32X4 then
         return "float32x4"
+    elseif t == lane.F32X4X4 then
+        return "float32x4x4"
     end
 
     return nil

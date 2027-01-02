@@ -237,6 +237,172 @@ function M.browserGpuProtectsCancelledResourcesAndTransferLeases(): nil
     context:close()
 end
 
+-- A kernel with a matrix, a vector and an f32 at dispatch, over spans
+-- of f32, which a buffer of words holds one to an element.
+const TURNED = [[
+@gpu
+export function turned(exclusive out: Span<f32>, xs: Span<f32>, turn: f32x4x4, pull: f32x3, gain: f32): nil
+    assert(#xs == #out)
+    for i in range(#out) do
+        local moved = turn * f32x4(xs[i], gain, 0.0, 1.0)
+        out[i] = moved.x + moved.y * pull.x + moved.z * pull.y + moved.w * pull.z
+    end
+end
+]]
+
+-- A kernel at the browser's limits: `spans` storage buffers with the
+-- output, and two vectors and `scalars` words after them in the block.
+local function wide(spans: integer, scalars: integer): string
+    local parameters: {string}, checks: {string}, terms: {string} = {}, {}, {}
+    for i = 1, spans - 1 do
+        parameters[i] = ("s%d: Span<u32>"):format(i)
+        checks[i] = ("    assert(#s%d == #out)"):format(i)
+        terms[#terms + 1] = ("s%d[i]"):format(i)
+    end
+    for i = 1, scalars do
+        parameters[#parameters + 1] = ("n%d: u32"):format(i)
+        terms[#terms + 1] = ("n%d"):format(i)
+    end
+    local sum = "0"
+    for _, term in ipairs(terms) do
+        sum = ("math.u32.wrapadd(%s, %s)"):format(sum, term)
+    end
+
+    return (
+        "@gpu\nexport function wide(exclusive out: Span<u32>, %s, tint: f32x4, shade: f32x4): nil\n%s\n"
+        .. "    for i in range(#out) do\n        local total = %s\n"
+        .. "        if tint.x + shade.w > 1.0 then\n            total = math.u32.wrapadd(total, 1)\n        end\n"
+        .. "        out[i] = total\n    end\nend\n"
+    ):format(table.concat(parameters, ", "), table.concat(checks, "\n"), sum)
+end
+
+-- The kernel values the new emitter makes go through the browser
+-- provider as any generated kernel does: what it asks the host to
+-- compile, and the words it leases for a dispatch.
+function M.browserGpuTakesKernelsTheNewEmitterMade(): nil
+    local nextBuffer: integer, nextKernel: integer = 0, 0
+    local compiled: {any} = {}
+    local dispatched: integer = 0
+    local host: any = {
+        await = function(_: any, effect: any)
+            if effect.operation == "runtime-open" then
+                return {driver = "webgpu"}
+            elseif effect.operation == "runtime-create-buffer" then
+                nextBuffer += 1
+                return {buffer = nextBuffer}
+            elseif effect.operation == "runtime-compile" then
+                nextKernel += 1
+                compiled[nextKernel] = effect
+                return {kernel = nextKernel}
+            elseif effect.operation == "runtime-dispatch" then
+                dispatched += 1
+            end
+
+            return nil
+        end,
+    }
+    local leased: {integer} = {}
+    local memory: any = {
+        lease = function(pointer: any, bytes: any)
+            leased = {}
+            for i = 1, bytes // 4 do
+                leased[i] = pointer[i - 1]
+            end
+
+            return 1
+        end,
+        releaseLease = function()
+        end,
+    }
+    local browser = loader("tests.helpers.providerstate").browserGpu(host, memory)
+    local context = browser.open()
+    local word: any = loader("nupp.runtime.standardtable").Array.uint32
+    local generated: any = loader("nupp.gpu.internal").generated
+
+    -- Loaded by name: the suite's other tests replace modules the
+    -- compiler's own imports would otherwise fix in place.
+    local floatbits: any = loader("compiler.edit.floatbits")
+    local kernelsource: any = loader("compiler.edit.kernelsource")
+    local kernelvalue: any = loader("compiler.edit.kernelvalue")
+    local gpusourcecases: any = loader("tests.compiler.ir.gpusourcecases")
+
+    local function values(text: string): ({[string]: any}, {[string]: any})
+        local specs, refused = kernelvalue.exported(kernelsource.parseAll(text))
+        assert(next(refused) == nil, "a kernel the runtime cannot take")
+
+        return kernelvalue.installed(specs, generated), specs
+    end
+
+    local made, specs = values(gpusourcecases.BRIGHTEN .. gpusourcecases.ROOTS .. TURNED .. wide(8, 4))
+    local map, matrix, widest = assert(specs.brighten), assert(specs.turned), assert(specs.wide)
+
+    -- A map, reading a view that starts eight elements into its buffer.
+    local pixels: any = context:buffer(word, 64)
+    local out: any = context:buffer(word, 16)
+    local brighten: any = made.brighten:compile(context)
+    local asked = compiled[nextKernel]
+    assert.eq(asked.wgsl, map.shader)
+    assert.eq(asked.entrypoint, map.entrypoint)
+    assert.eq(asked.readonly, 1)
+    assert.eq(asked.writable, 1)
+    assert.eq(asked.uniformBytes, map.uniformBytes)
+    local bound: any = brighten:bind(out, pixels:subview({8}, {16}))
+    bound:dispatch(5)
+    -- The count, each span's count in binding order, their offsets, then the scalars.
+    assert.eq(table.concat(leased, " "), "16 16 16 8 0 5")
+    bound:close()
+
+    -- A gather, whose output is longer than what it reads.
+    local parents: any = context:buffer(word, 16)
+    local far: any = context:buffer(word, 24)
+    local roots: any = made.roots:compile(context)
+    local walked: any = roots:bind(far, parents)
+    walked:dispatch(3)
+    assert.eq(table.concat(leased, " "), "24 16 24 0 0 3")
+    walked:close()
+
+    -- A matrix at dispatch is its sixteen lanes where the shader's block has them.
+    local turned: any = made.turned:compile(context)
+    local turning: any = turned:bind(out, pixels:subview({40}, {16}))
+    local turn: {number} = {}
+    for i = 1, 16 do
+        turn[i] = i / 4
+    end
+    turning:dispatch(turn, {0.5, -1.0, 0.25}, 0.75)
+    assert.eq(#leased * 4, matrix.uniformBytes)
+    assert.eq(table.concat(leased, " ", 1, 5), "16 16 16 40 0")
+    local slots = matrix.uniforms
+    local first: integer, second: integer, third: integer = slots[1].word, slots[2].word, slots[3].word
+    assert.eq(slots[1].kind, "float32x4x4")
+    for i = 1, 16 do
+        assert.eq(leased[5 + first + i - 1], floatbits.encode(turn[i]))
+    end
+    assert.eq(leased[5 + second], floatbits.encode(0.5))
+    assert.eq(leased[5 + second + 2], floatbits.encode(0.25))
+    assert.eq(leased[5 + third], floatbits.encode(0.75))
+    turning:close()
+
+    -- Eight storage buffers and a block of 128 bytes are the most the browser takes.
+    assert.eq(widest.uniformBytes, 128)
+    local most: any = made.wide:compile(context)
+    assert.eq(compiled[nextKernel].readonly, 7)
+    local inputs: {any} = {}
+    for i = 1, 7 do
+        inputs[i] = context:buffer(word, 16)
+    end
+    local every: any = most:bind(out, table.unpack(inputs))
+    every:dispatch(1, 2, 3, 4, {0.5, 0, 0, 0}, {0, 0, 0, 0.75})
+    assert.eq(#leased, 32)
+    assert.eq(dispatched, 4)
+    every:close()
+    for _, case in ipairs({{wide(9, 0), "up to eight storage buffers"}, {wide(8, 8), "invalid portable layout"}}) do
+        local over = values(case[1])
+        local ok, problem = pcall(over.wide.compile, over.wide, context)
+        assert(not ok and tostring(problem):find(case[2], 1, true), tostring(problem))
+    end
+    context:close()
+end
+
 function M.browserEffectsHandCancelledResourcesToTheirDiscard(): nil
     local effects = loader("nupp.runtime.browser.effects")
     local json = loader("nupp.runtime.provider.portablejson")
