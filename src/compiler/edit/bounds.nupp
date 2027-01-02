@@ -272,6 +272,12 @@ local function reaches(b: rows.Body, op: rows.Operation): boolean
         or k == flow.SET_TEST
 end
 
+--- The range a callee's `@ensures` lines state for its result.
+export type Range = {
+    lo: integer,
+    hi: integer
+}
+
 --- Whether a function leaves the length of every array it can reach as it
 --- found it: the write boundary a caller's length facts survive. It is read
 --- from the body alone, never from a caller. Of the array and record
@@ -306,7 +312,14 @@ export function keeps(g: control.Graph, kept: {[string]: boolean}?): boolean
     return true
 end
 
-local function step(g: control.Graph, s: State, i: integer, facts: Facts?, kept: {[string]: boolean}?): nil
+local function step(
+    g: control.Graph,
+    s: State,
+    i: integer,
+    facts: Facts?,
+    kept: {[string]: boolean}?,
+    results: {[string]: Range}?
+): nil
     local b = g.body
     local op = b.operations[i]
     local k, v, x, y = op.kind, op.result, op.x, op.y
@@ -375,6 +388,11 @@ local function step(g: control.Graph, s: State, i: integer, facts: Facts?, kept:
                     resize(s, id, 0, maxLength(g, id))
                 end
             end
+        end
+        -- The callee tests or proves its postcondition at every return.
+        local range = results and k == ir.CALL and results[b.names[i]]
+        if range and v >= 0 then
+            s.lo[v], s.hi[v] = range.lo, range.hi
         end
     elseif k == flow.LENGTH then
         s.lo[v] = math.max(0, s.lo[-owner] or MIN)
@@ -455,7 +473,13 @@ local function outgoing(g: control.Graph, input: State, last: integer, n: intege
     return dest, s
 end
 
-local function solve(g: control.Graph, entry: State, budget: workbudget.Budget, kept: {[string]: boolean}?): Facts?
+local function solve(
+    g: control.Graph,
+    entry: State,
+    budget: workbudget.Budget,
+    kept: {[string]: boolean}?,
+    results: {[string]: Range}?
+): Facts?
     local entries: {State} = {entry}
     -- Keep source-order sweeps so a backedge is revisited next pass.
     local pending: {[integer]: boolean} = {[1] = true}
@@ -473,7 +497,7 @@ local function solve(g: control.Graph, entry: State, budget: workbudget.Budget, 
                     if not cons.charge(budget) then
                         return nil
                     end
-                    step(g, s, i, nil, kept)
+                    step(g, s, i, nil, kept, results)
                 end
                 local k = b.operations[last].kind
                 for n = 1, k == ir.BRANCH and 2 or (k == control.JUMP and 1 or 0) do
@@ -500,7 +524,7 @@ local function solve(g: control.Graph, entry: State, budget: workbudget.Budget, 
             if not cons.charge(budget) then
                 return nil
             end
-            step(g, s, i, facts, kept)
+            step(g, s, i, facts, kept, results)
         end
     end
 
@@ -508,8 +532,14 @@ local function solve(g: control.Graph, entry: State, budget: workbudget.Budget, 
 end
 
 -- Signature facts can seed entry here once the type system provides them.
--- `kept` names the callees whose write boundary keeps every length.
-export function analyze(g: control.Graph, limit: integer, kept: {[string]: boolean}?): Facts
+-- `kept` names the callees whose write boundary keeps every length, and
+-- `results` gives the range a callee's contract states for its result.
+export function analyze(
+    g: control.Graph,
+    limit: integer,
+    kept: {[string]: boolean}?,
+    results: {[string]: Range}?
+): Facts
     -- Resuming a child can replace a jump argument with its result.
     -- Keep all guards until the resume schema contributes those facts.
     if g.waits then
@@ -517,7 +547,7 @@ export function analyze(g: control.Graph, limit: integer, kept: {[string]: boole
     end
     local units = math.min(capacity.WORK, math.max(0, limit))
     local budget: workbudget.Budget = budgetfactory.new(units)
-    local facts = solve(g, state(), budget, kept)
+    local facts = solve(g, state(), budget, kept, results)
     if not facts then
         return {entries = {}, removed = {}, safe = {}, work = units, exhausted = true}
     end
@@ -558,8 +588,14 @@ const MISSING: {
 --- Why the assertion at operation `at` keeps its test: the comparison, what
 --- is known of each side where it runs, and the fact that is missing, or
 --- that the work budget ran out first. Nil when `at` is not an assertion the
---- facts leave in place. `kept` must be the set `analyze` was given.
-export function unproved(g: control.Graph, facts: Facts, at: integer, kept: {[string]: boolean}?): string?
+--- facts leave in place. `kept` and `results` must be what `analyze` was given.
+export function unproved(
+    g: control.Graph,
+    facts: Facts,
+    at: integer,
+    kept: {[string]: boolean}?,
+    results: {[string]: Range}?
+): string?
     local b = g.body
     local op = b.operations[at]
     if not op or op.kind ~= flow.ASSERT or facts.safe[at] then
@@ -585,7 +621,7 @@ export function unproved(g: control.Graph, facts: Facts, at: integer, kept: {[st
             end
             local s = copy(entry, g)
             for i = block.first + 1, at - 1 do
-                step(g, s, i, nil, kept)
+                step(g, s, i, nil, kept, results)
             end
 
             return "the assertion's `" .. symbol .. "` is not proved: " .. known(
