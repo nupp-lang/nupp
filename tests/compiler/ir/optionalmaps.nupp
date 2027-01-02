@@ -73,6 +73,44 @@ export function drop(count: i64, gone: i64): i64
         return keys
     end
     return keys + v
+end
+
+export function values(count: i64, gone: i64): i64
+    local m: Map<i64, i64?> = {}
+    local i = 0
+    while i < count do
+        local key = i * 4
+        m[key] = i + 87
+        i += 1
+    end
+    m[gone] = nil
+    local total = 0
+    local keys = 0
+    for key, v in m do
+        if v ~= nil then
+            total += v + key
+        end
+        keys = keys * 3 + key + 1
+    end
+    return total * 31 + keys
+end
+
+export function only(count: i64, gone: i64): i64
+    local m: HashMap<i64, i64?> = {}
+    local i = 0
+    while i < count do
+        local key = i * 4
+        m[key] = i
+        i += 1
+    end
+    m[gone] = nil
+    local total = 0
+    for _, v in m do
+        if v then
+            total += v + 1
+        end
+    end
+    return total
 end]]
 
 export function sources(): modules.Sources
@@ -145,6 +183,29 @@ export function expectedDrop(count: integer, gone: integer): integer
     return digest(keys) + (first and 87 or 0)
 end
 
+-- Every key is visited, and a nil value is told from a stored one.
+export function expectedValues(count: integer, gone: integer): integer
+    local total: integer = 0
+    for i = 0, count - 1 do
+        if i * 4 ~= gone then
+            total += i + 87 + i * 4
+        end
+    end
+
+    return total * 31 + expectedKeep(count, gone)
+end
+
+export function expectedOnly(count: integer, gone: integer): integer
+    local total: integer = 0
+    for i = 0, count - 1 do
+        if i * 4 ~= gone then
+            total += i + 1
+        end
+    end
+
+    return total
+end
+
 local function build(target: native.Target): nil
     local work = workspace.open(ROOT, target, 1)
     assert(workspace.refresh(work, sources()))
@@ -173,6 +234,8 @@ export function adoption(): nil
             check("keep", count, gone, expectedKeep(count, gone))
             check("back", count, gone, expectedBack(count, gone))
             check("drop", count, gone, expectedDrop(count, gone))
+            check("values", count, gone, expectedValues(count, gone))
+            check("only", count, gone, expectedOnly(count, gone))
         end
     end
     workspace.close(work)
@@ -182,7 +245,10 @@ export function adoption(): nil
     local refusals: {
         {string}
     } = {
-        {"for k, v in m do return v end return 0 end", "names only the key for now: for key in m"},
+        {
+            "for k, v in m do return k end return 0 end",
+            "v is an i64?: test it in the next statement with if v ~= nil then"
+        },
         {"local n: Map<i64, i64> = {} n[key] = nil return 0 end", "n[key] = nil does not remove an element"}
     }
     for _, refusal in ipairs(refusals) do
