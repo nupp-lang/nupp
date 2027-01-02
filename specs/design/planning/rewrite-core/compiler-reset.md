@@ -701,6 +701,8 @@ now unpacks that pair and appends the bytes to a
   insertion, updates and guarded lookups on local and borrowed maps.
   A [map field](../../../../tests/compiler/ir/mapfields.nupp) accepts
   a key directly. A lookup can return early on a hit, including zero.
+  [Iteration](unified-backend.md#iterating-integer-maps) visits those
+  maps in insertion order and reads each value at its turn.
   The [index](unified-backend.md#compiling-the-hash-consing-index)
   uses an integer map of bucket heads and a flat array of entries.
   Lookup, insertion, exact comparison and budget exhaustion compile
@@ -737,7 +739,9 @@ now unpacks that pair and appends the bytes to a
   publish complete instructions. The next executable uses their bytes
   to transfer control to the displacement encoder. The [x64 layout
   pass](unified-backend.md#choosing-short-x64-branches) settles local
-  branch widths before emission. The seed still links both images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
+  branch widths before emission. The [cached transfer reader](unified-backend.md#cached-branch-and-call-rows)
+  validates branch slots and name ranges on both targets. The seed
+  still binds the names and links both images. The [SSA set operations](unified-backend.md#sharing-unchanged-sets)
   reuse a borrowed input or transfer a new array. Keep the distinction
   when adding internal callers that retain a possibly borrowed result.
   [Byte publication](unified-backend.md#publishing-immutable-bytes)

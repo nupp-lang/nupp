@@ -1,0 +1,164 @@
+import assert
+import compiler.edit.evaluator
+import compiler.edit.wordmap
+import compiler.edit.workspace
+import tests.compiler.ir.mapgraphs
+import tests.compiler.ir.recordmaps
+
+const ROOT = "mapiteration"
+const RUNTIME = "compiler.edit.wordmap"
+const PROGRAM = [[import model
+
+export function digest(m: HashMap<i64, i64>, initial: i64): i64
+    local total = initial
+    for key, value in m do
+        total = total * 7 + key + value
+    end
+    return total
+end
+
+export function empty(m: HashMap<i64, i64>): i64
+    for _ in m do
+        return 0
+    end
+    return 1
+end
+
+export function keys(m: HashMap<i64, i64>): i64
+    local total = 0
+    for key in m do
+        total += key
+    end
+    return total
+end
+
+export function changed(x: i64): i64
+    local m: HashMap<i64, i64> = {}
+    m[4] = 1
+    m[2] = 2
+    m[4] = x
+    local total = 0
+    for k, v in m do
+        total = total * 100 + k * 10 + v
+        m[2] = 9
+        m[k + 50] = 0
+    end
+    return total
+end
+
+export function values(index: model.Index): i64
+    local total = 0
+    for _, value in index.buckets do
+        total = total * 10 + value
+    end
+    return total
+end
+
+export function nested(index: model.Index): i64
+    local borrowed = index.buckets
+    local total = 0
+    for k, _ in borrowed do
+        for _, v in borrowed do
+            total += k * v
+        end
+    end
+    return total
+end
+]]
+
+local function unexpected(name: string, _: integer): integer
+    error("unexpected call " .. name)
+end
+
+export function adoption(): nil
+    local files = recordmaps.sources()
+    files[recordmaps.ROOT] = nil
+    files[ROOT] = PROGRAM
+    local work = workspace.open(ROOT, "arm64", 1)
+    local revision = assert(workspace.refresh(work, files))
+    local graphs = mapgraphs.resolve(ROOT, files, revision)
+    local digest = assert(graphs[ROOT .. ".digest"])
+    local empty = assert(graphs[ROOT .. ".empty"])
+    local keys = assert(graphs[ROOT .. ".keys"])
+    local cells: {integer} = {}
+
+    local function check(expected: integer, sum: integer): nil
+        local snapshot = table.concat(cells, ",")
+        local result, site = evaluator.evaluate(digest, 0, 1, unexpected, {cells}, graphs)
+        assert(site == 0 and result == expected)
+        result, site = evaluator.evaluate(keys, 0, 0, unexpected, {cells}, graphs)
+        assert(site == 0 and result == sum)
+        result, site = evaluator.evaluate(empty, 0, 0, unexpected, {cells}, graphs)
+        assert(site == 0 and result == (#cells == 0 and 1 or 0))
+        assert(table.concat(cells, ",") == snapshot)
+    end
+
+    check(1, 0)
+    wordmap.put(cells, 4, 0, 0)
+    wordmap.put(cells, -3, 6, 0)
+    check(80, 1)
+    local fields = {[1] = {[recordmaps.FIELD] = cells}}
+
+    local function field(name: string, expected: integer): nil
+        local graph = assert(graphs[ROOT .. "." .. name])
+        local value, site = evaluator.evaluate(graph, 0, 0, unexpected, {{1, 0}}, graphs, nil, nil, nil, nil, fields)
+        assert(site == 0 and value == expected)
+    end
+
+    field("values", 6)
+    field("nested", 6)
+    local changed = assert(graphs[ROOT .. ".changed"])
+    local result, site = evaluator.evaluate(changed, 3, 0, unexpected, nil, graphs)
+    assert(site == 0 and result == 4329)
+    local expected: integer, sum: integer = 80, 1
+    for i = 1, 12 do
+        local key = 16 * i
+        wordmap.put(cells, key, -i, 0)
+        expected = expected * 7 + key - i
+        sum += key
+    end
+    check(expected, sum)
+
+    local update = PROGRAM:gsub("total %* 7", "total * 3")
+    local nextVersion = assert(workspace.edit(work, ROOT, update))
+    assert(#nextVersion.selected == 1 and nextVersion.selected[1] == ROOT .. ".digest")
+    local undo = assert(workspace.edit(work, ROOT, PROGRAM))
+    assert(#undo.selected == 0)
+    for i, entry in ipairs(undo.entries) do
+        assert(entry.code == revision.entries[i].code)
+    end
+
+    local write = "export function invalid(m: HashMap<i64, i64>): i64 for k, v in m do k = v return k end return 0 end"
+    assert.raises(
+        function()
+            workspace.edit(work, ROOT, write)
+        end,
+        "cannot assign to the loop variable"
+    )
+    assert(work.current == undo)
+
+    for _, body in ipairs({
+        "for k, v in m do k = v end return 0",
+        "for k, v in m do v += k end return 0",
+        "for k, v in m do end return k",
+        "for k, v in m do end return v",
+        "for k, v in ipairs(m) do end return 0",
+        "for k, v in pairs(m) do end return 0"
+    }) do
+        local bad = "export function invalid(m: HashMap<i64, i64>): i64 " .. body .. " end"
+        assert.raises(function()
+            workspace.edit(work, ROOT, bad)
+        end)
+        assert(work.current == undo)
+    end
+    -- More than two implicit helpers can now be live in one module.
+    local missing = assert(files[RUNTIME]):gsub("export function put", "local function put")
+    assert.raises(
+        function()
+            workspace.edit(work, RUNTIME, missing)
+        end,
+        "missing exported map runtime helper"
+    )
+    assert(work.current == undo)
+    workspace.close(work)
+end

@@ -31,7 +31,7 @@ local type Scope = lexicalscope.Scope
 local type FrameSpan = {
     data: integer,
     length: integer,
-    kind: integer,
+    element: string,
     exclusive: boolean
 }
 const fork = lexicalscope.fork
@@ -223,11 +223,11 @@ export function lower(
                     )
                 end
                 local span = assert(held)
-                if p.type ~= span.kind then
+                if spanparameters.element(p) ~= span.element then
                     tokens.reject(
                         d.source,
                         e.left.at,
-                        ("%s of %s is not a span of %s"):format(p.name, k.name, widths.name(span.kind))
+                        ("%s of %s is not a span of %s"):format(p.name, k.name, span.element)
                     )
                 end
                 if p.writable then
@@ -1113,13 +1113,14 @@ export function lower(
         end
 
         for _, p in ipairs(framed) do
-            if p.element then
+            local element = p.element
+            if element then
                 frameSpans[
                     p.name
                 ] = {
                     data = next(widths.I64, p.at),
                     length = next(widths.I64, p.at),
-                    kind = p.kind,
+                    element = element,
                     exclusive = p.exclusive
                 }
             end

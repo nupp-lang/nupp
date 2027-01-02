@@ -10,6 +10,7 @@ import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.sourcegraph
 import compiler.edit.store
+import compiler.edit.workspace
 
 local function lower(text: string): graphinputs.Graph
     local graph = sourcegraph.lower(source.parse(text)[1])
@@ -114,4 +115,27 @@ export function run(x: i64): i64
     return x
 end]]
     assert(session.compile(proved, "arm64", store.new(), nil, true, 1))
+
+    -- A workspace gives the same reason, on a refresh and on the edit
+    -- that brings the assertion back.
+    local root = "assertreasonsroot"
+
+    local function rejected(run: function(): nil): nil
+        local ok, message = pcall(run)
+        assert(not ok)
+        has(tostring(message), "the assertion's `<` is not proved")
+        has(tostring(message), "the left side has no known bound")
+    end
+
+    local work = workspace.open(root, "arm64", 1)
+    rejected(function()
+        workspace.refresh(work, {[root] = "@noraise\n" .. LENGTH})
+    end)
+    workspace.close(work)
+    work = workspace.open(root, "arm64", 1)
+    assert(workspace.refresh(work, {[root] = proved}))
+    rejected(function()
+        workspace.edit(work, root, "@noraise\n" .. LENGTH)
+    end)
+    workspace.close(work)
 end

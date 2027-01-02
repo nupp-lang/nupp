@@ -6,6 +6,8 @@ import compiler.edit.capacity
 import compiler.edit.evaluator
 import compiler.edit.native
 import compiler.edit.transfers
+import compiler.edit.transferrows
+import compiler.edit.packedfields
 import compiler.edit.workspace
 import tests.compiler.ir.instructiongraphs
 
@@ -33,16 +35,93 @@ local function providers(): nil
             local list = assert(transfers.new(arm, true))
             transfers.add(list, 0, name, call)
             local template, restored = transfers.unpack(transfers.pack(code, list))
-            assert(template == code and assert(restored).items[1].callee == name)
-            local item = list.items[1]
-            item.call = not call
-            assert(transfers.unpack(transfers.pack(code, list)) == nil)
+            assert(template == code and assert(restored).names[1] == name)
+            local wrong = assert(transfers.new(arm, true))
+            transfers.add(wrong, 0, name, not call)
+            assert(transfers.unpack(transfers.pack(code, wrong)) == nil)
         end
     end
 end
 
+-- Construct the wire data independently of transfers.pack. Every prefix
+-- that ends inside a field or name is corrupt, including after a good row.
+local function payloads(): nil
+    local root = "compiler.edit.transferrows"
+    local files = realmodules.capture(root)
+    local graphs = instructiongraphs.lower(root, files)
+    local scan = assert(graphs[root .. ".scan"])
+
+    local function check(payload: string, length: integer, expected: string): nil
+        local bytes: {integer}, seed: {integer}, rows: {integer} = {}, {}, {}
+        for i = 1, #payload do
+            bytes[i] = assert(payload:byte(i))
+        end
+        local result, site = evaluator.evaluate(scan, 0, 0, unexpected, {bytes, rows}, graphs)
+        assert(site == 0 and result == length)
+        assert(transferrows.scan(payload, seed) == length)
+        assert.deepeq(rows, seed)
+        local code, list = transfers.unpack(payload)
+        if length == 0 then
+            assert(code == nil and list == nil)
+            return
+        end
+        assert(table.concat(rows, ",") == expected)
+        assert(code and #code == length)
+        assert(transfers.size(code, list) == #payload and transfers.pack(code, list) == payload)
+        if expected == "" then
+            assert(list == nil)
+        else
+            assert.deepeq(assert(list).rows, rows)
+        end
+    end
+
+    local function record(at: integer, kind: integer, name: string): string
+        return packedfields.words({at, kind, #name}) .. name
+    end
+
+    local arm = packedfields.word(12) .. string.rep("\0", 12)
+    local first = arm .. record(0, 2, "one")
+    local both = first .. record(8, 3, "next")
+    for n = 0, #both do
+        local text = both:sub(1, n)
+        if n == #arm then
+            check(text, 12, "")
+        elseif n == #first then
+            check(text, 12, "2,15")
+        elseif n == #both then
+            check(text, 12, "2,15,67,31")
+        else
+            check(text, 0, "")
+        end
+    end
+    local x64 = packedfields.word(11) .. "a" .. string.rep("\0", 10)
+    check(x64 .. record(1, 0, "one") .. record(6, 1, "next"), 11, "8,15,49,31")
+    for _, bad in ipairs({
+        packedfields.word(0) .. "a",
+        packedfields.word(0xffffffff) .. "a",
+        arm .. record(1, 2, "f"),
+        arm .. record(12, 2, "f"),
+        arm .. record(0xffffffff, 2, "f"),
+        arm .. record(0, 8, "f"),
+        arm .. record(0, 2, ""),
+        arm .. record(0, 2, "$unknown"),
+        arm .. record(0, 6, "ordinary"),
+        arm .. packedfields.words({0, 2, 0xffffffff}),
+        first .. record(4, 0, "f"),
+        first .. record(0, 3, "f"),
+        x64 .. record(0, 0, "f"),
+        x64 .. record(7, 0, "f"),
+        x64 .. record(4, 2, "f")
+    }) do
+        check(bad, 0, "")
+    end
+    assert(transfers.unpack(arm .. record(0, 2, "f\0z")) == nil)
+    assert(transfers.unpack(arm .. record(0, 6, "$unknown")) == nil)
+end
+
 export function adoption(): nil
     providers()
+    payloads()
     local files = realmodules.capture(ROOT)
     local graphs = instructiongraphs.lower(ROOT, files)
     local layout = assert(graphs[ROOT .. ".layout"])

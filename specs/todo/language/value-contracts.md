@@ -300,7 +300,7 @@ written.
     - The independent checker rechecks each removed assertion against the
       original graph and refuses a forged proof.
     - A function with no assertion compiles to the same code as before.
-  - [ ] `value-contracts-assert-diagnostics` Say why an assertion stays in `@noraise`
+  - [x] `value-contracts-assert-diagnostics` Say why an assertion stays in `@noraise`
     - The rejection names the comparison, the facts known at it and the
       missing fact, or says that the work budget ran out.
 - [ ] `value-contracts-calls` Carry facts across direct calls (**PHASE**)

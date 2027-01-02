@@ -69,7 +69,17 @@ export type ScanMiss = {
     second: tokens.Token?,
     at: integer
 }
+-- A record field's collection type can be unknown until module binding.
+-- Remember action positions so a map can use the same loop and back edge.
+export type Collection = {
+    counter: integer,
+    header: integer,
+    key: integer?,
+    value: integer?
+}
+
 export type Action = {
+    collection: Collection?,
     iterator: tokens.Token?,
     iterated: tokens.Token?,
     arrayIteration: boolean?,
@@ -725,10 +735,10 @@ local function action(c: Cursor, layouts: Layouts, inputs: {string}, actions: {A
     return result
 end
 
--- Evaluate the start and extent once, in source order. A private
--- induction value stays separate from the per-iteration names, including
--- when a body assigns to one. A range is half-open for either direction.
-local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Region, function({Action}): nil)
+-- Evaluate the start and extent once, in source order. A private induction value stays
+-- separate from the read-only iteration names. A range is half-open for either
+-- direction.
+local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Region, function({Action}, boolean): nil)
     local header = advance(c)
     local index = name(c)
     local numeric = take(c, "=")
@@ -737,6 +747,12 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
     if not numeric then
         expect(c, "in")
         input = name(c)
+        if take(c, ".") then
+            input = tokens.member(c, input)
+        end
+        if not element and c.text == "do" then
+            element = {text = "_", at = input.at}
+        end
     end
     local at = header.at
     local suffix = tostring(#actions)
@@ -745,6 +761,7 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
     local builtin: tokens.Token? = nil
     local stride: integer = 1
     local started = false
+    local collection: Collection? = nil
 
     local function bind(key: tokens.Token, value: tokens.Token): nil
         local expr: Expression = {left = value, right = value, op = ""}
@@ -790,6 +807,10 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
             expect(c, ")")
         end
         bind(limit, {text = "#" .. input.text, at = input.at})
+        if c.localMaps and not builtin then
+            collection = {counter = #actions + 1, header = #actions + 2}
+            actions[#actions].collection = collection
+        end
     else
         if input.text ~= "range" then
             reject(c.source, input.at, "expected range(n) or an index and element")
@@ -831,11 +852,17 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
     }
     if index.text ~= "_" then
         bind(index, counter)
+        if collection then
+            collection.key = #actions
+        end
     end
     if element and element.text ~= "_" then
         local path = input.text
         local left = tokenvalue.new(counter.text, at)
         bind(element, {text = path, at = input.at, internal = true, bracket = at, index = {path = path, left = left}})
+        if collection then
+            collection.value = #actions
+        end
     end
     local body = #actions + 1
     local fixed: {string} = {}
@@ -871,8 +898,11 @@ local function iteration(c: Cursor, actions: {Action}, builder: Builder): (Regio
     -- Only a unit step of a half-open range is proven by the loop test.
     -- Any other loop leaves through the extent when the next value
     -- would pass the integer edge.
-    local function step(out: {Action}): nil
+    local function step(out: {Action}, exits: boolean): nil
         readOnly(out)
+        if exits then
+            return
+        end
         if numeric or stride ~= 1 and stride ~= -1 then
             local edge = stride > 0 and math.maxinteger - stride or math.mininteger - stride
             local last: tokens.Token = {text = tostring(edge), at = at}
@@ -1006,9 +1036,7 @@ export function sequence(
             local loop, step = iteration(c, actions, builder)
             local _, exits = sequence(c, layouts, inputs, actions, builder, depth + 1, booleanResult)
             expect(c, "end")
-            if not exits then
-                step(actions)
-            end
+            step(actions, exits)
             local rows = assert(builder.ranges)
             regionrows.split(rows, loop.id, #actions + 1)
             regionrows.close(rows, loop.id, #actions + 1)

@@ -22,6 +22,7 @@ import compiler.edit.ir
 import compiler.edit.limits
 import compiler.edit.native
 import compiler.edit.source
+import compiler.edit.spanparameters
 import compiler.edit.calleffects
 import compiler.edit.tokens
 import compiler.edit.store
@@ -353,7 +354,7 @@ local function accept(r: Revision, cache: store.Cache, index: integer, result: s
     r.optimizeMs += result.optimizeMs
     r.encodeMs += result.encodeMs
     local fixups = result.fragment.fixups
-    if fixups and #fixups.items == 0 then
+    if fixups and #fixups.names == 0 then
         fixups = nil
     end
     store.remember(cache, entry.key, entry.code, fixups)
@@ -865,6 +866,18 @@ local function compileBodies(
                 scalarCall(index, d.source, statement.left)
             end
         end
+        for _, p in ipairs(d.frameParameters or {}) do
+            local element = p.element
+            if element and not spanparameters.held(element, index.kernels) then
+                tokens.reject(
+                    d.source,
+                    p.at,
+                    (
+                        "%s is a span of %s, which is not i32, u32, f32, boolean, a vector of f32 or a struct an @gpu function of this module takes"
+                    ):format(p.name, element)
+                )
+            end
+        end
         calltargets.visit(d, function(callee: string): nil
             if index.kernels[callee] and not (d.frameParameters and d.structured) then
                 -- The arguments ride in the saved-value slots of the task
@@ -1140,7 +1153,7 @@ local function compileBodies(
         end
         local list = fixups[i]
         if list then
-            relocations += #list.items
+            relocations += #list.names
             entry.code = native.relocate(target, entry.code, list, i, index.byName, addresses)
         end
         if not old or old.name ~= entry.name or old.code ~= entry.code then

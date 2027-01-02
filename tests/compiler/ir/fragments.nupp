@@ -214,8 +214,10 @@ local function relaxed(target: native.Target): nil
     local code = native.resolve(target, parts(), labels, patches, base, locations, list)
     local direct = native.resolve(target, parts(), labels, patches, base, locations)
     local width = arm and 4 or 5
-    assert(#list.items == 2 and list.items[1].at == 140 + width and list.items[2].at == 140 + 2 * width)
-    assert(not list.items[1].call and list.items[2].call)
+    local first, jump = transfers.site(list, 1)
+    local second, call = transfers.site(list, 2)
+    assert(#list.names == 2 and first == 140 + width and second == 140 + 2 * width)
+    assert(jump & 1 == 0 and call & 1 == 1)
     local ordinals = {helper = 1}
     local addresses = {macho.SLOT, base}
     assert(native.relocate(target, code, list, 2, ordinals, addresses) == direct)

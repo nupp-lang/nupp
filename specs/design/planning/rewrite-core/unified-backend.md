@@ -2665,8 +2665,8 @@ these operations. The user cannot name the backing array or pass one
 as a map. Native test inputs use a zero seed and at most eight entries.
 The linker rebuilds the small map and compares its representation
 before publishing the executable. This limit applies to the probe
-input. Maps can grow beyond it during execution. Removal, iteration,
-other key and value types and dynamic dispatch through Map remain open.
+input. Maps can grow beyond it during execution. Removal, other key
+and value types and dynamic dispatch through `Map` remain open.
 
 The local map sample inserts 32 keys and reads the last one. Each run
 reports the correct result after 1,000 fresh maps. A single workspace
@@ -2679,6 +2679,43 @@ checks ran concurrently.
 | --- | ---: | ---: | ---: |
 | ARM64 | 46.07 ms | 3,516 | 9.40 ms |
 | x64 under Rosetta | 49.86 ms | 3,937 | 19.38 ms |
+
+### Iterating integer maps
+
+A [map loop](../../../../tests/compiler/ir/mapiteration.nupp) visits keys
+in insertion order. Use a single name for the key or `_` to discard
+either part of the pair.
+
+```nupp
+local total = 0
+for key, value in index.buckets do
+    total += key * value
+end
+return total
+```
+
+The loop takes the entry count once, as an array loop takes its length.
+It reads the pair at each insertion position when it reaches that
+position. If the body updates a later key the loop sees the new value.
+An insertion waits for the next traversal. Growth preserves positions,
+so the loop can keep an integer counter across a resize. Both names are
+read-only inside the loop and go out of scope at its end.
+
+The compiler resolves a record field's type before it chooses the map
+helpers. The existing loop header and back edge stay in place. A loop
+that discards both names needs only the entry count.
+
+The MBP sample accumulates `total * 7 + key + value` over eight keys
+inserted in descending order. One fresh refresh selected seven bodies
+including the map runtime. Changing the multiplier selected only the
+loop function. Undo selected none and restored the original bytes.
+The two compile times exclude capture and linking. Execution includes
+launch and reports the median of five runs after one warmup.
+
+| Target | Refresh | Edit | Loop function | All bodies | 5,000 calls |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | 33.39 ms | 2.13 ms | 284 B | 3,476 B | 4.23 ms |
+| x64 under Rosetta | 87.01 ms | 2.35 ms | 241 B | 3,878 B | 10.02 ms |
 
 ### Compiling the hash-consing index
 
@@ -3746,6 +3783,49 @@ took 31.88 ms of median CPU time, down from 131.86 ms. Emitting 200
 publisher routines took 22.97 ms, up from 12.18 ms with the original
 fixed byte strings. Six paired runs alternated which writer ran first.
 The publisher remains outside the editor and linker dependency graph.
+
+### Cached branch and call rows
+
+The [reader](../../../../src/compiler/edit/transferrows.nupp) borrows
+the original payload. It checks every row before the linker publishes
+the template. An instruction must fit, occupy an unused zero-filled
+slot and match the architecture of the previous rows. ARM64 also
+requires four-byte alignment. A short header, a truncated name or a
+bad runtime symbol makes the cache lookup miss.
+
+[Fresh and restored fragments](../../../../src/compiler/edit/transfers.nupp)
+use one name column and two integer words per patch. The first word
+holds the instruction offset above the three flag bits for a call,
+ARM64 and a runtime symbol. The second holds the exclusive end of
+the name relative to the start of the patch stream. Its final value
+gives the encoded size of the stream in constant time. The disk
+format still uses three little-endian fields followed by a name.
+
+The [tests](../../../../tests/compiler/ir/slotcases.nupp) construct
+the bytes independently of the writer. Every prefix of a two-row
+template is checked against both the seed and the IR evaluator.
+The reader can leave partial rows in private scratch space on failure.
+Only a complete payload with valid names can reach relocation.
+
+On the MBP, adding and sizing 64 calls 80 times took 1.12 ms before
+and 1.02 ms after the change. Restoring and sizing those templates
+took 56.88 ms before and 35.98 ms after. These are medians of nine
+alternating pairs on the seed. Both versions produced the same 3,076
+bytes. The comparison includes reading four field bytes together on
+the seed. The captured version checks all four span accesses and the
+bounds pass proves each one safe.
+
+| Native reader and two field functions | ARM64 | x64 under Rosetta |
+| --- | ---: | ---: |
+| Code bytes | 1,596 | 1,976 |
+| Fresh workspace, ms | 23.30 | 22.41 |
+| Edit one function, ms | 18.05 | 17.43 |
+| Scan 5,000 two-row templates, ms | 4.23 | 9.64 |
+
+The signed executable timings include launch and give the median
+of five warm runs. The compile and edit times are single observations.
+The native probe checks the structural reader. Resolving names,
+opening the mapped file and checking its digest still use the seed.
 
 ### Editor and linker coverage
 

@@ -181,6 +181,41 @@ local function borrowField(a: statements.Action, fields: {[string]: boolean}?): 
         and not value.narrowAt
 end
 
+-- Reuse the array loop's action slots. The hidden counter visits the
+-- insertion log. The key visible to source is never that counter.
+local function iteration(
+    actions: {statements.Action},
+    i: integer,
+    loop: statements.Collection,
+    cells: infix.Expression
+): nil
+    local header = table.clone(actions[loop.header])
+    local at = assert(header.iterator).at
+    header.iterator, header.arrayIteration = nil, nil
+    actions[loop.header] = header
+
+    local counter = table.clone(actions[loop.counter])
+    local first = hidden("first", i, at)
+    actions[i] = helper("bounds", first, actions[i].key, at, {cells, counter.args[1]})
+    counter.args = {expression(first)}
+    actions[loop.counter] = counter
+
+    local key, value = loop.key, loop.value
+    local item = key or value
+    if item then
+        local left = key and actions[key].key or hidden("key", i, at)
+        local right = hidden("value", i, at)
+        if key and value then
+            local copy = table.clone(actions[value])
+            copy.args = {expression(right)}
+            actions[value] = copy
+        elseif value then
+            right = actions[value].key
+        end
+        actions[item] = helper("entry", left, right, at, {cells, expression(counter.key)})
+    end
+end
+
 export function lower(
     text: string,
     parameters: {string},
@@ -241,7 +276,24 @@ export function lower(
         local target = a.key.index and a.key.index.path or nametext.root(a.key.text)
         local destination = target and maps[target]
         local value = a.args[1]
-        if destination and destination.field and borrowField(a, fields) then
+        local loop = a.collection
+        local input = loop and actions[loop.header].iterator
+        local source = input and maps[input.text]
+        if loop and input and source then
+            if not source.declared then
+                tokens.reject(text, input.at, "expected an initialized map for iteration")
+            end
+            if loop.key then
+                check(text, maps, actions[loop.key].key)
+            end
+            if loop.value then
+                check(text, maps, actions[loop.value].key)
+            end
+            iteration(actions, i, loop, storage(source, input.at))
+        elseif a.mapHelper then
+            -- Generated calls can borrow the physical array directly.
+            continue
+        elseif destination and destination.field and borrowField(a, fields) then
             if sawRegion then
                 tokens.reject(text, a.key.at, "record map fields must be borrowed before control flow")
             end

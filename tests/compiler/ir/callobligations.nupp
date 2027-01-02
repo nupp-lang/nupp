@@ -86,9 +86,9 @@ local function size(set: {[integer]: any}?): integer
     return count
 end
 
-local function call(graph: graphinputs.Graph): integer
+local function call(graph: graphinputs.Graph, kind: integer?): integer
     for i, op in ipairs(graph.body.operations) do
-        if op.kind == ir.CALL then
+        if op.kind == (kind or ir.CALL) then
             return i
         end
     end
@@ -596,6 +596,34 @@ local function optionals(): nil
         assert(#entry(revision, "found").code < #entry(plain, "found").code)
     end
     refused(FIND .. "@noraise\n" .. FOUND, "possible failure in @noraise function found")
+
+    -- Between the nil test and the read: a write that replaces an element
+    -- keeps the proof, growth keeps it, and a possible shrink ends it.
+    local function removedAfter(write: string): integer
+        local text = FOUND:gsub("        return xs%[at%]", "        " .. write .. "\n        return xs[at]")
+        assert(text ~= FOUND)
+        local d = source.parse(text)[1]
+        local graph = sourcegraph.lower(d, leaves)
+        control.verify(graph, leaves)
+        local facts = bounds.analyze(graph, 8192, kept, results)
+        boundscheck.check(graph, facts, nil, graphs)
+        local reads: integer, proved: integer = 0, 0
+        for i, op in ipairs(graph.body.operations) do
+            if op.kind == flow.BOUNDS and i > call(graph, flow.WORD_VALUE) then
+                reads += 1
+                proved += facts.removed[i] and 1 or 0
+            end
+        end
+        assert(reads >= 1, write)
+
+        return reads - proved
+    end
+
+    assert(removedAfter("local n = #xs") == 0)
+    assert(removedAfter("xs[at] = v") == 0)
+    assert(removedAfter("xs:push(v)") == 0)
+    assert(removedAfter("xs:pop()") >= 1)
+    assert(removedAfter("xs:clear()") >= 1)
 end
 
 const HALF = [[
@@ -739,6 +767,54 @@ local function edited(): nil
     workspace.close(again)
 end
 
+-- The spec's `at` across a module boundary: the caller's loop proves the
+-- imported precondition, and edits of the callee reach the caller only
+-- when its contract changes.
+local function importedAt(): nil
+    local loop = TOTAL:gsub("at%(xs, i%)", HELP .. ".at(xs, i)")
+    local picked = PICK:gsub("at%(xs, i%)", HELP .. ".at(xs, i)")
+    assert(loop ~= TOTAL and picked ~= PICK)
+    local client = "import " .. HELP .. "\n@noraise\n" .. loop .. "\n" .. picked
+    local files: modules.Sources = {[ROOT] = client, [HELP] = AT}
+    local total, pick = ROOT .. ".total", ROOT .. ".pick"
+    local at, copy = HELP .. ".at", HELP .. ".at@proved"
+    local work = workspace.open(ROOT, "arm64", 1)
+    local first = assert(workspace.refresh(work, files))
+    assert(#first.entries == 4 and #entry(first, copy).code < #entry(first, at).code)
+    assert(assert(first.effects[total]) & session.FAILS == 0)
+    assert(assert(first.effects[pick]) & session.FAILS ~= 0)
+    assert(assert(first.effects[copy]) & session.FAILS == 0)
+    assert(size(assert(first.proofs[total]).met) == 1 and size(assert(first.proofs[pick]).met) == 0)
+
+    -- A body edit that keeps the contract re-runs neither caller's proof.
+    local body = AT:gsub("return xs%[i%]", "local x = xs[i]\n    return x")
+    assert(body ~= AT)
+    local edited = assert(workspace.edit(work, HELP, body))
+    assert(edited.proofs[total] == first.proofs[total] and edited.proofs[pick] == first.proofs[pick])
+    assert(assert(edited.effects[total]) & session.FAILS == 0)
+
+    -- A stricter lower bound rechecks the loop, which starts at 0 and no
+    -- longer proves it: the `@noraise` caller is rejected.
+    local stricter = AT:gsub("i >= 0", "i >= 1")
+    assert(stricter ~= AT)
+    local ok, message = pcall(function()
+        workspace.edit(work, HELP, stricter)
+    end)
+    assert(not ok and tostring(message):find("does not prove the @requires of", 1, true) ~= nil, tostring(message))
+    workspace.close(work)
+
+    -- Without the length in the contract the callee keeps its own check,
+    -- so the call can fail and the caller is rejected.
+    local loose = AT:gsub(" and i < #xs", "")
+    assert(loose ~= AT)
+    local again = workspace.open(ROOT, "arm64", 1)
+    ok, message = pcall(function()
+        workspace.refresh(again, {[ROOT] = client, [HELP] = loose})
+    end)
+    assert(not ok and tostring(message):find("can fail after its entry tests", 1, true) ~= nil, tostring(message))
+    workspace.close(again)
+end
+
 export function run(): nil
     ranges()
     checked()
@@ -748,5 +824,6 @@ export function run(): nil
     lengths()
     optionals()
     unary()
+    importedAt()
     edited()
 end

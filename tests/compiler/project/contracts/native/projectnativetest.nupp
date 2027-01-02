@@ -157,7 +157,13 @@ export function add(a: int32, b: int32): int32 return physics_add(a, b) end
     local replacement, state = builtBundle(dir)
     assert(replacement ~= cachedBundle, "a new sidecar publishes a new package")
     testAssert.eq(fixture.read(replacement), cached, "a native body edit keeps the program bundle")
-    testAssert.eq(table.concat(state.nativeLibraries, ","), "physics")
+    -- The standard library's own can be listed beside the project's.
+    local listed = {}
+    for _, name in ipairs(state.nativeLibraries) do
+        listed[name] = true
+    end
+    assert(listed.physics, "the library the program binds is listed")
+    assert(not listed.unused, "a library nothing binds is not listed")
 
     local moved, away = tempProject({}), tempProject({})
     local copied, detail = process.capture({"cp", "-R", dir .. "/dist/.", moved})

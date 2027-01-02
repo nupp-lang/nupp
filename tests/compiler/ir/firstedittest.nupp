@@ -74,6 +74,7 @@ import tests.compiler.ir.bucketcalls
 import tests.compiler.ir.wordmapcases
 import tests.compiler.ir.maplocals
 import tests.compiler.ir.mapinputs
+import tests.compiler.ir.mapiteration
 import tests.compiler.ir.wordpredicates
 import tests.compiler.ir.wordguards
 import tests.compiler.ir.setsharing
@@ -103,6 +104,7 @@ import tests.compiler.ir.infixcases
 import tests.compiler.ir.divisioncases
 import tests.compiler.ir.floatcases
 import tests.compiler.ir.kernelnativecases
+import tests.compiler.ir.kernelstagecases
 import tests.compiler.ir.widthcases
 import tests.compiler.ir.postordercases
 import tests.compiler.ir.logicalguards
@@ -1475,6 +1477,12 @@ M.kernelBoundInASession = kernelnativecases.boundInASession
 M.kernelExportedFromASession = kernelnativecases.exportedFromASession
 M.kernelFrameSlots = kernelnativecases.frameSlots
 M.kernelCalledFromOrdinaryCode = kernelnativecases.calledFromOrdinaryCode
+M.stageAQuad = kernelstagecases.aQuad
+M.stageEveryChannelByte = kernelstagecases.everyChannelByte
+M.stageSpansOfAStage = kernelstagecases.spansOfAStage
+M.stageEarlyReturns = kernelstagecases.earlyReturns
+M.stageRefusals = kernelstagecases.refusals
+M.stageEncoded = kernelstagecases.encoded
 M.floatPatterns = floatcases.patterns
 M.floatArithmetic = floatcases.arithmetic
 M.floatComparisons = floatcases.comparisons
@@ -1546,6 +1554,7 @@ M.bucketCalls = bucketcalls.adoption
 M.orderedWordMaps = wordmapcases.adoption
 M.localMaps = maplocals.adoption
 M.borrowedMaps = mapinputs.adoption
+M.mapIteration = mapiteration.adoption
 M.wordPredicates = wordpredicates.adoption
 M.wordGuards = wordguards.adoption
 M.setSharing = setsharing.adoption
