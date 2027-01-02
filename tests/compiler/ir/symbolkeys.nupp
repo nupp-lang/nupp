@@ -1,0 +1,51 @@
+import assert
+import compiler.edit.ir
+import compiler.edit.workspace
+
+const KEYS = [[export const KEY: string = "alpha"]]
+const UPDATED = [[export const KEY: string = "beta"]]
+const CLIENT = [[import keys
+const PRIVATE: string = "private"
+const NAMES: Map<string, string> = {[keys.KEY] = "imported", [PRIVATE] = ""}
+export function get(text: string): string? return NAMES[text] end
+export function spare(value: i64): i64 return value end]]
+
+local function checkLookup(work: workspace.Workspace, hit: string, miss: string): nil
+    local bound = assert(work.units.app)
+    local body = ir.check(CLIENT, bound.declarations[1], {})
+    assert(ir.evaluateString(body, hit, true) == "imported")
+    assert(ir.evaluateString(body, "private", true) == "")
+    assert(ir.evaluateString(body, miss, true) == nil)
+end
+
+export function adoption(): nil
+    local work = workspace.open("app", "arm64", 1)
+    local initial = assert(workspace.refresh(work, {app = CLIENT, keys = KEYS}))
+    checkLookup(work, "alpha", "beta")
+
+    -- Two differently written keys resolve to the same decoded string.
+    for _, declaration in ipairs({[[const BAD: string = "\x61lpha"]], "const BAD: i64 = 7", ""}) do
+        local bad = CLIENT:gsub([[const PRIVATE: string = "private"]], declaration):gsub("%[PRIVATE%]", "[BAD]")
+        assert.raises(
+            function()
+                workspace.edit(work, "app", bad)
+            end,
+            "expected a distinct string key"
+        )
+        assert(work.current == initial)
+    end
+
+    local edited = assert(workspace.edit(work, "keys", UPDATED))
+    assert(#edited.selected == 1 and edited.selected[1] == "app.get")
+    assert(edited.entries[1].key ~= initial.entries[1].key and edited.entries[1].code ~= initial.entries[1].code)
+    assert(edited.entries[2].key == initial.entries[2].key and edited.entries[2].code == initial.entries[2].code)
+    checkLookup(work, "beta", "alpha")
+
+    local undo = assert(workspace.edit(work, "keys", KEYS))
+    assert(#undo.selected == 0)
+    for i, entry in ipairs(undo.entries) do
+        assert(entry.key == initial.entries[i].key and entry.code == initial.entries[i].code)
+    end
+    checkLookup(work, "alpha", "beta")
+    workspace.close(work)
+end

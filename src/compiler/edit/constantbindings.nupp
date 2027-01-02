@@ -206,6 +206,12 @@ export function bind(text: string, item: source.Constant, names: Scope, public: 
             values.stringValues = first.literal ~= nil or names.strings[first.text] ~= nil or nil
         end
         for i, pair in ipairs(item.entries) do
+            -- Compare decoded bytes after binding. Two different names
+            -- can denote the same key, including across imports.
+            local name = pair.key.literal or names.strings[pair.key.text]
+            if name == nil or pair.key.index or values.values[name] ~= nil then
+                tokens.reject(text, pair.key.at, "expected a distinct string key")
+            end
             local value: string?
             if values.stringValues then
                 value = pair.value.literal or names.strings[pair.value.text]
@@ -222,7 +228,6 @@ export function bind(text: string, item: source.Constant, names: Scope, public: 
                 end
                 source.integerValue(text, {text = value, at = pair.value.at})
             end
-            local name = assert(pair.key.literal)
             values.keys[i], values.values[name] = name, assert(value)
         end
         names.maps[key] = values

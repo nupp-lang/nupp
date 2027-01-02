@@ -1619,6 +1619,13 @@ comparisons. It binds local and imported tables, preserving key order
 and recording each key's byte count, bytes and value for invalidation.
 A change to an unrelated table leaves the caller's code intact.
 
+A key can be a string literal or a local or imported string constant.
+The binder compares the decoded bytes after resolving names. Two aliases
+for the same key are a duplicate even if one uses an escape. An edit to
+an imported key invalidates the lookup that read the table. The
+[test](../../../../tests/compiler/ir/symbolkeys.nupp) changes one key,
+checks a hit and a miss in both directions, then undoes the edit.
+
 Only literal maps with no writable alias qualify. A private, nonempty
 literal can infer its value type from the first constant. The remaining
 values must agree. An empty map and an exported map need a declared type.
@@ -3953,6 +3960,31 @@ The signed executable timings include launch and give the median
 of five warm runs. The compile and edit times are single observations.
 The native probe checks the structural reader. Resolving names,
 opening the mapped file and checking its digest still use the seed.
+
+### Resolving runtime symbols
+
+The [linker table](../../../../src/compiler/edit/runtimesymbols.nupp)
+maps seven stable names to reserved negative ordinals. A miss returns
+`nil` so a user function can resolve through its ordinary slot. A cached
+row marked as a runtime transfer must name a known runtime entry.
+The [slot binder](../../../../src/compiler/edit/branchslots.nupp)
+checks the call bit when it converts the ordinal to an address. Array
+operations require a call and span helpers require a tail jump.
+
+Only the names enter the cache. The lookup uses the same frozen map
+lowering as the diagnostic dictionary. It needs no second table of
+precomputed addresses.
+
+The lookup alone emitted 700 bytes on ARM64 and 392 on x64.
+The MBP built the five functions including its dependencies in
+28.4 and 27.9 ms with source in memory. Changing one name selected
+only the lookup in 3.7 and 3.5 ms. Undo reused all five functions
+in 1.5 ms on both targets. These are single observations.
+
+Signed probes exercised the seven names, misses, the edit and undo.
+A separate executable made 20,000 calls for `$span.read` in 6.8 ms
+on ARM64 and 14.3 ms through Rosetta. These medians of five runs
+include launch and exclude signing and linking.
 
 ### Editor and linker coverage
 
