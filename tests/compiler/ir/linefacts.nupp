@@ -51,6 +51,12 @@ local function tokenFacts(): nil
     assert(tokens.startsLine(c) and not tokens.attached(c))
     tokens.skip(c)
     assert(tokens.attached(c) and not tokens.startsLine(c))
+    -- A lone carriage return ends a line comment, as a line feed does.
+    for _, ending in ipairs({"\r", "\n", "\r\n", "\n\r"}) do
+        local commented = tokenarena.new("a -- b" .. ending .. "c")
+        assert(tokenarena.read(commented, 1) == "a" and tokenarena.read(commented, 2) == "c")
+        assert(tokenarena.read(commented, 3) == "" and tokenarena.breaks(commented, 2))
+    end
     -- An edit that moves a break or a space answers as a fresh scan does.
     for _, changed in ipairs({
         (text:gsub("a<b", "a <b")),
