@@ -28,6 +28,20 @@ export function remember(cells: {[integer]: integer}): nil
     memory = cells
 end
 
+-- How many blocks one evaluation may enter before it is stopped as a
+-- loop that does not end.
+const STEPS: integer = 100000
+local steps: integer = STEPS
+
+-- Sets that count for a test that runs a loop over a long span, and
+-- gives the count to put back.
+export function patience(count: integer?): integer
+    local before = steps
+    steps = count or STEPS
+
+    return before
+end
+
 -- Where the task frame sits in that memory.
 export const FRAME: integer = 0x800
 
@@ -192,7 +206,7 @@ local function interpret(
     local ownedArrays: {[integer]: Fields} = {}
     local second: integer, pending: integer, presence: integer = 0, 0, 0
     local id: integer = 1
-    for step = 1, 100000 do
+    for step = 1, steps do
         local block = b.blocks[id]
         local take = false
         for i = block.first + 1, block.first + block.count do
