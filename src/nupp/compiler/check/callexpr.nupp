@@ -1043,6 +1043,34 @@ export function install(c: Checker): ExprHandlers
                 and calleeEntry.definition.cdefIdentity
                 or nil
         end
+        -- The load family compiles text as the program runs. A file that is one of its
+        -- project's modules does not write it: the loader module does that work.
+        if calleeName == "load" or calleeName == "loadstring" or calleeName == "loadfile" or calleeName == "dofile" then
+            local family: string = calleeName
+            local familyGlobal = c.env and c.env.globals and c.env.globals[family]
+            local familyEntry = c.lookupEntry(family)
+            local written = callee
+                and syntaxfields.NameExpr.is(c.view, callee)
+                and syntaxfields.NameExpr.token(c.view, callee)
+                or nil
+            local module = c.result.moduleName
+            local index = module and c.env.ensureProjectIndex and c.env.ensureProjectIndex(c.env) or nil
+            if familyGlobal
+                and familyEntry
+                and familyGlobal.definition == familyEntry.definition
+                and written
+                and not written.missing
+                and not (node as any).inserted
+                and index
+                and index.declaredModules
+                and index.declaredModules[module]
+                and module ~= "nupp.internal.loading"
+            then
+                c.diag("NUPP2183", written, "`" .. family .. "` is not written in a module", nil, {
+                    help = "a module's code is compiled with it; text compiled as the program runs is the loader's work"
+                })
+            end
+        end
         -- require("mod") resolves to the module's type when the module can be found. An
         -- undeclared Lua module stays gradual by default, but strict checking exposes
         -- that untyped boundary as unknown so it must be narrowed or cast.

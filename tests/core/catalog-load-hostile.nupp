@@ -7,6 +7,7 @@
 -- waits in a coroutine on its callback while those loads move the catalog
 -- into larger mappings; resumed, it finishes, and the first copy's closures
 -- still count on.
+import nupp.internal.loading
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-load-chunk.chunk"
 
 -- The chunk's header of three words, its artifact's words (guestcatalog):
@@ -155,7 +156,7 @@ end
 
 -- Whether `bytes` loads as nothing, the way a malformed chunk does.
 local function refused(bytes: string): boolean
-    local made, reason = load(bytes, "=hostile", "b")
+    local made, reason = loading.chunk(bytes, "=hostile", "b")
 
     return made == nil and cites(reason, "bad binary format")
 end
@@ -173,12 +174,12 @@ local function same(n: integer): integer
 end
 
 -- The chunk as written loads and runs.
-local fine: any = load(chunk, "=fine", "b")
+local fine: any = loading.chunk(chunk, "=fine", "b")
 local early: any = fine and fine(same, 1)
 check(0, early ~= nil and early.total == 5 and early.bump() == 3)
 
 -- A second copy's entry, waiting in a coroutine on its callback.
-local second: any = assert(load(chunk, "=second", "b"))
+local second: any = assert(loading.chunk(chunk, "=second", "b"))
 local worker = coroutine.create(function(): any
     return second(
         function(n: integer): any
@@ -299,7 +300,7 @@ end
 -- starts, or is refused, and the program runs on past every one.
 local admitted, raised, refusals = 0, 0, 0
 for at = 0, #chunk - 1 do
-    local ok, made = pcall(load, put(chunk, at, string.char(chunk:byte(at + 1) ~ 255)), "=swept", "b")
+    local ok, made = pcall(loading.chunk, put(chunk, at, string.char(chunk:byte(at + 1) ~ 255)), "=swept", "b")
     if not ok then
         raised = raised + 1
     elseif made == nil then
@@ -313,7 +314,7 @@ check(22, refusals > 0 and admitted + raised + refusals == #chunk)
 -- More copies than the catalog had room for, each run once.
 local made: {any} = {}
 for index = 1, COPIES do
-    local copy: any = assert(load(chunk, "=copy", "b"))
+    local copy: any = assert(loading.chunk(chunk, "=copy", "b"))
     made[index] = copy(
         function(n: integer): integer
             return n + index
@@ -365,7 +366,7 @@ end
 -- refused. Loading starts the chunk, so an admitted alteration may raise as
 -- its entry starts; only a refusal answers nil.
 local function loads(text: string): boolean
-    local ok, made = pcall(load, text, "=edge", "b")
+    local ok, made = pcall(loading.chunk, text, "=edge", "b")
 
     return not ok or made ~= nil
 end

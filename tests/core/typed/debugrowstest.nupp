@@ -4,6 +4,7 @@ import tests.helpers.conformance
 import tests.helpers.typedchunks
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 -- The compiler is internal to the `nupp` namespace, so it is reached by name.
 local loader: any = byname.load
@@ -180,7 +181,7 @@ end
 
 function M.aProgramWithRowsRunsAsItDid(): nil
     local bytes = chunkOf(PROGRAM, false, true)
-    local value, failure = load(bytes, "@rows.nupp", "b")
+    local value, failure = chunks.load(bytes, "@rows.nupp", "b")
     assert.eq(failure, nil)
     assert.eq(value, 5)
 end
@@ -327,7 +328,7 @@ function M.aRecordKeptAsWordsSaysWhatTheyAre(): nil
     assert(owners.run and owners.weigh, "the maker and the borrower both know where it is")
 
     local function changed(at: integer, value: string): any
-        return (load(bytes:sub(1, at) .. value .. bytes:sub(at + #value + 1), "@rows.nupp", "b"))
+        return (chunks.load(bytes:sub(1, at) .. value .. bytes:sub(at + #value + 1), "@rows.nupp", "b"))
     end
 
     const FAR = ("\255"):rep(8)
@@ -354,7 +355,7 @@ function M.rowsThatDoNotHoldAreRefused(): nil
     local block = HEADER + word(bytes, HEADER + DEBUG * 8)
 
     local function changed(at: integer, value: string): any
-        return (load(bytes:sub(1, at) .. value .. bytes:sub(at + #value + 1), "@rows.nupp", "b"))
+        return (chunks.load(bytes:sub(1, at) .. value .. bytes:sub(at + #value + 1), "@rows.nupp", "b"))
     end
 
     -- The header: its format, size, counts and where the tables are.

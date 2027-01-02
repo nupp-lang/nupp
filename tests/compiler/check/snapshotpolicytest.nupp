@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 -- Restore policies: `nupp.snapshot.policy<T, D>(...)` is resolved by the type it
 -- covers, one per type, in the package that declares the type, and a descriptor
@@ -224,7 +225,7 @@ function M.aRecordHasOneKeyInItsModuleAndInThoseThatImportIt(): nil
             end
             if node.snapshotBound and not node.snapshotPolicyCall then
                 local exprs = node.args.exprs
-                bound[load("return " .. exprs[4].token.text)()] = load("return " .. exprs[2].token.text)()
+                bound[chunks.load("return " .. exprs[4].token.text)()] = chunks.load("return " .. exprs[2].token.text)()
             end
             for _, child in ipairs(node) do
                 policies(child)

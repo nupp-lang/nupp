@@ -6,6 +6,7 @@
 -- tables, and reading them after their frame returned, after the stack
 -- below them was reserved again, after a collection and after their task
 -- ended, answers what was stored.
+import nupp.internal.loading
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-load-data-arrays-chunk.chunk"
 
 -- The chunk's header of three words, its artifact's words (guestcatalog):
@@ -94,7 +95,7 @@ local function replaced(code: {string}): any
     )
 
     local made: any = assert(
-        load(put(wide, HEADER + word(recordAt(entry, RECORD.code)), table.concat(code)), "=escape", "b")
+        loading.chunk(put(wide, HEADER + word(recordAt(entry, RECORD.code)), table.concat(code)), "=escape", "b")
     )
 
     return made

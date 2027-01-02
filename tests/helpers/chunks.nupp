@@ -1,0 +1,34 @@
+--[[
+Compiling text as a test runs.
+
+A suite that compiles a program's text, or a file of one, as it runs asks here. The
+test runner hands suites the program's loader (nupp.tools.test.suiteload), and this
+is the one place a test reads its chunk compiler. A program that runs outside
+`nupp test`, such as the guest and unit runners in tests/core, is handed none and
+uses the one in its globals.
+]]
+import assert
+
+const globals: any = _G
+
+--- Compiles a text as a chunk. It takes what the runtime's chunk compiler takes: the
+--- text or a function that hands over pieces, then a name, a mode and an environment.
+--- Answers the chunk as a function, or nil and the reason it does not compile.
+export function load(...: any): (any, string?)
+    return ((assert.suite as any).chunk or globals.load)(...)
+end
+
+--- Compiles the file at a path as a chunk, the same way.
+export function file(...: any): (any, string?)
+    return ((assert.suite as any).file or globals.loadfile)(...)
+end
+
+--- Compiles the file at `path` and runs it. Raises when it does not compile.
+export function run(path: string): ...any
+    local compiled, problem = ((assert.suite as any).file or globals.loadfile)(path)
+    if compiled == nil then
+        error(problem, 2)
+    end
+
+    return compiled()
+end

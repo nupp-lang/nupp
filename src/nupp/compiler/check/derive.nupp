@@ -18,6 +18,7 @@ import nupp.compiler.comptime.materialize.codec
 import nupp.compiler.standardsurface
 import nupp.compiler
 import nupp.compiler.syntax.parser
+import nupp.internal.loading
 
 local comptime = compiler.comptime as {evaluateDeriveProvider: function(any, any, any, any, string?): (any, any)}
 local hostOs: any = rawget(_G, "os")
@@ -60,7 +61,7 @@ local function providerFilePaths(view, program)
         if not token then
             return nil
         end
-        local chunk = loadstring("return " .. token.text)
+        local chunk = loading.chunk("return " .. token.text)
         if not chunk then
             return nil
         end

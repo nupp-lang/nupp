@@ -19,6 +19,7 @@
 import tests.compiler.checks.budget
 import tests.helpers.conformance
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
@@ -911,14 +912,14 @@ local converted: {[string]: function(): Place?} = {
 
 -- Raises unless the donor loads with `changes`; what they alter never runs.
 local function loads(what: string, from: string, changes: Changes): nil
-    local value, problem = load(altered(from, changes), "@hostiledonor.nupp", "b")
+    local value, problem = chunks.load(altered(from, changes), "@hostiledonor.nupp", "b")
     if value == nil then
         error(what .. ": " .. tostring(problem), 0)
     end
 end
 
 local function refusedDonor(what: string, from: string, changes: Changes): nil
-    local value, problem = load(altered(from, changes), "@hostiledonor.nupp", "b")
+    local value, problem = chunks.load(altered(from, changes), "@hostiledonor.nupp", "b")
     if value ~= nil or not isRefusal(problem) then
         error(what .. " is not refused: " .. tostring(problem), 0)
     end

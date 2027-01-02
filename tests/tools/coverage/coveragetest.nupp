@@ -3,6 +3,7 @@
 import compiler.filepath
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -354,7 +355,7 @@ local function fixtureRun(): (any, any, any)
     local path = fixturePath()
     local bytes, manifest = lowered(path, "sample", true)
     local answer, hits = countedRun(path, function()
-        local module, problem = load(bytes, "@" .. path, "b")
+        local module, problem = chunks.load(bytes, "@" .. path, "b")
         assert(problem == nil, problem)
 
         return module.run()
@@ -453,7 +454,7 @@ function M.aSwitchOfOnlyAnElseArmGivesItsValueCounted(): nil
     for _, covered in ipairs({false, true}) do
         local bytes, manifest = lowered(path, "onlyelse", covered, source)
         local answer, hits = countedRun(path, function()
-            local module, problem = load(bytes, "@" .. path, "b")
+            local module, problem = chunks.load(bytes, "@" .. path, "b")
             assert(problem == nil, problem)
 
             return module.run(3)

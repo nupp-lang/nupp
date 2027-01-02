@@ -76,7 +76,7 @@ local function coreProgram(path: string, compiler: any): (any, string?)
     end
 
     return function(): any
-        local value, failure = load(bytes as string, "@" .. path, "b")
+        local value, failure = loading.chunk(bytes as string, "@" .. path, "b")
         if failure ~= nil then
             error(failure, 0)
         end
@@ -125,7 +125,7 @@ local function runProgram(options: any, directory: string): integer
     elseif path:find("%.nupp$") then
         chunk, err = coreProgram(path, nativeCompiler)
     else
-        chunk, err = loadfile(path)
+        chunk, err = loading.file(path)
     end
     if not chunk then
         io.stderr:write(errors.message(err) .. "\n")

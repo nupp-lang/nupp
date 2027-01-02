@@ -3,6 +3,7 @@ import nupp.runtime.storage
 
 import bytes
 import tests.helpers.byname
+import tests.helpers.chunks
 local loader: any = byname.load
 local compactsave: any = loader("nupp.runtime.compactsave")
 local M = {}
@@ -154,7 +155,7 @@ local function program(source: string): any
     ).compileProgram(source, "cstructs.nupp", "@cstructs.nupp", "cstructs", nil, nil, true)
     assert(chunk, problem)
     -- Loading a program's chunk runs it.
-    local answer, failure = load(chunk as string, "@cstructs.nupp", "b")
+    local answer, failure = chunks.load(chunk as string, "@cstructs.nupp", "b")
     assert(failure == nil, failure)
 
     return answer

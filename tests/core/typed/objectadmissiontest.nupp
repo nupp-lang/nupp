@@ -5,6 +5,7 @@ import tests.helpers.conformance
 import tests.helpers.typedchunks
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
@@ -676,12 +677,12 @@ function M.aCallsIntegerResultWritesOverARegionsStart(): nil
     needsTypedRuntime()
     typedchunks.same((AROUND_A_CALL:gsub("return run\n$", "return run(4)\n")), 21)
     local kept, name = answeringTwo(2)
-    local value, problem = load(kept, "@" .. name, "b")
+    local value, problem = chunks.load(kept, "@" .. name, "b")
     assert.eq(problem, nil, "a second float")
     assert.eq((value as any)(4), 21, "a second float")
     local lost, other = answeringTwo(1)
     local refusal: any = nil
-    value, refusal = load(lost, "@" .. other, "b")
+    value, refusal = chunks.load(lost, "@" .. other, "b")
     assert.eq(value, nil, "an integer after a float")
     assert.contains(tostring(refusal), "bad binary format")
 end

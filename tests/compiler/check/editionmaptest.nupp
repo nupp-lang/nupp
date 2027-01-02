@@ -5,6 +5,7 @@ added, and hashed by a key's own `__hash`.
 ]]
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 
@@ -33,7 +34,7 @@ local function run(source: string, typed: boolean): any
     elseif bytes == nil then
         error("does not compile: " .. tostring(problem), 0)
     end
-    local value, failure = load(bytes as string, "@maps.nupp", "b")
+    local value, failure = chunks.load(bytes as string, "@maps.nupp", "b")
     if failure ~= nil then
         error(failure, 0)
     end

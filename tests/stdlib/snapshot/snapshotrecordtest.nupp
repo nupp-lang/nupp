@@ -1,6 +1,7 @@
 import nupp.snapshot
 import tests.stdlib.snapshot.channelpolicy
 import tests.helpers.byname
+import tests.helpers.chunks
 
 -- Metatables exist only for `.lua` input, whose graphs the codec still saves.
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -91,11 +92,11 @@ function M.aClosureUsesTheGlobalsOfTheProgramThatRestoresIt(): nil
     assert(restored.uses.count == 1 and uses.count == 0, "what it captured is copied")
     assert(restored.globals() == _G, "the globals are not")
     local source = "return function(text) return require(\"string\").upper(text) end"
-    local chunk = assert(load(source, "=globals", "t"))() as any
+    local chunk = assert(chunks.load(source, "=globals", "t"))() as any
     local shout = snapshot.load(snapshot.save({call = chunk})).call
     assert(shout("a") == "A", "a chunk load compiled finds its libraries")
     -- An environment of the chunk's own is ordinary data.
-    local own = assert(load("return function() return own end", "=own", "t", {own = 4}))() as any
+    local own = assert(chunks.load("return function() return own end", "=own", "t", {own = 4}))() as any
     assert(snapshot.load(snapshot.save({call = own})).call() == 4, "an environment load was given is saved")
 end
 
@@ -119,7 +120,7 @@ function M.aSaveLeavesAProgramsChangesToItsGlobalsBehind(): nil
     end
     globals.addedBeforeTheSave = 7
     local ok, saved = pcall(function(): string
-        local calls = assert(load(source, "=changes", "t"))() as any
+        local calls = assert(chunks.load(source, "=changes", "t"))() as any
         assert(calls.shout("a") == "<a>" and calls.through("a") == "<a>" and calls.added() == 7)
 
         return snapshot.save(calls)
@@ -140,13 +141,13 @@ end
 -- answer, so what it loads changes neither what a save holds nor what it means.
 function M.compileTimeCodeIsNoPartOfAProgramsSaves(): nil
     local loader: any = byname.load
-    local chunks = loader("nupp.compiler.vm.corechunk")
+    local corechunks = loader("nupp.compiler.vm.corechunk")
     local vm = loader("nupp.vm.snapshot")
-    local before = assert(load("return function() return \"before\" end", "=before", "t"))() as any
+    local before = assert(chunks.load("return function() return \"before\" end", "=before", "t"))() as any
     local first = snapshot.save({call = before})
 
-    local bytes = assert(chunks.compileClosed("return 7", "comptime"))
-    local compileTime = assert(load(bytes, "=comptime", "b")) as any
+    local bytes = assert(corechunks.compileClosed("return 7", "comptime"))
+    local compileTime = assert(chunks.load(bytes, "=comptime", "b")) as any
     assert(compileTime() ~= nil, "compile-time code runs")
     assert(snapshot.save({call = before}) == first, "a save is what it was before the code loaded")
     assert(snapshot.load(first).call() == "before", "and an earlier one still loads")
@@ -164,7 +165,7 @@ function M.compileTimeCodeIsNoPartOfAProgramsSaves(): nil
         end
         return {step = step, name = function() return "after" end}
     ]]
-    local after = assert(load(source, "=after", "t"))() as any
+    local after = assert(chunks.load(source, "=after", "t"))() as any
     local restored = snapshot.load(snapshot.save({before = before, after = after}))
     assert(restored.before() == "before" and restored.after.name() == "after", "each function restores as itself")
     local paused = coroutine.create(after.step)
@@ -211,7 +212,7 @@ function M.aStoppedCoroutinesSaveNamesTheGlobals(): nil
         end
         return step
     ]]
-    local step = assert(load(source, "=globals", "t"))() as any
+    local step = assert(chunks.load(source, "=globals", "t"))() as any
     local paused = coroutine.create(step)
     local name = "snapshotrecordtest.held"
     assert(coroutine.resume(paused, name))

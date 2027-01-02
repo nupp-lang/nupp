@@ -20,6 +20,7 @@
 -- ```nupp:refused
 import compiler.filepath
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local places: any = loader("tests.helpers.places")
@@ -293,7 +294,7 @@ function M.fenceMarkersMustMatchAndCanUseTildes(): nil
     local blocks = fencedBlocks(fileLines("~~~nupp\nlocal x = 1\n```\n~~~~\n```lua\nreturn 2\n```\n"))
     assert(#blocks == 1 and blocks[1].text == "local x = 1\n```\n", "a different marker does not close the fence")
     local lua = fencedBlocks(fileLines("~~~lua\nreturn 2\n~~~~\n"), "lua")
-    assert(#lua == 1 and assert(loadstring(lua[1].text))() == 2, "tilde Lua examples are reached")
+    assert(#lua == 1 and assert(chunks.load(lua[1].text))() == 2, "tilde Lua examples are reached")
 end
 
 function M.everyModuleDocblockExampleChecks(): nil

@@ -12,6 +12,7 @@
 -- them all here. A whole run is bounded by its longest process,
 -- workloadLoops in spill mode.
 import byname
+import chunks
 local loader: any = byname.load
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io
@@ -1587,7 +1588,7 @@ assert(fixture.result == 0xFFFFFF, tostring(fixture.result))
     )
     assert(status == 0, "source loader checks failed: " .. output)
 
-    local sources: any = assert(dofile(TESTS .. "/catalog-load-source.lua"))
+    local sources: any = assert(chunks.run(TESTS .. "/catalog-load-source.lua"))
     local compiler: any = loader("nupp.compiler.vm.corechunk")
     for name, source in pairs(sources) do
         local chunk: any, problem: any = compiler.compile(source.text, name, "=" .. name, source.sandboxed == true)

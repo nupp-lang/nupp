@@ -1,5 +1,6 @@
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local legacy: any = byname.load("tests.helpers.legacymetatables")
@@ -444,7 +445,7 @@ function M.ignoredRuntimeSourcesStillInvalidateExplicitInputRoots(): nil
 end
 
 function M.repositoryPackagesHaveExplicitContractsOrExclusions(): nil
-    local _, policy = assert(loadfile("tests/groups.nupp"))()
+    local _, policy = assert(chunks.file("tests/groups.nupp"))()
     local catalog, selected, directories = {}, {}, {}
     for _, path in ipairs(
         fs.listFiles("tests", function(name)

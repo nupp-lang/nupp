@@ -3,6 +3,7 @@
 -- as its directory.
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local fixture: any = loader("tests.helpers.templatefixture")
@@ -12,7 +13,7 @@ local M = {}
 
 -- The template sources the repository manifest stages as resources.
 local function staged(): {[string]: boolean}
-    local read: any = loadfile
+    local read: any = chunks.file
     local manifest: any = assert(read(ROOT .. "/nupp.lua"))()
     local sources: {[string]: boolean} = {}
     for _, target in pairs(manifest.build.targets) do

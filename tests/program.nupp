@@ -2,6 +2,7 @@
 -- chunk compiler the core compiler carries, which is how `nupp run` and
 -- `nupp test` execute Nupp.
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 
@@ -182,7 +183,7 @@ local function coreLoad(result: any, name: any, path: any): ...any
     end
 
     return function(...)
-        local value, failure = load(bytes, "@" .. display, "b")
+        local value, failure = chunks.load(bytes, "@" .. display, "b")
         if failure ~= nil then
             error(failure, 0)
         end
@@ -232,7 +233,7 @@ local function coreModule(result: any, name: any, path: any): ...any
     -- the caller runs the fragment.
     return function(...)
         assert(select("#", ...) == 0, "checked module fragments do not accept arguments on the core")
-        local value, problem = load(bytes, "@" .. path, "b")
+        local value, problem = chunks.load(bytes, "@" .. path, "b")
         if problem ~= nil then
             error(problem, 0)
         end

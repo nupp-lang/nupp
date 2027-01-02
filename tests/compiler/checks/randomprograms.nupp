@@ -27,6 +27,7 @@ import tests.compiler.checks.budget
 import tests.compiler.checks.random.numbers
 import tests.compiler.checks.random.programs
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
@@ -73,7 +74,7 @@ local function answer(source: string, display: string): (string?, string?, strin
     elseif bytes == nil then
         return nil, "the compiler refused it", tostring(problem)
     end
-    local ran, value, failure = pcall(load as any, bytes, "@" .. display, "b")
+    local ran, value, failure = pcall(chunks.load as any, bytes, "@" .. display, "b")
     if not ran or failure ~= nil then
         return nil, "it raised", tostring(ran and failure or value)
     end

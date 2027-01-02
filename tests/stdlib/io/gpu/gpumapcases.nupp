@@ -61,7 +61,7 @@ end
 local function cpuModule(source: any, path: any, name: any): ...any
     local binary, problem = corechunk.compileProgram(source, path, "@" .. path, name)
     assert(binary, problem)
-    return assert(load(binary, "@" .. path, "b"))
+    return assert(chunks.load(binary, "@" .. path, "b"))
 end
 
 local function generated(ctx: any, core: any, name: any, check: any): ...any
@@ -366,6 +366,7 @@ local function publicSpec(element: any, extra: any, value: any, uniforms: any): 
     local internal: any = loader("nupp.gpu.internal")
     local template = [[
 import bytes.span
+import tests.helpers.chunks
 @gpu
 local function runKernel(exclusive output: span.WriteSpan<%s>, borrows input: span.Span<%s>%s): nil
     assert(#output == #input)

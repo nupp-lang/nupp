@@ -4,6 +4,7 @@
 -- gave, or the storage of a struct or C array the program passed as one.
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
@@ -34,7 +35,7 @@ local function run(source: any, typed: any): (any, any)
     assert(bytes, problem)
 
     return pcall(function()
-        local value, failure = load(bytes, "@" .. display, "b")
+        local value, failure = chunks.load(bytes, "@" .. display, "b")
         if failure ~= nil then
             error(failure, 0)
         end

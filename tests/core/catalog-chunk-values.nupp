@@ -1,10 +1,11 @@
 import nupp.runtime.hostcalls
+import nupp.internal.loading
 
 const path = (os.getenv("NUPP_GUEST_TEMP") or "/tmp") .. "/catalog-chunk-value-source.chunk"
 local file = assert(io.open(path, "rb"))
 local bytes: string = file:read("a") or ""
 file:close()
-local run: any = assert(load(bytes, "=values", "b", {os = false, require = false, _G = false}))
+local run: any = assert(loading.chunk(bytes, "=values", "b", {os = false, require = false, _G = false}))
 local score: integer = 0
 
 local function check(bit: integer, ok: boolean): nil
@@ -90,7 +91,7 @@ check(8, run(3, 4) == 5 and run(4, nil, 4) == 5 and run(7, true) == true and run
 check(9, run(6) == os.getenv("NUPP_GUEST_PROBE") and run(6) == "core-environment")
 
 -- Structural admission remains separate from runtime values.
-local refused, reason = load(bytes:sub(1, 24), "=broken", "b")
+local refused, reason = loading.chunk(bytes:sub(1, 24), "=broken", "b")
 
 local function word(at: integer): integer
     local result: integer = 0
@@ -113,7 +114,7 @@ for owner = 0, word(24 + 2 * 8) - 1 do
         end
     end
 end
-local invalid, invalidReason = load(assert(malformed), "=bad-window", "b")
+local invalid, invalidReason = loading.chunk(assert(malformed), "=bad-window", "b")
 check(
     10,
     refused == nil

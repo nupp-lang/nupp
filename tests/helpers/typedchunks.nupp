@@ -8,6 +8,7 @@ their chunks hold.
 -- The compiler is internal to the `nupp` namespace, so it is reached by name.
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
@@ -36,7 +37,7 @@ export function run(source: any, typed: any): (any, any)
     local bytes, display = compiled(source, typed)
 
     return pcall(function()
-        local value, failure = load(bytes, "@" .. display, "b")
+        local value, failure = chunks.load(bytes, "@" .. display, "b")
         if failure ~= nil then
             error(failure, 0)
         end
@@ -129,7 +130,7 @@ end
 export function refusedChunk(chunk: string, name: string, at: integer, replacement: string, why: string): nil
     local altered = chunk:sub(1, at) .. replacement .. chunk:sub(at + #replacement + 1)
     assert(altered ~= chunk, why .. ": nothing altered")
-    local value, reason = load(altered, "@" .. name, "b")
+    local value, reason = chunks.load(altered, "@" .. name, "b")
     assert.eq(value, nil, why)
     assert(tostring(reason):find("bad binary format", 1, true), why .. ": " .. tostring(reason))
 end

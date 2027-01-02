@@ -44,6 +44,8 @@ local sourceLoader: any = loading.image("nupp.runtime.luaload")
 local handed: any = (loading.image("assert") as any).suite
 handed.load = sourceLoader.functions.require
 handed.raw = legacymetatables
+handed.chunk = loading.chunk
+handed.file = loading.file
 
 const HOOKS: {[string]: boolean} = {beforeAll = true, afterAll = true, beforeEach = true, afterEach = true}
 

@@ -7,6 +7,7 @@
 -- classifier, `.github/ci-coverage.json`, the workflow, and `tests/groups.nupp`.
 import assert
 import tests.helpers.byname
+import tests.helpers.chunks
 
 local loader: any = byname.load
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
@@ -105,7 +106,7 @@ function M.buildTraceSummariesPreserveTimingsAndOmitRunnerDetails(): nil
 end
 
 local function classifier(): ...any
-    return dofile(".github/scripts/classify-changes.nupp")
+    return chunks.run(".github/scripts/classify-changes.nupp")
 end
 
 --- The selected jobs for one changed path, as a set.
@@ -207,12 +208,12 @@ function M.partialEvaluatorChangesSelectTheCompilersChecks(): nil
     end
 
     -- The group stays, for running the evaluator's suites alone.
-    local groups: any, policy: any = dofile("tests/groups.nupp")
+    local groups: any, policy: any = chunks.run("tests/groups.nupp")
     assert.eq(table.concat(groups["partial-evaluation"], ","), "pe*test,!perfbudgettest")
     assert.eq(policy.scopeGlobs["pe*test"], "component")
     assert.eq(policy.scopes.pecoreformtest, nil, "a PE suite takes its scope from the glob")
     assert(
-        dofile("scripts/test-selection.nupp").select({
+        chunks.run("scripts/test-selection.nupp").select({
             "src/nupp/compiler/pe/coreform.nupp"
         }).all,
         "an evaluator change runs the whole suite locally"
@@ -532,7 +533,7 @@ end
 -- is selected or the run is a full one, for the triple of the runner they are
 -- on; no other platform carries it yet.
 function M.theCoreLegsRunOnlyOnMacosWhenTheCoreIsSelected(): nil
-    local composer = dofile(".github/scripts/compose-integration-matrix.nupp")
+    local composer = chunks.run(".github/scripts/compose-integration-matrix.nupp")
 
     local function coreLegs(platform: any, full: any, core: any): any
         local legs = {}
@@ -575,7 +576,7 @@ function M.theCoreLegsRunOnlyOnMacosWhenTheCoreIsSelected(): nil
 end
 
 function M.workerChannelDeliveryRunsInDedicatedLegsOnEveryPlatform(): nil
-    local composer = dofile(".github/scripts/compose-integration-matrix.nupp")
+    local composer = chunks.run(".github/scripts/compose-integration-matrix.nupp")
     for _, platform in ipairs(composer.platforms) do
         local expected = platform.key == "macos" and 1 or 2
         local count = 0
@@ -593,7 +594,7 @@ function M.workerChannelDeliveryRunsInDedicatedLegsOnEveryPlatform(): nil
 end
 
 function M.bundleCasesRunApartFromTheIsolatedLaneOnEveryPlatform(): nil
-    local composer = dofile(".github/scripts/compose-integration-matrix.nupp")
+    local composer = chunks.run(".github/scripts/compose-integration-matrix.nupp")
     for _, platform in ipairs(composer.platforms) do
         local dealt, excluded, isolated = nil, nil, 0
         for _, entry in ipairs(composer.compose(platform, true, true)) do
@@ -646,7 +647,7 @@ function M.linuxX64KeepsTheBackendUnlessOnlyUnrelatedSuitesChanged(): nil
 end
 
 function M.xmlSuitesShareOneWorkerAcrossTheFullLinuxAndWindowsLanes(): nil
-    local composer = dofile(".github/scripts/compose-integration-matrix.nupp")
+    local composer = chunks.run(".github/scripts/compose-integration-matrix.nupp")
     for _, platform in ipairs(composer.platforms) do
         if platform.key ~= "macos" then
             local shared, xml = {}, {}
@@ -674,7 +675,7 @@ function M.xmlSuitesShareOneWorkerAcrossTheFullLinuxAndWindowsLanes(): nil
 end
 
 function M.balancedShellCasesExcludeTheSameSuitesFromTheShellLane(): nil
-    local composer = dofile(".github/scripts/compose-integration-matrix.nupp")
+    local composer = chunks.run(".github/scripts/compose-integration-matrix.nupp")
     local expected = {
         linux = {shards = 6, cases = {"lsptest"}},
         windows = {shards = 7, cases = {"lsptest", "parallelchecktest", "hotreloadtest", "builtinpackagetest"}},
@@ -843,7 +844,7 @@ end
 
 function M.extensionManifestUsesItsNodeCheckWithoutCompilerJobs(): nil
     local ci = classifier()
-    local policy = dofile("scripts/test-selection.nupp")
+    local policy = chunks.run("scripts/test-selection.nupp")
     local manifest = "editors/vscode/package.json"
     local checker = "editors/vscode/scripts/check-extension.js"
     local step = assert(compilerWorkflow():match("name: Check the VS Code manifest\n(.-)\n      %- name:"))
@@ -869,7 +870,7 @@ function M.extensionManifestUsesItsNodeCheckWithoutCompilerJobs(): nil
 end
 
 function M.localValidationChecksTheDriverWithoutBuildingTheCompiler(): nil
-    local policy = dofile("scripts/test-selection.nupp")
+    local policy = chunks.run("scripts/test-selection.nupp")
     for _, path in ipairs({"scripts/validate-local", ".github/scripts/test-validate-local.mjs"}) do
         local selection = classifier().classify({path})
         assert(selection.surfaces["local-validation"])
@@ -913,7 +914,7 @@ function M.workLoopStatusWorkflowsDoNotBuildTheCompiler(): nil
 end
 
 function M.theLensGateHasExactlyTheMergeGroupTrigger(): nil
-    local validator = dofile(".github/scripts/test-lens-gate.nupp")
+    local validator = chunks.run(".github/scripts/test-lens-gate.nupp")
     local file = assert(io.open(".github/workflows/lens-gate.yml", "rb"))
     local text = file:read("*a")
     file:close()
@@ -959,14 +960,14 @@ end
 -- run as a subprocess, so this suite stays in the lane the fast gate runs and a
 -- classification mistake is reported before any platform is provisioned.
 function M.theCoverageMapAgreesWithTheWorkflow(): nil
-    local validator = dofile(".github/scripts/validate-ci-coverage.nupp")
+    local validator = chunks.run(".github/scripts/validate-ci-coverage.nupp")
     local problems, jobs = validator.problems()
     assert.eq(table.concat(problems, "; "), "")
     assert(jobs > 0, "the workflow should define at least one job")
 end
 
 function M.onlyDocumentationAndSpecsAreDocsOnly(): nil
-    local classifier = dofile(".github/scripts/classify-changes.nupp")
+    local classifier = chunks.run(".github/scripts/classify-changes.nupp")
     assert.eq(classifier.docsOnly({"specs/todo/testing/ci-reliability-and-speed.md", "docs/guide.md"}), true)
     assert.eq(
         classifier.docsOnly({
@@ -1047,7 +1048,7 @@ end
 -- Each classifier boundary names the platform and fixpoint jobs it requires,
 -- and the validator refuses a boundary that has none.
 function M.theValidatorRefusesABoundaryWithoutTheJobsItNeeds(): nil
-    local validator = dofile(".github/scripts/validate-ci-coverage.nupp")
+    local validator = chunks.run(".github/scripts/validate-ci-coverage.nupp")
     local ci = classifier()
     local claimed = {["windows-integration"] = "integration-windows-arm64", fixpoint = "fixpoint"}
     local path = "src/nupp/compiler/check/callexpr.nupp"
@@ -1086,7 +1087,7 @@ end
 -- rename can be found. Ask here instead. Globs are left alone: they track new
 -- suites by construction, and the runner refuses a glob matching nothing.
 function M.everyNamedGroupMemberNamesASuiteThatExists(): nil
-    local groups = dofile("tests/groups.nupp")
+    local groups = chunks.run("tests/groups.nupp")
     local suites = {}
     for _, path in ipairs(loader("nupp.compiler.fs").listFiles("tests")) do
         local name, extension = path:match("/([^/]+test)%.([^.]+)$")
@@ -1113,7 +1114,7 @@ end
 -- Every group the coverage map says a step runs or excludes has to be a group
 -- that exists, which is the other half of the same drift.
 function M.everyGroupTheWorkflowNamesIsDefined(): nil
-    local validator = dofile(".github/scripts/validate-ci-coverage.nupp")
+    local validator = chunks.run(".github/scripts/validate-ci-coverage.nupp")
     local problems = validator.problems()
     for _, problem in ipairs(problems) do
         assert(not problem:find("group", 1, true), problem)
@@ -1172,7 +1173,7 @@ function M.gatingTheRunnerSuiteDoesNotGateTheRestOfTheBenchSurface(): nil
         "an ordinary compiler change should not pay for the runner suite"
     )
 
-    local groups = dofile("tests/groups.nupp")
+    local groups = chunks.run("tests/groups.nupp")
     local gated = groups["measurement"]
     assert(gated ~= nil, "the measurement group should exist")
     assert.eq(table.concat(gated, ","), "benchrunnertest", "the runner suite is the one measurement gate")
@@ -1198,8 +1199,8 @@ end
 -- time, beside the native gates and every shard of a case-dealt lane it
 -- reaches; a suite in a lane-owned group runs every lane.
 function M.aSuiteOnlyChangeRunsItsSuitesBesideTheGates(): nil
-    local composer = dofile(".github/scripts/compose-integration-matrix.nupp")
-    local groups = dofile("tests/groups.nupp")
+    local composer = chunks.run(".github/scripts/compose-integration-matrix.nupp")
+    local groups = chunks.run("tests/groups.nupp")
     for _, platform in ipairs(composer.platforms) do
         local legs = composer.changedSuites(platform, {"cichangeclassifiertest", "filestest", "bundletest"}, groups)
         local gates, slices, bundle, shards = 0, 0, 0, 0
@@ -1246,8 +1247,8 @@ end
 -- The benchmark process suites have legs of their own. Each runs when its
 -- surface is selected, also beside a suite-only change, and in no other leg.
 function M.selectedSurfacesRunInTheirOwnLegs(): nil
-    local composer = dofile(".github/scripts/compose-integration-matrix.nupp")
-    local groups = dofile("tests/groups.nupp")
+    local composer = chunks.run(".github/scripts/compose-integration-matrix.nupp")
+    local groups = chunks.run("tests/groups.nupp")
     local wanted: any = {
         linux = {measurement = {select = "--case-shards=" .. table.concat(groups.measurement, ","), legs = 2},},
         ["windows-arm64"] = {},
@@ -1283,7 +1284,7 @@ function M.selectedSurfacesRunInTheirOwnLegs(): nil
 end
 
 function M.suiteDependenciesKeepLiteralImportsInEveryQuoteForm(): nil
-    local policy = dofile("scripts/test-selection.nupp")
+    local policy = chunks.run("scripts/test-selection.nupp")
     local path = "tests/a/leaftest.nupp"
     for _, literal in ipairs({
         "\"a.leaftest\"",
@@ -1303,7 +1304,7 @@ function M.suiteDependenciesKeepLiteralImportsInEveryQuoteForm(): nil
 end
 
 function M.rewriteEditsSelectOnlyTheAffectedSuites(): nil
-    local policy = dofile("scripts/test-selection.nupp")
+    local policy = chunks.run("scripts/test-selection.nupp")
     local source = "src/compiler/edit/sourcegraph.nupp"
     local ledger = "tests/compiler/check/effects/nogclibrary.txt"
     local paths = {
@@ -1355,7 +1356,7 @@ function M.rewriteEditsSelectOnlyTheAffectedSuites(): nil
 end
 
 function M.localBatchSelectionUsesTheCiSurfaceUnion(): nil
-    local localPolicy = dofile("scripts/test-selection.nupp")
+    local localPolicy = chunks.run("scripts/test-selection.nupp")
     assert(localPolicy.select({"src/nupp/compiler/check/callexpr.nupp"}).all)
     assert(localPolicy.select({"some/new/place"}).all)
     assert(localPolicy.select({"some/new/style.css"}).all)
