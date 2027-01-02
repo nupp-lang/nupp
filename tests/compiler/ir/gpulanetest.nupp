@@ -276,9 +276,9 @@ function M.aVertexFunctionPlacesAPoint(): nil
     local module = wgsl.emit(gpulanes.project())
     local text = module.text
     has(text, "struct Uniforms {\n  param_1: mat4x4<f32>,\n}\n@group(0) @binding(0) var<uniform> uniforms: Uniforms;\n")
-    has(text, "struct Inputs {\n  @location(0) position: vec3<f32>,\n  @location(1) uv: vec2<f32>,\n}\n")
-    has(text, "struct Outputs {\n  @builtin(position) position: vec4<f32>,\n  @location(0) uv: vec2<f32>,\n}\n")
-    has(text, "@vertex\nfn project(input: Inputs) -> Outputs {\n  let v0 = input.position;\n  let v1 = input.uv;\n")
+    has(text, "struct Inputs {\n  @location(0) position_: vec3<f32>,\n  @location(1) uv_: vec2<f32>,\n}\n")
+    has(text, "struct Outputs {\n  @builtin(position) position_: vec4<f32>,\n  @location(0) uv_: vec2<f32>,\n}\n")
+    has(text, "@vertex\nfn project(input: Inputs) -> Outputs {\n  let v0 = input.position_;\n  let v1 = input.uv_;\n")
     has(text, "  let v2 = uniforms.param_1;\n")
     has(text, "  v7 = vec4<f32>(v3, v4, v5, v6);\n  v8 = v2 * v7;\n  return Outputs(v8, v1);\n}\n")
     assert.eq(module.uniformWords, 16)
@@ -299,8 +299,8 @@ function M.aFragmentFunctionSamplesAndBlends(): nil
     local text = module.text
     has(text, "struct Uniforms {\n  param_1: vec4<f32>,\n}\n@group(1) @binding(0) var<uniform> uniforms: Uniforms;\n")
     has(text, "@group(1) @binding(1) var texture_2: texture_2d<f32>;\n@group(1) @binding(2) var sampler_3: sampler;\n")
-    has(text, "struct Outputs {\n  @location(0) color: vec4<f32>,\n}\n")
-    has(text, "@fragment\nfn paint(input: Inputs) -> Outputs {\n  let v0 = input.uv;\n  let v1 = uniforms.param_1;\n")
+    has(text, "struct Outputs {\n  @location(0) color_: vec4<f32>,\n}\n")
+    has(text, "@fragment\nfn paint(input: Inputs) -> Outputs {\n  let v0 = input.uv_;\n  let v1 = uniforms.param_1;\n")
     has(text, "  v2 = textureSampleLevel(texture_2, sampler_3, v0, 0.0f);\n  v3 = v2 * v1;\n")
     has(text, "  v6 = mix(v3, v1, v5);\n  return Outputs(v6);\n}\n")
     assert.eq(module.group, 1)
@@ -752,8 +752,8 @@ function M.theVerifierRefusesAStageItCannotPrint(): nil
     assert.eq((lanecheck.verify(spanned)), "span tint is written: a shader function only reads its spans")
 
     local unknown = gpulanes.along()
-    unknown.names[2] = "tan"
-    assert.eq((lanecheck.verify(unknown)), "function tan is outside the GPU subset")
+    unknown.names[2] = "sinh"
+    assert.eq((lanecheck.verify(unknown)), "function sinh is outside the GPU subset")
 end
 
 function M.theLexingSpikeKernelsMatchThePlainLoop(): nil

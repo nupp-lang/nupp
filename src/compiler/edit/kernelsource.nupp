@@ -530,7 +530,7 @@ local function mathCall(st: State, s: Scope, at: integer): Term
         for i, term in ipairs(list) do
             values[i] = spread(st, term, over)
         end
-        local whole = first.text == "dot" or first.text == "length"
+        local whole = first.text == "dot" or first.text == "length" or first.text == "distance"
         local v = emit(st, lane.CALL, whole and lane.F32 or over, 0, 0, at)
         st.k.names[#st.k.operations], st.k.operands[#st.k.operations] = first.text, values
         return plain(v, at)
@@ -592,6 +592,27 @@ local function sampled(st: State, s: Scope, at: integer): Term
     expect(c, ")")
     local v = emit(st, lane.SAMPLE, lane.F32X4, uv, places[2], at)
     st.k.numbers[#st.k.operations] = places[1]
+
+    return plain(v, at)
+end
+
+-- `load(texture, x, y)`: the texel at whole coordinates, held to the
+-- texture's edges.
+local function loaded(st: State, s: Scope, at: integer): Term
+    local c = st.c
+    expect(c, "(")
+    local name = tokens.name(c)
+    local position = st.opaque[name.text]
+    if position == nil or st.k.parameters[position].type ~= lane.TEXTURE then
+        reject(c.source, name.at, "load takes a Texture2D parameter and two u32 coordinates")
+    end
+    expect(c, ",")
+    local x = typed(st, expression(st, s, 1), lane.U32)
+    expect(c, ",")
+    local y = typed(st, expression(st, s, 1), lane.U32)
+    expect(c, ")")
+    local v = emit(st, lane.TEXEL, lane.F32X4, x, y, at)
+    st.k.numbers[#st.k.operations] = position
 
     return plain(v, at)
 end
@@ -710,6 +731,8 @@ local function atom(st: State, s: Scope): Term
         return plain(v, at)
     elseif name.text == "sample" and c.text == "(" and st.k.stage ~= lane.COMPUTE then
         return sampled(st, s, at)
+    elseif name.text == "load" and c.text == "(" and st.k.stage ~= lane.COMPUTE then
+        return loaded(st, s, at)
     end
     if c.text == "(" then
         if t == nil then

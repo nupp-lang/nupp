@@ -210,8 +210,8 @@ function M.shaderFunctionsCompileFromSource(): nil
     assert.eq(lanecheck.joined(paint, project), "a pipeline is a vertex function and a fragment function")
 
     local vertex = wgsl.emit(project).text
-    has(vertex, "  @location(0) position: vec3<f32>,\n  @location(1) uv: vec2<f32>,\n")
-    has(vertex, "  @builtin(position) clip: vec4<f32>,\n  @location(0) uv: vec2<f32>,\n")
+    has(vertex, "  @location(0) position_: vec3<f32>,\n  @location(1) uv_: vec2<f32>,\n")
+    has(vertex, "  @builtin(position) clip_: vec4<f32>,\n  @location(0) uv_: vec2<f32>,\n")
     has(vertex, "param_1: mat4x4<f32>,")
     has(vertex, "@vertex\nfn project(")
     local fragment = wgsl.emit(paint)
@@ -394,9 +394,9 @@ function M.aShaderFunctionHoldsAStructAndWritesALane(): nil
     local shader = wgsl.emit(k).text
     has(
         shader,
-        "  @location(2) position: vec3<f32>,\n  @builtin(vertex_index) index: u32,\n  @location(3) tone: f32,\n"
+        "  @location(2) position_: vec3<f32>,\n  @builtin(vertex_index) index_: u32,\n  @location(3) tone_: f32,\n"
     )
-    has(shader, "  @builtin(position) clip: vec4<f32>,\n  @location(4) tone: f32,\n  @location(5) shade: vec3<f32>,\n")
+    has(shader, "  @builtin(position) clip_: vec4<f32>,\n  @location(4) tone_: f32,\n  @location(5) shade_: vec3<f32>,\n")
     has(shader, " = v3[3];\n")
     -- Scale by 2, then move by (1, 2, 3), column-major.
     local turn: {number} = {2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 1, 2, 3, 1}
@@ -457,12 +457,12 @@ function M.aKernelReadsAndWritesASpanOfStructs(): nil
     local text = wgsl.emit(k).text
     has(
         text,
-        "struct Element_1 {\n  position: vec3<f32>,\n  age: f32,\n  velocity: vec3<f32>,\n  kind: u32,\n  alive: u32,\n}\n"
+        "struct Element_1 {\n  position_: vec3<f32>,\n  age_: f32,\n  velocity_: vec3<f32>,\n  kind_: u32,\n  alive_: u32,\n}\n"
     )
     has(text, "var<storage, read_write> storage_1: array<Element_1>;")
     has(text, "var<storage, read> storage_2: array<Element_2>;")
-    has(text, "].alive != 0u;")
-    has(text, "].alive = u32(")
+    has(text, "].alive_ != 0u;")
+    has(text, "].alive_ = u32(")
 
     local function blank(): {[string]: {number}}
         return {
@@ -826,7 +826,7 @@ function M.aKernelRefusesWhatAShaderCannotDo(): nil
     refused(body("out[i] = 1.5"), "a number is not u32", "1.5")
     refused(body("out[i] = n << s"), "expected u32, got i32; convert it with u32(...)", "s\n")
     refused(body("out[i] = -s"), "unary - is for f32 here", "-s")
-    refused(body("out[i] = math.u32.saturate(math.tan(r))"), "function tan is outside the GPU subset", "math.tan")
+    refused(body("out[i] = math.u32.saturate(math.sinh(r))"), "function sinh is outside the GPU subset", "math.sinh")
     refused(body("out[i] = twice(n)"), "a kernel calls only conversions and math functions", "twice")
     refused(
         body("while n ~= 0 and s ~= 0 do\nend"),
@@ -978,7 +978,7 @@ function M.aShaderFunctionReadsSpans(): nil
     assert.eq(k.stage, lane.VERTEX)
     assert(k.parameters[1].span and not k.parameters[1].writable)
     local module = wgsl.emit(k)
-    has(module.text, "struct Element_1 {\n  center: vec3<f32>,\n  weight: f32,\n  lit: u32,\n}")
+    has(module.text, "struct Element_1 {\n  center_: vec3<f32>,\n  weight_: f32,\n  lit_: u32,\n}")
     has(
         module.text,
         "struct Uniforms {\n  count_1: u32,\n  count_2: u32,\n  offset_1: u32,\n  offset_2: u32,\n  param_3: f32,\n}"
@@ -1122,6 +1122,115 @@ function M.aStructGivesItsLayoutEntriesAndPackedWords(): nil
             binding.bits(0.1)
         }),
         "80000000 000116c2 7f800000 3dcccccd"
+    )
+end
+
+function M.aShaderFunctionLoadsTexels(): nil
+    local k = kernelsource.parseAll(gpusourcecases.BLUR)[1].lane
+    assert.eq((lanecheck.verify(k)), nil)
+    local text = wgsl.emit(k).text
+    has(text, "textureLoad(texture_1, min(vec2<u32>(v1, v2), textureDimensions(texture_1) - vec2<u32>(1u)), 0);")
+    local width: integer, height: integer = 3, 2
+    local image: {number} = {}
+    for texel = 0, width * height - 1 do
+        for j = 1, 4 do
+            image[texel * 4 + j] = (texel * 5 + j) % 9 / 8
+        end
+    end
+    -- Inside, at the last column, and past the last row.
+    for _, at in ipairs({{0, 0}, {1, 1}, {2, 0}, {2, 1}, {1, 7}, {9, 9}}) do
+        local colors = evaluate.shade(k, {{0, 0, 0, 1}, {at[1]}, {at[2]}}, {
+            integers = {},
+            floats = {[1] = image},
+            scalars = {[1] = width},
+            reals = {[2] = 0.5}
+        })
+        local column: integer, row: integer = math.min(at[1], width - 1), math.min(at[2], height - 1)
+        local beside = math.min(at[1] + 1, width - 1)
+        for j = 1, 4 do
+            local want = (image[(row * width + column) * 4 + j] + image[(row * width + beside) * 4 + j]) * 0.5
+            assert.eq(colors[1][j], want, ("texel %d %d lane %d"):format(at[1], at[2], j))
+        end
+    end
+
+    local function shader(call: string): string
+        return "local struct In\n    @position at: f32x4\n    i: u32\nend\n@fragment\n"
+            .. "export function paint(input: In, image: Texture2D, filter: Sampler): f32x4\n    return "
+            .. call
+            .. "\nend\n"
+    end
+
+    refused(
+        shader("load(filter, input.i, input.i)"),
+        "load takes a Texture2D parameter and two u32 coordinates",
+        "filter, input"
+    )
+    refused(shader("load(image, 1.5, input.i)"), "", "1.5")
+    refused(shader("fetch(image, input.i, input.i)"), "a kernel calls only conversions and math functions", "fetch")
+end
+
+-- The transcendental functions are held to a tolerance, not to the bit:
+-- a device need not round them as the CPU does.
+function M.everyNamedMathFunctionLowers(): nil
+    local k = kernelsource.parseAll(gpusourcecases.WAVES)[1].lane
+    assert.eq((lanecheck.verify(k)), nil)
+    local text = wgsl.emit(k).text
+    -- `from` is a word WGSL reserves, so a field does not keep it bare.
+    has(text, "  @location(0) from_: vec3<f32>,\n")
+    has(text, " = input.from_;\n")
+    for _, name in ipairs({
+        "normalize",
+        "reflect",
+        "distance",
+        "sin",
+        "cos",
+        "tan",
+        "exp",
+        "log",
+        "atan2",
+        "pow",
+        "step",
+        "smoothstep",
+        "inverseSqrt"
+    }) do
+        has(text, " = " .. name .. "(")
+    end
+    for i = 0, 7 do
+        local from: {number} = {i / 4 - 1, 0.5 - i / 8, 0.25 + i / 16}
+        local toward: {number} = {1 - i / 8, 0.25 + i / 4, -0.5}
+        local phase, power = i / 4 + 0.125, 1.5
+        local colors = evaluate.shade(k, {{0, 0, 0, 1}, from, toward, {phase}}, {
+            integers = {},
+            floats = {},
+            scalars = {},
+            reals = {[1] = power}
+        })[1]
+        local size = math.sqrt(toward[1] ^ 2 + toward[2] ^ 2 + toward[3] ^ 2)
+        local normal: {number} = {toward[1] / size, toward[2] / size, toward[3] / size}
+        local along = from[1] * normal[1] + from[2] * normal[2] + from[3] * normal[3]
+        local bounced: {number} = {from[1] - 2 * along * normal[1], from[2] - 2 * along * normal[2]}
+        local far = math.sqrt((from[1] - toward[1]) ^ 2 + (from[2] - toward[2]) ^ 2 + (from[3] - toward[3]) ^ 2)
+        local t = math.min(math.max(far / 2, 0.0), 1.0)
+        local want: {
+            number
+        } = {
+            math.sin(phase) + math.cos(phase) * math.tan(phase * 0.25),
+            math.exp(phase * 0.5) - math.log(far + 1),
+            (math.atan(bounced[2], bounced[1]) + far ^ power) / math.sqrt(far + 1),
+            (phase < 0.5 and 0 or 1) + t * t * (3 - 2 * t)
+        }
+        for j = 1, 4 do
+            assert(
+                math.abs(colors[j] - want[j]) < 1e-5,
+                ("case %d lane %d: %s, not %s"):format(i, j, colors[j], want[j])
+            )
+        end
+    end
+    refused(
+        "local struct In\n    @position at: f32x4\n    x: f32\nend\n@fragment\n"
+        .. "export function f(input: In): f32x4\n    return f32x4(math.sinh(input.x))\nend\n",
+        "function sinh is outside the GPU subset",
+        "math.sinh"
     )
 end
 

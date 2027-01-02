@@ -36,6 +36,13 @@ export type Module = {
     uniformWords: integer
 }
 
+-- A field keeps its name from the source with an underscore after it:
+-- WGSL reserves words Nupp does not, such as `from`, and none of them
+-- ends in one.
+local function member(name: string): string
+    return name .. "_"
+end
+
 local function typeName(t: integer): string
     if t == lane.I32 then
         return "i32"
@@ -184,7 +191,7 @@ local function printed(k: lane.Lane, name: string): Module
                 -- A device cannot interpolate an integer.
                 mark = ("@location(%d)"):format(places[j]) .. (lane.integral(f.type) and " @interpolate(flat)" or "")
             end
-            line(("  %s %s: %s,"):format(mark, f.name, typeName(f.type)))
+            line(("  %s %s: %s,"):format(mark, member(f.name), typeName(f.type)))
         end
         line("}")
     end
@@ -198,7 +205,7 @@ local function printed(k: lane.Lane, name: string): Module
             if p.type == lane.STRUCT then
                 line("struct " .. stored(p, i) .. " {")
                 for _, f in ipairs(assert(p.fields)) do
-                    line(("  %s: %s,"):format(f.name, f.type == lane.BOOL and "u32" or typeName(f.type)))
+                    line(("  %s: %s,"):format(member(f.name), f.type == lane.BOOL and "u32" or typeName(f.type)))
                 end
                 line("}")
             end
@@ -329,7 +336,7 @@ local function printed(k: lane.Lane, name: string): Module
         line(("fn %s(%s) -> Outputs {"):format(name, #k.inputs > 0 and "input: Inputs" or ""))
         depth = 1
         for j, f in ipairs(k.inputs) do
-            line("let " .. value(j - 1) .. " = input." .. f.name .. ";")
+            line("let " .. value(j - 1) .. " = input." .. member(f.name) .. ";")
         end
     end
     for j, i in ipairs(scalars) do
@@ -454,7 +461,8 @@ local function printed(k: lane.Lane, name: string): Module
         elseif kind == lane.APPLY then
             line(target .. applied(assert(math.tointeger(k.numbers[i]))) .. "(" .. list(i) .. ");")
         elseif kind == lane.CALL then
-            line(target .. assert(k.names[i]) .. "(" .. list(i) .. ");")
+            local name = assert(k.names[i])
+            line(target .. (name == "inversesqrt" and "inverseSqrt" or name) .. "(" .. list(i) .. ");")
         elseif kind == lane.SAMPLE then
             -- A fragment function may sample in a branch or a loop, where
             -- a device has no derivative to pick a level from.
@@ -463,6 +471,15 @@ local function printed(k: lane.Lane, name: string): Module
                     "textureSampleLevel(texture_%d, sampler_%d, %s, 0.0f);"
                 ):format(assert(math.tointeger(k.numbers[i])), op.y, value(op.x))
             )
+        elseif kind == lane.TEXEL then
+            -- What a device gives outside a texture is its own choice,
+            -- so the coordinates are held inside here.
+            local texture = ("texture_%d"):format(assert(math.tointeger(k.numbers[i])))
+            line(
+                target .. (
+                    "textureLoad(%s, min(vec2<u32>(%s, %s), textureDimensions(%s) - vec2<u32>(1u)), 0);"
+                ):format(texture, value(op.x), value(op.y), texture)
+            )
         elseif kind == lane.EXTRACT and k.types[op.x + 1] == lane.F32X4X4 then
             line(target .. ("%s[%d];"):format(value(op.x), op.y))
         elseif kind == lane.EXTRACT then
@@ -470,7 +487,7 @@ local function printed(k: lane.Lane, name: string): Module
         elseif kind == lane.SPLAT then
             line(target .. typeName(t) .. "(" .. value(op.x) .. ");")
         elseif (kind == lane.LOAD or kind == lane.STORE) and held(i) == lane.STRUCT then
-            local place = element(i, op) .. "." .. assert(k.names[i])
+            local place = element(i, op) .. "." .. member(assert(k.names[i]))
             if kind == lane.LOAD then
                 line(target .. place .. (t == lane.BOOL and " != 0u;" or ";"))
             elseif k.types[op.y + 1] == lane.BOOL then

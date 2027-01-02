@@ -283,3 +283,44 @@ export function scatter(input: Corner, blobs: Span<Blob>, fades: Span<f32>, scal
     return Placed(clip = f32x4(at, 1.0), shade = shade)
 end
 ]]
+
+-- A fragment function that loads texels by whole coordinates: the one
+-- under the fragment and the one to its right, which at the last column
+-- is the same texel again.
+export const BLUR = [[
+local struct Spot
+    @position at: f32x4
+    cell: u32
+    row: u32
+end
+
+@fragment
+export function blur(input: Spot, image: Texture2D, gain: f32): f32x4
+    local here = load(image, input.cell, input.row)
+    local beside = load(image, math.u32.wrapadd(input.cell, 1), input.row)
+    return (here + beside) * gain
+end
+]]
+
+-- Every math function a shader knows by name that the other cases do
+-- not call.
+export const WAVES = [[
+local struct Ray
+    @position at: f32x4
+    from: f32x3
+    toward: f32x3
+    phase: f32
+end
+
+@fragment
+export function waves(input: Ray, power: f32): f32x4
+    local normal = math.normalize(input.toward)
+    local bounced = math.reflect(input.from, normal)
+    local far = math.distance(input.from, input.toward)
+    local swing = math.sin(input.phase) + math.cos(input.phase) * math.tan(input.phase * 0.25)
+    local grown = math.exp(input.phase * 0.5) - math.log(far + 1.0)
+    local turned = math.atan2(bounced.y, bounced.x) + math.pow(far, power)
+    local edge = math.step(0.5, input.phase) + math.smoothstep(0.0, 2.0, far)
+    return f32x4(swing, grown, turned * math.inversesqrt(far + 1.0), edge)
+end
+]]
